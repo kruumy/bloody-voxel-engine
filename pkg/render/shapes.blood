@@ -3,6 +3,8 @@ namespace bve.render
 
 /// The first mesh of every [[Store]]: 2 by 2 by 2 white voxels, with the middle where it is drawn.
 const CUBE: Mesh = Mesh { solid: 6, pivot: math.Vec3 { x: 16.0, y: 16.0, z: 16.0 }, middle: math.Vec3 { x: 16.0, y: 16.0, z: 16.0 }, radius: 1.75, half: math.Vec3 { x: 1.0, y: 1.0, z: 1.0 } }
+/// The box around a ball of dust.
+const PUFF: Mesh = Mesh { solid: 0, soft: 6, ..CUBE }
 fn cube_faces() -> bve.voxel.Mesh {
     let (g, p) = (bve.voxel.Grid.new(), bve.voxel.Palette.new())
     let white = p.define("white", bve.voxel.Material { color: 0xFFFFFF })
@@ -34,13 +36,10 @@ pub fn Scene.plank(mut s: Scene, a: math.Vec3, b: math.Vec3, side: math.Vec3, wi
     s.cube(math.Transform { x_axis: side.scale(wide), y_axis: y.scale(far * 0.5), z_axis: z.scale(thick), translation: a.lerp(b, 0.5) }, paint)
 }
 
-/// A ring of boxes that lies level: `half` is half of their width, and `high` of their height.
-pub fn Scene.ring(mut s: Scene, at: math.Vec3, radius: f32, half: f32, high: f32, paint: Paint = Paint {}) {
-    let n = (radius * 6.2831855 / (half * 2.6).max(0.12)).clamp(6.0, 220.0).to_u64()
-    for i in 0..n {
-        let a = i.to_f32() / n.to_f32() * 6.2831855
-        s.block(at.add(math.Vec3.new(a.cos() * radius, high, a.sin() * radius)), math.Vec3.new(half, high, half), paint, math.Quat.from_rotation_y(-a))
-    }
+/// A ball of dust, through which can be seen what is behind it: at its edge all, and in its middle as much as `much` leaves. It
+/// throws no shadow. `half` is how far it goes along each side, and no two with another `seed` are ragged in the same way.
+pub fn Scene.puff(mut s: Scene, at: math.Vec3, half: math.Vec3, color: math.Vec3, much: f32 = 1.0, glow: f32 = 0.0, seed: f32 = 0.0) {
+    s.draw(PUFF, math.Transform.from_scale_rotation_translation(half, math.Quat.IDENTITY, at), Paint { tint: color.extend(much), glow, seed, casts: false })
 }
 
 /// `0xRRGGBB` as a tint.
@@ -49,4 +48,13 @@ pub fn hex(c: u32) -> math.Vec3 { math.Vec3.new(((c >> 16) & 255).to_f32() / 255
 test "every store begins with the cube" {
     let s = Store.new()
     assert s.loads.len() == 1 && s.loads[0].first == 0 && s.loads[0].bytes.len() == 48
+}
+
+test "dust and a cube are drawn apart, though they have the same faces" {
+    let s = Scene.new()
+    s.puff(math.Vec3.new(0.0, 0.0, -5.0), math.Vec3.ONE, math.Vec3.ONE)
+    s.block(math.Vec3.new(0.0, 0.0, -5.0), math.Vec3.ONE)
+    let o = Order {}
+    s.arrange([], 1.0, 100, mut o)
+    assert o.batches.len() == 2 && o.batches[0].mesh.soft == 6 && o.batches[0].mesh.solid == 0 && o.batches[1].mesh.solid == 6
 }

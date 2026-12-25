@@ -28,6 +28,9 @@ pub fn smooth(u: f32) -> f32 {
 }
 /// How much of the time from one moment to another has passed, smoothly.
 pub fn part_of(t: f32, from: f32, to: f32) -> f32 { smooth((t - from) / (to - from)) }
+/// How much there is of a wave so far beyond its top, or behind it if that is less than 0: 1 at the top, and 0 from `ahead` and
+/// `behind` on.
+pub fn crest(off: f32, ahead: f32, behind: f32) -> f32 { smooth(if off > 0.0 { 1.0 - off / ahead } else { 1.0 + off / behind }) }
 /// From 1 to 0 and a little too far, as whatever comes in on a spring.
 pub fn settling(time: f32) -> f32 { (-time.max(0.0) * 5.0).exp() * (time.max(0.0) * 13.0).cos() }
 

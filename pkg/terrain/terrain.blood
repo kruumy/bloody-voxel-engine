@@ -30,6 +30,8 @@ namespace bve.terrain
     pub reach: Reach = Reach {}
     @bve.inspect.Inspect(skip) priv pieces: Map<bve.voxel.ChunkAt, Piece> = Map.new()
     @bve.inspect.Inspect(skip) priv meshed: Vec<(bve.voxel.ChunkAt, bve.voxel.Mesh)> = []
+    /// One block of each voxel, for those that jump up.
+    @bve.inspect.Inspect(skip) priv blocks: Vec<bve.render.Mesh> = []
     @bve.inspect.Inspect(skip) priv gone: Vec<bve.render.Mesh> = []
     @bve.inspect.Inspect(skip) priv dirty: Vec<bve.voxel.ChunkAt> = []
     /// Chunks that were made, even if there is nothing in them.
@@ -44,6 +46,7 @@ pub fn Terrain.new(reach: Reach = Reach {}) -> Terrain { Terrain { grid: bve.vox
 /// Starts over with other ground.
 pub fn Terrain.set_ground(mut t: Terrain, move grid: bve.voxel.Grid, move palette: bve.voxel.Palette) {
     for p in t.pieces.values_view() { t.gone.push(p.mesh) }
+    for m in std.mem.replace(mut t.blocks, []) { t.gone.push(m) }
     t.pieces = Map.new()
     t.meshed.clear()
     t.dirty.clear()
@@ -173,6 +176,11 @@ pub fn Terrain.fetch(mut t: Terrain, move f: Fetched) {
 /// Puts all of it into a scene.
 pub fn Terrain.draw(mut t: Terrain, mut meshes: bve.render.Store, mut s: bve.render.Scene) {
     for m in std.mem.replace(mut t.gone, []) { meshes.free(m) }
+    for i in t.blocks.len()..t.palette.len() {
+        let one = bve.voxel.Grid.new()
+        one.set(0, 0, 0, i.to_u16())
+        t.blocks.push(meshes.add(bve.voxel.mesh(one.padded_from(0, 0, 0), t.palette)))
+    }
     for (at, m) in std.mem.replace(mut t.meshed, []) {
         if !t.grid.has_chunk(at) { continue }
         let was = t.pieces.lookup(at)
@@ -185,6 +193,44 @@ pub fn Terrain.draw(mut t: Terrain, mut meshes: bve.render.Store, mut s: bve.ren
         let y = (at.y * 32).to_f32() - left * left * left * t.reach.rise
         s.draw(p.mesh, math.Transform.from_translation(math.Vec3.new((at.x * 32).to_f32(), y, (at.z * 32).to_f32())), bve.render.Paint { is_ground: true })
     }
+}
+
+/// How far up and down from its middle a heave looks for the ground.
+priv const HEAVE_UP: i32 = 2
+priv const HEAVE_DOWN: i32 = 4
+
+/// Has the ground jump up in a ring around a place on it, from `least` to `most` away, for one picture: it only looks so. `how`
+/// says for the middle of the top of each block how high it goes, and what is painted over it. The blocks are those of the ground,
+/// and stay in it with their feet, so that there are never holes below them.
+pub fn Terrain.heave(t: Terrain, mut s: bve.render.Scene, at: math.Vec3, least: f32, most: f32, how: math.Vec3 -> (f32, bve.render.Paint)) {
+    let floor = (at.y - 0.5).floor().to_i32()
+    for z in (at.z - most).floor().to_i32()..(at.z + most).floor().to_i32() + 1 {
+        let dz = z.to_f32() + 0.5 - at.z
+        let half = (most * most - dz * dz).max(0.0).sqrt()
+        let hollow = (least.max(0.0) * least.max(0.0) - dz * dz).max(0.0).sqrt()
+        for x in (at.x - half).floor().to_i32()..(at.x + half).floor().to_i32() + 1 {
+            let dx = (x.to_f32() + 0.5 - at.x).abs()
+            if dx < hollow || dx > half { continue }
+            let .Some(y) = t.top(x, z, floor + HEAVE_UP, floor - HEAVE_DOWN) else { continue }
+            let (high, paint) = how(math.Vec3.new(x.to_f32() + 0.5, (y + 1).to_f32(), z.to_f32() + 0.5))
+            let voxel = t.at(x, y, z).to_u64()
+            if high < 0.02 || voxel >= t.blocks.len() { continue }
+            let place = math.Transform.from_scale_rotation_translation(math.Vec3.new(1.0, 1.0 + high, 1.0), math.Quat.IDENTITY, math.Vec3.new(x.to_f32(), y.to_f32(), z.to_f32()))
+            s.draw(t.blocks[voxel], place, bve.render.Paint { is_ground: true, ..paint })
+        }
+    }
+}
+/// The highest voxel from `high` down to `low` that has nothing on it.
+priv fn Terrain.top(t: Terrain, x: i32, z: i32, high: i32, low: i32) -> Option<i32> {
+    let y = high
+    let is_free = !t.is_solid(x, y + 1, z)
+    while y >= low {
+        let is_solid = t.is_solid(x, y, z)
+        if is_solid && is_free { return .Some(y) }
+        is_free = !is_solid
+        y -= 1
+    }
+    .None
 }
 
 /// Does all that is due here and now, with every chunk that has to be made full of one voxel up to `y` = 0.
@@ -217,4 +263,19 @@ test "the world is made around a place, and forgotten far from it" {
     t.follow(math.Vec3.new(1000.0, 0.0, 0.0))
     for _ in 0..12 { t.work() }
     assert !t.is_solid(40, -1, 0) && t.is_solid(1000, -1, 0) && t.is_solid(0, 0, 0)
+}
+
+test "a heave lifts the ground where it is, step by step, and nothing in its middle or behind a wall" {
+    let t = Terrain.new()
+    let _ = t.palette.define("stone", bve.voxel.Material { color: 0x808080 })
+    // A step up on one side, and a wall behind it.
+    for x in -6i32..7 { t.set(x, if x > 1 { 0 } else { -1 }, 0, 1) }
+    for y in 1i32..9 { t.set(4, y, 0, 1) }
+    let (store, scene) = (bve.render.Store.new(), bve.render.Scene.new())
+    t.work()
+    t.draw(mut store, mut scene)
+    let was = scene.count()
+    t.heave(mut scene, math.Vec3.new(0.5, 0.0, 0.5), 2.0, 5.0) { at => (if at.y == (if at.x > 2.0 { 1.0f32 } else { 0.0 }) { 0.5 } else { 0.0 }, bve.render.Paint {}) }
+    // From -5 to -2 and from 2 to 5, but not where the wall is.
+    assert scene.count() - was == 8 - 1
 }

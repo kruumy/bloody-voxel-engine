@@ -6,6 +6,8 @@ namespace bve.render
     first: u32 = 0
     solid: u32 = 0
     water: u32 = 0
+    /// Of a ball of dust: see [[Scene.puff]].
+    soft: u32 = 0
     /// What of it comes to be where it is drawn.
     pivot: math.Vec3 = math.Vec3.ZERO
     /// A ball around it, in its own voxels.
@@ -14,7 +16,7 @@ namespace bve.render
     /// And a box.
     half: math.Vec3 = math.Vec3.ZERO
 }
-pub fn Mesh.is_empty(m: Mesh) -> bool { m.solid + m.water == 0 }
+pub fn Mesh.is_empty(m: Mesh) -> bool { m.solid + m.water + m.soft == 0 }
 
 /// How one thing looks.
 @derive(Copy, bve.inspect.Inspect) pub struct Paint {
@@ -202,7 +204,7 @@ fn Scene.arrange(s: Scene, suns: [math.Mat4], aspect: f32, most: u64, mut o: Ord
     let from: u64 = 0
     while from < s.things.len() {
         let end = from + 1
-        while end < s.things.len() && s.things[end].mesh.first == s.things[from].mesh.first { end += 1 }
+        while end < s.things.len() && s.things[end].mesh.first == s.things[from].mesh.first && s.things[end].mesh.soft == s.things[from].mesh.soft { end += 1 }
         for way in [3u8, 1, 2] {
             let first = o.count
             for i in from..end {

@@ -10,7 +10,7 @@ namespace bve.motion
     /// How long it is still there, of how long in all.
     pub left: f32 = 1.0
     pub life: f32 = 1.0
-    /// How much it falls. Those of 0.05 and less swell like steam, which rises below 0.
+    /// How much it falls. Those of 0.05 and less are balls of dust that swell like steam, which rises below 0.
     pub weight: f32 = 1.0
     pub glow: f32 = 0.0
     /// How much of its speed the air takes in a second.
@@ -21,8 +21,41 @@ namespace bve.motion
     /// More than 0 is a streak: so many seconds of its way.
     pub long: f32 = 0.0
 }
-/// A ring that runs along the ground. Without a size nobody sees it, but a game can have it bend the grass.
-@derive(Copy, bve.inspect.Inspect) pub struct Ripple { pub at: math.Vec3, pub far: f32 = 0.3, pub most: f32, pub pace: f32, pub size: f32, pub color: math.Vec3, pub glow: f32 = 0.0 }
+/// A ring that runs along the ground: its blocks jump up and fall back into their places. If they do not go up nobody sees it, but a
+/// game can have it bend the grass.
+@derive(Copy, bve.inspect.Inspect) pub struct Ripple {
+    pub at: math.Vec3
+    pub far: f32 = 0.6
+    pub most: f32
+    pub pace: f32
+    /// How high the blocks jump at first.
+    pub high: f32 = 0.0
+    /// Goes over their colors where they are highest, as far as `w` says.
+    pub tint: math.Vec4 = math.Vec4.ZERO
+    pub glow: f32 = 0.0
+}
+/// How far ahead of its top a ripple begins, and how far behind it ends.
+priv const AHEAD: f32 = 0.9
+priv const BEHIND: f32 = 1.9
+
+/// Goes on, and gets slower.
+pub fn Ripple.step(mut r: Ripple, dt: f32) { r.far += r.pace * (1.1 - r.far / r.most) * dt }
+pub fn Ripple.is_over(r: Ripple) -> bool { r.far >= r.most }
+/// How far up from its place the ground is somewhere.
+pub fn Ripple.rise(r: Ripple, at: math.Vec3) -> f32 {
+    let d = at.sub(r.at)
+    // What is far above or below is other ground.
+    if d.y.abs() > 5.0 { 0.0 } else { r.high * (1.0 - r.far / r.most) * crest(flat_length(d) - r.far, AHEAD, BEHIND.min(0.3 + r.far * 0.45)) }
+}
+pub fn Ripple.draw(r: Ripple, mut s: bve.render.Scene, t: bve.terrain.Terrain) {
+    if r.high <= 0.0 { return }
+    t.heave(mut s, r.at, r.far - BEHIND, r.far + AHEAD) { at =>
+        let up = r.rise(at)
+        let much = up / r.high
+        (up, bve.render.Paint { tint: r.tint.truncate().extend(r.tint.w * much), glow: r.glow * much })
+    }
+}
+
 @derive(Copy) priv struct Trace { at: math.Vec3, half: f32, color: math.Vec3, left: f32, life: f32 }
 
 @derive(bve.inspect.Inspect) pub struct Bits {
@@ -34,6 +67,9 @@ namespace bve.motion
     priv seed: u32 = 1
     priv dt: f32 = 0.0
 }
+
+/// From this weight down it is dust.
+priv const SOFT: f32 = 0.05
 
 pub fn Bits.new() -> Bits { Bits {} }
 
@@ -69,7 +105,7 @@ pub fn Bits.star(mut b: Bits, at: math.Vec3, count: u64, wild: f32, color: math.
 
 /// Dust that is blown away from a place along the ground, with a ripple.
 pub fn Bits.gust(mut b: Bits, at: math.Vec3, count: u64, most: f32, color: math.Vec3) {
-    b.ripples.push(Ripple { at, most, pace: most * 2.0, size: 0.0, color })
+    b.ripples.push(Ripple { at, most, pace: most * 2.0 })
     for i in 0..count {
         let way = way_of(i.to_f32() / count.to_f32() * 6.2831855 + b.dice() * 0.2)
         b.spray(1, at.add(way), way.scale(most * 2.2).add(math.Vec3.new(0.0, 1.5, 0.0)), 1.5, Bit { color, size: 0.32, left: 0.6, weight: 0.05, drag: 3.6 })
@@ -88,9 +124,8 @@ pub fn Bits.trace(mut b: Bits, at: math.Vec3, half: f32, life: f32, color: math.
 
 pub fn Bits.step(mut b: Bits, t: bve.terrain.Terrain, dt: f32) {
     b.dt = dt
-    let left: Vec<Ripple> = []
-    for r in b.ripples { if r.far < r.most { left.push(Ripple { far: r.far + r.pace * (1.1 - r.far / r.most) * dt, ..r }) } }
-    b.ripples = left
+    for r in mut b.ripples { r.step(dt) }
+    b.ripples = b.ripples.filter { r => !r.is_over() }
     for x in mut b.traces { x.left -= dt }
     b.traces = b.traces.filter { x => x.left > 0.0 }
     for x in mut b.all {
@@ -127,8 +162,8 @@ pub fn Bits.step(mut b: Bits, t: bve.terrain.Terrain, dt: f32) {
 }
 priv fn is_filled(t: bve.terrain.Terrain, at: math.Vec3) -> bool { t.palette.is_solid(t.voxel_at(at)) }
 
-pub fn Bits.draw(b: Bits, mut s: bve.render.Scene, between: f32) {
-    for r in b.ripples { if r.size > 0.0 { s.ring(r.at, r.far, r.size * (1.0 - r.far / r.most), 0.05, bve.render.Paint { tint: r.color.extend(1.0), glow: r.glow }) } }
+pub fn Bits.draw(b: Bits, mut s: bve.render.Scene, t: bve.terrain.Terrain, between: f32) {
+    for r in b.ripples { r.draw(mut s, t) }
     for i in 1..b.traces.len() {
         let (from, to) = (b.traces[i - 1], b.traces[i])
         // What was let go of and taken up again is not one line.
@@ -143,7 +178,13 @@ pub fn Bits.draw(b: Bits, mut s: bve.render.Scene, between: f32) {
             s.line(at.sub(x.speed.scale(x.long)), at, x.size * 0.5 * u, paint)
             continue
         }
-        let size = x.size * 0.5 * if x.weight <= 0.05 { (u * 3.0).min(1.0) * (1.6 - u * 0.7) } else { (u * 4.0).min(1.0) }
+        if x.weight <= SOFT {
+            // Wider than high, and ragged in its own way.
+            let wide = x.size * (2.1 - u * 0.9)
+            s.puff(at, math.Vec3.new(wide, wide * 0.7, wide), x.color, (u * 1.4).min(1.0) * 0.8, x.glow, x.turn)
+            continue
+        }
+        let size = x.size * 0.5 * (u * 4.0).min(1.0)
         let a = x.turn * (x.life - x.left)
         s.block(at, math.Vec3.splat(size), paint, math.Quat.from_rotation_y(a).mul(math.Quat.from_rotation_x(a * 0.7)))
     }
@@ -155,7 +196,7 @@ test "bits fly, bounce, and are gone in the end" {
     for z in -4i32..4 { for x in -4i32..4 { t.set(x, -1, z, 1) } }
     let b = Bits { most: 5 }
     b.spray(9, math.Vec3.new(0.0, 1.0, 0.0), math.Vec3.ZERO, 0.0, Bit { is_solid: true, left: 1.0 })
-    b.ripples.push(Ripple { at: math.Vec3.ZERO, most: 2.0, pace: 9.0, size: 0.1, color: math.Vec3.ONE })
+    b.ripples.push(Ripple { at: math.Vec3.ZERO, most: 2.0, pace: 9.0, high: 0.1 })
     assert b.all.len() == 5
     for _ in 0..60 { b.step(t, 0.01) }
     assert b.all.len() == 5 && b.ripples.is_empty()

@@ -63,7 +63,7 @@ priv fn Grown.fit(mut r: Grown, d: bgpu.Device, size: u64, keeps: bool) -> bool 
 @derive(Copy) priv struct Shadows { all: bgpu.TextureView, views: [bgpu.TextureView; 3], group: bgpu.BindGroup }
 
 /// The pipelines that a shader of the game has a part in.
-@derive(Copy) priv struct Worldly { shadow: bgpu.RenderPipeline, solid: bgpu.RenderPipeline, water: bgpu.RenderPipeline, sky: bgpu.RenderPipeline, tone: bgpu.RenderPipeline }
+@derive(Copy) priv struct Worldly { shadow: bgpu.RenderPipeline, solid: bgpu.RenderPipeline, water: bgpu.RenderPipeline, puff: bgpu.RenderPipeline, sky: bgpu.RenderPipeline, tone: bgpu.RenderPipeline }
 
 pub struct Renderer {
     priv faces: Grown
@@ -204,6 +204,12 @@ priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_l
         fragment: .Some(.{ module: module, entry_point: "fs_water", targets: [.Some(.{ format: LIGHT, blend: .Some(over) })] }),
         primitive: .{ cull_mode: .Some(.Back) }, depth_stencil: .Some(.{ format: DEPTH, depth_write_enabled: .Some(true), depth_compare: .Some(.Greater) }),
     )
+    // Dust hides nothing behind it, not even other dust.
+    let puff = d.create_render_pipeline(
+        label: "puff", layout: .Some(layout), vertex: .{ module: module, entry_point: "vs" },
+        fragment: .Some(.{ module: module, entry_point: "fs_puff", targets: [.Some(.{ format: LIGHT, blend: .Some(over) })] }),
+        primitive: .{ cull_mode: .Some(.Back) }, depth_stencil: .Some(.{ format: DEPTH, depth_write_enabled: .Some(false), depth_compare: .Some(.Greater) }),
+    )
     let sky_module_code = "$COMMON$own$COVER$SKY"
     let sky_module = d.create_shader_module(label: "sky", source: .Wgsl(sky_module_code))
     let sky = d.create_render_pipeline(
@@ -211,7 +217,7 @@ priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_l
         fragment: .Some(.{ module: sky_module, entry_point: "fs", targets: [.Some(.{ format: LIGHT })] }),
         depth_stencil: .Some(.{ format: DEPTH, depth_write_enabled: .Some(false), depth_compare: .Some(.GreaterEqual) }),
     )
-    Worldly { shadow, solid, water, sky, tone: cover(d, "tone", "$COMMON$own$COVER$TONE", "fs", [.Some(world_layout), .Some(tone_layout)], TONED, .None) }
+    Worldly { shadow, solid, water, puff, sky, tone: cover(d, "tone", "$COMMON$own$COVER$TONE", "fs", [.Some(world_layout), .Some(tone_layout)], TONED, .None) }
 }
 
 /// Takes in a shader of the game's own, in place of the one before, and answers what is wrong with it, or nothing. Until then it
@@ -252,7 +258,7 @@ pub fn Renderer.take_shader(mut r: Renderer, d: bgpu.Device, text: str) -> str n
     let next = make_worldly(d, r.world_layout, r.which_layout, r.shadow_layout, r.tone_layout, text)
     let wrong = scope.pop(d)
     let gone = if wrong is .None { std.mem.replace(mut r.worldly, next) } else { next }
-    for p in [gone.shadow, gone.solid, gone.water, gone.sky, gone.tone] { d.drop(p) }
+    for p in [gone.shadow, gone.solid, gone.water, gone.puff, gone.sky, gone.tone] { d.drop(p) }
     if wrong is .Some(e) { e.message } else { "" }
 }
 
@@ -466,6 +472,8 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
     pass.draw(0..3)
     pass.set_pipeline(r.worldly.water)
     for b in r.order.batches { if b.is_seen && b.mesh.water > 0 { draw_faces(mut pass, b, b.mesh.first + b.mesh.solid, b.mesh.water) } }
+    pass.set_pipeline(r.worldly.puff)
+    for b in r.order.batches { if b.is_seen && b.mesh.soft > 0 { draw_faces(mut pass, b, b.mesh.first, b.mesh.soft) } }
     pass.end(mut e)
 
     cover_pass(mut e, t.blooms[0], CLEAR, r.bright_pipeline, [r.world_group, t.of_light])
