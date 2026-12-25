@@ -1,0 +1,165 @@
+/// Bits of voxels that fly about: what is left of what broke, dust, steam and sparks. They only show: nothing in a game should
+/// depend on them.
+namespace bve.motion
+
+@derive(Copy) pub struct Bit {
+    pub at: math.Vec3 = math.Vec3.ZERO
+    pub speed: math.Vec3 = math.Vec3.ZERO
+    pub color: math.Vec3 = math.Vec3.ONE
+    pub size: f32 = 0.1
+    /// How long it is still there, of how long in all.
+    pub left: f32 = 1.0
+    pub life: f32 = 1.0
+    /// How much it falls. Those of 0.05 and less swell like steam, which rises below 0.
+    pub weight: f32 = 1.0
+    pub glow: f32 = 0.0
+    /// How much of its speed the air takes in a second.
+    pub drag: f32 = 0.0
+    pub turn: f32 = 0.0
+    /// Whether it bounces on the ground, and comes to lie there.
+    pub is_solid: bool = false
+    /// More than 0 is a streak: so many seconds of its way.
+    pub long: f32 = 0.0
+}
+/// A ring that runs along the ground. Without a size nobody sees it, but a game can have it bend the grass.
+@derive(Copy) pub struct Ripple { pub at: math.Vec3, pub far: f32 = 0.3, pub most: f32, pub pace: f32, pub size: f32, pub color: math.Vec3, pub glow: f32 = 0.0 }
+@derive(Copy) priv struct Trace { at: math.Vec3, half: f32, color: math.Vec3, left: f32, life: f32 }
+
+pub struct Bits {
+    pub all: Vec<Bit> = []
+    pub ripples: Vec<Ripple> = []
+    /// No more than so many at once.
+    pub most: u64 = 1400
+    priv traces: Vec<Trace> = []
+    priv seed: u32 = 1
+    priv dt: f32 = 0.0
+}
+
+pub fn Bits.new() -> Bits { Bits {} }
+
+/// A number from -1 to 1. It only decides about looks.
+pub fn Bits.dice(mut b: Bits) -> f32 {
+    b.seed = scrambled(b.seed)
+    (b.seed >> 8).to_f32() / 8388608.0 - 1.0
+}
+@overflow(wrap) priv fn scrambled(x: u32) -> u32 { x * 1664525 + 1013904223 }
+/// Three of them.
+pub fn Bits.dice3(mut b: Bits) -> math.Vec3 { math.Vec3.new(b.dice(), b.dice(), b.dice()) }
+
+pub fn Bits.push(mut b: Bits, x: Bit) { if b.all.len() < b.most { b.all.push(x) } }
+
+/// Many at once from a place, along a way and as wild as it says. Each is a little unlike `one`.
+pub fn Bits.spray(mut b: Bits, count: u64, at: math.Vec3, along: math.Vec3, wild: f32, one: Bit) {
+    for _ in 0..count {
+        let r = b.dice3()
+        let life = one.left * (0.7 + 0.3 * b.dice().abs())
+        let size = one.size * (0.75 + 0.35 * b.dice())
+        let turn = b.dice() * 9.0
+        b.push(Bit { at: at.add(r.scale(one.size * 2.0)), speed: along.add(r.scale(wild)), size, left: life, life, turn, ..one })
+    }
+}
+
+/// Lines away from a place, as in a comic.
+pub fn Bits.star(mut b: Bits, at: math.Vec3, count: u64, wild: f32, color: math.Vec3 = math.Vec3.ONE) {
+    for _ in 0..count {
+        let way = b.dice3().normalize_or_zero()
+        b.push(Bit { at: at.add(way.scale(0.6)), speed: way.scale(wild * (1.0 + 0.4 * b.dice())), color, size: 0.13, left: 0.2, life: 0.2, weight: 0.0, glow: 1.3, drag: 5.0, long: 0.06 })
+    }
+}
+
+/// Dust that is blown away from a place along the ground, with a ripple.
+pub fn Bits.gust(mut b: Bits, at: math.Vec3, count: u64, most: f32, color: math.Vec3) {
+    b.ripples.push(Ripple { at, most, pace: most * 2.0, size: 0.0, color })
+    for i in 0..count {
+        let way = way_of(i.to_f32() / count.to_f32() * 6.2831855 + b.dice() * 0.2)
+        b.spray(1, at.add(way), way.scale(most * 2.2).add(math.Vec3.new(0.0, 1.5, 0.0)), 1.5, Bit { color, size: 0.32, left: 0.6, weight: 0.05, drag: 3.6 })
+    }
+}
+
+/// Steam from a place.
+pub fn Bits.steam(mut b: Bits, at: math.Vec3, count: u64, wild: f32, color: math.Vec3 = math.Vec3.ONE) { b.spray(count, at, math.Vec3.new(0.0, 2.5, 0.0), wild, Bit { color, size: 0.34, left: 0.8, weight: -0.08, drag: 4.0 }) }
+
+/// Draws a line behind something, through all the places it is told of. `half` is half of how wide it is, and `life` how long it stays.
+pub fn Bits.trace(mut b: Bits, at: math.Vec3, half: f32, life: f32, color: math.Vec3) {
+    // Every other step is enough.
+    if b.traces.len() > 0 && b.traces[b.traces.len() - 1].left > life - b.dt * 1.5 { return }
+    b.traces.push(Trace { at, half, color, left: life, life })
+}
+
+pub fn Bits.step(mut b: Bits, t: bve.terrain.Terrain, dt: f32) {
+    b.dt = dt
+    let left: Vec<Ripple> = []
+    for r in b.ripples { if r.far < r.most { left.push(Ripple { far: r.far + r.pace * (1.1 - r.far / r.most) * dt, ..r }) } }
+    b.ripples = left
+    for x in mut b.traces { x.left -= dt }
+    b.traces = b.traces.filter { x => x.left > 0.0 }
+    for x in mut b.all {
+        x.left -= dt
+        x.speed.y -= 30.0 * x.weight * dt
+        if x.drag > 0.0 { x.speed = x.speed.scale(1.0 - x.drag * dt) }
+        let next = x.at.add(x.speed.scale(dt))
+        if x.is_solid {
+            if is_filled(t, math.Vec3.new(next.x, x.at.y, x.at.z)) {
+                x.speed.x *= -0.45
+                next.x = x.at.x
+            }
+            if is_filled(t, math.Vec3.new(x.at.x, x.at.y, next.z)) {
+                x.speed.z *= -0.45
+                next.z = x.at.z
+            }
+            if is_filled(t, math.Vec3.new(next.x, next.y - x.size, next.z)) {
+                if x.speed.y < 0.0 { next.y = (next.y - x.size).floor() + 1.0 + x.size }
+                x.speed = math.Vec3.new(x.speed.x * 0.72, x.speed.y * -0.42, x.speed.z * 0.72)
+                x.turn *= 0.6
+            }
+        }
+        x.at = next
+    }
+    let k: u64 = 0
+    while k < b.all.len() {
+        if b.all[k].left > 0.0 {
+            k += 1
+            continue
+        }
+        b.all[k] = b.all[b.all.len() - 1]
+        b.all.truncate(b.all.len() - 1)
+    }
+}
+priv fn is_filled(t: bve.terrain.Terrain, at: math.Vec3) -> bool { t.palette.is_solid(t.voxel_at(at)) }
+
+pub fn Bits.draw(b: Bits, mut s: bve.render.Scene, between: f32) {
+    for r in b.ripples { if r.size > 0.0 { s.ring(r.at, r.far, r.size * (1.0 - r.far / r.most), 0.05, bve.render.Paint { tint: r.color.extend(1.0), glow: r.glow }) } }
+    for i in 1..b.traces.len() {
+        let (from, to) = (b.traces[i - 1], b.traces[i])
+        // What was let go of and taken up again is not one line.
+        if from.at.distance_sq(to.at) > 9.0 { continue }
+        s.line(from.at, to.at, to.half * to.left / to.life, bve.render.Paint { tint: to.color.extend(1.0) })
+    }
+    for x in b.all {
+        let u = x.left / x.life
+        let at = x.at.sub(x.speed.scale((1.0 - between) * b.dt))
+        let paint = bve.render.Paint { tint: x.color.extend(1.0), glow: x.glow }
+        if x.long > 0.0 {
+            s.line(at.sub(x.speed.scale(x.long)), at, x.size * 0.5 * u, paint)
+            continue
+        }
+        let size = x.size * 0.5 * if x.weight <= 0.05 { (u * 3.0).min(1.0) * (1.6 - u * 0.7) } else { (u * 4.0).min(1.0) }
+        let a = x.turn * (x.life - x.left)
+        s.block(at, math.Vec3.splat(size), paint, math.Quat.from_rotation_y(a).mul(math.Quat.from_rotation_x(a * 0.7)))
+    }
+}
+
+test "bits fly, bounce, and are gone in the end" {
+    let t = bve.terrain.Terrain.new()
+    let _ = t.palette.define("stone", bve.voxel.Material { color: 0x808080 })
+    for z in -4i32..4 { for x in -4i32..4 { t.set(x, -1, z, 1) } }
+    let b = Bits { most: 5 }
+    b.spray(9, math.Vec3.new(0.0, 1.0, 0.0), math.Vec3.ZERO, 0.0, Bit { is_solid: true, left: 1.0 })
+    b.ripples.push(Ripple { at: math.Vec3.ZERO, most: 2.0, pace: 9.0, size: 0.1, color: math.Vec3.ONE })
+    assert b.all.len() == 5
+    for _ in 0..60 { b.step(t, 0.01) }
+    assert b.all.len() == 5 && b.ripples.is_empty()
+    for x in b.all { assert x.at.y > 0.0 && x.at.y < 0.6 }
+    for _ in 0..60 { b.step(t, 0.01) }
+    assert b.all.is_empty()
+}

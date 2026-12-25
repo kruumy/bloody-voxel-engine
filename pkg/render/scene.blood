@@ -2,7 +2,16 @@
 namespace bve.render
 
 /// Where the faces of a mesh are on the GPU: see [[Store.add]].
-@derive(Copy, Eq) pub struct Mesh { first: u32 = 0, solid: u32 = 0, water: u32 = 0 }
+@derive(Copy) pub struct Mesh {
+    first: u32 = 0
+    solid: u32 = 0
+    water: u32 = 0
+    /// What of it comes to be where it is drawn.
+    pivot: math.Vec3 = math.Vec3.ZERO
+    /// A ball around it, in its own voxels.
+    middle: math.Vec3 = math.Vec3.ZERO
+    radius: f32 = 0.0
+}
 pub fn Mesh.is_empty(m: Mesh) -> bool { m.solid + m.water == 0 }
 
 /// How one thing looks.
@@ -11,10 +20,17 @@ pub fn Mesh.is_empty(m: Mesh) -> bool { m.solid + m.water == 0 }
     pub tint: math.Vec4 = math.Vec4.ZERO
     /// Light of its own.
     pub glow: f32 = 0.0
-    /// Things with an outline have a number here, and there is a line where the number changes. 0 is none.
+    /// Things with an outline have a number here, and there is a line where the number changes. 0 is none, and [[Scene.outline]]
+    /// gives one that nothing else has.
     pub outline: f32 = 0.0
     /// Makes its voxels differ from those of its twins.
     pub seed: f32 = 0.0
+    /// Whether it throws a shadow.
+    pub casts: bool = true
+    /// Farther than this from the eye it is left out. 0 is no limit.
+    pub far: f32 = 0.0
+    /// Whether it is a piece of the ground: its voxels differ by where they are in the world.
+    pub is_ground: bool = false
 }
 
 @derive(Copy) pub struct Camera {
@@ -25,6 +41,9 @@ pub fn Mesh.is_empty(m: Mesh) -> bool { m.solid + m.water == 0 }
     /// From the lower edge of the picture to the upper one, in radians.
     pub angle: f32 = 1.0
 }
+
+/// A camera that looks at a place.
+pub fn Camera.looking_at(eye: math.Vec3, at: math.Vec3, angle: f32 = 0.9) -> Camera { Camera { eye, way: at.sub(eye).normalize_or_zero(), angle } }
 
 /// Light, air and color. All colors are linear.
 @derive(Copy) pub struct Look {
@@ -56,11 +75,11 @@ pub fn Mesh.is_empty(m: Mesh) -> bool { m.solid + m.water == 0 }
     pub rush: f32 = 0.0
 }
 
-@derive(Copy) struct Batch { mesh: Mesh, first: u32, count: u32, is_shadow: bool, is_seen: bool }
-const OBJECT_SIZE: u64 = 80
-const MAX_OBJECTS: u32 = 24000
+/// One thing, as it was put into the scene.
+@derive(Copy) priv struct Thing { mesh: Mesh, at: math.Transform, paint: Paint, middle: math.Vec3, radius: f32 }
 
-/// All that is in the picture. Clear it and fill it again for each frame.
+/// All that is in the picture. Clear it and fill it again for each frame, in any order: what is out of sight costs next to
+/// nothing, as it is left out when the scene is drawn.
 pub struct Scene {
     pub camera: Camera = Camera { eye: math.Vec3.ZERO, way: math.Vec3.NEG_Z }
     pub look: Look = Look {}
@@ -69,48 +88,39 @@ pub struct Scene {
     pub width: f32 = 1280.0
     pub height: f32 = 720.0
     pub ui: Ui = Ui {}
-    priv objects: Vec<u8> = []
-    priv count: u32 = 0
-    priv batches: Vec<Batch> = []
+    priv things: Vec<Thing> = []
+    priv outlines: u32 = 0
 }
 
 pub fn Scene.new() -> Scene { Scene {} }
 
 /// Takes everything out but the camera and the look.
 pub fn Scene.clear(mut s: Scene) {
-    s.objects.clear()
-    s.count = 0
-    s.batches.clear()
+    s.things.clear()
+    s.outlines = 0
     s.ui.clear()
 }
-pub fn Scene.batches(s: Scene) -> [Batch] from { s } { s.batches }
-/// How many things are in it.
-pub fn Scene.count(s: Scene) -> u32 { s.count }
+/// How many things are in it, seen or not.
+pub fn Scene.count(s: Scene) -> u64 { s.things.len() }
 
 /// Puts a mesh somewhere. Several in a row of the same mesh cost little more than one.
-pub fn Scene.draw(mut s: Scene, mesh: Mesh, at: math.Transform, paint: Paint = Paint {}) { s.put(mesh, at, paint, false, true, true) }
-
-/// Puts a piece of the ground somewhere, unscaled. What is out of sight may still throw a shadow.
-pub fn Scene.draw_ground(mut s: Scene, mesh: Mesh, at: math.Vec3, is_shadow: bool, is_seen: bool) {
-    s.put(mesh, math.Transform.from_translation(at), Paint {}, true, is_shadow, is_seen)
+pub fn Scene.draw(mut s: Scene, mesh: Mesh, at: math.Transform, paint: Paint = Paint {}) {
+    if mesh.is_empty() { return }
+    let own = math.Transform.mul(at, math.Transform.from_translation(mesh.pivot.neg()))
+    let size = at.x_axis.length_sq().max(at.y_axis.length_sq()).max(at.z_axis.length_sq()).sqrt()
+    s.things.push(Thing { mesh, at: own, paint, middle: own.transform_point3(mesh.middle), radius: mesh.radius * size })
 }
 
-priv fn Scene.put(mut s: Scene, mesh: Mesh, t: math.Transform, p: Paint, is_ground: bool, is_shadow: bool, is_seen: bool) {
-    if mesh.is_empty() || s.count >= MAX_OBJECTS { return }
-    let ground: f32 = if is_ground { 1.0 } else { 0.0 }
-    let numbers: [f32; 20] = [
-        t.x_axis.x, t.y_axis.x, t.z_axis.x, t.translation.x, t.x_axis.y, t.y_axis.y, t.z_axis.y, t.translation.y, t.x_axis.z, t.y_axis.z, t.z_axis.z, t.translation.z,
-        p.tint.x, p.tint.y, p.tint.z, p.tint.w, p.glow, p.outline, ground, p.seed,
-    ]
-    for x in numbers { s.objects.push_u32_le(x.to_bits()) }
-    let n = s.batches.len()
-    if n > 0 && s.batches[n - 1].mesh == mesh && s.batches[n - 1].is_shadow == is_shadow && s.batches[n - 1].is_seen == is_seen {
-        s.batches[n - 1].count += 1
-    } else {
-        s.batches.push(Batch { mesh, first: s.count, count: 1, is_shadow, is_seen })
-    }
-    s.count += 1
+/// A number for the outline of something that has several parts, or of several things that should seem one.
+pub fn Scene.outline(mut s: Scene) -> f32 {
+    // The picture keeps it as a half, which has all whole numbers up to here.
+    s.outlines = s.outlines % 2000 + 1
+    s.outlines.to_f32()
 }
+
+pub fn Scene.aspect(s: Scene) -> f32 { s.width / s.height.max(1.0) }
+/// Whether a ball can be in the picture: to be asked before working out much about something small. The camera has to be there.
+pub fn Scene.sees(s: Scene, middle: math.Vec3, radius: f32) -> bool { s.camera.sees(middle, radius, s.aspect()) }
 
 /// Where a point is in a picture of this size, and how far away. `.None` if it is behind.
 pub fn Camera.project(c: Camera, p: math.Vec3, width: f32, height: f32) -> Option<math.Vec3> {
@@ -123,7 +133,7 @@ pub fn Camera.project(c: Camera, p: math.Vec3, width: f32, height: f32) -> Optio
     .Some(math.Vec3.new(width * 0.5 + d.dot(right) * k, height * 0.5 - d.dot(up) * k, far))
 }
 
-/// Whether a ball can be in the picture.
+/// Whether a ball can be in a picture so many times as wide as high.
 pub fn Camera.sees(c: Camera, middle: math.Vec3, radius: f32, aspect: f32) -> bool {
     let d = middle.sub(c.eye)
     let far = d.dot(c.way)
@@ -134,9 +144,89 @@ pub fn Camera.sees(c: Camera, middle: math.Vec3, radius: f32, aspect: f32) -> bo
     side <= far.max(0.0) * t + radius * (1.0 + t * t).sqrt()
 }
 
+/// Things of the same mesh in a row on the GPU.
+@derive(Copy) struct Batch { mesh: Mesh, first: u32, count: u32, is_shadow: bool, is_seen: bool }
+const OBJECT_SIZE: u64 = 80
+
+/// What of a scene the GPU gets to know.
+struct Order { objects: Vec<u8> = [], batches: Vec<Batch> = [], count: u64 = 0, seen: u64 = 0, left_out: u64 = 0 }
+
+/// Leaves out what cannot be seen and throws no shadow into the picture. `suns` are the pictures that the sun has,
+/// and `most` is how many things there is room for.
+fn Scene.arrange(s: Scene, suns: [math.Mat4], aspect: f32, most: u64, mut o: Order) {
+    o.objects.clear()
+    o.batches.clear()
+    o.count = 0
+    o.seen = 0
+    o.left_out = 0
+    let ways: Vec<u8> = Vec.with_capacity(s.things.len())
+    for t in s.things {
+        let is_near = t.paint.far <= 0.0 || t.middle.distance_sq(s.camera.eye) <= t.paint.far * t.paint.far
+        let is_seen = is_near && s.camera.sees(t.middle, t.radius, aspect)
+        let is_shadow = is_near && t.paint.casts && t.mesh.solid > 0 && suns.any({ m => is_lit(m, t.middle, t.radius) })
+        ways.push((if is_seen { 1u8 } else { 0 }) | (if is_shadow { 2u8 } else { 0 }))
+    }
+    let from: u64 = 0
+    while from < s.things.len() {
+        let end = from + 1
+        while end < s.things.len() && s.things[end].mesh.first == s.things[from].mesh.first { end += 1 }
+        for way in [3u8, 1, 2] {
+            let first = o.count
+            for i in from..end {
+                if ways[i] != way { continue }
+                if o.count < most { o.push(s.things[i]) } else { o.left_out += 1 }
+            }
+            if o.count == first { continue }
+            if way & 1 != 0 { o.seen += o.count - first }
+            o.batches.push(Batch { mesh: s.things[from].mesh, first: first.to_u32(), count: (o.count - first).to_u32(), is_shadow: way & 2 != 0, is_seen: way & 1 != 0 })
+        }
+        from = end
+    }
+}
+
+/// Whether a ball is in a picture of the sun, or between it and the sun.
+priv fn is_lit(m: math.Mat4, middle: math.Vec3, radius: f32) -> bool {
+    let p = m.transform_point3(middle)
+    let k = radius * (m.x_axis.x * m.x_axis.x + m.y_axis.x * m.y_axis.x + m.z_axis.x * m.z_axis.x).sqrt()
+    let deep = radius * (m.x_axis.z * m.x_axis.z + m.y_axis.z * m.y_axis.z + m.z_axis.z * m.z_axis.z).sqrt()
+    p.x.abs() <= 1.0 + k && p.y.abs() <= 1.0 + k && p.z >= -deep && p.z <= 1.0 + deep
+}
+
+priv fn Order.push(mut o: Order, thing: Thing) {
+    let (t, p) = (thing.at, thing.paint)
+    let ground: f32 = if p.is_ground { 1.0 } else { 0.0 }
+    let numbers: [f32; 20] = [
+        t.x_axis.x, t.y_axis.x, t.z_axis.x, t.translation.x, t.x_axis.y, t.y_axis.y, t.z_axis.y, t.translation.y, t.x_axis.z, t.y_axis.z, t.z_axis.z, t.translation.z,
+        p.tint.x, p.tint.y, p.tint.z, p.tint.w, p.glow, p.outline, ground, p.seed,
+    ]
+    for x in numbers { o.objects.push_u32_le(x.to_bits()) }
+    o.count += 1
+}
+
 test "what the camera looks at is in the picture" {
     let c = Camera { eye: math.Vec3.new(1.0, 2.0, 3.0), way: math.Vec3.X }
     let p = c.project(math.Vec3.new(11.0, 3.0, 5.0), 800.0, 600.0)
     assert p is .Some(q) && q.z == 10.0 && q.x > 400.0 && q.y < 300.0
     assert c.sees(math.Vec3.new(11.0, 2.0, 3.0), 1.0, 1.6) && !c.sees(math.Vec3.new(-11.0, 2.0, 3.0), 1.0, 1.6)
+}
+
+test "a wide picture has more in it, and what is out of it goes but for its shadow" {
+    let s = Scene { width: 1600.0, height: 900.0 }
+    let sun = math.Mat4.orthographic_rh_zo(-60.0, 60.0, -60.0, 60.0, -60.0, 60.0)
+    let o = Order {}
+    let side = math.Transform.from_translation(math.Vec3.new(18.0, 0.0, -10.0))
+    s.cube(math.Transform.from_translation(math.Vec3.new(0.0, 0.0, -10.0)))
+    s.cube(side, Paint { casts: false })
+    s.arrange([sun], s.aspect(), 100, mut o)
+    assert o.count == 1 && o.seen == 1
+    s.width = 3840.0
+    s.height = 1080.0
+    s.arrange([sun], s.aspect(), 100, mut o)
+    assert o.count == 2 && o.seen == 2 && s.sees(side.translation, 1.0)
+    s.cube(math.Transform.from_translation(math.Vec3.new(0.0, 0.0, 30.0)))
+    s.cube(math.Transform.from_translation(math.Vec3.new(0.0, 0.0, -30.0)), Paint { far: 20.0 })
+    s.arrange([sun], s.aspect(), 100, mut o)
+    assert o.count == 3 && o.seen == 2 && o.left_out == 0
+    s.arrange([sun], s.aspect(), 1, mut o)
+    assert o.count == 1 && o.left_out == 2
 }

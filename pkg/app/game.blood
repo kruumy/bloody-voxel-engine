@@ -2,41 +2,58 @@
 namespace bve.app
 
 /// A game goes on by steps of one fixed length, so that the same actions always lead to the same game. What it is, is only
-/// changed by [[Game.step]], [[Game.take]] and [[Game.tell]]; [[Game.draw]] shows it.
+/// changed by [[Game.step]], [[Game.take]], [[Game.load]] and [[Game.tell]]; [[Game.draw]] shows it. Only `take`, `step` and
+/// `draw` have to be there: the others are for what not every game has.
 pub trait Game {
     /// Takes in a file of `Setup.files`: at the start, and again whenever it changes. Answers what is wrong with it, or nothing.
     fn take(mut g: Self, path: str, bytes: [u8]) -> str
-    /// The orders that [[Game.tell]] knows, each as it is written: `go X Y Z [YAW]`. What can be left out is in brackets.
-    fn orders(g: Self) -> Vec<str>
-    /// Does an order of a script, such as to go somewhere, so that it can begin where it has something to check. Answers what is
-    /// wrong with it, or nothing.
-    fn tell(mut g: Self, words: [str]) -> str
     /// Goes one step on.
     fn step(mut g: Self, a: bve.input.Actions, mut m: bve.sound.Mixer)
     /// Puts what there is to see into an empty scene. `between` is how far it is from the step before to the last one.
     fn draw(mut g: Self, mut meshes: bve.render.Store, mut s: bve.render.Scene, between: f32)
-    /// Slow work that is due before the next step.
-    fn errands(mut g: Self) -> Vec<Errand>
-    /// Does an errand. Many are done at once, on all cores.
-    fn go(g: Self, e: Errand) -> Fetched
-    /// Takes in what came of an errand. They come in the order they were asked for.
-    fn fetch(mut g: Self, move f: Fetched)
+
+    /// Changes places with the ground of the game: `std.mem.swap(mut g.ground, mut t)`. The engine borrows it so after each
+    /// step and for each picture, to make, mesh and draw it, and gives it back at once.
+    fn swap_terrain(mut g: Self, mut t: bve.terrain.Terrain) {}
+    /// Makes a chunk of a world without an end, always the same for the same place. Many are made at once, on all cores. `t` is
+    /// the ground as it is.
+    fn fill(g: Self, t: bve.terrain.Terrain, at: bve.voxel.ChunkAt) -> bve.voxel.Chunk { bve.voxel.Chunk.empty() }
+
+    /// Goes on from what [[Wishes]] once asked to save. Answers what is wrong with it, or nothing.
+    fn load(mut g: Self, saved: str) -> str { "" }
+    /// The orders that [[Game.tell]] knows: see [[Order]].
+    fn orders(g: Self) -> Vec<str> { [] }
+    /// Does an order of a script, such as to go somewhere, so that it can begin where it has something to check. Answers what is
+    /// wrong with it, or nothing.
+    fn tell(mut g: Self, o: Order) -> str { "" }
     /// Tells how things are, for those who cannot see it: scripts check these, and F9 shows them to whoever works on it.
-    fn facts(g: Self, mut f: Facts)
-    fn wishes(mut g: Self) -> Wishes
+    fn facts(g: Self, mut f: Facts) {}
+    fn wishes(mut g: Self) -> Wishes { Wishes {} }
 }
 
-/// Slow work on a chunk.
-@derive(Copy, Eq) pub enum Errand { Fill(bve.voxel.ChunkAt), Mesh(bve.voxel.ChunkAt) }
-pub enum Fetched { Filled(bve.voxel.ChunkAt, bve.voxel.Chunk), Meshed(bve.voxel.ChunkAt, bve.voxel.Mesh) }
-
-/// One step, and the errands that came of it.
+/// One step, and the work on the ground that came of it.
 fn advance<G: Game>(mut g: G, a: bve.input.Actions, mut m: bve.sound.Mixer) needs { std.tasks.Tasks } {
     g.step(a, mut m)
-    let errands = g.errands()
-    if errands.is_empty() { return }
-    let all = std.tasks.par_map_dynamic(errands, 1, |e: Errand| -> Fetched { g.go(e) })
-    for f in all { g.fetch(f.clone()) }
+    let t = bve.terrain.Terrain.new()
+    g.swap_terrain(mut t)
+    let errands = t.errands()
+    if !errands.is_empty() {
+        let all = std.tasks.par_map_dynamic(errands, 1, |e: bve.terrain.Errand| -> bve.terrain.Fetched {
+            match e { .Fill(at) => .Filled(at, g.fill(t, at)), .Mesh(at) => .Meshed(at, t.mesh(at)) }
+        })
+        // In the order they were asked for, so that it always comes out the same.
+        for f in all { t.fetch(f.clone()) }
+    }
+    g.swap_terrain(mut t)
+}
+
+/// All that there is to see.
+fn show<G: Game>(mut g: G, mut meshes: bve.render.Store, mut s: bve.render.Scene, between: f32) {
+    g.draw(mut meshes, mut s, between)
+    let t = bve.terrain.Terrain.new()
+    g.swap_terrain(mut t)
+    t.draw(mut meshes, mut s)
+    g.swap_terrain(mut t)
 }
 
 /// What a game wants of whoever runs it.

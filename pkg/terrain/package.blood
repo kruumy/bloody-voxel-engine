@@ -1,0 +1,10 @@
+/// `bve.terrain`: ground of voxels to walk on, that can go on without an end.
+Package {
+    name: "bve.terrain"
+    deps: [
+        Dep { name: "bve.voxel" }
+        Dep { name: "bve.render", allow_ffi: true, caps: [.Env] }
+        Dep { name: "math", source: .Blood }
+    ]
+    caps: [.Env]
+}

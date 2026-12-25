@@ -1,0 +1,52 @@
+/// Simple shapes, all of one cube.
+namespace bve.render
+
+/// The first mesh of every [[Store]]: 2 by 2 by 2 white voxels, with the middle where it is drawn.
+const CUBE: Mesh = Mesh { solid: 6, pivot: math.Vec3 { x: 16.0, y: 16.0, z: 16.0 }, middle: math.Vec3 { x: 16.0, y: 16.0, z: 16.0 }, radius: 1.75 }
+fn cube_faces() -> bve.voxel.Mesh {
+    let (g, p) = (bve.voxel.Grid.new(), bve.voxel.Palette.new())
+    let white = p.define("white", bve.voxel.Material { color: 0xFFFFFF })
+    for y in -1i32..1 { for z in -1i32..1 { for x in -1i32..1 { g.set(x, y, z, white) } } }
+    bve.voxel.mesh(g.padded_from(-16, -16, -16), p)
+}
+
+/// A cube that goes from -1 to 1 along each side. Its color is the tint of its paint.
+pub fn Scene.cube(mut s: Scene, at: math.Transform, paint: Paint = Paint {}) { s.draw(CUBE, at, paint) }
+
+/// A box with its middle at a place, and so far from there to its sides.
+pub fn Scene.block(mut s: Scene, at: math.Vec3, half: math.Vec3, paint: Paint = Paint {}, turn: math.Quat = math.Quat.IDENTITY) { s.cube(math.Transform.from_scale_rotation_translation(half, turn, at), paint) }
+
+/// A long box from one place to another, half as wide as it says.
+pub fn Scene.line(mut s: Scene, a: math.Vec3, b: math.Vec3, half: f32, paint: Paint = Paint {}) {
+    let way = b.sub(a)
+    let far = way.length()
+    if far < 0.001 { return }
+    s.block(a.lerp(b, 0.5), math.Vec3.new(half, far * 0.5, half), paint, math.Quat.from_rotation_arc(math.Vec3.Y, way.scale(1.0 / far)))
+}
+
+/// A board from one place to another, that lies along `side`. It is half as wide and as thick as it says.
+pub fn Scene.plank(mut s: Scene, a: math.Vec3, b: math.Vec3, side: math.Vec3, wide: f32, thick: f32, paint: Paint = Paint {}) {
+    let way = b.sub(a)
+    let far = way.length()
+    if far < 0.001 { return }
+    let y = way.scale(1.0 / far)
+    let z = side.cross(y).normalize_or_zero()
+    s.cube(math.Transform { x_axis: side.scale(wide), y_axis: y.scale(far * 0.5), z_axis: z.scale(thick), translation: a.lerp(b, 0.5) }, paint)
+}
+
+/// A ring of boxes that lies level: `half` is half of their width, and `high` of their height.
+pub fn Scene.ring(mut s: Scene, at: math.Vec3, radius: f32, half: f32, high: f32, paint: Paint = Paint {}) {
+    let n = (radius * 6.2831855 / (half * 2.6).max(0.12)).clamp(6.0, 220.0).to_u64()
+    for i in 0..n {
+        let a = i.to_f32() / n.to_f32() * 6.2831855
+        s.block(at.add(math.Vec3.new(a.cos() * radius, high, a.sin() * radius)), math.Vec3.new(half, high, half), paint, math.Quat.from_rotation_y(-a))
+    }
+}
+
+/// `0xRRGGBB` as a tint.
+pub fn hex(c: u32) -> math.Vec3 { math.Vec3.new(((c >> 16) & 255).to_f32() / 255.0, ((c >> 8) & 255).to_f32() / 255.0, (c & 255).to_f32() / 255.0) }
+
+test "every store begins with the cube" {
+    let s = Store.new()
+    assert s.loads.len() == 1 && s.loads[0].first == 0 && s.loads[0].bytes.len() == 48
+}

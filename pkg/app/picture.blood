@@ -5,7 +5,7 @@ namespace bve.app
 pub struct Picture { pub width: u32, pub height: u32, pub bytes: Vec<u8> }
 
 /// Draws a scene off the screen. The renderer has to have this size.
-pub fn snap(d: bgpu.Device, r: bve.render.Renderer, s: bve.render.Scene, width: u32, height: u32, format: bgpu_types.TextureFormat) -> Picture needs { bve.render.Gpu } fails { bgpu.Error } {
+pub fn snap(d: bgpu.Device, mut r: bve.render.Renderer, s: bve.render.Scene, width: u32, height: u32, format: bgpu_types.TextureFormat) -> Picture needs { bve.render.Gpu } fails { bgpu.Error } {
     let target = d.create_texture(
         label: "picture", size: .{ width: width, height: height, depth_or_array_layers: 1 }, format: format,
         usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC,

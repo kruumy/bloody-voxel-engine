@@ -1,0 +1,59 @@
+/// Orders: what a script can tell a game to do.
+namespace bve.app
+
+/// An order, as `!tell` gives it. A game says how it is written: `go X Y Z [YAW]`. Names in capitals are for numbers,
+/// `day|night` is for one of these words, and a name in quotes, as `"NAME"`, is for any word. What is in brackets can be left out,
+/// but only all of it. Whatever a game gets is written so: a script with a mistake does not even start.
+pub struct Order {
+    pub name: str
+    /// Those that were given, in their order.
+    pub numbers: Vec<f32> = []
+    pub words: Vec<str> = []
+}
+
+/// The number at a place, or another one if there are not so many.
+pub fn Order.number(o: Order, i: u64, or: f32 = 0.0) -> f32 { if i < o.numbers.len() { o.numbers[i] } else { or } }
+/// Three numbers from there on.
+pub fn Order.vector(o: Order, i: u64) -> math.Vec3 { math.Vec3.new(o.number(i), o.number(i + 1), o.number(i + 2)) }
+
+/// Reads an order. If it is none of those that are known, it fails with what is wrong.
+fn Order.read(words: [str], known: [str]) -> Order fails { Trouble } {
+    let names: Vec<str> = []
+    for usage in known {
+        let parts = usage.split(" ")
+        names.push(parts[0].clone())
+        if parts[0] == words[0] { return fitted(words, parts, usage)? }
+    }
+    fail Trouble { message: "there is no order `${words[0]}`, only ${std.text.join(names, ", ")}" }
+}
+
+priv fn fitted(words: [str], parts: [str], usage: str) -> Order fails { Trouble } {
+    let o = Order { name: words[0].clone() }
+    for i in 1..parts.len() {
+        // Here it may end: before a bracket, and nowhere else.
+        if i == words.len() && parts[i].starts_with("[") { return o }
+        if i >= words.len() { break }
+        let (part, word) = (parts[i].replace("[", "").replace("]", ""), words[i].clone())
+        if part.starts_with("\"") { o.words.push(word.clone()) } else if part.contains("|") {
+            if !part.split("|").contains(word) { fail Trouble { message: "`$word` is none of ${part.replace("|", ", ")}" } }
+            o.words.push(word.clone())
+        } else {
+            let x = (try std.num.parse_f64(word)).ok() ?? fail Trouble { message: "$part should be a number, not `$word`: it is written `$usage`" }
+            o.numbers.push(x.to_f32())
+        }
+    }
+    if words.len() != parts.len() { fail Trouble { message: "it is written `$usage`" } }
+    o
+}
+
+test "an order has what it is written with, and nothing else" {
+    let known = ["go X Y Z [YAW]", "look [X Y Z YAW PITCH]", "time day|night", "name \"NAME\""]
+    let o = Order.read(["go", "1", "-2.5", "3"], known)?
+    assert o.name == "go" && o.vector(0) == math.Vec3.new(1.0, -2.5, 3.0) && o.number(3, 7.0) == 7.0
+    assert Order.read(["look"], known)?.numbers.is_empty() && Order.read(["time", "night"], known)?.words == ["night"] && Order.read(["name", "Bao"], known)?.words == ["Bao"]
+    let wrong: [(Vec<str>, str); 6] = [
+        (["go", "0", "banana", "132"], "Y should be a number, not `banana`"), (["go", "1", "2"], "it is written `go X Y Z [YAW]`"), (["go", "1", "2", "3", "4", "5"], "it is written"),
+        (["look", "1", "2"], "it is written"), (["time", "noon"], "none of day, night"), (["fly"], "only go, look, time, name"),
+    ]
+    for (words, why) in wrong { assert (try Order.read(words, known)) is .Err(e) && e.message.contains(why) }
+}

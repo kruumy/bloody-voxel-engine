@@ -1,0 +1,103 @@
+/// A camera that follows someone, stays out of walls, and feels what happens.
+namespace bve.motion
+
+/// Every step a game calls [[Follow.turn]] with what the player asks for, moves `far`, `angle`, `yaw` and `pitch` as it likes,
+/// and then calls [[Follow.step]]. [[Follow.camera]] is what to draw with.
+pub struct Follow {
+    pub yaw: f32 = 0.0
+    pub pitch: f32 = -0.32
+    /// How far away it stands if there is room, and how much it sees, in radians.
+    pub far: f32 = 9.0
+    pub angle: f32 = 1.0
+    /// How fast it turns and tilts when it is told to do so by 1, and how far it tilts.
+    pub turn_rate: f32 = 3.1
+    pub tilt_rate: f32 = 2.1
+    pub lowest: f32 = -1.35
+    pub highest: f32 = 0.75
+    /// It keeps so far away from walls, and comes no nearer than that to whom it follows.
+    pub margin: f32 = 0.35
+    pub nearest: f32 = 1.2
+    /// How long the player has left it alone, in seconds.
+    pub since_look: f32 = 9.0
+    /// Stands here instead, for whoever looks at the world itself.
+    pub fixed: Option<bve.render.Camera> = .None
+    /// As it is after the last step, and after the one before.
+    pub now: bve.render.Camera = bve.render.Camera { eye: math.Vec3.ZERO, way: math.Vec3.NEG_Z }
+    pub before: bve.render.Camera = bve.render.Camera { eye: math.Vec3.ZERO, way: math.Vec3.NEG_Z }
+    /// What it looks at.
+    pub focus: math.Vec3 = math.Vec3.ZERO
+    priv clear: f32 = 9.0
+    priv shake: f32 = 0.0
+    priv kick: Spring = Spring {}
+    priv clock: f32 = 0.0
+    priv is_new: bool = true
+}
+
+pub fn Follow.new() -> Follow { Follow {} }
+
+/// Shakes it, by up to 1.
+pub fn Follow.jolt(mut e: Follow, much: f32) { e.shake = (e.shake + much).min(1.0) }
+/// Pushes it nearer for a moment.
+pub fn Follow.punch(mut e: Follow, much: f32) { e.kick.speed += much }
+/// Is there at once with the next step, instead of going there.
+pub fn Follow.jump_to(mut e: Follow, yaw: f32, pitch: f32 = -0.32) {
+    e.yaw = yaw
+    e.pitch = pitch
+    e.is_new = true
+}
+/// Has it stand still where it is.
+pub fn Follow.rest(mut e: Follow) { e.before = e.now }
+
+/// Turns it as the player asks, with up to 1 each way.
+pub fn Follow.turn(mut e: Follow, turn: f32, tilt: f32, dt: f32) {
+    e.since_look = if turn.abs() + tilt.abs() > 0.02 { 0.0 } else { e.since_look + dt }
+    e.yaw -= turn * e.turn_rate * dt
+    e.pitch = (e.pitch + tilt * e.tilt_rate * dt).clamp(e.lowest, e.highest)
+}
+
+/// How far it can stand back when it looks that way.
+priv fn Follow.room(e: Follow, way: math.Vec3, t: bve.terrain.Terrain) -> f32 {
+    let room = e.far
+    for (dx, dy) in [(0.0f32, 0.0f32), (e.margin, 0.0), (-e.margin, 0.0), (0.0, e.margin)] {
+        let side = way_of(e.yaw + 1.5707964).scale(dx).add(math.Vec3.new(0.0, dy, 0.0))
+        if t.cast(e.focus.add(side), way.neg(), e.far + e.margin + 0.05) is .Some(h) { room = room.min((h.far - e.margin).max(e.nearest)) }
+    }
+    room
+}
+
+/// Goes after `to`, by these rates along each axis: see [[ease]].
+pub fn Follow.step(mut e: Follow, to: math.Vec3, rates: math.Vec3, t: bve.terrain.Terrain, dt: f32) {
+    e.clock += dt
+    if e.is_new { e.focus = to }
+    e.focus = math.Vec3.new(ease(e.focus.x, to.x, rates.x, dt), ease(e.focus.y, to.y, rates.y, dt), ease(e.focus.z, to.z, rates.z, dt))
+    e.kick.step(0.0, 3.0, 0.5, dt)
+    let way = look_of(e.yaw, e.pitch)
+    // What is in between pushes it nearer at once, and lets it out again slowly.
+    let room = e.room(way, t)
+    e.clear = if e.is_new { room } else { ease(e.clear, room, if room < e.clear { 26.0 } else { 3.0 }, dt) }
+    e.shake = (e.shake - dt * 2.2).max(0.0)
+    let jitter = math.Vec3.new((e.clock * 71.0).sin(), (e.clock * 83.0).sin(), (e.clock * 67.0).sin()).scale(e.shake * e.shake * 0.35)
+    e.before = e.now
+    e.now = bve.render.Camera { eye: e.focus.sub(way.scale(e.clear - e.kick.at)).add(jitter), way, angle: e.angle }
+    if e.is_new { e.before = e.now }
+    e.is_new = false
+}
+
+pub fn Follow.camera(e: Follow, between: f32) -> bve.render.Camera {
+    if e.fixed is .Some(c) { return c }
+    let (a, b) = (e.before, e.now)
+    bve.render.Camera { eye: a.eye.lerp(b.eye, between), way: a.way.lerp(b.way, between).normalize_or_zero(), angle: a.angle.lerp(b.angle, between) }
+}
+
+test "the camera follows, but not into a wall" {
+    let t = bve.terrain.Terrain.new()
+    let _ = t.palette.define("stone", bve.voxel.Material { color: 0x808080 })
+    for y in 0i32..8 { for x in -8i32..8 { t.set(x, y, 5, 1) } }
+    let e = Follow {}
+    e.jump_to(0.0, 0.0)
+    e.step(math.Vec3.new(0.5, 2.0, 0.5), math.Vec3.splat(9.0), t, 0.01)
+    // Nine behind it would be past the wall.
+    assert e.now.eye.z < 5.0 && e.now.eye.z > 4.0
+    e.turn(-1.0, 0.0, 0.5)
+    assert e.yaw > 1.5 && e.since_look == 0.0
+}

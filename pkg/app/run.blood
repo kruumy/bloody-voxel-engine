@@ -33,17 +33,14 @@ fn run_window<G: Game, T: Tools>(mut g: G, s: Setup, asked: Option<Script>, tool
     let a = bve.input.Actions.new(s.actions.clone())
     let files = Files.find()?
     read_files(mut g, s, files, mut a)?
-    let save = if s.save is .Some(name) { save_path(s.title, name) } else { "" }
     let watched: Vec<Watched> = []
     for path in s.files { watched.push(Watched { path: path.clone(), bytes: files.read(path)? }) }
     let bindings = files.read(s.bindings)?
     let is_dev = tools.are_here()
     let is_scripted = is_dev && asked is .Some(_)
     let script = asked ?? Script { track: bve.input.Track.new() }
-    if !is_scripted {
-        let saved = std.sys.Fs.read_text(save) ?? ""
-        if !saved.is_empty() { let _ = g.take("save", std.bytes.of_str(saved)) }
-    }
+    // A script always begins with a new game, and leaves that of the player alone.
+    let (saves, notice) = if is_scripted { (Saves { path: "" }, "") } else { Saves.open(s, mut g) }
 
     bve.platform.see_every_pixel()
     let window = bgpu_window.Window.open(title: s.title.clone(), width: s.width, height: s.height)?
@@ -75,8 +72,7 @@ fn run_window<G: Game, T: Tools>(mut g: G, s: Setup, asked: Option<Script>, tool
     let (last, late): (u64, f64) = (std.sys.Clock.now(), 0.0)
     let (is_still, is_slow, shows_facts) = (false, false, false)
     let look_again: u64 = last + 500000000
-    let notice: str = ""
-    let notice_until: u64 = 0
+    let notice_until: u64 = if notice.is_empty() { 0 } else { last + 12000000000 }
     let pace: f64 = 0.016
     let wants: Vec<Want> = []
     let (frames, slowest): (u64, f64) = (0, 0.0)
@@ -93,7 +89,13 @@ fn run_window<G: Game, T: Tools>(mut g: G, s: Setup, asked: Option<Script>, tool
         }
         let wishes = g.wishes()
         if wishes.is_over { break }
-        if wishes.save is .Some(text) && !is_scripted && !save.is_empty() { write(save, std.bytes.of_str(text))? }
+        if wishes.save is .Some(text) {
+            let wrong = saves.keep(text)
+            if !wrong.is_empty() {
+                notice = wrong
+                notice_until = last + 8000000000
+            }
+        }
         hands.look(window, wishes.mouse)
         let now = std.sys.Clock.now()
         let passed = ((now - last).to_f64() / 1000000000.0).min(0.1)
@@ -153,13 +155,13 @@ fn run_window<G: Game, T: Tools>(mut g: G, s: Setup, asked: Option<Script>, tool
         scene.time = (step.to_f64() * length + late).to_f32()
         scene.width = config.width.to_f32()
         scene.height = config.height.to_f32()
-        g.draw(mut meshes, mut scene, (late / length).to_f32())
+        show(mut g, mut meshes, mut scene, (late / length).to_f32())
         r.load(device, mut meshes)
 
-        if is_dev { for want in std.mem.replace(mut wants, []) { script.keep(want, snap(device, r, scene, config.width, config.height, format)?, step)? } }
+        if is_dev { for want in std.mem.replace(mut wants, []) { script.keep(want, snap(device, mut r, scene, config.width, config.height, format)?, step)? } }
         if is_dev && shows_facts {
             let y: f32 = 40.0
-            scene.ui.label(12.0, 14.0, 2.0, WHITE, "${short((1.0 / pace).to_f32())} fps  ${scene.count()} things  step $step")
+            scene.ui.label(12.0, 14.0, 2.0, WHITE, "${short((1.0 / pace).to_f32())} fps  ${r.shown.seen} of ${r.shown.things} things seen  step $step${left_out(r, meshes, mixer)}")
             for line in facts_of(g).to_text().lines() {
                 scene.ui.label(12.0, y, 2.0, WHITE, line)
                 y += 19.0
@@ -184,9 +186,19 @@ fn run_window<G: Game, T: Tools>(mut g: G, s: Setup, asked: Option<Script>, tool
         frames += 1
     }
     let seconds = (std.sys.Clock.now() - began).to_f64() / 1000000000.0
-    if g.wishes().save is .Some(text) && !is_scripted && !save.is_empty() { write(save, std.bytes.of_str(text))? }
+    if g.wishes().save is .Some(text) {
+        let wrong = saves.keep(text)
+        if !wrong.is_empty() { bve.platform.tell(s.title, wrong) }
+    }
     hands.close()
     !is_scripted || script.finish(step, "$step steps and $frames frames in ${short(seconds.to_f32())} s, the slowest of ${short((slowest * 1000.0).to_f32())} ms")
+}
+
+/// What there was no room for, if anything.
+priv fn left_out(r: bve.render.Renderer, meshes: bve.render.Store, m: bve.sound.Mixer) -> str {
+    let all: Vec<str> = []
+    for (n, what) in [(r.shown.left_out, "things"), (meshes.left_out(), "meshes"), (m.left_out, "voices")] { if n > 0 { all.push("$n $what") } }
+    if all.is_empty() { "" } else { "  LEFT OUT: ${std.text.join(all, ", ")}" }
 }
 
 priv const WHITE: math.Vec4 = math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }

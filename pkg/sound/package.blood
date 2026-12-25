@@ -1,5 +1,8 @@
-/// `bve.sound`: mixes sounds that are made of samples.
+/// `bve.sound`: makes sounds or reads them, and mixes them.
 Package {
     name: "bve.sound"
+    deps: [
+        Dep { name: "math", source: .Blood }
+    ]
     caps: []
 }

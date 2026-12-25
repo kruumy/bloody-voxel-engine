@@ -1,0 +1,81 @@
+/// Time that stands still when something is hit, or goes slowly for a moment, while the rest of a game goes on.
+///
+/// ```text
+/// if !g.tempo.step(a, DT) { return }     // what is above it goes on, what is below it waits
+/// if g.tempo.is_pressed(JUMP) { ... }    // also if that was while it waited
+/// ```
+///
+/// What waits is drawn at [[Tempo.between]].
+namespace bve.input
+
+pub struct Tempo {
+    /// For how long it still stands, and for how long it is slow after that.
+    pub stop: f32 = 0.0
+    pub slow: f32 = 0.0
+    /// Slow is one step out of so many.
+    pub times: u64 = 3
+    priv passed: u64 = 0
+    priv is_still: bool = false
+    priv held: Vec<bool> = []
+    priv pressed: Vec<bool> = []
+}
+
+pub fn Tempo.new() -> Tempo { Tempo {} }
+
+/// Whether what waits goes one step on. After standing still it goes on at once.
+pub fn Tempo.step(mut t: Tempo, a: Actions, dt: f32) -> bool {
+    if t.held.len() != a.names.len() { t.held = Vec.filled(a.names.len(), false) }
+    for i in 0..t.held.len() { if a.is_pressed(i) { t.held[i] = true } }
+    t.is_still = t.stop > 0.0
+    if t.is_still {
+        t.stop -= dt
+        t.passed = t.times - 1
+        return false
+    }
+    t.slow = (t.slow - dt).max(0.0)
+    if t.slow > 0.0 && t.passed + 1 < t.times {
+        t.passed += 1
+        return false
+    }
+    t.passed = 0
+    t.pressed = std.mem.replace(mut t.held, Vec.filled(a.names.len(), false))
+    true
+}
+
+/// Whether an action went down since the last whole step.
+pub fn Tempo.is_pressed(t: Tempo, action: u64) -> bool { action < t.pressed.len() && t.pressed[action] }
+
+/// How far it is from the last whole step to the one before, for drawing: `between` is that of the engine. A slow step takes
+/// longer, and is seen all the way.
+pub fn Tempo.between(t: Tempo, between: f32) -> f32 { if t.is_still { 1.0 } else if t.slow > 0.0 { (t.passed.to_f32() + between) / t.times.to_f32() } else { between } }
+
+test "time stands still, goes slowly, and forgets no button" {
+    let a = Actions.new(["jump"])
+    let t = Tempo { stop: 0.25, slow: 0.625 }
+    let steps: Vec<bool> = []
+    a.step_to([1.0])
+    for i in 0..9 {
+        steps.push(t.step(a, 0.125))
+        // Pressed while it stood, and told until the whole step after.
+        assert t.is_pressed(0) == (i > 1 && i < 5)
+        a.step_to([0.0])
+    }
+    assert steps == [false, false, true, false, false, true, true, true, true]
+    assert t.between(0.5) == 0.5
+}
+
+test "a slow step is seen all the way, and nothing goes back while it stands still" {
+    let (a, t) = (Actions.new([]), Tempo { slow: 9.0 })
+    let was: f32 = -1.0
+    assert !t.step(a, 0.125) && !t.step(a, 0.125) && t.step(a, 0.125)
+    for _ in 0..3 {
+        for between in [0.0f32, 0.5, 0.99] {
+            assert t.between(between) > was
+            was = t.between(between)
+        }
+        let _ = t.step(a, 0.125)
+    }
+    assert was <= 1.0
+    t.stop = 1.0
+    assert !t.step(a, 0.125) && t.between(0.1) == 1.0 && t.between(0.9) == 1.0
+}

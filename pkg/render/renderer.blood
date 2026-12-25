@@ -7,12 +7,38 @@ pub bundle Gpu = { bgpu.Gpu, std.Log }
 const DEPTH: bgpu_types.TextureFormat = .Depth32Float
 const LIGHT: bgpu_types.TextureFormat = .Rgba16Float
 const TONED: bgpu_types.TextureFormat = .Rgba8Unorm
-const MAX_FACES: u32 = 12000000
 priv const WORLD_SIZE: u64 = 464
 priv const SHADOW_SIZE: u32 = 2048
 priv const SPLITS: [f32; 3] = [16.0, 52.0, 170.0]
 priv const BLOOMS: u64 = 7
-priv const MAX_MARKS: u64 = 8000
+/// What a GPU binds at most if it is not asked for more, which is 1677721 things or 2796202 marks.
+priv const MOST: u64 = 1 << 27
+priv const MARK_SIZE: u64 = 48
+
+/// A buffer that gets larger when it has to.
+@derive(Copy) priv struct Grown { buffer: bgpu.Buffer, size: u64 }
+priv fn new_grown(d: bgpu.Device, name: view str, size: u64) -> Grown needs { Gpu } {
+    let usage = bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.COPY_SRC
+    Grown { buffer: d.create_buffer(label: name.to_owned(), size: size, usage: usage), size }
+}
+/// Whether it is another one now. `keeps` is whether what was in it is in the new one.
+priv fn Grown.fit(mut r: Grown, d: bgpu.Device, size: u64, keeps: bool) -> bool needs { Gpu } {
+    if size <= r.size { return false }
+    let more = r.size
+    while more < size { more *= 2 }
+    let next = new_grown(d, "room", std.num.min(more, MOST))
+    if keeps {
+        let e = d.create_command_encoder("more room")
+        e.copy_buffer_to_buffer(r.buffer, 0, next.buffer, 0, .Some(r.size))
+        let _ = d.submit([e.finish()])
+    }
+    d.drop(r.buffer)
+    r = next
+    true
+}
+
+/// What the last frame had in it: things in the scene, those that are in the picture, and those that were too many for the GPU.
+@derive(Copy) pub struct Shown { pub things: u64 = 0, pub seen: u64 = 0, pub left_out: u64 = 0 }
 
 /// What depends on the size of the picture.
 @derive(Copy) priv struct Targets {
@@ -28,15 +54,17 @@ priv const MAX_MARKS: u64 = 8000
 }
 
 pub struct Renderer {
-    priv faces: bgpu.Buffer
-    priv objects: bgpu.Buffer
+    priv faces: Grown
+    priv objects: Grown
     priv world: bgpu.Buffer
-    priv marks: bgpu.Buffer
+    priv marks: Grown
     priv marks_size: bgpu.Buffer
+    priv world_layout: bgpu.BindGroupLayout
     priv world_group: bgpu.BindGroup
     priv shadow_views: [bgpu.TextureView; 3]
     priv which: [bgpu.BindGroup; 3]
     priv shadow_group: bgpu.BindGroup
+    priv flat_layout: bgpu.BindGroupLayout
     priv flat_group: bgpu.BindGroup
     priv picture_layout: bgpu.BindGroupLayout
     priv tone_layout: bgpu.BindGroupLayout
@@ -54,6 +82,8 @@ pub struct Renderer {
     priv targets: Targets
     priv width: u32
     priv height: u32
+    priv order: Order = Order {}
+    pub shown: Shown = Shown {}
 }
 
 priv fn uniform(size: u64) -> bgpu_types.BindingType { .Buffer { ty: .Uniform, has_dynamic_offset: false, min_binding_size: .Some(size) } }
@@ -82,19 +112,14 @@ priv fn render_view(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
 /// `format` is that of what it draws on in the end, and no sRGB one: the colors are already as a screen wants them.
 pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.TextureFormat) -> Renderer needs { Gpu } {
     let (vertex, fragment) = (bgpu_types.ShaderStages.VERTEX, bgpu_types.ShaderStages.FRAGMENT)
-    let (writes, uniforms, storages) = (bgpu_types.BufferUsages.COPY_DST, bgpu_types.BufferUsages.UNIFORM, bgpu_types.BufferUsages.STORAGE)
-    let faces = d.create_buffer(label: "faces", size: MAX_FACES.to_u64() * 8, usage: storages | writes)
-    let objects = d.create_buffer(label: "objects", size: MAX_OBJECTS.to_u64() * OBJECT_SIZE, usage: storages | writes)
+    let (writes, uniforms) = (bgpu_types.BufferUsages.COPY_DST, bgpu_types.BufferUsages.UNIFORM)
+    let faces = new_grown(d, "faces", FIRST_FACES.to_u64() * 8)
+    let objects = new_grown(d, "objects", 4096 * OBJECT_SIZE)
     let world = d.create_buffer(label: "world", size: WORLD_SIZE, usage: uniforms | writes)
     let world_layout = d.create_bind_group_layout(label: "world", entries: [
         .{ binding: 0, visibility: vertex | fragment, ty: uniform(WORLD_SIZE) },
         .{ binding: 1, visibility: vertex, ty: storage() },
         .{ binding: 2, visibility: vertex | fragment, ty: storage() },
-    ])
-    let world_group = d.create_bind_group(label: "world", layout: world_layout, entries: [
-        .{ binding: 0, resource: world.as_entire_binding() },
-        .{ binding: 1, resource: faces.as_entire_binding() },
-        .{ binding: 2, resource: objects.as_entire_binding() },
     ])
 
     let shadows = d.create_texture(
@@ -158,13 +183,10 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
     // The share of the wider glow is `Look.bloom_width`, which each frame sets as the blend constant. Mixing adds no light.
     let share = bgpu_types.BlendComponent { src_factor: .Constant, dst_factor: .OneMinusConstant, operation: .Add }
 
-    let marks = d.create_buffer(label: "marks", size: MAX_MARKS * 48, usage: storages | writes)
+    let marks = new_grown(d, "marks", 1024 * MARK_SIZE)
     let marks_size = d.create_buffer(label: "size of the picture", size: 16, usage: uniforms | writes)
     let flat_layout = d.create_bind_group_layout(label: "flat", entries: [
         .{ binding: 0, visibility: vertex | fragment, ty: storage() }, .{ binding: 1, visibility: vertex, ty: uniform(16) },
-    ])
-    let flat_group = d.create_bind_group(label: "flat", layout: flat_layout, entries: [
-        .{ binding: 0, resource: marks.as_entire_binding() }, .{ binding: 1, resource: marks_size.as_entire_binding() },
     ])
     let flat_module = d.create_shader_module(label: "flat", source: .Wgsl(FLAT))
     let flat_pipeline = d.create_render_pipeline(
@@ -174,7 +196,8 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
     )
     let smooth_sampler = d.create_sampler(mag_filter: .Linear, min_filter: .Linear)
     Renderer {
-        faces, objects, world, marks, marks_size, world_group, shadow_views, which, shadow_group, flat_group, picture_layout, tone_layout, smooth_sampler,
+        faces, objects, world, marks, marks_size, world_layout, world_group: world_group(d, world_layout, world, faces, objects),
+        shadow_views, which, shadow_group, flat_layout, flat_group: flat_group(d, flat_layout, marks, marks_size), picture_layout, tone_layout, smooth_sampler,
         shadow_pipeline, solid_pipeline, water_pipeline, sky_pipeline, flat_pipeline,
         bright_pipeline: cover(d, "bright", bloom_code, "fs_bright", [.Some(picture_layout)], LIGHT, .None),
         down_pipeline: cover(d, "down", bloom_code, "fs_down", [.Some(picture_layout)], LIGHT, .None),
@@ -185,6 +208,18 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
     }
 }
 
+priv fn world_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, world: bgpu.Buffer, faces: Grown, objects: Grown) -> bgpu.BindGroup needs { Gpu } {
+    d.create_bind_group(label: "world", layout: layout, entries: [
+        .{ binding: 0, resource: world.as_entire_binding() },
+        .{ binding: 1, resource: faces.buffer.as_entire_binding() },
+        .{ binding: 2, resource: objects.buffer.as_entire_binding() },
+    ])
+}
+priv fn flat_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, marks: Grown, size: bgpu.Buffer) -> bgpu.BindGroup needs { Gpu } {
+    d.create_bind_group(label: "flat", layout: layout, entries: [
+        .{ binding: 0, resource: marks.buffer.as_entire_binding() }, .{ binding: 1, resource: size.as_entire_binding() },
+    ])
+}
 priv fn shadow_view(d: bgpu.Device, t: bgpu.Texture, i: u32) -> bgpu.TextureView needs { Gpu } { d.create_view(t, .{ dimension: .Some(.D2), base_array_layer: i, array_layer_count: .Some(1) }) }
 priv fn which_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, i: u32) -> bgpu.BindGroup needs { Gpu } {
     let b = d.create_buffer_init(label: "which shadow", contents: bgpu.bytes_of([i, 0, 0, 0]), usage: bgpu_types.BufferUsages.UNIFORM)
@@ -251,17 +286,23 @@ priv fn sun_proj(c: Camera, sun: math.Vec3, near: f32, far: f32, aspect: f32) ->
 priv fn push_mat(mut out: Vec<u8>, m: math.Mat4) { for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis] { push_vec(mut out, c.x, c.y, c.z, c.w) } }
 priv fn push_vec(mut out: Vec<u8>, x: f32, y: f32, z: f32, w: f32) { for v in [x, y, z, w] { out.push_u32_le(v.to_bits()) } }
 
-priv fn Renderer.world_bytes(r: Renderer, s: Scene) -> Vec<u8> {
+priv fn Renderer.suns(r: Renderer, s: Scene) -> [math.Mat4; 3] {
+    let out = [math.Mat4.IDENTITY; 3]
+    let near: f32 = 0.0
+    for i in 0..3 {
+        out[i] = sun_proj(s.camera, s.look.sun, near, SPLITS[i], r.aspect())
+        near = SPLITS[i]
+    }
+    out
+}
+
+priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec<u8> {
     let (c, l) = (s.camera, s.look)
     let view_proj = math.Mat4.perspective_infinite_reverse_rh(c.angle, r.aspect(), 0.08).mul(math.Mat4.look_to_rh(c.eye, c.way, c.up))
     let out: Vec<u8> = Vec.with_capacity(WORLD_SIZE)
     push_mat(mut out, view_proj)
     push_mat(mut out, view_proj.try_inverse() ?? math.Mat4.IDENTITY)
-    let near: f32 = 0.0
-    for far in SPLITS {
-        push_mat(mut out, sun_proj(c, l.sun, near, far, r.aspect()))
-        near = far
-    }
+    for m in suns { push_mat(mut out, m) }
     push_vec(mut out, c.eye.x, c.eye.y, c.eye.z, s.time)
     push_vec(mut out, l.sun.x, l.sun.y, l.sun.z, l.ambient)
     push_vec(mut out, l.sun_color.x, l.sun_color.y, l.sun_color.z, l.bloom)
@@ -287,18 +328,33 @@ priv fn cover_pass(mut e: bgpu.CommandEncoder, to: bgpu.TextureView, load: bgpu_
 }
 
 /// Puts what is new in the store on the GPU.
-pub fn Renderer.load(r: Renderer, d: bgpu.Device, mut s: Store) needs { Gpu } {
-    for l in s.loads { d.write_buffer(r.faces, l.first.to_u64() * 8, l.bytes) }
+pub fn Renderer.load(mut r: Renderer, d: bgpu.Device, mut s: Store) needs { Gpu } {
+    if s.loads.is_empty() { return }
+    if r.faces.fit(d, s.room.to_u64() * 8, true) { r.regroup(d) }
+    for l in s.loads { d.write_buffer(r.faces.buffer, l.first.to_u64() * 8, l.bytes) }
     s.loads.clear()
 }
 
+priv fn Renderer.regroup(mut r: Renderer, d: bgpu.Device) needs { Gpu } {
+    d.drop(r.world_group)
+    r.world_group = world_group(d, r.world_layout, r.world, r.faces, r.objects)
+}
+
 /// Draws a scene on `to`, which has the size and the format that the renderer was told.
-pub fn Renderer.draw(r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.TextureView) needs { Gpu } {
-    d.write_buffer(r.world, 0, r.world_bytes(s))
-    if s.count > 0 { d.write_buffer(r.objects, 0, s.objects) }
-    let marks = std.num.min(s.ui.count.to_u64(), MAX_MARKS)
+pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.TextureView) needs { Gpu } {
+    let suns = r.suns(s)
+    s.arrange(suns, r.aspect(), MOST / OBJECT_SIZE, mut r.order)
+    let marks = std.num.min(s.ui.count.to_u64(), MOST / MARK_SIZE)
+    r.shown = Shown { things: s.count(), seen: r.order.seen, left_out: r.order.left_out + (s.ui.count.to_u64() - marks) }
+    d.write_buffer(r.world, 0, r.world_bytes(s, suns))
+    if r.objects.fit(d, r.order.objects.len(), false) { r.regroup(d) }
+    if r.order.count > 0 { d.write_buffer(r.objects.buffer, 0, r.order.objects) }
     if marks > 0 {
-        d.write_buffer(r.marks, 0, s.ui.bytes.view_of()[0..marks * 48])
+        if r.marks.fit(d, marks * MARK_SIZE, false) {
+            d.drop(r.flat_group)
+            r.flat_group = flat_group(d, r.flat_layout, r.marks, r.marks_size)
+        }
+        d.write_buffer(r.marks.buffer, 0, s.ui.bytes.view_of()[0..marks * MARK_SIZE])
         d.write_buffer(r.marks_size, 0, bgpu.bytes_of([r.width.to_f32(), r.height.to_f32(), 0.0, 0.0]))
     }
     let t = r.targets
@@ -308,7 +364,7 @@ pub fn Renderer.draw(r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.TextureView
         pass.set_pipeline(r.shadow_pipeline)
         pass.set_bind_group(0, r.world_group)
         pass.set_bind_group(1, r.which[i])
-        for b in s.batches { if b.is_shadow && b.mesh.solid > 0 { draw_faces(mut pass, b, b.mesh.first, b.mesh.solid) } }
+        for b in r.order.batches { if b.is_shadow { draw_faces(mut pass, b, b.mesh.first, b.mesh.solid) } }
         pass.end(mut e)
     }
     let pass = e.begin_render_pass(
@@ -318,11 +374,11 @@ pub fn Renderer.draw(r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.TextureView
     pass.set_bind_group(0, r.world_group)
     pass.set_bind_group(1, r.shadow_group)
     pass.set_pipeline(r.solid_pipeline)
-    for b in s.batches { if b.is_seen && b.mesh.solid > 0 { draw_faces(mut pass, b, b.mesh.first, b.mesh.solid) } }
+    for b in r.order.batches { if b.is_seen && b.mesh.solid > 0 { draw_faces(mut pass, b, b.mesh.first, b.mesh.solid) } }
     pass.set_pipeline(r.sky_pipeline)
     pass.draw(0..3)
     pass.set_pipeline(r.water_pipeline)
-    for b in s.batches { if b.is_seen && b.mesh.water > 0 { draw_faces(mut pass, b, b.mesh.first + b.mesh.solid, b.mesh.water) } }
+    for b in r.order.batches { if b.is_seen && b.mesh.water > 0 { draw_faces(mut pass, b, b.mesh.first + b.mesh.solid, b.mesh.water) } }
     pass.end(mut e)
 
     cover_pass(mut e, t.blooms[0], CLEAR, r.bright_pipeline, t.of_light)

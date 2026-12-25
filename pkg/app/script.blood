@@ -71,10 +71,10 @@ fn Script.read(path: str, out: str, actions: Vec<str>, orders: [str]) -> Script 
 priv fn mistake_in(words: [str], orders: [str]) -> str {
     let all: Vec<str> = []
     for c in CUES { all.push(c.0.clone()) }
-    let wrong = misfit(words, all, "cue")
+    let wrong = misfit(words, all)
     if !wrong.is_empty() { return wrong }
     match words[0] {
-        "tell" => return misfit(words[1..], orders, "order"),
+        "tell" => return if (try Order.read(words[1..], orders)) is .Err(e) { e.message } else { "" },
         "expect" | "until" => if !OPS.to_vec().contains(words[2]) { return "`${words[2]}` is none of ${std.text.join(OPS.to_vec(), " ")}" },
         _ => (),
     }
@@ -86,7 +86,7 @@ priv fn mistake_in(words: [str], orders: [str]) -> str {
     ""
 }
 /// What is wrong with words that should be written as one of these.
-priv fn misfit(words: [str], known: [str], what: str) -> str {
+priv fn misfit(words: [str], known: [str]) -> str {
     let names: Vec<str> = []
     for usage in known {
         let parts = usage.split(" ")
@@ -99,7 +99,7 @@ priv fn misfit(words: [str], known: [str], what: str) -> str {
         if words.len() < least || (words.len() > parts.len() && !usage.contains("...")) { return "it is written `$usage`" }
         return ""
     }
-    "there is no $what `${words[0]}`, only ${std.text.join(names, ", ")}"
+    "there is no cue `${words[0]}`, only ${std.text.join(names, ", ")}"
 }
 
 fn facts_of<G: Game>(g: G) -> Facts {
@@ -157,7 +157,7 @@ fn Script.look<G: Game>(mut s: Script, mut g: G, step: u64) -> Option<Want> need
                 s.check(step, words, is, holds(is, words[2], words[3]))
             }
             "tell" => {
-                let wrong = g.tell(words.view_of()[1..words.len()])
+                let wrong = try { g.tell(Order.read(words.view_of()[1..words.len()], g.orders())?) } catch { e => e.message }
                 if !wrong.is_empty() { s.fail_at(step, wrong) }
             }
             "say" => print("$step ${std.text.join(words.slice(1, words.len()), " ")}"),

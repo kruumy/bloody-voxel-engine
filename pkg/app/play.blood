@@ -44,9 +44,9 @@ fn play_script<G: Game>(mut g: G, s: Setup, move script: Script, width: u32, hei
             scene.time = step.to_f32() / s.steps.to_f32()
             scene.width = width.to_f32()
             scene.height = height.to_f32()
-            g.draw(mut meshes, mut scene, 1.0)
+            show(mut g, mut meshes, mut scene, 1.0)
             r.load(device, mut meshes)
-            script.keep(want, snap(device, r, scene, width, height, .Rgba8Unorm)?, step)?
+            script.keep(want, snap(device, mut r, scene, width, height, .Rgba8Unorm)?, step)?
         }
         script.go_on()
         step += 1

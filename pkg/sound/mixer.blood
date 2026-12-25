@@ -17,7 +17,16 @@ pub const RATE: u32 = 48000
     /// How fast, and so how high.
     pub rate: f32 = 1.0
     pub is_loop: bool = false
+    /// What it belongs to: `EFFECTS`, `MUSIC`, or any other up to 7. Each has a loudness: see [[Mixer.set_loudness]].
+    pub bus: u64 = EFFECTS
+    /// Where it is in the world: it is quieter farther from the ears, and comes from there. See [[Mixer.listen]].
+    pub at: Option<math.Vec3> = .None
+    /// Farther than this from the ears it is not heard.
+    pub reach: f32 = 30.0
 }
+pub const EFFECTS: u64 = 0
+pub const MUSIC: u64 = 1
+priv const BUSES: u64 = 8
 
 @derive(Copy) priv struct Playing { voice: Voice, sound: u64, at: f64 = 0.0, how: How, left: f32, right: f32, rate: f32, is_ending: bool = false }
 
@@ -25,8 +34,16 @@ pub struct Mixer {
     priv sounds: Vec<Vec<f32>> = []
     priv playing: Vec<Playing> = []
     priv count: u64 = 0
+    /// How many voices are heard at once at most.
+    pub most: u64 = 64
+    /// How many sounds were not heard to their end, as there were too many.
+    pub left_out: u64 = 0
     /// Of everything.
     pub gain: f32 = 0.8
+    priv buses: [f32; 8] = [1.0; 8]
+    priv ears: math.Vec3 = math.Vec3.ZERO
+    /// The way to the right ear.
+    priv right: math.Vec3 = math.Vec3.X
     /// How much of an echo there is.
     pub echo: f32 = 0.12
     /// How much of the high tones to take away, up to 1: for being under water, or far from the world.
@@ -37,7 +54,6 @@ pub struct Mixer {
     priv low_right: f32 = 0.0
 }
 priv const RING: u64 = 19200
-priv const MOST: u64 = 48
 
 pub fn Mixer.new() -> Mixer { Mixer { ring: Vec.filled(RING, 0.0) } }
 
@@ -47,21 +63,53 @@ pub fn Mixer.add(mut m: Mixer, move samples: Vec<f32>) -> Sound {
     Sound { index: m.sounds.len() - 1 }
 }
 
-priv fn sides(h: How) -> (f32, f32) {
-    let a = (h.pan.clamp(-1.0, 1.0) + 1.0) * 0.7853982
-    (a.cos() * h.gain, a.sin() * h.gain)
+/// How loud a bus is, from 0 to 1. It is as an ear hears it: half sounds like half.
+pub fn Mixer.set_loudness(mut m: Mixer, bus: u64, much: f32) { m.buses[bus] = much.max(0.0) * much.max(0.0) }
+/// Where the ears are, and which way whoever has them looks.
+pub fn Mixer.listen(mut m: Mixer, at: math.Vec3, way: math.Vec3) {
+    m.ears = at
+    m.right = way.cross(math.Vec3.Y).normalize_or_zero()
+}
+
+/// How loud a sound is on the left and on the right.
+priv fn Mixer.sides(m: Mixer, h: How) -> (f32, f32) {
+    let (gain, pan) = (h.gain * m.buses[h.bus], h.pan)
+    if h.at is .Some(at) {
+        let d = at.sub(m.ears)
+        gain *= (1.0 - d.length() / h.reach.max(0.01)).clamp(0.0, 1.0)
+        // Close by it is on both sides, and never on one side only.
+        pan += d.dot(m.right) / (d.length() + 2.0) * 0.8
+    }
+    let a = (pan.clamp(-1.0, 1.0) + 1.0) * 0.7853982
+    (a.cos() * gain, a.sin() * gain)
 }
 
 pub fn Mixer.play(mut m: Mixer, s: Sound, how: How = How {}) -> Voice {
-    if m.playing.len() >= MOST { return Voice {} }
+    while m.playing.len() >= m.most {
+        // The one that is missed least has to go, or it is this one.
+        let least: u64 = 0
+        for i in 0..m.playing.len() { if m.playing[i].weight() < m.playing[least].weight() { least = i } }
+        m.left_out += 1
+        if m.most == 0 || (m.playing[least].weight() > how.gain.abs() && !how.is_loop) { return Voice {} }
+        m.drop_at(least)
+    }
     m.count += 1
     let voice = Voice { number: m.count }
-    let (left, right) = sides(how)
+    let (left, right) = m.sides(how)
     // What goes on for long comes in softly.
     let start: f32 = if how.is_loop { 0.0 } else { 1.0 }
     m.playing.push(Playing { voice, sound: s.index, how, left: left * start, right: right * start, rate: how.rate })
     voice
 }
+
+/// The last one takes its place.
+priv fn Mixer.drop_at(mut m: Mixer, i: u64) {
+    let last = m.playing.pop() ?? return
+    if i < m.playing.len() { m.playing[i] = last }
+}
+
+/// How much a voice would be missed.
+priv fn Playing.weight(p: Playing) -> f32 { if p.is_ending { 0.0 } else if p.how.is_loop { 100.0 + p.how.gain } else { p.how.gain.abs() } }
 
 /// Changes how a voice sounds, smoothly.
 pub fn Mixer.change(mut m: Mixer, v: Voice, how: How) { for p in mut m.playing { if p.voice == v { p.how = how } } }
@@ -79,10 +127,10 @@ pub fn Mixer.mix(mut m: Mixer, frames: u64) -> Vec<f32> {
     let k: u64 = 0
     while k < m.playing.len() {
         let p = m.playing[k]
-        let is_over = add_voice(mut p, m.sounds[p.sound], mut out)
+        let to = if p.is_ending { (0.0f32, 0.0f32) } else { m.sides(p.how) }
+        let is_over = add_voice(mut p, m.sounds[p.sound], to, mut out)
         if is_over {
-            m.playing[k] = m.playing[m.playing.len() - 1]
-            let _ = m.playing.pop() ?? p
+            m.drop_at(k)
         } else {
             m.playing[k] = p
             k += 1
@@ -105,10 +153,11 @@ pub fn Mixer.mix(mut m: Mixer, frames: u64) -> Vec<f32> {
 }
 
 /// Adds a voice, and says whether it is over.
-priv fn add_voice(mut p: Playing, samples: [f32], mut out: [f32]) -> bool {
+/// `to` is how loud it should be on each side.
+priv fn add_voice(mut p: Playing, samples: [f32], to: (f32, f32), mut out: [f32]) -> bool {
     let n = samples.len()
     if n < 2 { return true }
-    let (left, right) = if p.is_ending { (0.0f32, 0.0f32) } else { sides(p.how) }
+    let (left, right) = to
     let end = (n - 1).to_f64()
     for i in 0..out.len() / 2 {
         if p.at >= end {
@@ -136,21 +185,6 @@ priv fn bent(x: f32) -> f32 {
     if x < 0.0 { -y } else { y }
 }
 
-/// A WAV file with two channels.
-pub fn wav(samples: [f32]) -> Vec<u8> {
-    let out = std.bytes.of_str("RIFF")
-    let size = samples.len().to_u32() * 2
-    out.push_u32_le(36 + size)
-    for b in std.bytes.of_str("WAVEfmt ") { out.push(b) }
-    for x in [16u32, 0x0002_0001, RATE, RATE * 4, 0x0010_0004] { out.push_u32_le(x) }
-    for b in std.bytes.of_str("data") { out.push(b) }
-    out.push_u32_le(size)
-    for s in samples { out.push_u16_le(sample16(s)) }
-    out
-}
-/// The bits of a sample of 16.
-pub fn sample16(x: f32) -> u16 { (x.clamp(-1.0, 1.0) * 32767.0).to_i16().to_u16() }
-
 test "a voice plays to its end, and a loop goes on until it is stopped" {
     let m = Mixer.new()
     let s = m.add(Vec.filled(100, 0.5))
@@ -161,4 +195,29 @@ test "a voice plays to its end, and a loop goes on until it is stopped" {
     m.stop(on)
     let _ = m.mix(9600)
     assert m.voices() == 0
+}
+
+test "a sound comes from where it is, and is as loud as its bus" {
+    let m = Mixer.new()
+    let s = m.add(Vec.filled(9600, 0.5))
+    m.listen(math.Vec3.ZERO, math.Vec3.NEG_Z)
+    let _ = m.play(s, How { at: .Some(math.Vec3.new(9.0, 0.0, 0.0)) })
+    let out = m.mix(480)
+    assert out[101] > out[100] * 2.0 && out[100] > 0.01
+    m.set_loudness(MUSIC, 0.0)
+    let quiet = Mixer.new()
+    quiet.set_loudness(MUSIC, 0.0)
+    let s = quiet.add(Vec.filled(9600, 0.5))
+    let _ = quiet.play(s, How { bus: MUSIC })
+    let _ = quiet.play(s, How { at: .Some(math.Vec3.new(0.0, 99.0, 0.0)) })
+    for x in quiet.mix(480) { assert x == 0.0 }
+}
+
+test "when there are too many, the quietest goes" {
+    let m = Mixer { ring: Vec.filled(RING, 0.0), most: 2 }
+    let s = m.add(Vec.filled(9600, 0.5))
+    let (faint, on) = (m.play(s, How { gain: 0.1 }), m.play(s, How { gain: 0.05, is_loop: true }))
+    let loud = m.play(s, How { gain: 0.9 })
+    assert !m.is_playing(faint) && m.is_playing(on) && m.is_playing(loud) && m.left_out == 1
+    assert !m.is_playing(m.play(s, How { gain: 0.2 })) && m.voices() == 2
 }

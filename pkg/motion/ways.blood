@@ -1,0 +1,39 @@
+/// Headings on the ground, and curves over time.
+///
+/// A heading, or yaw, is in radians to the left of -z, which is where a model looks that is not turned.
+namespace bve.motion
+
+/// What is left of a way along the ground.
+@inline pub fn flat(v: math.Vec3) -> math.Vec3 { math.Vec3.new(v.x, 0.0, v.z) }
+@inline pub fn flat_length(v: math.Vec3) -> f32 { (v.x * v.x + v.z * v.z).sqrt() }
+/// The level way of a heading, with length 1.
+pub fn way_of(yaw: f32) -> math.Vec3 { math.Vec3.new(-yaw.sin(), 0.0, -yaw.cos()) }
+/// The way of a heading that also looks up, or down below 0.
+pub fn look_of(yaw: f32, pitch: f32) -> math.Vec3 { way_of(yaw).scale(pitch.cos()).add(math.Vec3.new(0.0, pitch.sin(), 0.0)) }
+/// The heading of a way.
+pub fn yaw_of(v: math.Vec3) -> f32 { std.f32.atan2(-v.x, -v.z) }
+/// Turns a level way toward another, by at most so many radians, and keeps its length.
+pub fn steered(v: math.Vec3, to: math.Vec3, most: f32) -> math.Vec3 {
+    let far = flat_length(v)
+    if far < 0.001 || flat_length(to) < 0.05 { return v }
+    way_of(turn_toward(yaw_of(v), yaw_of(to), most)).scale(far)
+}
+/// A model at a place, turned around and of this size.
+pub fn placed(at: math.Vec3, yaw: f32, size: f32) -> math.Transform { math.Transform.from_scale_rotation_translation(math.Vec3.splat(size), math.Quat.from_rotation_y(yaw), at) }
+
+/// From 0 to 1, slow at both ends.
+pub fn smooth(u: f32) -> f32 {
+    let x = u.clamp(0.0, 1.0)
+    x * x * (3.0 - 2.0 * x)
+}
+/// How much of the time from one moment to another has passed, smoothly.
+pub fn part_of(t: f32, from: f32, to: f32) -> f32 { smooth((t - from) / (to - from)) }
+/// From 1 to 0 and a little too far, as whatever comes in on a spring.
+pub fn settling(time: f32) -> f32 { (-time.max(0.0) * 5.0).exp() * (time.max(0.0) * 13.0).cos() }
+
+test "a heading and its way belong together" {
+    for yaw in [-2.0f32, 0.0, 0.7, 3.0] { assert (yaw_of(way_of(yaw)) - yaw).abs() < 0.0001 }
+    let left = steered(math.Vec3.new(0.0, 4.0, -5.0), math.Vec3.new(-1.0, 0.0, 0.0), 0.5)
+    assert (left.length() - 5.0).abs() < 0.0001 && (yaw_of(left) - 0.5).abs() < 0.0001
+    assert look_of(1.0, 0.5).y > 0.4 && part_of(3.0, 2.0, 4.0) == 0.5 && smooth(9.0) == 1.0
+}

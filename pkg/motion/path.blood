@@ -1,0 +1,61 @@
+/// Ways through points: rails, flights of a camera, rounds of a guard.
+namespace bve.motion
+
+pub struct Path { pub points: Vec<math.Vec3> }
+
+/// A smooth way through all of these points, with so many pieces between two of them.
+pub fn Path.through(p: [math.Vec3], pieces: u64 = 6) -> Path {
+    if p.len() < 3 { return Path { points: p.to_vec() } }
+    let out: Vec<math.Vec3> = []
+    for i in 0..p.len() - 1 {
+        let (a, b, c, d) = (if i == 0 { p[0] } else { p[i - 1] }, p[i], p[i + 1], if i + 2 < p.len() { p[i + 2] } else { p[i + 1] })
+        for k in 0..pieces {
+            let u = k.to_f32() / pieces.to_f32()
+            let (u2, u3) = (u * u, u * u * u)
+            out.push(a.scale(-0.5 * u3 + u2 - 0.5 * u).add(b.scale(1.5 * u3 - 2.5 * u2 + 1.0)).add(c.scale(-1.5 * u3 + 2.0 * u2 + 0.5 * u)).add(d.scale(0.5 * u3 - 0.5 * u2)))
+        }
+    }
+    out.push(p[p.len() - 1])
+    Path { points: out }
+}
+
+/// Where it is after so far, and which way it goes there. Before its start and after its end it stays where these are.
+pub fn Path.at(r: Path, far: f32) -> (math.Vec3, math.Vec3) {
+    let left = far
+    for i in 1..r.points.len() {
+        let d = r.points[i].sub(r.points[i - 1])
+        let n = d.length()
+        if left <= n || i == r.points.len() - 1 { return (r.points[i - 1].add(d.scale((left / n).clamp(0.0, 1.0))), d.scale(1.0 / n)) }
+        left -= n
+    }
+    (r.points[0], math.Vec3.X)
+}
+pub fn Path.length(r: Path) -> f32 {
+    let sum: f32 = 0.0
+    for i in 1..r.points.len() { sum += r.points[i].distance(r.points[i - 1]) }
+    sum
+}
+/// The place on it that is nearest: how far along, and how far away.
+pub fn Path.nearest(r: Path, q: math.Vec3) -> (f32, f32) {
+    let (best, far, sum): (f32, f32, f32) = (std.f32.INFINITY, 0.0, 0.0)
+    for i in 1..r.points.len() {
+        let (a, d) = (r.points[i - 1], r.points[i].sub(r.points[i - 1]))
+        let n = d.length()
+        let along = (q.sub(a).dot(d) / n).clamp(0.0, n)
+        let away = a.add(d.scale(along / n)).distance(q)
+        if away < best {
+            best = away
+            far = sum + along
+        }
+        sum += n
+    }
+    (far, best)
+}
+
+test "a path goes through its points" {
+    let p = Path.through([math.Vec3.ZERO, math.Vec3.new(4.0, 0.0, 0.0), math.Vec3.new(4.0, 0.0, 4.0)])
+    assert p.points.len() == 13 && p.points[6] == math.Vec3.new(4.0, 0.0, 0.0) && p.length() > 8.0
+    let (far, away) = p.nearest(math.Vec3.new(4.0, 1.0, 0.0))
+    assert (away - 1.0).abs() < 0.001 && p.at(far).0.distance(math.Vec3.new(4.0, 0.0, 0.0)) < 0.001
+    assert p.at(999.0).0 == math.Vec3.new(4.0, 0.0, 4.0) && p.at(-1.0).0 == math.Vec3.ZERO
+}

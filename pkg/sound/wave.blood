@@ -1,0 +1,103 @@
+/// WAV files.
+namespace bve.sound
+
+/// Reads a WAV file for [[Mixer.add]]: whole numbers of 8 to 32 bits or floats, at any rate. Sounds have one channel here, as it is
+/// the mixer that puts them on a side: of several it is what they have in common.
+pub fn read_wav(bytes: [u8]) -> Vec<f32> fails { NoWave } {
+    if !has(bytes, 0, "RIFF") || !has(bytes, 8, "WAVE") { fail NoWave { message: "it is no WAV file" } }
+    let (kind, channels, rate, bits): (u16, u64, u32, u64) = (0, 0, 0, 0)
+    let at: u64 = 12
+    while at + 8 <= bytes.len() {
+        let long = std.bytes.load_u32_le(bytes, at + 4).to_u64()
+        // Some programs do not know how long it is when they begin to write it.
+        let body = bytes[at + 8..std.num.min(at + 8 + long, bytes.len())]
+        if has(bytes, at, "fmt ") && body.len() >= 16 {
+            kind = std.bytes.load_u16_le(body, 0)
+            channels = std.bytes.load_u16_le(body, 2).to_u64()
+            rate = std.bytes.load_u32_le(body, 4)
+            bits = std.bytes.load_u16_le(body, 14).to_u64()
+            // The kind is farther behind if there is more to say.
+            if kind == 0xFFFE && body.len() >= 26 { kind = std.bytes.load_u16_le(body, 24) }
+        }
+        if has(bytes, at, "data") {
+            if channels == 0 || rate == 0 || !(kind == 1 && (bits == 8 || bits == 16 || bits == 24 || bits == 32) || kind == 3 && bits == 32) {
+                fail NoWave { message: "it should have whole numbers of 8, 16, 24 or 32 bits, or floats of 32, and not kind $kind with $bits bits" }
+            }
+            return at_our_rate(one_channel(body, kind == 3, channels, bits / 8), rate)
+        }
+        at += 8 + long + long % 2
+    }
+    fail NoWave { message: "there is no sound in it" }
+}
+pub struct NoWave { pub message: str }
+
+priv fn has(bytes: [u8], at: u64, name: str) -> bool {
+    if bytes.len() < at + name.len() { return false }
+    for i in 0..name.len() { if bytes[at + i] != name.byte(i) { return false } }
+    true
+}
+
+priv fn one_channel(body: [u8], is_float: bool, channels: u64, wide: u64) -> Vec<f32> {
+    let n = body.len() / (channels * wide)
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        let sum: f32 = 0.0
+        for c in 0..channels {
+            let at = (i * channels + c) * wide
+            // As the highest bits of 32, whose highest one is the sign.
+            let x: u32 = 0
+            for k in 0..wide { x |= body[at + k].to_u32() << ((4 - wide + k) * 8).to_u32() }
+            sum += if is_float { f32.from_bits(x) } else { (if wide == 1 { x ^ 0x8000_0000 } else { x }).to_i32().to_f32() / 2147483648.0 }
+        }
+        out.push(sum / channels.to_f32())
+    }
+    out
+}
+
+priv fn at_our_rate(move s: Vec<f32>, rate: u32) -> Vec<f32> {
+    if rate == RATE || s.len() < 2 { return s }
+    let n = s.len() * RATE.to_u64() / rate.to_u64()
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        let at = i.to_f64() * rate.to_f64() / RATE.to_f64()
+        let j = std.num.min(at.to_u64(), s.len() - 2)
+        let u = (at - j.to_f64()).to_f32().min(1.0)
+        out.push(s[j] * (1.0 - u) + s[j + 1] * u)
+    }
+    out
+}
+
+/// A WAV file with two channels.
+pub fn wav(samples: [f32]) -> Vec<u8> {
+    let out = std.bytes.of_str("RIFF")
+    let size = samples.len().to_u32() * 2
+    out.push_u32_le(36 + size)
+    for b in std.bytes.of_str("WAVEfmt ") { out.push(b) }
+    for x in [16u32, 0x0002_0001, RATE, RATE * 4, 0x0010_0004] { out.push_u32_le(x) }
+    for b in std.bytes.of_str("data") { out.push(b) }
+    out.push_u32_le(size)
+    for s in samples { out.push_u16_le(sample16(s)) }
+    out
+}
+/// The bits of a sample of 16.
+pub fn sample16(x: f32) -> u16 { (x.clamp(-1.0, 1.0) * 32767.0).to_i16().to_u16() }
+
+test "what was written is read again, at any rate" {
+    let s: Vec<f32> = []
+    for i in 0..100u64 { for side in [0.5f32, -0.25] { s.push(side * i.to_f32() / 100.0) } }
+    let file = wav(s)
+    let back = read_wav(file)?
+    assert back.len() == 100 && (back[80] - 0.1).abs() < 0.001
+    // Half as many a second are twice as long.
+    file[24] = 0xC0
+    file[25] = 0x5D
+    let slow = read_wav(file)?
+    assert slow.len() == 200 && (slow[161] - 0.100625).abs() < 0.001
+    let small = std.bytes.of_str("RIFF....WAVEfmt ")
+    for x in [16u32, 0x0001_0001, RATE, RATE, 0x0008_0001] { small.push_u32_le(x) }
+    for b in std.bytes.of_str("data") { small.push(b) }
+    small.push_u32_le(3)
+    for b in [128u8, 192, 0] { small.push(b) }
+    assert read_wav(small)? == [0.0, 0.5, -1.0]
+    assert (try read_wav(std.bytes.of_str("no wave"))) is .Err(_)
+}

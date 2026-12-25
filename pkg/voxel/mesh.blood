@@ -8,6 +8,15 @@ namespace bve.voxel
 /// upper 24 bits, and below them the light of each corner, 2 bits each.
 @derive(Copy, Eq) pub struct Face { pub place: u32, pub look: u32 }
 
+/// Its lowest corner and its highest.
+pub fn Face.bounds(f: Face) -> (math.Vec3, math.Vec3) {
+    let (x, y, z) = ((f.place & 31).to_f32(), (f.place >> 5 & 31).to_f32(), (f.place >> 10 & 31).to_f32())
+    let (d, w, h) = (f.place >> 15 & 7, (f.place >> 18 & 31).to_f32() + 1.0, (f.place >> 23 & 31).to_f32() + 1.0)
+    let size = if d < 2 { math.Vec3.new(1.0, h, w) } else if d < 4 { math.Vec3.new(w, 1.0, h) } else { math.Vec3.new(w, h, 1.0) }
+    let low = math.Vec3.new(x, y, z)
+    (low, low.add(size))
+}
+
 /// The faces of a chunk or of a model. Water is apart, since it is drawn after all else.
 pub struct Mesh { pub solid: Vec<Face> = [], pub water: Vec<Face> = [] }
 pub fn Mesh.is_empty(m: Mesh) -> bool { m.solid.is_empty() && m.water.is_empty() }
@@ -158,6 +167,7 @@ test "a voxel alone has six faces in full light" {
     g.set(3, 4, 5, 1)
     let m = mesh(g.padded(ChunkAt { x: 0, y: 0, z: 0 }), one_material(.Solid))
     assert m.solid.len() == 6 && m.water.is_empty()
+    for f in m.solid { assert f.bounds() == (math.Vec3.new(3.0, 4.0, 5.0), math.Vec3.new(4.0, 5.0, 6.0)) }
     for f in m.solid { assert f.look == 0x123456FF && (f.place & 0x7FFF) == (3u32 | 4 << 5 | 5 << 10) }
 }
 

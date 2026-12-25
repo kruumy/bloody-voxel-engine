@@ -1,8 +1,9 @@
-/// `bve.motion`: springs, and models of several parts that move.
+/// `bve.motion`: springs, headings, paths, models of several parts, bits that fly about, and a camera that follows.
 Package {
     name: "bve.motion"
     deps: [
         Dep { name: "bve.voxel" }
+        Dep { name: "bve.terrain", allow_ffi: true, caps: [.Env] }
         Dep { name: "bve.render", allow_ffi: true, caps: [.Env] }
         Dep { name: "math", source: .Blood }
     ]

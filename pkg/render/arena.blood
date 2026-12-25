@@ -4,24 +4,57 @@ namespace bve.render
 struct Load { first: u32, bytes: Vec<u8> }
 
 /// The meshes that can be drawn. It is only told of here: [[Renderer.load]] puts them on the GPU.
-pub struct Store { priv arena: Arena, loads: Vec<Load> = [] }
+pub struct Store {
+    priv arena: Arena
+    loads: Vec<Load> = []
+    /// How many faces there is room for. It grows when it is needed, up to `MAX_FACES`.
+    room: u32
+    /// Meshes that found no room.
+    left_out: u64 = 0
+}
+priv const FIRST_FACES: u32 = 1 << 20
+/// 128 MB, which is what a GPU binds at most if it is not asked for more.
+const MAX_FACES: u32 = 1 << 24
 
-pub fn Store.new() -> Store { Store { arena: Arena.new(MAX_FACES) } }
+pub fn Store.new() -> Store {
+    let s = Store { arena: Arena.new(FIRST_FACES), room: FIRST_FACES }
+    let _ = s.add(cube_faces(), math.Vec3.splat(16.0))
+    s
+}
 
-/// Takes in a mesh. If there is no room for it, it is empty.
-pub fn Store.add(mut s: Store, m: bve.voxel.Mesh) -> Mesh {
+/// Takes in a mesh. `pivot` is what of it comes to be where it is drawn, in its own voxels. If there is no room for it even with
+/// all there can be, it is empty, and [[Store.left_out]] counts it.
+pub fn Store.add(mut s: Store, m: bve.voxel.Mesh, pivot: math.Vec3 = math.Vec3.ZERO) -> Mesh {
     let count = (m.solid.len() + m.water.len()).to_u32()
     if count == 0 { return Mesh {} }
-    let .Some(first) = s.arena.take(count) else { return Mesh {} }
+    let place = s.arena.take(count)
+    while place is .None && s.room < MAX_FACES {
+        s.arena.give(s.room, s.room)
+        s.room *= 2
+        place = s.arena.take(count)
+    }
+    let .Some(first) = place else {
+        s.left_out += 1
+        return Mesh {}
+    }
     let bytes: Vec<u8> = Vec.with_capacity(count.to_u64() * 8)
-    for f in m.solid { bytes.push_u64_le(f.place.to_u64() | f.look.to_u64() << 32) }
-    for f in m.water { bytes.push_u64_le(f.place.to_u64() | f.look.to_u64() << 32) }
+    let (low, high) = (math.Vec3.splat(32.0), math.Vec3.ZERO)
+    for i in 0..count.to_u64() {
+        let f = if i < m.solid.len() { m.solid[i] } else { m.water[i - m.solid.len()] }
+        bytes.push_u64_le(f.place.to_u64() | f.look.to_u64() << 32)
+        let (from, to) = f.bounds()
+        low = low.min(from)
+        high = high.max(to)
+    }
     s.loads.push(Load { first, bytes })
-    Mesh { first, solid: m.solid.len().to_u32(), water: m.water.len().to_u32() }
+    // Leaves sway a little beyond.
+    Mesh { first, solid: m.solid.len().to_u32(), water: m.water.len().to_u32(), pivot, middle: low.lerp(high, 0.5), radius: low.distance(high) * 0.5 + 0.12 }
 }
 
 /// Lets go of a mesh.
 pub fn Store.free(mut s: Store, m: Mesh) { s.arena.give(m.first, m.solid + m.water) }
+/// How many meshes were left out for want of room.
+pub fn Store.left_out(s: Store) -> u64 { s.left_out }
 
 @derive(Copy, Eq) priv struct Room { first: u32, count: u32 }
 

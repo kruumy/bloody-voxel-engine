@@ -6,8 +6,10 @@ namespace bve.app
 impl Game for Ball {
     fn take(mut g: Ball, path: str, bytes: [u8]) -> str { "" }
     fn orders(g: Ball) -> Vec<str> { ["drop Y [SPEED]"] }
-    fn tell(mut g: Ball, words: [str]) -> str {
-        g.y = (std.num.parse_f64(words[1]) ?? return "`${words[1]}` is no height").to_f32()
+    fn tell(mut g: Ball, o: Order) -> str {
+        if o.number(0) < 0.0 { return "it cannot be in the ground" }
+        g.y = o.number(0)
+        g.speed = o.number(1)
         ""
     }
     fn step(mut g: Ball, a: bve.input.Actions, mut m: bve.sound.Mixer) {
@@ -23,15 +25,11 @@ impl Game for Ball {
         }
     }
     fn draw(mut g: Ball, mut meshes: bve.render.Store, mut s: bve.render.Scene, between: f32) {}
-    fn errands(mut g: Ball) -> Vec<Errand> { [] }
-    fn go(g: Ball, e: Errand) -> Fetched { match e { .Fill(at) => .Filled(at, bve.voxel.Chunk.empty()), .Mesh(at) => .Meshed(at, bve.voxel.Mesh {}) } }
-    fn fetch(mut g: Ball, move f: Fetched) {}
     fn facts(g: Ball, mut f: Facts) {
         f.number("ball.y", g.y)
         f.number("jumps", g.jumps.to_f32())
         f.word("mood", if g.y > 0.0 { "glad" } else { "calm" })
     }
-    fn wishes(mut g: Ball) -> Wishes { Wishes {} }
 }
 
 /// How a script went: its wants as text, the steps it took, and whether all was well.
@@ -73,7 +71,7 @@ test "what is not so fails, and a wait that does ends the script" {
         assert !went("0 !expect bal.y != 5")?.is_well
         let w = went("0 !until ball.y > 5 20\n+0 !shot after")?
         assert !w.is_well && w.wants == ["20 failed"] && w.steps == 21
-        assert !went("0 !tell drop far")?.is_well
+        assert !went("0 !tell drop -1")?.is_well
     }
 }
 
@@ -87,9 +85,9 @@ test "a script ends by itself, once its films are full" {
 
 test "mistakes are found before anything is played" {
     provide { std.sys.Host } {
-        let wrong: [(str, str); 7] = [
+        let wrong: [(str, str); 8] = [
             ("0 !shoot x", "there is no cue `shoot`"), ("0 !shot", "`shot NAME`"), ("0 !expect ball.y == 0", "`==` is none of"), ("0 !tell go 1", "there is no order `go`, only drop"),
-            ("0 !tell drop", "`drop Y [SPEED]`"), ("0 !film fall 3 0", "`0` should be"), ("0 !until ball.y > 1 soon", "`soon` should be"),
+            ("0 !tell drop", "`drop Y [SPEED]`"), ("0 !tell drop far", "Y should be a number, not `far`"), ("0 !film fall 3 0", "`0` should be"), ("0 !until ball.y > 1 soon", "`soon` should be"),
         ]
         for w in wrong {
             let r = try went("0 jump 1\n${w.0}")

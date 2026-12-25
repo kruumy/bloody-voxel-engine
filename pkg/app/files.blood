@@ -106,6 +106,37 @@ priv fn copy(from: str, to: str) needs { std.sys.Fs } fails { Trouble } {
     } catch { _ => fail Trouble { message: "$from cannot be copied to $to" } }
 }
 
+/// Where a game is kept from one time to the next. Whatever goes wrong with that is said, but does not end the game.
+struct Saves { priv path: str }
+
+/// Loads what was saved, if anything was, and says what went wrong. What the game cannot read is set aside: the next save
+/// must not be the end of it.
+fn Saves.open<G: Game>(s: Setup, mut g: G) -> (Saves, str) needs { std.sys.Fs, std.sys.Env } {
+    let .Some(name) = s.save else { return (Saves { path: "" }, "") }
+    let path = save_path(s.title, name)
+    if !(std.sys.Fs.exists(path) ?? false) { return (Saves { path }, "") }
+    let wrong = try {
+        let text = std.sys.Fs.read_text(path)?
+        if text.is_empty() { "it is empty" } else { g.load(text) }
+    } catch { _ => "it cannot be read" }
+    if wrong.is_empty() { return (Saves { path }, "") }
+    let aside = "$path.broken"
+    try {
+        std.sys.Fs.write_atomic(aside, std.sys.Fs.read(path)?)?
+        (Saves { path }, "What was saved could not be loaded: $wrong. It is kept as $aside")
+    } catch { _ => (Saves { path: "" }, "What was saved could not be loaded, so nothing is saved now: $wrong. It is in $path") }
+}
+
+/// Saves the game, and says what went wrong. Either all of it is written, or the last save stays.
+fn Saves.keep(s: Saves, text: str) -> str needs { std.sys.Fs } {
+    if s.path.is_empty() { return "" }
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(s.path) ?? ".")?
+        std.sys.Fs.write_atomic(s.path, std.bytes.of_str(text))?
+        ""
+    } catch { _ => "The game could not be saved: ${s.path} cannot be written" }
+}
+
 /// Where a game is saved: in the player's own folder, which stays when the game is updated or cannot write beside itself.
 fn save_path(title: str, name: str) -> str needs { std.sys.Env } {
     let game: str = ""
