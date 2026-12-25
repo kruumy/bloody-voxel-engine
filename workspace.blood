@@ -13,5 +13,5 @@ Workspace {
         "vendor/bgpu/pkg/bgpu-window"
         "vendor/bgpu/pkg/bnaga"
     ]
-    toolchain: "0.0.22"
+    toolchain: "0.0.23"
 }

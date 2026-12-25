@@ -174,7 +174,7 @@ priv fn Menu.answer(mut m: Menu, rows: [Row], mut a: bve.input.Actions, dt: f32)
         .Button => if is_chosen { return .Chosen(row.id.clone()) },
         .Back => if is_chosen { return m.go_back() },
         .Page => if is_chosen { m.way.push(Place { name: row.id.clone() }) },
-        .Control { .. } => if is_chosen {
+        .Control => if is_chosen {
             let all: Vec<str> = []
             for r in rows { if r.kind is .Control { .. } { all.push(r.id.clone()) } }
             a.listen(row.id, all)
