@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 646 1224" role="img"><title>bve</title><defs>
+<linearGradient id="top" gradientUnits="userSpaceOnUse" x1="0" y1="20" x2="0" y2="870"><stop stop-color="#ff93ae"/><stop offset="1" stop-color="#ff5f7a"/></linearGradient>
+<linearGradient id="left" gradientUnits="userSpaceOnUse" x1="0" y1="20" x2="0" y2="870"><stop stop-color="#ff4258"/><stop offset="1" stop-color="#d01c37"/></linearGradient>
+<linearGradient id="right" gradientUnits="userSpaceOnUse" x1="0" y1="20" x2="0" y2="870"><stop stop-color="#c4182f"/><stop offset="1" stop-color="#8d0f22"/></linearGradient>
+<linearGradient id="bleft" gradientUnits="userSpaceOnUse" x1="0" y1="20" x2="0" y2="870"><stop stop-color="#7d1025"/><stop offset="1" stop-color="#520a19"/></linearGradient>
+<linearGradient id="bright" gradientUnits="userSpaceOnUse" x1="0" y1="20" x2="0" y2="870"><stop stop-color="#520a19"/><stop offset="1" stop-color="#2f050e"/></linearGradient>
+</defs>
+<path fill="url(#bright)" stroke="url(#bright)" stroke-width="1.5" stroke-linejoin="round" d="M453 445L496.3 420L496.3 370L539.6 345L539.6 395L582.9 420L582.9 520L366.4 645L366.4 545L409.7 570L453 545Z"/>
+<path fill="url(#bleft)" stroke="url(#bleft)" stroke-width="1.5" stroke-linejoin="round" d="M236.5 420L236.5 520L279.8 545L279.8 645L63.3 520L63.3 370L106.6 395L106.6 495L149.9 520L193.2 495L193.2 395Z"/>
+<path fill="url(#right)" stroke="url(#right)" stroke-width="1.5" stroke-linejoin="round" d="M323.1 370L626.2 195L626.2 395L582.9 420L582.9 320L496.3 370L496.3 420L453 445L453 545L409.7 570L409.7 420L366.4 445L366.4 695L323.1 720ZM193.2 395L193.2 495L149.9 520L149.9 370ZM323.1 820L366.4 795L366.4 845L323.1 870Z"/>
+<path fill="url(#left)" stroke="url(#left)" stroke-width="1.5" stroke-linejoin="round" d="M323.1 370L323.1 720L279.8 695L279.8 545L236.5 520L236.5 420L149.9 370L149.9 520L106.6 495L106.6 395L63.3 370L63.3 320L20 295L20 195ZM409.7 420L409.7 570L366.4 545L366.4 445ZM539.6 395L539.6 345L582.9 320L582.9 420ZM323.1 820L323.1 870L279.8 845L279.8 795Z"/>
+<path fill="url(#top)" stroke="url(#top)" stroke-width="1.5" stroke-linejoin="round" d="M323.1 370L20 195L323.1 20L626.2 195ZM323.1 770L366.4 795L323.1 820L279.8 795Z"/>
+<path fill="#dc1f3a" d="M104.9 895.7L156.2 895.7L156.2 998.4L207.6 998.4L207.6 1024.1L233.2 1024.1L233.2 1178.1L207.6 1178.1L207.6 1203.8L104.9 1203.8ZM181.9 1024.1L156.2 1024.1L156.2 1178.1L181.9 1178.1ZM258.9 998.4L310.3 998.4L310.3 1126.8L335.9 1126.8L335.9 998.4L387.3 998.4L387.3 1126.8L361.6 1126.8L361.6 1178.1L335.9 1178.1L335.9 1203.8L310.3 1203.8L310.3 1178.1L284.6 1178.1L284.6 1126.8L258.9 1126.8ZM438.6 998.4L515.7 998.4L515.7 1024.1L541.3 1024.1L541.3 1101.1L464.3 1101.1L464.3 1178.1L490 1178.1L490 1126.8L541.3 1126.8L541.3 1178.1L515.7 1178.1L515.7 1203.8L438.6 1203.8L438.6 1178.1L413 1178.1L413 1024.1L438.6 1024.1ZM490 1024.1L464.3 1024.1L464.3 1075.4L490 1075.4Z"/>
+</svg>

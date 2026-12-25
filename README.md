@@ -1,4 +1,10 @@
+<div align="center">
+
+<img src="assets/logo.svg" width="180" alt="bve">
+
 # Bloody Voxel Engine
+
+</div>
 
 A small, data-driven voxel ECS game engine in [Blood](https://github.com/anomalyco/blood), drawing with
 [bgpu](https://github.com/Joseluk/bgpu).
