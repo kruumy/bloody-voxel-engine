@@ -10,7 +10,7 @@ pub bundle System = { bve.render.Gpu, bgpu_window.System, bve.platform.Native, s
 ///
 /// - none: in a window.
 /// - `play SCRIPT [OUT] [WIDTHxHEIGHT]`: from a script, without a window. Pictures go to the folder `OUT`.
-/// - `watch SCRIPT`: in a window, where the script plays first.
+/// - `watch SCRIPT [OUT]`: in a window, where the script plays first. Pictures go to the folder `OUT`.
 /// - `pack FOLDER [--single]`: puts the game into a folder to give to players: the program with its files beside it, or with
 ///   them inside.
 /// - `vox SCULPTURE OUT`: writes a sculpture as a model for MagicaVoxel, with no game at all.
@@ -23,11 +23,11 @@ pub fn run<G: Game>(mut g: G, s: Setup) -> u8 needs { System } {
                 if play_script(mut g, s, std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "out", width, height)? > 0 { 1 } else { 0 }
             }
             "" => {
-                run_window(mut g, s, .None)?
+                run_window(mut g, s, .None, "")?
                 0
             }
             "watch" => {
-                run_window(mut g, s, .Some(std.sys.Env.arg(1) ?? ""))?
+                run_window(mut g, s, .Some(std.sys.Env.arg(1) ?? ""), std.sys.Env.arg(2) ?? "out")?
                 0
             }
             "pack" => {
@@ -41,7 +41,7 @@ pub fn run<G: Game>(mut g: G, s: Setup) -> u8 needs { System } {
                 0
             }
             _ => {
-                std.sys.Stdio.eprintln("it knows `play SCRIPT [OUT] [WIDTHxHEIGHT]`, `watch SCRIPT`, `pack FOLDER [--single]` and `vox SCULPTURE OUT`, not `$how`")
+                std.sys.Stdio.eprintln("it knows `play SCRIPT [OUT] [WIDTHxHEIGHT]`, `watch SCRIPT [OUT]`, `pack FOLDER [--single]` and `vox SCULPTURE OUT`, not `$how`")
                 2
             }
         }
@@ -66,7 +66,7 @@ priv fn size_in(text: str) -> (u32, u32) {
 
 priv struct Watched { path: str, bytes: Vec<u8> }
 
-priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>) needs { System } fails { Trouble, bgpu.Error, bgpu_window.Error } {
+priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>, out: str) needs { System } fails { Trouble, bgpu.Error, bgpu_window.Error } {
     let a = bve.input.Actions.new(s.actions.clone())
     let files = Files.find()?
     read_files(mut g, s, files, mut a)?
@@ -204,8 +204,8 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>) needs { Sys
         r.load(device, mut meshes)
 
         for name in std.mem.replace(mut shots, []) {
-            write("out/window/$name.png", snap(device, r, scene, config.width, config.height, format)?.to_png())?
-            print("$step shot out/window/$name.png")
+            write("$out/$name.png", snap(device, r, scene, config.width, config.height, format)?.to_png())?
+            print("$step shot $out/$name.png")
         }
         if shows_facts {
             let f = Facts {}
