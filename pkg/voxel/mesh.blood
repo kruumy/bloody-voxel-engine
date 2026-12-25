@@ -1,0 +1,177 @@
+/// The faces of voxels, as the GPU takes them.
+namespace bve.voxel
+
+/// One rectangle of voxels that look the same, in 8 bytes.
+///
+/// `place` has, from the lowest bit: x, y and z of the lowest voxel (5 bits each), which way it looks (3 bits, in the order
+/// -x +x -y +y -z +z), its width and height less one (5 bits each), and its [[Kind]] (2 bits). `look` has the color in the
+/// upper 24 bits, and below them the light of each corner, 2 bits each.
+@derive(Copy, Eq) pub struct Face { pub place: u32, pub look: u32 }
+
+/// The faces of a chunk or of a model. Water is apart, since it is drawn after all else.
+pub struct Mesh { pub solid: Vec<Face> = [], pub water: Vec<Face> = [] }
+pub fn Mesh.is_empty(m: Mesh) -> bool { m.solid.is_empty() && m.water.is_empty() }
+
+/// With one voxel more on each side than what is meshed.
+priv const PAD: i32 = 34
+priv const PADDED: u64 = 39304
+@inline priv fn pad_index(x: i32, y: i32, z: i32) -> u64 { ((y + 1) * PAD * PAD + (z + 1) * PAD + x + 1).to_u64() }
+
+/// The voxels of a chunk, with those around it.
+pub fn Grid.padded(g: Grid, at: ChunkAt) -> Vec<u16> { g.padded_from(at.x * 32, at.y * 32, at.z * 32) }
+
+/// The same, from any voxel on.
+pub fn Grid.padded_from(g: Grid, x0: i32, y0: i32, z0: i32) -> Vec<u16> {
+    let out = Vec.filled(PADDED, AIR)
+    for cy in (y0 - 1) >> 5..((y0 + 32) >> 5) + 1 {
+        for cz in (z0 - 1) >> 5..((z0 + 32) >> 5) + 1 {
+            for cx in (x0 - 1) >> 5..((x0 + 32) >> 5) + 1 {
+                let .Some(c) = g.chunk(ChunkAt { x: cx, y: cy, z: cz }) else { continue }
+                let (ax, bx) = overlap(cx, x0)
+                let (ay, by) = overlap(cy, y0)
+                let (az, bz) = overlap(cz, z0)
+                for y in ay..by {
+                    for z in az..bz {
+                        for x in ax..bx { out[pad_index(x - x0, y - y0, z - z0)] = c.cells[cell_index(x, y, z)] }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What a chunk has of the padded range that starts before `from`.
+priv fn overlap(chunk: i32, from: i32) -> (i32, i32) { (std.num.max(chunk * 32, from - 1), std.num.min(chunk * 32 + 32, from + 33)) }
+
+/// For each direction: the way out, and the ways along which width and height go.
+priv const OUT: [[i32; 3]; 6] = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]]
+priv const ALONG_U: [[i32; 3]; 6] = [[0, 0, 1], [0, 0, 1], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0]]
+priv const ALONG_V: [[i32; 3]; 6] = [[0, 1, 0], [0, 1, 0], [0, 0, 1], [0, 0, 1], [0, 1, 0], [0, 1, 0]]
+
+@inline priv fn step_of(d: [i32; 3]) -> i64 { (d[1] * PAD * PAD + d[2] * PAD + d[0]).to_i64() }
+@inline priv fn kind_bits(k: Kind) -> u32 { match k { .Solid => 0, .Glow => 1, .Leaf => 2, .Water => 3 } }
+
+/// The light of a corner: 3 if nothing is near, 0 if it is a nook.
+@inline
+priv fn corner(a: bool, b: bool, c: bool) -> u32 {
+    if a && b { return 0 }
+    (if a { 0u32 } else { 1 }) + (if b { 0u32 } else { 1 }) + (if c { 0u32 } else { 1 })
+}
+
+/// Makes the faces of what [[Grid.padded]] gave. Those that touch and look the same become one.
+pub fn mesh(cells: [u16], palette: Palette) -> Mesh {
+    let out = Mesh {}
+    let is_opaque: Vec<bool> = [i > 0 && !(palette.material(i.to_u16()).kind is .Water) for i in 0..palette.len()]
+    // What each cell of a slice shows: its place bits above its look, or 0 for nothing.
+    let mask: [u64; 1024] = [0; 1024]
+    for d in 0..6 {
+        let (n, u, v) = (OUT[d], ALONG_U[d], ALONG_V[d])
+        let (to_n, to_u, to_v) = (step_of(n), step_of(u), step_of(v))
+        for s in 0i32..32 {
+            let shown: u32 = 0
+            for j in 0i32..32 {
+                for i in 0i32..32 {
+                    let k = (j * 32 + i).to_u64()
+                    mask[k] = 0
+                    let at = pad_index(slice_x(d, s, i), slice_y(d, s, j), slice_z(d, s, i, j)).to_i64()
+                    let voxel = cells[at.to_u64()]
+                    if voxel == AIR { continue }
+                    let ahead = cells[(at + to_n).to_u64()]
+                    if is_opaque[ahead.to_u64()] || ahead == voxel { continue }
+                    let m = palette.material(voxel)
+                    let light: u32 = 0xFF
+                    if is_opaque[voxel.to_u64()] {
+                        let f = at + to_n
+                        let left = is_opaque[cells[(f - to_u).to_u64()].to_u64()]
+                        let right = is_opaque[cells[(f + to_u).to_u64()].to_u64()]
+                        let down = is_opaque[cells[(f - to_v).to_u64()].to_u64()]
+                        let up = is_opaque[cells[(f + to_v).to_u64()].to_u64()]
+                        light = corner(left, down, is_opaque[cells[(f - to_u - to_v).to_u64()].to_u64()])
+                            | corner(right, down, is_opaque[cells[(f + to_u - to_v).to_u64()].to_u64()]) << 2
+                            | corner(right, up, is_opaque[cells[(f + to_u + to_v).to_u64()].to_u64()]) << 4
+                            | corner(left, up, is_opaque[cells[(f - to_u + to_v).to_u64()].to_u64()]) << 6
+                    }
+                    mask[k] = 1u64 << 63 | kind_bits(m.kind).to_u64() << 32 | m.color.to_u64() << 8 | light.to_u64()
+                    shown += 1
+                }
+            }
+            if shown > 0 { merge(mut mask, d.to_u32(), s, mut out) }
+        }
+    }
+    out
+}
+
+@inline priv fn slice_x(d: u64, s: i32, i: i32) -> i32 { if d < 2 { s } else { i } }
+@inline priv fn slice_y(d: u64, s: i32, j: i32) -> i32 { if d == 2 || d == 3 { s } else { j } }
+@inline priv fn slice_z(d: u64, s: i32, i: i32, j: i32) -> i32 { if d < 2 { i } else { if d < 4 { j } else { s } } }
+
+/// Whether all four corners have the same light, so that the face can be stretched.
+@inline
+priv fn is_even(look: u64) -> bool {
+    let l = look & 0xFF
+    l == 0xFF || l == 0xAA || l == 0x55 || l == 0
+}
+
+priv fn merge(mut mask: [u64; 1024], d: u32, s: i32, mut out: Mesh) {
+    for j in 0u64..32 {
+        let i: u64 = 0
+        while i < 32 {
+            let m = mask[j * 32 + i]
+            if m == 0 {
+                i += 1
+                continue
+            }
+            let (w, h): (u64, u64) = (1, 1)
+            if is_even(m) {
+                while i + w < 32 && mask[j * 32 + i + w] == m { w += 1 }
+                while j + h < 32 {
+                    let is_same = true
+                    for k in i..i + w { if mask[(j + h) * 32 + k] != m { is_same = false } }
+                    if !is_same { break }
+                    h += 1
+                }
+            }
+            for y in j..j + h { for x in i..i + w { mask[y * 32 + x] = 0 } }
+            let (x, y, z) = (slice_x(d.to_u64(), s, i.to_i32()), slice_y(d.to_u64(), s, j.to_i32()), slice_z(d.to_u64(), s, i.to_i32(), j.to_i32()))
+            let kind = (m >> 32 & 3).to_u32()
+            let face = Face {
+                place: x.to_u32() | y.to_u32() << 5 | z.to_u32() << 10 | d << 15 | (w - 1).to_u32() << 18 | (h - 1).to_u32() << 23 | kind << 28,
+                look: (m & 0xFFFF_FFFF).to_u32(),
+            }
+            if kind == 3 { out.water.push(face) } else { out.solid.push(face) }
+            i += w
+        }
+    }
+}
+
+priv fn one_material(kind: Kind) -> Palette {
+    let p = Palette.new()
+    let _ = p.define("stuff", Material { color: 0x123456, kind })
+    p
+}
+
+test "a voxel alone has six faces in full light" {
+    let g = Grid.new()
+    g.set(3, 4, 5, 1)
+    let m = mesh(g.padded(ChunkAt { x: 0, y: 0, z: 0 }), one_material(.Solid))
+    assert m.solid.len() == 6 && m.water.is_empty()
+    for f in m.solid { assert f.look == 0x123456FF && (f.place & 0x7FFF) == (3u32 | 4 << 5 | 5 << 10) }
+}
+
+test "a floor is one face from above, and water between water has none" {
+    let g = Grid.new()
+    for x in 0i32..32 { for z in 0i32..32 { g.set(x, 0, z, 1) } }
+    assert mesh(g.padded(ChunkAt { x: 0, y: 0, z: 0 }), one_material(.Solid)).solid.len() == 6
+    assert mesh(g.padded(ChunkAt { x: 0, y: 0, z: 0 }), one_material(.Water)).water.len() == 6
+}
+
+test "faces between chunks are not made, and corners there are dark" {
+    let g = Grid.new()
+    g.set(31, 0, 0, 1)
+    g.set(32, 0, 0, 1)
+    g.set(32, 1, 0, 1)
+    let m = mesh(g.padded(ChunkAt { x: 0, y: 0, z: 0 }), one_material(.Solid))
+    assert m.solid.len() == 5
+    for f in m.solid { if (f.place >> 15 & 7) == 3 { assert f.look != 0x123456FF } }
+}

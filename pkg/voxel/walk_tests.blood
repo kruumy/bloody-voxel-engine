@@ -1,0 +1,53 @@
+namespace bve.voxel
+
+priv fn scene(text: str) -> (Grid, Palette) {
+    let p = Palette.new()
+    let _ = p.define("a", Material { color: 0xFFFFFF })
+    let s = sculpt(text, mut p) ?? Sculpture { grid: Grid.new(), parts: [], marks: [] }
+    let Sculpture { grid, .. } = move s
+    (grid, p)
+}
+priv const PANDA: Body = Body { radius: 0.5, height: 2.4 }
+
+test "a ray stops at the face it meets" {
+    let (g, p) = scene("box 5 0 0 1 4 4 a")
+    let hit = g.cast(p, math.Vec3.new(0.5, 1.5, 1.5), math.Vec3.X, 20.0)
+    assert hit is .Some(h) && (h.far - 4.5).abs() < 0.001 && h.normal == math.Vec3.NEG_X && h.cell == [5, 1, 1]
+    assert g.cast(p, math.Vec3.new(0.5, 1.5, 1.5), math.Vec3.X, 4.0) is .None
+    assert g.cast(p, math.Vec3.new(0.5, 1.5, 1.5), math.Vec3.NEG_X, 50.0) is .None
+}
+
+test "stairs are a ramp, and a ledge is an edge" {
+    let (g, p) = scene("box 0 0 0 4 1 4 a\nbox 4 0 0 4 2 4 a\nbox 8 0 0 4 9 4 a")
+    let last: f32 = 1.0
+    for i in 0..40 {
+        let x = 2.0 + i.to_f32() * 0.1
+        let y = if g.ground(p, math.Vec3.new(x, last, 2.0), 1.05, 1.0) is .Some(s) { s.y } else { -9.0 }
+        assert y >= last - 0.001 && y - last < 0.12
+        last = y
+    }
+    assert (last - 2.0).abs() < 0.001
+    assert g.ground(p, math.Vec3.new(20.0, 1.0, 2.0), 1.0, 5.0) is .None
+}
+
+test "a long slope of steps falls evenly" {
+    let (g, p) = scene("box 0 0 0 2 1 9 a\nbox 2 0 0 2 2 9 a\nbox 4 0 0 2 3 9 a\nbox 6 0 0 2 4 9 a\nbox 8 0 0 2 5 9 a")
+    let s = g.slope(p, math.Vec3.new(5.0, 3.0, 4.5), 4)
+    assert (s.x - 0.5).abs() < 0.13 && s.y == 0.0
+}
+
+test "walls stop a fast body, and it slides along them" {
+    let (g, p) = scene("box 5 0 -20 1 6 40 a")
+    let at = math.Vec3.new(0.0, 0.0, 0.0)
+    let touch = g.move_body(p, PANDA, mut at, math.Vec3.new(30.0, 0.0, 3.0))
+    assert (at.x - 4.5).abs() < 0.01 && (at.z - 3.0).abs() < 0.01
+    assert touch.wall is .Some(n) && n.distance(math.Vec3.NEG_X) < 0.001
+}
+
+test "a head stops at the ceiling, and a step is no wall" {
+    let (g, p) = scene("box -5 4 -5 10 1 10 a\nbox 1 0 -5 3 1 10 a")
+    let at = math.Vec3.new(0.0, 0.0, 0.0)
+    assert g.move_body(p, PANDA, mut at, math.Vec3.new(0.0, 5.0, 0.0)).is_ceiling && at.y < 1.61 && at.y > 1.5
+    let low = math.Vec3.new(0.0, 0.0, 0.0)
+    assert g.move_body(p, PANDA, mut low, math.Vec3.new(1.5, 0.0, 0.0)).wall is .None
+}

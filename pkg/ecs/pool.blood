@@ -1,0 +1,88 @@
+/// Columns of components.
+namespace bve.ecs
+
+/// The components of one kind, packed without gaps in `items`, in no order that lasts.
+pub struct Pool<T> {
+    /// Walk it freely, but add and remove only through the pool.
+    pub items: Vec<T> = []
+    /// Whose each item is.
+    priv owners: Vec<Entity> = []
+    /// Where the item of each slot is, plus one, or 0 if it has none.
+    priv places: Vec<u32> = []
+}
+
+pub fn Pool.new<T>() -> Pool<T> { Pool<T> {} }
+pub fn Pool.len<T>(p: Pool<T>) -> u64 { p.items.len() }
+/// Whose the item at a place is.
+@inline pub fn Pool.entity_at<T>(p: Pool<T>, at: u64) -> Entity { p.owners[at] }
+
+/// Where the component of an entity is in `items`, until something is removed.
+@inline
+pub fn Pool.slot<T>(p: Pool<T>, e: Entity) -> Option<u64> {
+    let i = e.slot.to_u64()
+    if i >= p.places.len() { return .None }
+    let at = p.places[i].to_u64()
+    if at == 0 || p.owners[at - 1] != e { return .None }
+    .Some(at - 1)
+}
+
+pub fn Pool.has<T>(p: Pool<T>, e: Entity) -> bool { p.slot(e) is .Some(_) }
+
+/// Gives an entity a component, in place of the one it had.
+pub fn Pool.set<T>(mut p: Pool<T>, e: Entity, move x: T) {
+    if p.slot(e) is .Some(at) {
+        p.items[at] = move x
+        return
+    }
+    let i = e.slot.to_u64()
+    while p.places.len() <= i { p.places.push(0) }
+    p.items.push(move x)
+    p.owners.push(e)
+    p.places[i] = p.items.len().to_u32()
+}
+
+/// The component of an entity, to read.
+pub fn Pool.get<T>(p: Pool<T>, e: Entity) -> Option<view T> from { p } {
+    if p.slot(e) is .Some(at) { p.items.get_view(at) } else { .None }
+}
+
+/// Takes the component from an entity. The last item moves to its place.
+pub fn Pool.remove<T>(mut p: Pool<T>, e: Entity) {
+    let .Some(at) = p.slot(e) else { return }
+    let last = p.items.len() - 1
+    p.places[p.owners[last].slot.to_u64()] = (at + 1).to_u32()
+    p.places[e.slot.to_u64()] = 0
+    p.items.swap(at, last)
+    p.owners.swap(at, last)
+    p.items.truncate(last)
+    p.owners.truncate(last)
+}
+
+pub fn Pool.remove_all<T>(mut p: Pool<T>, gone: [Entity]) { for e in gone { p.remove(e) } }
+
+test "items stay packed and belong to who they were given" {
+    let w = Entities.new()
+    let p: Pool<str> = Pool.new()
+    let (a, b, c) = (w.spawn(), w.spawn(), w.spawn())
+    p.set(a, "a")
+    p.set(b, "b")
+    p.set(c, "c")
+    p.set(b, "bb")
+    p.remove(a)
+    assert p.len() == 2 && !p.has(a)
+    assert p.get(b) is .Some(x) && x == "bb"
+    assert p.get(c) is .Some(y) && y == "c"
+    for i in 0..p.len() { assert p.slot(p.entity_at(i)) == .Some(i) }
+}
+
+test "an entity that is gone does not find what its slot has now" {
+    let w = Entities.new()
+    let p: Pool<u32> = Pool.new()
+    let a = w.spawn()
+    p.set(a, 1)
+    w.despawn(a)
+    p.remove_all(w.take_doomed())
+    let b = w.spawn()
+    p.set(b, 2)
+    assert a.slot == b.slot && !p.has(a) && p.has(b)
+}

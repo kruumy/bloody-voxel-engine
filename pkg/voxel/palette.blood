@@ -1,0 +1,51 @@
+/// What voxels are made of.
+namespace bve.voxel
+
+/// How a material is drawn, and whether bodies stop at it.
+@derive(Copy, Eq, Show) pub enum Kind {
+    Solid,
+    /// Solid, and gives light of its own.
+    Glow,
+    /// Solid, and moves in the wind.
+    Leaf,
+    /// Bodies go through it, and the light too.
+    Water,
+}
+
+/// One color, as each voxel has only one.
+@derive(Copy, Eq) pub struct Material {
+    /// `0xRRGGBB`, in sRGB.
+    pub color: u32
+    pub kind: Kind = .Solid
+}
+
+/// The voxel that is not there.
+pub const AIR: u16 = 0
+
+/// The materials that voxels name by number.
+pub struct Palette {
+    priv materials: Vec<Material>
+    priv numbers: Map<str, u16>
+}
+
+pub fn Palette.new() -> Palette { Palette { materials: [Material { color: 0 }], numbers: Map.new() } }
+
+/// Adds a material, or changes the one with this name, and gives its number.
+pub fn Palette.define(mut p: Palette, name: str, m: Material) -> u16 {
+    if p.find(name) is .Some(n) {
+        p.materials[n.to_u64()] = m
+        return n
+    }
+    let n = p.materials.len().to_u16()
+    p.materials.push(m)
+    p.numbers.insert(name.clone(), n)
+    n
+}
+
+/// The number of a name.
+pub fn Palette.find(p: Palette, name: str) -> Option<u16> { p.numbers.lookup_str(name) }
+@inline pub fn Palette.material(p: Palette, voxel: u16) -> Material { p.materials[voxel.to_u64()] }
+pub fn Palette.len(p: Palette) -> u64 { p.materials.len() }
+
+/// Whether bodies stop at it.
+@inline pub fn Palette.is_solid(p: Palette, voxel: u16) -> bool { voxel != AIR && !(p.materials[voxel.to_u64()].kind is .Water) }

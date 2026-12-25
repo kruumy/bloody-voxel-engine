@@ -1,0 +1,5 @@
+/// `bve.ecs`: entities, and columns of components that are fast to walk.
+Package {
+    name: "bve.ecs"
+    caps: []
+}

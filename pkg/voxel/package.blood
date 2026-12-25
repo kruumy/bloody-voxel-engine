@@ -1,0 +1,9 @@
+/// `bve.voxel`: what voxels are, where they are, how to sculpt them from text, and how to walk on them.
+Package {
+    name: "bve.voxel"
+    deps: [
+        Dep { name: "math", source: .Blood }
+        Dep { name: "noise", source: .Blood }
+    ]
+    caps: []
+}

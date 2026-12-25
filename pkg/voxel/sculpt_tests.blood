@@ -1,0 +1,54 @@
+namespace bve.voxel
+
+test "shapes, carving and painting" {
+    let p = Palette.new()
+    let s = sculpt("
+        color a 102030
+        color b 405060 glow   // a comment
+        box 0 0 0  4 2 1  a
+        carve box 0 1 0  1 1 1
+        paint box -5 0 0  6 1 1  b
+        fill box 0 0 0  5 1 1  b", mut p)?
+    let (a, b) = (p.find("a") ?? 0, p.find("b") ?? 0)
+    assert s.grid.at(0, 0, 0) == b && s.grid.at(1, 0, 0) == a && s.grid.at(4, 0, 0) == b
+    assert s.grid.at(0, 1, 0) == AIR && s.grid.at(-1, 0, 0) == AIR
+    assert p.material(b) == Material { color: 0x405060, kind: .Glow }
+}
+
+test "stamps turn, flip and nest, and marks go with them" {
+    let p = Palette.new()
+    let s = sculpt("
+        color a FFFFFF
+        define arm
+        box 0 0 0  3 1 1  a
+        mark tip 2.5 0 0.5 size=4
+        end
+        define both
+        stamp arm 0 0 0
+        stamp arm 0 1 0 1
+        end
+        stamp both 10 0 0 2", mut p)?
+    assert s.grid.at(8, 0, 0) == 1 && s.grid.at(12, 0, 0) == AIR
+    assert s.grid.at(10, 1, -2) == 1
+    assert s.marks.len() == 2 && s.marks[0].at == math.Vec3.new(8.5, 0.0, 0.5) && s.marks[0].number("size", 0.0) == 4.0
+}
+
+test "parts hang on each other, and a mirror fills both sides" {
+    let p = Palette.new()
+    let s = sculpt("
+        color a FFFFFF
+        part body - 0 0 0
+        mirror on
+        box 1 0 0  1 1 1  a
+        mirror off
+        part head body 0 5 0
+        box 0 0 0  1 1 1  a", mut p)?
+    assert s.parts.len() == 2 && s.parts[1].parent == .Some(0) && s.parts[1].joint.y == 5.0
+    assert s.parts[0].grid.at(1, 0, 0) == 1 && s.parts[0].grid.at(-2, 0, 0) == 1 && s.parts[0].grid.at(-1, 0, 0) == AIR
+}
+
+test "a mistake says its line" {
+    let p = Palette.new()
+    let r = try { sculpt("color a FFFFFF\nbox 0 0 zero 1 1 1 a", mut p)? }
+    assert r is .Err(e) && e.text() == "line 2: z should be a number, not `zero`"
+}

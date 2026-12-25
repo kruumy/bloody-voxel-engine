@@ -1,0 +1,84 @@
+/// Entities and their components.
+///
+/// A world is a plain struct that the game writes: one [[Entities]], and one [[Pool]] for each kind of component. So every
+/// component has its own type, a system is a function that takes the pools it needs, and the compiler checks who writes what.
+///
+/// ```blood
+/// struct World { entities: bve.ecs.Entities, places: bve.ecs.Pool<Place>, speeds: bve.ecs.Pool<Speed> }
+///
+/// fn drift(mut places: bve.ecs.Pool<Place>, speeds: bve.ecs.Pool<Speed>, dt: f32) {
+///     for i in 0..speeds.len() {
+///         let e = speeds.entity_at(i)
+///         if places.slot(e) is .Some(p) { places.items[p].x += speeds.items[i].x * dt }
+///     }
+/// }
+/// ```
+namespace bve.ecs
+
+/// Something in the world. It is a number, and what it is like is in the pools. One that was despawned never comes back:
+/// its slot is used again with another generation.
+@derive(Copy, Eq, Hash, Show) pub struct Entity {
+    pub slot: u32
+    pub generation: u32
+}
+
+/// No entity: no world ever gives it out.
+pub const Entity.NONE: Entity = Entity { slot: 0xFFFF_FFFF, generation: 0 }
+pub fn Entity.is_none(e: Entity) -> bool { e.slot == 0xFFFF_FFFF }
+
+/// Which entities there are.
+pub struct Entities {
+    /// By slot. It is odd while the slot is in use.
+    priv generations: Vec<u32> = []
+    priv free: Vec<u32> = []
+    /// Asked to go, and gone after [[Entities.take_doomed]].
+    priv doomed: Vec<Entity> = []
+}
+
+pub fn Entities.new() -> Entities { Entities {} }
+
+pub fn Entities.spawn(mut w: Entities) -> Entity {
+    if (try w.free.pop()).ok() is .Some(slot) {
+        w.generations[slot.to_u64()] += 1
+        return Entity { slot, generation: w.generations[slot.to_u64()] }
+    }
+    w.generations.push(1)
+    Entity { slot: (w.generations.len() - 1).to_u32(), generation: 1 }
+}
+
+pub fn Entities.is_alive(w: Entities, e: Entity) -> bool {
+    e.slot.to_u64() < w.generations.len() && w.generations[e.slot.to_u64()] == e.generation
+}
+
+/// How many there are.
+pub fn Entities.len(w: Entities) -> u64 { w.generations.len() - w.free.len() }
+
+/// Marks an entity to go. It stays whole until the end of the step, so that systems can still look at it.
+pub fn Entities.despawn(mut w: Entities, e: Entity) {
+    if w.is_alive(e) && !w.doomed.contains(e) { w.doomed.push(e) }
+}
+
+/// Ends the entities that were marked, and gives them so that the pools can let go of them too.
+pub fn Entities.take_doomed(mut w: Entities) -> Vec<Entity> {
+    let gone = std.mem.replace(mut w.doomed, [])
+    for e in gone {
+        w.generations[e.slot.to_u64()] += 1
+        w.free.push(e.slot)
+    }
+    gone
+}
+
+test "a slot is used again with another generation" {
+    let w = Entities.new()
+    let a = w.spawn()
+    let b = w.spawn()
+    assert a != b && w.len() == 2
+    w.despawn(a)
+    w.despawn(a)
+    assert w.is_alive(a)
+    assert w.take_doomed() == [a]
+    assert !w.is_alive(a) && w.is_alive(b) && w.len() == 1
+    let c = w.spawn()
+    assert c.slot == a.slot && c != a && w.is_alive(c) && !w.is_alive(a)
+    assert !w.is_alive(Entity.NONE)
+}

@@ -1,0 +1,354 @@
+/// Sculpting voxels from text.
+///
+/// A sculpture is a text with a command on each line. It can be a whole world or a character of several parts, and it is
+/// what a person or an agent edits: there is no editor to learn and no binary file. Lengths are in voxels.
+///
+/// ```text
+/// color grass 5DBB3F            // name, RRGGBB, then maybe glow, leaf or water
+/// box 0 0 0  8 1 8  grass       // lowest corner, size, material
+/// ball 4 5 4  3 3 3  leaf       // middle and half sizes, which can have fractions
+/// ```
+///
+/// - Shapes: `box X Y Z W H D MAT`, `ball X Y Z RX RY RZ MAT`, `cone X Y Z R0 R1 H MAT` (from the middle of the bottom, with the
+///   radius at each end), `line X Y Z X Y Z R MAT`, `island X Y Z RX RZ DEPTH TOP SOIL ROCK` (flat above, ragged below) and
+///   `hill X Y Z RX RZ H TOP SOIL ROCK` (terraces, each one voxel high).
+/// - A shape after `carve` takes voxels away and names no material. After `fill` it only goes where there is air, and after
+///   `paint` only where there is not.
+/// - `MAT` can be several with `|` between, as in `stone|moss`: they lie in patches.
+/// - `mirror on` does each shape again at the other side of x = 0, until `mirror off`.
+/// - `define NAME` to `end` keeps commands for `stamp NAME X Y Z [TURNS] [flip]`, where a turn is a quarter.
+/// - `strew NAME COUNT X Z RX RZ SEED [ON]` stamps on the ground here and there, on the material `ON` if one is named.
+/// - `part NAME PARENT X Y Z` begins another part, whose joint is at that place of the parent. `-` is no parent.
+/// - `mark NAME X Y Z [KEY=VALUE ...]` leaves a note for the game, such as where something lives.
+namespace bve.voxel
+
+/// Which line is wrong, and why.
+@derive(Eq) pub struct SculptError { pub line: u64, pub message: str }
+pub fn SculptError.text(e: SculptError) -> str { "line ${e.line}: ${e.message}" }
+
+/// One piece of a model that moves.
+pub struct Part {
+    pub name: str
+    /// Which part it hangs on, by index, or `.None` for the root.
+    pub parent: Option<u64>
+    /// Where its origin is, in the voxels of the parent.
+    pub joint: math.Vec3
+    pub grid: Grid
+}
+
+/// A note at a place.
+pub struct Mark { pub name: str, pub at: math.Vec3, pub turns: i32, pub values: Map<str, str> }
+/// A number of the note.
+pub fn Mark.number(m: Mark, key: str, fallback: f32) -> f32 {
+    let .Some(t) = m.values.get_view_str(key) else { return fallback }
+    (std.num.parse_f64(t) ?? fallback.to_f64()).to_f32()
+}
+pub fn Mark.word(m: Mark, key: str, fallback: str) -> str { m.values.lookup_str(key) ?? fallback.clone() }
+
+/// What a text came to.
+pub struct Sculpture {
+    pub grid: Grid
+    pub parts: Vec<Part>
+    pub marks: Vec<Mark>
+}
+/// Which part has this name.
+pub fn Sculpture.part(s: Sculpture, name: str) -> Option<u64> {
+    for i in 0..s.parts.len() { if s.parts[i].name == name { return .Some(i) } }
+    .None
+}
+
+@derive(Copy, Eq) priv enum How { Put, Fill, Paint, Carve }
+/// Where a stamp lies: first it is flipped, then turned, then moved.
+@derive(Copy) priv struct Frame { x: i32 = 0, y: i32 = 0, z: i32 = 0, turns: i32 = 0, flip: bool = false }
+
+priv fn turned(turns: i32, x: f32, z: f32) -> (f32, f32) {
+    match turns & 3 { 0 => (x, z), 1 => (-z, x), 2 => (-x, -z), _ => (z, -x) }
+}
+priv fn Frame.of(f: Frame, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
+    let fx = if f.flip { -x } else { x }
+    let (tx, tz) = match f.turns & 3 { 0 => (fx, z), 1 => (-z, fx), 2 => (-fx, -z), _ => (z, -fx) }
+    (tx + f.x, y + f.y, tz + f.z)
+}
+/// Where a point is, for which the middle of a voxel stays the middle.
+priv fn Frame.point(f: Frame, p: math.Vec3) -> math.Vec3 {
+    let x = p.x - 0.5
+    let (tx, tz) = turned(f.turns, if f.flip { -x } else { x }, p.z - 0.5)
+    math.Vec3.new(tx + 0.5 + f.x.to_f32(), p.y + f.y.to_f32(), tz + 0.5 + f.z.to_f32())
+}
+priv fn Frame.within(outer: Frame, inner: Frame) -> Frame {
+    let (x, y, z) = outer.of(inner.x, inner.y, inner.z)
+    // Turning the other way is what a flip makes of a turn.
+    let turns = if outer.flip { outer.turns - inner.turns } else { outer.turns + inner.turns }
+    Frame { x, y, z, turns: turns & 3, flip: outer.flip != inner.flip }
+}
+
+@derive(Copy) priv struct Span { from: u64, to: u64 }
+
+priv struct Sculptor {
+    lines: Vec<str>
+    out: Sculpture
+    stamps: Map<str, Span>
+    is_mirrored: bool = false
+    noise: noise.Noise
+    /// How deep the stamps are within each other.
+    depth: u32 = 0
+}
+
+/// Runs a sculpture. Its colors go to `palette`, where other sculptures can find them.
+pub fn sculpt(text: str, mut palette: Palette) -> Sculpture fails { SculptError } {
+    let s = Sculptor {
+        lines: text.lines(), out: Sculpture { grid: Grid.new(), parts: [], marks: [] }, stamps: Map.new(), noise: noise.Noise { seed: 7 },
+    }
+    let n = s.lines.len()
+    s.run(Span { from: 0, to: n }, Frame {}, mut palette)?
+    let Sculptor { out, .. } = move s
+    out
+}
+
+/// The words of a line, without its comment.
+priv fn words_of(line: str) -> Vec<str> {
+    let end = line.find("//") ?? line.len()
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..end + 1 {
+        if i < end && line.byte(i) > ' ' { continue }
+        if i > from { out.push(line[from..i].clone()) }
+        from = i + 1
+    }
+    out
+}
+
+priv fn Sculptor.run(mut s: Sculptor, span: Span, frame: Frame, mut palette: Palette) fails { SculptError } {
+    let i = span.from
+    while i < span.to {
+        let line = i + 1
+        let words = words_of(s.lines[i])
+        i += 1
+        if words.is_empty() { continue }
+        if words[0] == "define" {
+            if words.len() != 2 { fail SculptError { line, message: "`define` takes a name" } }
+            let from = i
+            while i < span.to && words_of(s.lines[i]) != ["end"] { i += 1 }
+            if i == span.to { fail SculptError { line, message: "there is no `end` for `define ${words[1]}`" } }
+            s.stamps.insert(words[1].clone(), Span { from, to: i })
+            i += 1
+            continue
+        }
+        s.command(Words { words: move words, line }, frame, mut palette)?
+    }
+}
+
+/// The words of a line, read from left to right.
+priv struct Words { words: Vec<str>, line: u64, next: u64 = 0 }
+priv fn Words.fault(w: Words, message: str) -> SculptError { SculptError { line: w.line, message: message.clone() } }
+priv fn Words.has_more(w: Words) -> bool { w.next < w.words.len() }
+priv fn Words.word(mut w: Words, what: str) -> str fails { SculptError } {
+    if !w.has_more() { fail w.fault("`${w.words[0]}` is missing $what") }
+    w.next += 1
+    w.words[w.next - 1].clone()
+}
+priv fn Words.number(mut w: Words, what: str) -> f32 fails { SculptError } {
+    let t = w.word(what)?
+    try { std.num.parse_f64(t)?.to_f32() } catch { std.Malformed => fail w.fault("$what should be a number, not `$t`") }
+}
+priv fn Words.whole(mut w: Words, what: str) -> i32 fails { SculptError } { w.number(what)?.round().to_i32() }
+priv fn Words.point(mut w: Words) -> math.Vec3 fails { SculptError } { math.Vec3.new(w.number("x")?, w.number("y")?, w.number("z")?) }
+/// One material, or several.
+priv fn Words.materials(mut w: Words, palette: Palette) -> Vec<u16> fails { SculptError } {
+    let out: Vec<u16> = []
+    for name in w.word("a material")?.split("|") {
+        let .Some(n) = palette.find(name) else { fail w.fault("there is no color `$name`") }
+        out.push(n)
+    }
+    out
+}
+/// What a shape is made of, which is nothing if it takes voxels away.
+priv fn Words.stuff(mut w: Words, how: How, palette: Palette) -> Vec<u16> fails { SculptError } { if how is .Carve { [AIR] } else { w.materials(palette)? } }
+priv fn Words.end(w: Words) fails { SculptError } { if w.has_more() { fail w.fault("`${w.words[w.next]}` is too much") } }
+
+priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, mut palette: Palette) fails { SculptError } {
+    let name = w.word("a command")?
+    let how: How = match name { "carve" => .Carve, "fill" => .Fill, "paint" => .Paint, _ => .Put }
+    if !(how is .Put) { name = w.word("a shape")? }
+    match name {
+        "color" => {
+            let what = w.word("a name")?
+            let hex = w.word("a color")?
+            let color = try { std.num.parse_u64_radix(hex, 16)?.to_u32() } catch { _ => fail w.fault("`$hex` is not a color such as 5DBB3F") }
+            let kind: Kind = if !w.has_more() { .Solid } else { match w.word("a kind")? { "glow" => .Glow, "leaf" => .Leaf, "water" => .Water, k => fail w.fault("`$k` is not glow, leaf or water") } }
+            let _ = palette.define(what, Material { color, kind })
+        }
+        "seed" => s.noise = noise.Noise { seed: w.whole("a number")?.to_u32() },
+        "mirror" => s.is_mirrored = w.word("on or off")? == "on",
+        "part" => {
+            let what = w.word("a name")?
+            let under = w.word("a parent")?
+            let parent = s.out.part(under)
+            if under != "-" && parent is .None { fail w.fault("there is no part `$under`") }
+            s.out.parts.push(Part { name: what, parent, joint: w.point()?, grid: Grid.new() })
+        }
+        "mark" => {
+            let what = w.word("a name")?
+            let at = frame.point(w.point()?)
+            let values: Map<str, str> = Map.new()
+            while w.has_more() {
+                let pair = w.word("a value")?.split("=")
+                if pair.len() != 2 { fail w.fault("a value is written KEY=VALUE") }
+                values.insert(pair[0].clone(), pair[1].clone())
+            }
+            s.out.marks.push(Mark { name: what, at, turns: frame.turns, values })
+        }
+        "stamp" => {
+            let what = w.word("a name")?
+            let (x, y, z) = (w.whole("x")?, w.whole("y")?, w.whole("z")?)
+            let turns = if w.has_more() { w.whole("turns")? } else { 0 }
+            let flip = w.has_more() && w.word("flip")? == "flip"
+            s.stamp(what, frame.within(Frame { x, y, z, turns, flip }), w, mut palette)?
+        }
+        "strew" => {
+            let what = w.word("a name")?
+            let count = w.whole("a count")?
+            let (x, z, rx, rz) = (w.number("x")?, w.number("z")?, w.number("rx")?, w.number("rz")?)
+            let seed = w.whole("a seed")?
+            let on = if w.has_more() { w.materials(palette)? } else { [] }
+            let dice = noise.Noise { seed: seed.to_u32() }
+            for i in 0i32..count {
+                let angle = dice.signed(i, 0, 0, 0) * 3.14159
+                let far = (dice.signed(i, 1, 0, 0) * 0.5 + 0.5).sqrt()
+                let (px, _, pz) = frame.of((x + angle.cos() * far * rx).round().to_i32(), 0, (z + angle.sin() * far * rz).round().to_i32())
+                let .Some(y) = s.top(px, pz, on) else { continue }
+                s.stamp(what, Frame { x: px, y: y + 1, z: pz, turns: (dice.hash(i, 2, 0, 0) & 3).to_i32() }, w, mut palette)?
+            }
+        }
+        _ => {
+            s.shape(name, how, frame, mut w, palette)?
+        }
+    }
+    w.end()?
+}
+
+priv fn Sculptor.stamp(mut s: Sculptor, name: str, frame: Frame, w: Words, mut palette: Palette) fails { SculptError } {
+    let .Some(span) = s.stamps.lookup_str(name) else { fail w.fault("nothing defines `$name`") }
+    if s.depth > 16 { fail w.fault("`$name` stamps itself") }
+    s.depth += 1
+    s.run(span, frame, mut palette)?
+    s.depth -= 1
+}
+
+/// The highest voxel of a column that is in the open, if it is one of `on`.
+priv fn Sculptor.top(s: Sculptor, x: i32, z: i32, on: [u16]) -> Option<i32> {
+    let best: Option<i32> = .None
+    for cy in -8i32..8 {
+        let .Some(c) = s.out.grid.chunk(ChunkAt { x: x >> 5, y: cy, z: z >> 5 }) else { continue }
+        for y in 0i32..32 { if c.cells[cell_index(x, y, z)] != AIR { best = .Some(cy * 32 + y) } }
+    }
+    let .Some(y) = best else { return .None }
+    if on.len() > 0 && !on.to_vec().contains(s.out.grid.at(x, y, z)) { return .None }
+    .Some(y)
+}
+
+priv fn Sculptor.shape(mut s: Sculptor, name: str, how: How, frame: Frame, mut w: Words, palette: Palette) fails { SculptError } {
+    match name {
+        "box" => {
+            let (x, y, z) = (w.whole("x")?, w.whole("y")?, w.whole("z")?)
+            let (wide, high, deep) = (w.whole("a width")?, w.whole("a height")?, w.whole("a depth")?)
+            let of = w.stuff(how, palette)?
+            for j in y..y + high { for k in z..z + deep { for i in x..x + wide { s.put(frame, how, i, j, k, of) } } }
+        }
+        "ball" => {
+            let c = w.point()?
+            let r = math.Vec3.new(w.number("rx")?, w.number("ry")?, w.number("rz")?)
+            let of = w.stuff(how, palette)?
+            for j in floor_of(c.y - r.y)..floor_of(c.y + r.y) + 1 {
+                for k in floor_of(c.z - r.z)..floor_of(c.z + r.z) + 1 {
+                    for i in floor_of(c.x - r.x)..floor_of(c.x + r.x) + 1 {
+                        if middle(i, j, k).sub(c).div(r).length_sq() <= 1.0 { s.put(frame, how, i, j, k, of) }
+                    }
+                }
+            }
+        }
+        "cone" => {
+            let c = w.point()?
+            let (r0, r1, high) = (w.number("the lower radius")?, w.number("the upper radius")?, w.whole("a height")?)
+            let of = w.stuff(how, palette)?
+            let y0 = c.y.round().to_i32()
+            let widest = r0.max(r1)
+            for j in 0i32..high {
+                let r = r0.lerp(r1, (j.to_f32() + 0.5) / high.to_f32())
+                for k in floor_of(c.z - widest)..floor_of(c.z + widest) + 1 {
+                    for i in floor_of(c.x - widest)..floor_of(c.x + widest) + 1 {
+                        let (dx, dz) = (i.to_f32() + 0.5 - c.x, k.to_f32() + 0.5 - c.z)
+                        if dx * dx + dz * dz <= r * r { s.put(frame, how, i, y0 + j, k, of) }
+                    }
+                }
+            }
+        }
+        "line" => {
+            let (a, b, r) = (w.point()?, w.point()?, w.number("a radius")?)
+            let of = w.stuff(how, palette)?
+            let (lo, hi, way) = (a.min(b), a.max(b), b.sub(a))
+            let long = way.length_sq().max(0.0001)
+            for j in floor_of(lo.y - r)..floor_of(hi.y + r) + 1 {
+                for k in floor_of(lo.z - r)..floor_of(hi.z + r) + 1 {
+                    for i in floor_of(lo.x - r)..floor_of(hi.x + r) + 1 {
+                        let p = middle(i, j, k)
+                        let t = (p.sub(a).dot(way) / long).clamp(0.0, 1.0)
+                        if p.distance_sq(a.add(way.scale(t))) <= r * r { s.put(frame, how, i, j, k, of) }
+                    }
+                }
+            }
+        }
+        "island" | "hill" => {
+            let c = w.point()?
+            let (rx, rz, tall) = (w.number("rx")?, w.number("rz")?, w.number("a height")?)
+            let (top, soil, rock) = (w.materials(palette)?, w.materials(palette)?, w.materials(palette)?)
+            let y0 = c.y.round().to_i32()
+            for k in floor_of(c.z - rz * 1.3)..floor_of(c.z + rz * 1.3) + 1 {
+                for i in floor_of(c.x - rx * 1.3)..floor_of(c.x + rx * 1.3) + 1 {
+                    let (gx, _, gz) = frame.of(i, 0, k)
+                    let (fx, fz) = (gx.to_f32(), gz.to_f32())
+                    let (dx, dz) = ((i.to_f32() + 0.5 - c.x) / rx, (k.to_f32() + 0.5 - c.z) / rz)
+                    // How deep inside the outline it is: 0 at the rim and 1 in the middle.
+                    let ragged = s.noise.simplex2(fx * 0.045, fz * 0.045).value * 0.16 + s.noise.simplex2(fx * 0.16, fz * 0.16).value * 0.05
+                    let inside = 1.0 - (dx * dx + dz * dz).sqrt() + ragged
+                    if inside <= 0.0 { continue }
+                    if name == "hill" {
+                        let high = (inside.min(1.0) * tall).ceil().to_i32()
+                        for j in 0i32..high { s.put(frame, how, i, y0 + j, k, if j == high - 1 { top } else { if j >= high - 3 { soil } else { rock } }) }
+                        continue
+                    }
+                    // Rock hangs in pillars of several voxels, each cut off at its own depth.
+                    let pillar = s.noise.signed((gx + (gz >> 2)) >> 2, (gz + (gx >> 3)) >> 2, 3, 0) * 0.5 + 0.5
+                    let down = (inside.min(1.0).pow(0.62) * tall * (0.72 + pillar * 0.38) + 2.0).to_i32()
+                    for j in 0i32..down { s.put(frame, how, i, y0 - j, k, if j == 0 { top } else { if j <= 2 + (pillar * 2.0).to_i32() { soil } else { rock } }) }
+                }
+            }
+        }
+        _ => fail w.fault("there is no command `$name`"),
+    }
+}
+
+@inline priv fn floor_of(x: f32) -> i32 { x.floor().to_i32() }
+@inline priv fn middle(x: i32, y: i32, z: i32) -> math.Vec3 { math.Vec3.new(x.to_f32() + 0.5, y.to_f32() + 0.5, z.to_f32() + 0.5) }
+
+priv fn Sculptor.put(mut s: Sculptor, frame: Frame, how: How, x: i32, y: i32, z: i32, of: [u16]) {
+    s.put_once(frame, how, x, y, z, of)
+    if s.is_mirrored { s.put_once(frame, how, -1 - x, y, z, of) }
+}
+
+priv fn Sculptor.put_once(mut s: Sculptor, frame: Frame, how: How, lx: i32, ly: i32, lz: i32, of: [u16]) {
+    let (x, y, z) = frame.of(lx, ly, lz)
+    let voxel = of[0]
+    if of.len() > 1 {
+        let patch = s.noise.simplex3(x.to_f32() * 0.21, y.to_f32() * 0.34, z.to_f32() * 0.21).value * 0.5 + 0.5 + s.noise.signed(x, y, z, 1) * 0.09
+        voxel = of[(patch.clamp(0.0, 0.999) * of.len().to_f32()).to_u64()]
+    }
+    let count = s.out.parts.len()
+    if count > 0 { place(mut s.out.parts[count - 1].grid, how, x, y, z, voxel) } else { place(mut s.out.grid, how, x, y, z, voxel) }
+}
+
+priv fn place(mut g: Grid, how: How, x: i32, y: i32, z: i32, voxel: u16) {
+    if how is .Fill && g.at(x, y, z) != AIR { return }
+    if how is .Paint && g.at(x, y, z) == AIR { return }
+    g.set(x, y, z, voxel)
+}

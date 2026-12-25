@@ -1,0 +1,186 @@
+/// How bodies move among voxels: rays, walls, and ground that is smooth to run on.
+namespace bve.voxel
+
+@inline priv fn is_solid(g: Grid, p: Palette, x: i32, y: i32, z: i32) -> bool { p.is_solid(g.at(x, y, z)) }
+
+/// Where a ray met a voxel.
+@derive(Copy) pub struct Hit {
+    pub at: math.Vec3
+    /// How far that is from where the ray started.
+    pub far: f32
+    /// The way out of the face it met.
+    pub normal: math.Vec3
+    pub cell: [i32; 3]
+    pub voxel: u16
+}
+
+/// Follows a ray to the first voxel that bodies stop at. `way` has length 1.
+pub fn Grid.cast(g: Grid, p: Palette, from: math.Vec3, way: math.Vec3, reach: f32) -> Option<Hit> {
+    let (f, w): ([f32; 3], [f32; 3]) = ([from.x, from.y, from.z], [way.x, way.y, way.z])
+    let cell: [i32; 3] = [floor_of(f[0]), floor_of(f[1]), floor_of(f[2])]
+    let step: [i32; 3] = [0, 0, 0]
+    // How far to the next voxel along each axis, and from there to the one after.
+    let next: [f32; 3] = [1.0e9, 1.0e9, 1.0e9]
+    let every: [f32; 3] = [1.0e9, 1.0e9, 1.0e9]
+    for k in 0..3 {
+        if w[k].abs() < 1.0e-6 { continue }
+        every[k] = 1.0 / w[k].abs()
+        step[k] = if w[k] > 0.0 { 1 } else { -1 }
+        let inside = f[k] - cell[k].to_f32()
+        next[k] = (if w[k] > 0.0 { 1.0 - inside } else { inside }) * every[k]
+    }
+    let far: f32 = 0.0
+    let normal = way.neg()
+    while far <= reach {
+        let voxel = g.at(cell[0], cell[1], cell[2])
+        if p.is_solid(voxel) { return .Some(Hit { at: from.add(way.scale(far)), far, normal, cell, voxel }) }
+        let k: u64 = if next[0] < next[1] && next[0] < next[2] { 0 } else { if next[1] < next[2] { 1 } else { 2 } }
+        far = next[k]
+        next[k] += every[k]
+        cell[k] += step[k]
+        let out: [f32; 3] = [0.0, 0.0, 0.0]
+        out[k] = -step[k].to_f32()
+        normal = math.Vec3.new(out[0], out[1], out[2])
+    }
+    .None
+}
+
+/// What is under the feet.
+@derive(Copy) pub struct Ground {
+    pub y: f32
+    /// Of the slope that the steps make, not of the voxel, which is always flat.
+    pub normal: math.Vec3
+    pub voxel: u16
+}
+
+/// The top of a column within reach of `y`: the highest one to stand on.
+priv fn column_top(g: Grid, p: Palette, x: i32, z: i32, y: f32, up: f32, down: f32) -> Option<i32> {
+    let high = floor_of(y + up - 0.001)
+    if is_solid(g, p, x, high, z) { return .None }
+    let j = high - 1
+    let low = floor_of(y - down) - 1
+    while j >= low {
+        if is_solid(g, p, x, j, z) { return .Some(j + 1) }
+        j -= 1
+    }
+    .None
+}
+
+/// The ground around some feet, no more than `up` above them and `down` below. Steps of one voxel are ramps here, so that
+/// running over them is smooth; higher ones are walls and ledges.
+pub fn Grid.ground(g: Grid, p: Palette, feet: math.Vec3, up: f32, down: f32) -> Option<Ground> {
+    let (cx, cz) = (floor_of(feet.x), floor_of(feet.z))
+    let .Some(own) = column_top(g, p, cx, cz, feet.y, up, down) else { return .None }
+    // Between the middles of the four nearest columns the height goes from one to the other.
+    let (x0, z0) = (floor_of(feet.x - 0.5), floor_of(feet.z - 0.5))
+    let (tx, tz) = (feet.x - 0.5 - x0.to_f32(), feet.z - 0.5 - z0.to_f32())
+    let h: [f32; 4] = [0.0; 4]
+    for i in 0..4 {
+        let (x, z) = (x0 + (i & 1).to_i32(), z0 + (i >> 1).to_i32())
+        let top = column_top(g, p, x, z, own.to_f32(), 1.01, 1.0) ?? own
+        h[i] = top.to_f32()
+    }
+    let near = h[0].lerp(h[1], tx)
+    let far = h[2].lerp(h[3], tx)
+    let slope_x = (h[1] - h[0]).lerp(h[3] - h[2], tz)
+    let slope_z = far - near
+    let normal = math.Vec3.new(-slope_x, 1.0, -slope_z).normalize_or_zero()
+    .Some(Ground { y: near.lerp(far, tz), normal, voxel: g.at(cx, own - 1, cz) })
+}
+
+/// The way that the land falls around a place, looked at from farther than one step: x and z are how much it rises for each
+/// voxel that way. It is what a long slope is like, however it is made of steps.
+pub fn Grid.slope(g: Grid, p: Palette, feet: math.Vec3, reach: i32) -> math.Vec2 {
+    let (cx, cz) = (floor_of(feet.x), floor_of(feet.z))
+    let .Some(own) = column_top(g, p, cx, cz, feet.y, 1.5, 1.5) else { return math.Vec2.ZERO }
+    let out: [f32; 4] = [0.0; 4]
+    for d in 0..4 {
+        let (dx, dz): (i32, i32) = match d { 0 => (-1, 0), 1 => (1, 0), 2 => (0, -1), _ => (0, 1) }
+        let y = own
+        // Steps are followed one by one, so that a wall or an edge ends the slope instead of making it steep.
+        for i in 1i32..reach + 1 {
+            let .Some(top) = column_top(g, p, cx + dx * i, cz + dz * i, y.to_f32(), 1.01, 1.0) else { break }
+            y = top
+        }
+        out[d] = (y - own).to_f32() / reach.to_f32()
+    }
+    math.Vec2.new((out[1] - out[0]) * 0.5, (out[3] - out[2]) * 0.5)
+}
+
+/// An upright body. Its place is the middle of its feet.
+@derive(Copy) pub struct Body {
+    pub radius: f32
+    pub height: f32
+    /// How high a step it climbs without a jump.
+    pub step: f32 = 1.05
+}
+
+/// What a body touched on its way.
+@derive(Copy) pub struct Touch {
+    /// The way out of a wall.
+    pub wall: Option<math.Vec3> = .None
+    pub is_ceiling: bool = false
+}
+
+/// Moves a body and keeps it out of walls and ceilings. It falls through floors: what the feet do is for the caller, who knows
+/// whether they walk, slide or let go, and has [[Grid.ground]].
+pub fn Grid.move_body(g: Grid, p: Palette, b: Body, mut at: math.Vec3, by: math.Vec3) -> Touch {
+    let touch = Touch {}
+    // Never more than what fits in a voxel at once, so that nothing is jumped over.
+    let parts = (by.length() / 0.4).ceil().max(1.0)
+    let one = by.scale(1.0 / parts)
+    for _ in 0..parts.to_u64() {
+        at = at.add(one)
+        for _ in 0..3 {
+            let .Some(out) = wall_push(g, p, b, at) else { break }
+            at = at.add(out)
+            touch.wall = .Some(out.normalize_or_zero())
+        }
+        if one.y > 0.0 {
+            let head = floor_of(at.y + b.height)
+            if is_solid(g, p, floor_of(at.x), head, floor_of(at.z)) && !is_solid(g, p, floor_of(at.x), head - 1, floor_of(at.z)) {
+                at.y = head.to_f32() - b.height - 0.001
+                touch.is_ceiling = true
+            }
+        }
+    }
+    touch
+}
+
+/// The way out of the wall that a body is deepest in.
+priv fn wall_push(g: Grid, p: Palette, b: Body, at: math.Vec3) -> Option<math.Vec3> {
+    let (low, high) = (floor_of(at.y + b.step), floor_of(at.y + b.height - 0.05))
+    let best: Option<math.Vec3> = .None
+    let deepest: f32 = 0.0005
+    for z in floor_of(at.z - b.radius)..floor_of(at.z + b.radius) + 1 {
+        for x in floor_of(at.x - b.radius)..floor_of(at.x + b.radius) + 1 {
+            let is_wall = false
+            for y in low..high + 1 { if is_solid(g, p, x, y, z) { is_wall = true } }
+            if !is_wall { continue }
+            let (fx, fz) = (x.to_f32(), z.to_f32())
+            let (dx, dz) = (at.x - at.x.clamp(fx, fx + 1.0), at.z - at.z.clamp(fz, fz + 1.0))
+            let far = (dx * dx + dz * dz).sqrt()
+            if far > 0.0001 {
+                let deep = b.radius - far
+                if deep > deepest {
+                    deepest = deep
+                    best = .Some(math.Vec3.new(dx / far * deep, 0.0, dz / far * deep))
+                }
+                continue
+            }
+            // The middle is inside: out by the nearest side that is open.
+            let sides: [(f32, f32, f32); 4] = [(at.x - fx, -1.0, 0.0), (fx + 1.0 - at.x, 1.0, 0.0), (at.z - fz, 0.0, -1.0), (fz + 1.0 - at.z, 0.0, 1.0)]
+            let least: f32 = 9.0
+            for (d, sx, sz) in sides {
+                let is_open = true
+                for y in low..high + 1 { if is_solid(g, p, x + sx.to_i32(), y, z + sz.to_i32()) { is_open = false } }
+                if is_open && d < least {
+                    least = d
+                    best = .Some(math.Vec3.new(sx * (d + b.radius), 0.0, sz * (d + b.radius)))
+                }
+            }
+            if least < 9.0 { return best }
+        }
+    }
+    best
+}
