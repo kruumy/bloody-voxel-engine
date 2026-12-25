@@ -1,11 +1,13 @@
 /// Actions: what a game asks for, instead of keys.
 ///
-/// A text binds them, so that any device can do anything:
+/// A JSON file binds them, so that any device can do anything:
 ///
-/// ```text
-/// jump   = pad.a key.space
-/// move.x = pad.left.x +key.d -key.a
-/// look.x = pad.right.x*3 mouse.x*0.1
+/// ```json
+/// {
+///   "jump": ["pad.a", "key.space"],
+///   "move.x": ["pad.left.x", "+key.d", "-key.a"],
+///   "look.x": ["pad.right.x*3", "mouse.x*0.1"]
+/// }
 /// ```
 ///
 /// The value of an action is the sum of its controls, each times the number after `*`, or the other way round after `-`. It
@@ -62,30 +64,33 @@ priv fn control_named(name: str) -> Option<Control> {
     .None
 }
 
-/// Binds the actions as a text says, in place of how they were bound.
+/// Binds the actions as a JSON text says, in place of how they were bound.
 pub fn Actions.bind(mut a: Actions, text: str) fails { Mistake } {
     let all: Vec<Binding> = []
-    let lines = text.lines()
-    for i in 0..lines.len() {
-        let words = words_of(lines[i])
-        if words.is_empty() { continue }
-        let line = i + 1
-        if words.len() < 2 || words[1] != "=" { fail Mistake { line, message: "a binding is written ACTION = CONTROL ..." } }
-        let .Some(action) = a.find(words[0]) else { fail Mistake { line, message: "the game has no action `${words[0]}`" } }
-        for k in 2..words.len() {
-            let w = words[k].clone()
+    let said = try { std.json.decode<Map<str, Vec<str>>>(text)? } catch { e => fail Mistake { line: e.location(std.bytes.of_str(text)).line, message: e.format() } }
+    for name in said.keys_view() {
+        let .Some(action) = a.find(name) else { fail Mistake { line: line_of(text, name), message: "the game has no action `$name`" } }
+        for word in said.get_cloned_str(name) ?? [] {
+            let w = word.clone()
             let scale: f32 = 1.0
             if w.starts_with("-") { scale = -1.0 }
             if w.starts_with("-") || w.starts_with("+") { w = w[1..].clone() }
             if (try w.find("*")).ok() is .Some(at) {
-                scale *= (try { std.num.parse_f64(w[at + 1..])? } catch { std.Malformed => fail Mistake { line, message: "`${words[k]}` has no number after `*`" } }).to_f32()
+                scale *= (try { std.num.parse_f64(w[at + 1..])? } catch { std.Malformed => fail Mistake { line: line_of(text, word), message: "`$word` has no number after `*`" } }).to_f32()
                 w = w[..at].clone()
             }
-            let .Some(control) = control_named(w) else { fail Mistake { line, message: "there is no control `$w`" } }
+            let .Some(control) = control_named(w) else { fail Mistake { line: line_of(text, word), message: "there is no control `$w`" } }
             all.push(Binding { action, control, scale })
         }
     }
     a.bindings = move all
+}
+
+/// The first line that has this in quotes.
+priv fn line_of(text: str, word: str) -> u64 {
+    let lines = text.lines()
+    for i in 0..lines.len() { if lines[i].contains("\"$word\"") { return i + 1 } }
+    1
 }
 
 priv fn read(d: Devices, c: Control) -> f32 {
@@ -199,7 +204,7 @@ pub fn Track.play(mut t: Track, step: u64) -> [f32] from { t } {
 
 test "any device can do an action" {
     let a = Actions.new(["jump", "move.x"])
-    a.bind("jump = pad.a key.space  // both\nmove.x = pad.left.x*0.5 +key.d -key.a")?
+    a.bind(r#"{ "jump": ["pad.a", "key.space"], "move.x": ["pad.left.x*0.5", "+key.d", "-key.a"] }"#)?
     let d = Devices {}
     d.set_key(.Char('A'), true)
     a.step(d)
@@ -215,8 +220,10 @@ test "any device can do an action" {
 
 test "a mistake in a binding says where it is" {
     let a = Actions.new(["jump"])
-    let r = try { a.bind("\njump = pad.q")? }
+    let r = try { a.bind("{\n\"jump\": [\"pad.q\"] }")? }
     assert r is .Err(e) && e.text() == "line 2: there is no control `pad.q`"
+    let r = try { a.bind("{\n\n\"jump\" [] }")? }
+    assert r is .Err(e) && e.line == 3
 }
 
 test "a recording plays back as it was" {

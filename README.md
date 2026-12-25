@@ -9,9 +9,9 @@ and looks at what came out. The person plays, points at what is wrong, and leave
 ## Packages
 
 - `bve.ecs`: entities, and columns of components.
-- `bve.voxel`: chunks, materials, greedy meshing, sculpting worlds and characters from text, rays and collision.
+- `bve.voxel`: chunks, materials, greedy meshing, sculpting worlds from text, models from MagicaVoxel, rays and collision.
 - `bve.render`: a voxel renderer with shadows, soft light, outlines, bloom, text, and a world that can come apart.
-- `bve.input`: actions that a text file binds to pads, keys and the mouse alike, and tracks that record and play them.
+- `bve.input`: actions that a JSON file binds to pads, keys and the mouse alike, and tracks that record and play them.
 - `bve.motion`: springs, easing, and rigs of voxel parts.
 - `bve.sound`: a mixer for sounds that games make in code.
 - `bve.platform`: what the system has to give: pads, the mouse, and speakers.
@@ -33,8 +33,15 @@ blood test pkg/voxel/grid.blood   # one file is quick: a whole folder also goes 
 ```sh
 blood build bve.hello.main --dev -o out/hello.exe
 ./out/hello.exe                                  # in a window
-./out/hello.exe play pkg/hello/walk.txt out/walk # from a script: pictures, facts and checks, without a window
+./out/hello.exe play pkg/hello/walk.track out/walk # from a script: pictures, facts and checks, without a window
 ```
 
-Scripts are described in `pkg/app/play.blood`. In a window F8 writes a report about what you point at, which plays again from
-its script; F5, F6 and F7 stop, step and slow the time.
+| File | What it is | Described in |
+|---|---|---|
+| `.vox` | a model, with its parts as named groups: edit it in [MagicaVoxel](https://ephtracy.github.io) | `pkg/voxel/vox.blood` |
+| `.sculpt` | a world as text, a shape on each line; `hello.exe vox IN.sculpt OUT.vox` makes a model of one | `pkg/voxel/sculpt.blood` |
+| `.json` | bindings, saved games, and numbers of the game | `pkg/input/actions.blood` |
+| `.track` | a script or a recording: what to press at which step, and what to look at | `pkg/app/play.blood` |
+
+In a window F8 writes a report about what you point at, which plays again from its script; F5, F6 and F7 stop, step and slow
+the time.

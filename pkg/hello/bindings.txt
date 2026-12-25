@@ -1,4 +1,0 @@
-move.x = pad.left.x +key.d -key.a
-move.y = pad.left.y +key.w -key.s
-jump   = pad.a key.space
-turn   = pad.right.x*2 mouse.x*0.15 +key.right -key.left

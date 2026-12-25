@@ -1,0 +1,341 @@
+/// Models as MagicaVoxel has them, in `.vox` files: https://ephtracy.github.io
+///
+/// A group with a name is a [[Part]], and where the group is, is its joint. What is in the group are the voxels of the part, and
+/// the groups within it are the parts that hang on it. All other objects are voxels of the part they are in, or of the
+/// sculpture itself. Hidden ones are left out.
+///
+/// - Up is up. The front of a model looks along -z here, and at whoever opens the file there.
+/// - Of materials it takes the type: `emit` glows, `glass` is water, and `blend` is leaves, which move in the wind.
+/// - Joints are at whole voxels, as an editor knows no others.
+namespace bve.voxel
+
+/// Why a model cannot be read, written or used.
+@derive(Eq) pub struct VoxError { pub message: str }
+
+/// Where a node is: a turn by quarters, whose rows are these, and then a move.
+@derive(Copy) struct Place {
+    rows: [[i32; 3]; 3] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+    by: [i32; 3] = [0, 0, 0]
+}
+fn Place.turn(p: Place, v: [i32; 3]) -> [i32; 3] {
+    let out: [i32; 3] = [0, 0, 0]
+    for i in 0..3 { out[i] = p.rows[i][0] * v[0] + p.rows[i][1] * v[1] + p.rows[i][2] * v[2] }
+    out
+}
+fn Place.within(outer: Place, inner: Place) -> Place {
+    let out = Place { by: outer.turn(inner.by) }
+    for i in 0..3 { out.by[i] += outer.by[i] }
+    for i in 0..3 { for k in 0..3 { out.rows[i][k] = outer.rows[i][0] * inner.rows[0][k] + outer.rows[i][1] * inner.rows[1][k] + outer.rows[i][2] * inner.rows[2][k] } }
+    out
+}
+
+priv enum Node { Move(str, Place, i32), Group(Vec<i32>), Shape(i32), Hidden }
+/// Voxels are x, y, z and a color, as in the file.
+struct Block { size: [i32; 3], voxels: Vec<u8> }
+
+struct Vox {
+    blocks: Vec<Block> = []
+    nodes: Map<i32, Node> = Map.new()
+    colors: Vec<u32> = []
+    kinds: Vec<Kind>
+    /// The numbers that the colors have in the palette, once they are used.
+    numbers: Vec<u16>
+}
+
+priv fn broken() -> VoxError { VoxError { message: "the file ends too early" } }
+priv fn whole(mut r: std.bytes.Reader) -> i32 fails { VoxError } {
+    let .Some(n) = r.i32_le() else { fail broken() }
+    n
+}
+/// How many of something follow, each of which takes a byte at least.
+priv fn count(mut r: std.bytes.Reader) -> u64 fails { VoxError } {
+    let n = whole(mut r)?
+    if n < 0 || n.to_u64() > r.remaining() { fail broken() }
+    n.to_u64()
+}
+priv fn text(mut r: std.bytes.Reader) -> str fails { VoxError } {
+    let n = count(mut r)?
+    let .Some(bytes) = r.take(n) else { fail broken() }
+    std.text.from_utf8_lossy(bytes)
+}
+priv fn dict(mut r: std.bytes.Reader) -> Map<str, str> fails { VoxError } {
+    let out: Map<str, str> = Map.new()
+    for _ in 0..count(mut r)? {
+        let key = text(mut r)?
+        out.insert(key, text(mut r)?)
+    }
+    out
+}
+
+/// Reads a model. Its colors go to `palette`.
+pub fn read_vox(bytes: [u8], mut palette: Palette) -> Sculpture fails { VoxError } {
+    let r = std.bytes.Reader.new(bytes)
+    let is_vox = if r.take(4) is .Some(id) { id == std.bytes.of_str("VOX ").view_of() } else { false }
+    if !is_vox { fail VoxError { message: "this is no MagicaVoxel file" } }
+    let _ = whole(mut r)?
+    // `MAIN`, which holds all others.
+    if r.skip(12) is .None { fail broken() }
+    let v = Vox { kinds: Vec.filled(256, Kind.Solid), numbers: Vec.filled(256, AIR) }
+    while !r.is_empty() {
+        let from = r.pos()
+        if r.skip(4) is .None { fail broken() }
+        let n = count(mut r)?
+        let _ = whole(mut r)?
+        if r.skip(n) is .None { fail broken() }
+        v.chunk(std.text.from_utf8_lossy(bytes[from..from + 4]), std.bytes.Reader.new(bytes[r.pos() - n..r.pos()]))?
+    }
+    if v.colors.is_empty() { fail VoxError { message: "it has no colors of its own: change one in MagicaVoxel and save" } }
+    let out = Sculpture { grid: Grid.new(), parts: [], marks: [] }
+    if v.nodes.is_empty() {
+        for i in 0..v.blocks.len() { v.fill(i, Place { by: [0, 0, v.blocks[i].size[2] / 2] }, mut out.grid, mut palette) }
+        return out
+    }
+    v.walk(0, Place {}, .None, 0, mut out, mut palette)?
+    out
+}
+
+fn Vox.chunk(mut v: Vox, id: str, move r: std.bytes.Reader) fails { VoxError } {
+    match id {
+        "SIZE" => v.blocks.push(Block { size: [whole(mut r)?, whole(mut r)?, whole(mut r)?], voxels: [] }),
+        "XYZI" => {
+            let n = count(mut r)?
+            let .Some(all) = r.take(n * 4) else { fail broken() }
+            if v.blocks.is_empty() { fail VoxError { message: "it has voxels without a size" } }
+            v.blocks[v.blocks.len() - 1].voxels = all.to_vec()
+        }
+        "RGBA" => for _ in 0..256 {
+            let .Some(c) = r.take(4) else { fail broken() }
+            v.colors.push(c[0].to_u32() << 16 | c[1].to_u32() << 8 | c[2].to_u32())
+        },
+        "MATL" => {
+            let n = (whole(mut r)? & 255).to_u64()
+            v.kinds[n] = match dict(mut r)?.lookup_str("_type") ?? "" { "_emit" => .Glow, "_glass" => .Water, "_blend" => .Leaf, _ => .Solid }
+        }
+        "nTRN" => {
+            let n = whole(mut r)?
+            let about = dict(mut r)?
+            let child = whole(mut r)?
+            if r.skip(12) is .None { fail broken() }
+            let how = dict(mut r)?
+            let p = Place {}
+            if how.lookup_str("_t") is .Some(t) {
+                let parts = t.split(" ")
+                if parts.len() != 3 { fail VoxError { message: "`$t` is no place" } }
+                for i in 0..3 { p.by[i] = (std.num.parse_i64(parts[i]) ?? 0).to_i32() }
+            }
+            if how.lookup_str("_r") is .Some(t) {
+                let bits = std.num.parse_u64(t) ?? 4
+                let (a, b) = (bits & 3, bits >> 2 & 3)
+                if a > 2 || b > 2 || a == b { fail VoxError { message: "`$t` is no turn" } }
+                p.rows = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
+                p.rows[0][a] = if bits & 16 != 0 { -1 } else { 1 }
+                p.rows[1][b] = if bits & 32 != 0 { -1 } else { 1 }
+                p.rows[2][3 - a - b] = if bits & 64 != 0 { -1 } else { 1 }
+            }
+            let is_hidden = about.lookup_str("_hidden") == .Some("1")
+            v.nodes.insert(n, if is_hidden { .Hidden } else { .Move(about.lookup_str("_name") ?? "", p, child) })
+        }
+        "nGRP" => {
+            let n = whole(mut r)?
+            let _ = dict(mut r)?
+            let children: Vec<i32> = []
+            for _ in 0..count(mut r)? { children.push(whole(mut r)?) }
+            v.nodes.insert(n, .Group(move children))
+        }
+        "nSHP" => {
+            let n = whole(mut r)?
+            let _ = dict(mut r)?
+            // An animation has more than one: the first will do.
+            let _ = count(mut r)?
+            v.nodes.insert(n, .Shape(whole(mut r)?))
+        }
+        _ => (),
+    }
+}
+
+/// Takes in a node and what is below it, as a piece of the part `on`.
+fn Vox.walk(mut v: Vox, id: i32, at: Place, on: Option<u64>, depth: u32, mut out: Sculpture, mut palette: Palette) fails { VoxError } {
+    if depth > 64 { fail VoxError { message: "its groups are too deep" } }
+    let .Some(node) = v.nodes.lookup(id) else { fail VoxError { message: "it has no node $id" } }
+    match node {
+        .Move(name, p, child) => {
+            let here = at.within(p)
+            let is_group = v.nodes.get_view(child) is .Some(.Group(_))
+            if name.is_empty() || !is_group { return v.walk(child, here, on, depth + 1, mut out, mut palette)? }
+            let joint = math.Vec3.new(-here.by[0].to_f32(), here.by[2].to_f32(), here.by[1].to_f32())
+            out.parts.push(Part { name, parent: on, joint, grid: Grid.new() })
+            let part = out.parts.len() - 1
+            v.walk(child, Place { rows: here.rows }, .Some(part), depth + 1, mut out, mut palette)?
+        }
+        .Group(children) => { for c in children { v.walk(c, at, on, depth + 1, mut out, mut palette)? } }
+        .Shape(n) => {
+            if n < 0 || n.to_u64() >= v.blocks.len() { fail VoxError { message: "it has no model $n" } }
+            if on is .Some(part) { v.fill(n.to_u64(), at, mut out.parts[part].grid, mut palette) } else { v.fill(n.to_u64(), at, mut out.grid, mut palette) }
+        }
+        .Hidden => (),
+    }
+}
+
+/// Puts the voxels of a block into a grid.
+fn Vox.fill(mut v: Vox, block: u64, at: Place, mut g: Grid, mut palette: Palette) {
+    let size = v.blocks[block].size
+    for i in 0..v.blocks[block].voxels.len() / 4 {
+        // Twice as large, so that the middles of voxels are whole numbers too.
+        let c: [i32; 3] = [0, 0, 0]
+        for k in 0..3 { c[k] = v.blocks[block].voxels[i * 4 + k].to_i32() * 2 + 1 - size[k] / 2 * 2 }
+        let p = at.turn(c)
+        for k in 0..3 { p[k] = (p[k] >> 1) + at.by[k] }
+        let color = v.blocks[block].voxels[i * 4 + 3].to_u64()
+        if color == 0 { continue }
+        if v.numbers[color] == AIR {
+            let m = Material { color: v.colors[color - 1], kind: v.kinds[color] }
+            v.numbers[color] = palette.define("${m.color} ${m.kind}", m)
+        }
+        g.set(-1 - p[0], p[2], p[1], v.numbers[color])
+    }
+}
+
+/// Puts the parts in the order of these names, which has parents first, so that a game can know them by number. An editor
+/// writes them in an order of its own.
+pub fn Sculpture.arrange(mut s: Sculpture, names: [str]) fails { VoxError } {
+    let was = std.mem.replace(mut s.parts, [])
+    for name in names {
+        let found: Option<u64> = .None
+        for i in 0..was.len() { if was[i].name == name { found = .Some(i) } }
+        let .Some(i) = found else { fail VoxError { message: "it has no group `$name`" } }
+        let parent: Option<u64> = .None
+        if was[i].parent is .Some(p) {
+            parent = s.part(was[p].name)
+            if parent is .None { fail VoxError { message: "the group `$name` is in `${was[p].name}`, where it should not be" } }
+        }
+        s.parts.push(Part { name: name.clone(), parent, joint: was[i].joint, grid: was[i].grid.clone() })
+    }
+}
+
+priv fn put_text(mut out: std.bytes.Bytes, t: str) {
+    out.push_u32_le(t.len().to_u32())
+    out.push_str(t)
+}
+priv fn put_whole(mut out: std.bytes.Bytes, n: i32) { out.push_u32_le(n.cast_unsigned()) }
+priv fn put_dict(mut out: std.bytes.Bytes, pairs: [(str, str)]) {
+    out.push_u32_le(pairs.len().to_u32())
+    for (key, value) in pairs {
+        put_text(mut out, key)
+        put_text(mut out, value)
+    }
+}
+priv fn put_chunk(mut out: std.bytes.Bytes, id: str, inside: std.bytes.Bytes) {
+    out.push_str(id)
+    out.push_u32_le(inside.len().to_u32())
+    out.push_u32_le(0)
+    out.push_bytes(inside.view_of())
+}
+priv fn put_move(mut out: std.bytes.Bytes, id: i32, name: str, child: i32, layer: i32, by: [i32; 3]) {
+    let b = std.bytes.Bytes.new()
+    put_whole(mut b, id)
+    if name.is_empty() { put_dict(mut b, []) } else { put_dict(mut b, [("_name", name.clone())]) }
+    put_whole(mut b, child)
+    put_whole(mut b, -1)
+    put_whole(mut b, layer)
+    put_whole(mut b, 1)
+    let t = "${by[0]} ${by[1]} ${by[2]}"
+    put_dict(mut b, [("_t", t)])
+    put_chunk(mut out, "nTRN", b)
+}
+priv fn put_group(mut out: std.bytes.Bytes, id: i32, children: [i32]) {
+    let b = std.bytes.Bytes.new()
+    put_whole(mut b, id)
+    put_dict(mut b, [])
+    b.push_u32_le(children.len().to_u32())
+    for c in children { put_whole(mut b, c) }
+    put_chunk(mut out, "nGRP", b)
+}
+
+/// The sculpture as a file. Marks have no place there.
+pub fn Sculpture.to_vox(s: Sculpture, p: Palette) -> Vec<u8> fails { VoxError } {
+    let (blocks, nodes) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    let colors: Vec<u16> = []
+    let count: i32 = 0
+    // The nodes of a part are four: its place, its group, and the place and the shape of its voxels. The sculpture is the first.
+    for i in 0..s.parts.len() + 1 {
+        let id = i.to_i32() * 4
+        let on: Option<u64> = if i == 0 { .None } else { .Some(i - 1) }
+        let children: Vec<i32> = []
+        if (if i == 0 { s.grid.bounds() } else { s.parts[i - 1].grid.bounds() }) is .Some((lo, hi)) {
+            let size: [i32; 3] = [hi[0] - lo[0] + 1, hi[2] - lo[2] + 1, hi[1] - lo[1] + 1]
+            let low: [i32; 3] = [-1 - hi[0], lo[2], lo[1]]
+            let b = std.bytes.Bytes.new()
+            for k in 0..3 {
+                if size[k] > 256 { fail VoxError { message: "a model can be 256 voxels long, not ${size[k]}" } }
+                put_whole(mut b, size[k])
+            }
+            put_chunk(mut blocks, "SIZE", b)
+            let voxels = std.bytes.Bytes.new()
+            for z in 0i32..size[2] {
+                for y in 0i32..size[1] {
+                    for x in 0i32..size[0] {
+                        let (gx, gy, gz) = (-1 - low[0] - x, low[2] + z, low[1] + y)
+                        let voxel = if i == 0 { s.grid.at(gx, gy, gz) } else { s.parts[i - 1].grid.at(gx, gy, gz) }
+                        if voxel == AIR { continue }
+                        if !colors.contains(voxel) { colors.push(voxel) }
+                        if colors.len() > 255 { fail VoxError { message: "a model can have 255 colors" } }
+                        for n in [x, y, z] { voxels.push_byte(n.to_u8()) }
+                        for c in 0..colors.len() { if colors[c] == voxel { voxels.push_byte((c + 1).to_u8()) } }
+                    }
+                }
+            }
+            let all = std.bytes.Bytes.new()
+            all.push_u32_le((voxels.len() / 4).to_u32())
+            all.push_bytes(voxels.view_of())
+            put_chunk(mut blocks, "XYZI", all)
+            put_move(mut nodes, id + 2, "", id + 3, 0, [low[0] + size[0] / 2, low[1] + size[1] / 2, low[2] + size[2] / 2])
+            let shape = std.bytes.Bytes.new()
+            put_whole(mut shape, id + 3)
+            put_dict(mut shape, [])
+            put_whole(mut shape, 1)
+            put_whole(mut shape, count)
+            put_dict(mut shape, [])
+            put_chunk(mut nodes, "nSHP", shape)
+            children.push(id + 2)
+            count += 1
+        }
+        for k in 0..s.parts.len() { if s.parts[k].parent == on { children.push(k.to_i32() * 4 + 4) } }
+        if i == 0 { put_move(mut nodes, id, "", id + 1, -1, [0, 0, 0]) } else {
+            let j = s.parts[i - 1].joint
+            put_move(mut nodes, id, s.parts[i - 1].name, id + 1, 0, [-j.x.round().to_i32(), j.z.round().to_i32(), j.y.round().to_i32()])
+        }
+        put_group(mut nodes, id + 1, children)
+    }
+    let layer = std.bytes.Bytes.new()
+    put_whole(mut layer, 0)
+    put_dict(mut layer, [])
+    put_whole(mut layer, -1)
+    put_chunk(mut nodes, "LAYR", layer)
+    let rgba = std.bytes.Bytes.new()
+    for i in 0..256u64 {
+        let c = if i < colors.len() { p.material(colors[i]).color } else { 0 }
+        for n in [c >> 16 & 255, c >> 8 & 255, c & 255, 255] { rgba.push_byte(n.to_u8()) }
+    }
+    put_chunk(mut nodes, "RGBA", rgba)
+    for i in 0..colors.len() {
+        let kind = p.material(colors[i]).kind
+        if kind is .Solid { continue }
+        let b = std.bytes.Bytes.new()
+        put_whole(mut b, i.to_i32() + 1)
+        match kind {
+            .Glow => put_dict(mut b, [("_type", "_emit"), ("_emit", "0.5"), ("_flux", "1")]),
+            .Water => put_dict(mut b, [("_type", "_glass"), ("_trans", "0.5"), ("_ior", "0.3")]),
+            _ => put_dict(mut b, [("_type", "_blend")]),
+        }
+        put_chunk(mut nodes, "MATL", b)
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("VOX ")
+    out.push_u32_le(150)
+    out.push_str("MAIN")
+    out.push_u32_le(0)
+    out.push_u32_le((blocks.len() + nodes.len()).to_u32())
+    out.push_bytes(blocks.view_of())
+    out.push_bytes(nodes.view_of())
+    std.bytes.Bytes.into_vec(move out)
+}

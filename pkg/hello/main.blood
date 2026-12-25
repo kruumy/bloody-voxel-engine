@@ -22,7 +22,8 @@ struct Hello {
 const BODY: bve.voxel.Body = bve.voxel.Body { radius: 0.4, height: 1.6 }
 
 impl bve.app.Game for Hello {
-    fn take(mut g: Hello, path: str, text: str) -> str {
+    fn take(mut g: Hello, path: str, bytes: [u8]) -> str {
+        let text = std.text.from_utf8_lossy(bytes)
         g.palette = bve.voxel.Palette.new()
         let made = try { bve.voxel.sculpt(text, mut g.palette)? } catch { e => return e.text() }
         g.grid = made.grid.clone()
@@ -83,6 +84,6 @@ impl bve.app.Game for Hello {
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let g = Hello {}
-    let s = bve.app.Setup { title: "Hello, island!", actions: ["move.x", "move.y", "jump", "turn"], bindings: "pkg/hello/bindings.txt", files: ["pkg/hello/island.txt"] }
+    let s = bve.app.Setup { title: "Hello, island!", actions: ["move.x", "move.y", "jump", "turn"], bindings: "pkg/hello/bindings.json", files: ["pkg/hello/island.sculpt"] }
     provide { std.Unsafe } { provide { bgpu.Gpu, bgpu_window.System, bve.platform.Native, std.Log.Null, std.tasks.PoolTasks } { bve.app.run(mut g, s) } }
 }

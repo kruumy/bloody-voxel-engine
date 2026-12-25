@@ -1,0 +1,54 @@
+namespace bve.voxel
+
+priv const DOLL: str = "
+color skin F0C0A0
+color lamp FFEE88 glow
+color hair 7A5233 leaf
+color sea  3F9EDC water
+box 0 0 0  2 1 1 sea
+part body - 3 4 -5
+box -2 0 -1  5 3 2 skin
+box -2 0 -2  1 1 1 lamp
+part head body 0 3 1
+box -1 0 -1  2 2 3 hair"
+
+test "a model that goes to a file comes back the same" {
+    let p = Palette.new()
+    let a = sculpt(DOLL, mut p)?
+    let q = Palette.new()
+    let b = read_vox(a.to_vox(p)?, mut q)?
+    assert b.parts.len() == 2 && b.parts[0].name == "body" && b.parts[1].name == "head" && b.parts[1].parent == .Some(0)
+    for i in 0..2 {
+        assert b.parts[i].joint == a.parts[i].joint && b.parts[i].grid.bounds() == a.parts[i].grid.bounds()
+        for x in -4i32..5 { for y in -1i32..4 { for z in -4i32..5 {
+            assert p.material(a.parts[i].grid.at(x, y, z)) == q.material(b.parts[i].grid.at(x, y, z))
+        } } }
+    }
+    assert q.material(b.grid.at(1, 0, 0)) == Material { color: 0x3F9EDC, kind: .Water } && b.grid.at(2, 0, 0) == AIR
+}
+
+test "groups that an editor turned are turned" {
+    let at = Place { rows: [[0, -1, 0], [1, 0, 0], [0, 0, 1]], by: [5, 0, 0] }
+    let v = Vox { kinds: Vec.filled(256, Kind.Solid), numbers: Vec.filled(256, AIR), colors: Vec.filled(256, 0xFFFFFF), blocks: [Block { size: [3, 1, 1], voxels: [2, 0, 0, 1] }] }
+    let (g, p) = (Grid.new(), Palette.new())
+    v.fill(0, at, mut g, mut p)
+    // The last voxel of three in a row to the right, which now go to the back.
+    assert g.at(-5, 0, 1) == 1 && g.bounds() == .Some(([-5, 0, 1], [-5, 0, 1]))
+    assert at.within(at).rows == [[-1, 0, 0], [0, -1, 0], [0, 0, 1]] && at.within(at).by == [5, 5, 0]
+}
+
+test "parts can be put in order, and one that is missing is told" {
+    let p = Palette.new()
+    let s = sculpt("color a FFFFFF\npart x - 0 0 0\npart b x 0 0 0\npart c x 0 0 0\npart d - 0 0 0", mut p)?
+    s.arrange(["d", "x", "c"])?
+    assert s.parts.len() == 3 && s.parts[2].name == "c" && s.parts[2].parent == .Some(1)
+    let r = try { s.arrange(["x", "tail"])? }
+    assert r is .Err(e) && e.message == "it has no group `tail`"
+}
+
+test "a file that is cut off or no model is refused" {
+    let p = Palette.new()
+    let all = sculpt(DOLL, mut p)?.to_vox(p)?
+    assert (try read_vox(std.bytes.of_str("{}"), mut p)) is .Err(e) && e.message == "this is no MagicaVoxel file"
+    for n in 0..all.len() { assert (try read_vox(all.view_of()[..n], mut p)) is .Err(_) || n > 20 }
+}

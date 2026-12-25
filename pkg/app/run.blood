@@ -15,6 +15,7 @@ pub bundle System = { bve.render.Gpu, bgpu_window.System, bve.platform.Native, s
 /// - none: in a window.
 /// - `play SCRIPT [OUT] [WIDTHxHEIGHT]`: from a script, without a window. Pictures go to the folder `OUT`.
 /// - `watch SCRIPT`: in a window, where the script plays first.
+/// - `vox SCULPTURE OUT`: writes a sculpture as a model for MagicaVoxel, with no game at all.
 pub fn run<G: Game>(mut g: G, s: Setup) -> u8 needs { System } {
     try {
         let how = std.sys.Env.arg(0) ?? ""
@@ -31,13 +32,21 @@ pub fn run<G: Game>(mut g: G, s: Setup) -> u8 needs { System } {
                 run_window(mut g, s, .Some(std.sys.Env.arg(1) ?? ""))?
                 0
             }
+            "vox" => {
+                let (from, to) = (std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "out/model.vox")
+                let palette = bve.voxel.Palette.new()
+                write(to, bve.voxel.sculpt(read(from)?, mut palette)?.to_vox(palette)?)?
+                0
+            }
             _ => {
-                std.sys.Stdio.eprintln("it knows `play SCRIPT [OUT] [WIDTHxHEIGHT]` and `watch SCRIPT`, not `$how`")
+                std.sys.Stdio.eprintln("it knows `play SCRIPT [OUT] [WIDTHxHEIGHT]`, `watch SCRIPT` and `vox SCULPTURE OUT`, not `$how`")
                 2
             }
         }
     } catch {
         Trouble { message } => failed(message)
+        bve.voxel.SculptError { line, message } => failed("line $line: $message")
+        bve.voxel.VoxError { message } => failed(message)
         bgpu.Error { message, .. } => failed(message)
         bgpu_window.Error { message } => failed(message)
     }
@@ -57,13 +66,13 @@ priv fn size_in(text: str) -> (u32, u32) {
 /// A report that is being written.
 priv struct Report { note: str = "", x: f32, y: f32, what: str = "nothing yet: click on it" }
 
-priv struct Watched { path: str, text: str }
+priv struct Watched { path: str, bytes: Vec<u8> }
 
 priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>) needs { System } fails { Trouble, bgpu.Error, bgpu_window.Error } {
     let a = bve.input.Actions.new(s.actions.clone())
     read_files(mut g, s, mut a)?
     let watched: Vec<Watched> = []
-    for path in s.files { watched.push(Watched { path: path.clone(), text: read(path)? }) }
+    for path in s.files { watched.push(Watched { path: path.clone(), bytes: read_bytes(path)? }) }
     let bindings = read(s.bindings)?
     let saved: str = ""
     let track: Option<bve.input.Track> = .None
@@ -72,10 +81,10 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>) needs { Sys
             bve.input.Mistake { line, message } => fail Trouble { message: "$path: line $line: $message" }
             Trouble { message } => fail Trouble { message }
         })
-        let beside = std.path.join(std.path.parent(path) ?? ".", "save.txt")
+        let beside = std.path.join(std.path.parent(path) ?? ".", SAVED)
         if std.sys.Fs.exists(beside) ?? false { saved = read(beside)? }
     } else if s.save is .Some(path) { saved = std.sys.Fs.read_text(path) ?? "" }
-    if !saved.is_empty() { let _ = g.take("save", saved) }
+    if !saved.is_empty() { let _ = g.take("save", std.bytes.of_str(saved)) }
 
     bve.platform.see_every_pixel()
     let window = bgpu_window.Window.open(title: s.title.clone(), width: s.width, height: s.height)?
@@ -148,12 +157,12 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>) needs { Sys
                 bindings = move text
             }
             for w in mut watched {
-                let text = std.sys.Fs.read_text(w.path) ?? w.text.clone()
-                if text == w.text { continue }
-                let wrong = g.take(w.path, text)
+                let bytes = std.sys.Fs.read(w.path) ?? w.bytes.clone()
+                if bytes == w.bytes { continue }
+                let wrong = g.take(w.path, bytes)
                 notice = if wrong.is_empty() { "${w.path} was read again" } else { "${w.path}: $wrong" }
                 notice_until = now + 4000000000
-                w.text = move text
+                w.bytes = move bytes
             }
         }
 
@@ -307,7 +316,7 @@ priv fn file_report(note: str, p: Picture, f: Facts, script: str, saved: str) ->
     write("reports/$n/note.txt", std.bytes.of_str(note))?
     write("reports/$n/picture.png", p.to_png())?
     write("reports/$n/facts.txt", std.bytes.of_str(f.to_text()))?
-    write("reports/$n/replay.txt", std.bytes.of_str(script))?
-    if !saved.is_empty() { write("reports/$n/save.txt", std.bytes.of_str(saved))? }
+    write("reports/$n/replay.track", std.bytes.of_str(script))?
+    if !saved.is_empty() { write("reports/$n/$SAVED", std.bytes.of_str(saved))? }
     "reports/$n"
 }

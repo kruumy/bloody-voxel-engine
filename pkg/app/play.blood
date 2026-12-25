@@ -1,6 +1,6 @@
 /// Runs a game from a script, with no window: how an agent plays, looks and checks.
 ///
-/// A script is a track of `bve.input`, and these cues are for here:
+/// A script is a track of `bve.input`, in a `.track` file, and these cues are for here:
 ///
 /// ```text
 /// !shot NAME                       a picture
@@ -15,6 +15,9 @@
 /// ```
 namespace bve.app
 
+/// What a report calls the saved game that it began with.
+const SAVED: str = "save.json"
+
 priv struct Film { name: str, left: u64, every: u64, next: u64, zoom: u32, pictures: Vec<Picture> = [] }
 
 /// What a script needs besides the game.
@@ -26,7 +29,7 @@ fn read_files<G: Game>(mut g: G, s: Setup, mut a: bve.input.Actions) needs { std
     let bindings = read(s.bindings)?
     try { a.bind(bindings)? } catch { e => fail Trouble { message: "${s.bindings}: ${e.text()}" } }
     for path in s.files {
-        let wrong = g.take(path, read(path)?)
+        let wrong = g.take(path, read_bytes(path)?)
         if !wrong.is_empty() { fail Trouble { message: "$path: $wrong" } }
     }
 }
@@ -34,6 +37,9 @@ fn read_files<G: Game>(mut g: G, s: Setup, mut a: bve.input.Actions) needs { std
 /// Something that kept a game from running.
 pub struct Trouble { pub message: str }
 
+fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Trouble } {
+    try { std.sys.Fs.read(path)? } catch { _ => fail Trouble { message: "$path cannot be read" } }
+}
 fn read(path: str) -> str needs { std.sys.Fs } fails { Trouble } {
     try { std.sys.Fs.read_text(path)? } catch { _ => fail Trouble { message: "$path cannot be read" } }
 }
@@ -53,8 +59,8 @@ fn play_script<G: Game>(mut g: G, s: Setup, path: str, out: str, width: u32, hei
         Trouble { message } => fail Trouble { message }
     }
     // A report has the saved game that it began with.
-    let saved = std.path.join(std.path.parent(path) ?? ".", "save.txt")
-    if std.sys.Fs.exists(saved) ?? false { let _ = g.take("save", read(saved)?) }
+    let saved = std.path.join(std.path.parent(path) ?? ".", SAVED)
+    if std.sys.Fs.exists(saved) ?? false { let _ = g.take("save", read_bytes(saved)?) }
 
     let instance = bgpu.Instance.from_env()
     defer instance.close()

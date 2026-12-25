@@ -5,7 +5,7 @@ namespace bve.app
 /// changed by [[Game.step]], [[Game.take]] and [[Game.tell]]; [[Game.draw]] shows it.
 pub trait Game {
     /// Takes in a file of `Setup.files`: at the start, and again whenever it changes. Answers what is wrong with it, or nothing.
-    fn take(mut g: Self, path: str, text: str) -> str
+    fn take(mut g: Self, path: str, bytes: [u8]) -> str
     /// Does what an agent or a person asks for in words, such as to go somewhere. Answers, if there is something to say.
     fn tell(mut g: Self, words: [str]) -> str
     /// Goes one step on.

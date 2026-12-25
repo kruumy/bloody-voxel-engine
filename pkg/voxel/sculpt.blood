@@ -1,7 +1,8 @@
 /// Sculpting voxels from text.
 ///
 /// A sculpture is a text with a command on each line. It can be a whole world or a character of several parts, and it is
-/// what a person or an agent edits: there is no editor to learn and no binary file. Lengths are in voxels.
+/// what a person or an agent edits: there is no editor to learn and no binary file. It is kept in a `.sculpt` file. Lengths are
+/// in voxels.
 ///
 /// ```text
 /// color grass 5DBB3F            // name, RRGGBB, then maybe glow, leaf or water
