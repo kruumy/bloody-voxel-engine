@@ -42,7 +42,7 @@ A game implements `bve.app.Game`, and has two programs, each with a `main` of it
 None of that is in the program for players. A package with two programs has no `entry` in its `package.blood`, as Blood would
 only let that one draw.
 
-[rooLick, the game!](https://github.com/kruumy/panda-3d-platformer-demo) is one to look at.
+[rooLick, the game!](https://github.com/kruumy/rooLick-the-game) is one to look at.
 
 A game reads its files beside its program, and nowhere else. It is saved in a folder of the player's own.
 
