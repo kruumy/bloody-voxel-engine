@@ -10,6 +10,7 @@
 /// !expect FACT OP VALUE            OP is one of = != < >; if it is not so, the run fails in the end
 /// !tell WORDS ...                  for the game
 /// !say WORDS ...                   a line in what is printed
+/// !end                             closes the window; without one, a script ends by itself
 /// !sound NAME                      all that was heard up to here, as a WAV file
 /// ```
 namespace bve.app
@@ -21,7 +22,7 @@ priv struct Desk { out: str, width: u32, height: u32, failures: u64 = 0, trace: 
 
 fn print(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? () }
 
-fn read_files<G: Game>(mut g: G, s: Setup, mut a: bve.input.Actions) needs { std.sys.Fs, std.sys.Stdio } fails { Trouble } {
+fn read_files<G: Game>(mut g: G, s: Setup, mut a: bve.input.Actions) needs { std.sys.Fs } fails { Trouble } {
     let bindings = read(s.bindings)?
     try { a.bind(bindings)? } catch { e => fail Trouble { message: "${s.bindings}: ${e.text()}" } }
     for path in s.files {
@@ -94,6 +95,7 @@ fn play_script<G: Game>(mut g: G, s: Setup, path: str, out: str, width: u32, hei
                     let answer = g.tell(words.view_of()[1..words.len()])
                     if !answer.is_empty() { print("$step $answer") }
                 }
+                "end" => (),
                 "say" => print("$step ${std.text.join(words.slice(1, words.len()), " ")}"),
                 _ => {
                     let f = Facts {}

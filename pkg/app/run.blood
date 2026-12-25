@@ -112,7 +112,11 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>) needs { Sys
     let notice_until: u64 = 0
     let report: Option<Report> = .None
     let pace: f64 = 0.016
-    while window.is_open() {
+    let (cues, next_cue): (Vec<bve.input.Cue>, u64) = (if track is .Some(t) { t.cues.clone() } else { [] }, 0)
+    let shots: Vec<str> = []
+    let (frames, slowest, is_done): (u64, f64, bool) = (0, 0.0, false)
+    let began = last
+    while window.is_open() && !is_done {
         while window.next_event() is .Some(e) {
             hands.take(e)
             if e is .Resized { width, height } && width > 0 && height > 0 {
@@ -130,6 +134,8 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>) needs { Sys
         let passed = ((now - last).to_f64() / 1000000000.0).min(0.1)
         last = now
         pace += (passed - pace) * 0.05
+        // The first ones make the world.
+        if frames > 30 { slowest = slowest.max(passed) }
 
         if now > look_again {
             // Files that changed are taken in while the game goes on.
@@ -170,6 +176,16 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>) needs { Sys
                 }
                 record.record(step, a.values())
                 advance(mut g, a, mut mixer)
+                while next_cue < cues.len() && cues[next_cue].step <= step {
+                    let words = cues[next_cue].words.clone()
+                    next_cue += 1
+                    match words[0] {
+                        "tell" => { let _ = g.tell(words.view_of()[1..words.len()]) }
+                        "shot" => shots.push(word(words, 1)),
+                        "end" => is_done = true,
+                        _ => (),
+                    }
+                }
                 step += 1
             }
             if is_still { hands.devices.settle() }
@@ -207,6 +223,10 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>) needs { Sys
                 report = .Some(move made)
             }
         }
+        for name in std.mem.replace(mut shots, []) {
+            write("out/window/$name.png", snap(device, r, scene, config.width, config.height, format)?.to_png())?
+            print("$step shot out/window/$name.png")
+        }
         if shows_facts {
             let f = Facts {}
             g.facts(mut f)
@@ -233,8 +253,10 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>) needs { Sys
         let on = device.create_view(frame.texture(), .{ format: .Some(format) })
         r.draw(device, scene, on)
         frame.present(surface, device)
-        device.drop(on)
+        frames += 1
     }
+    let seconds = (std.sys.Clock.now() - began).to_f64() / 1000000000.0
+    if script is .Some(_) { print("$step steps and $frames frames in ${short(seconds.to_f32())} s, the slowest of ${short((slowest * 1000.0).to_f32())} ms") }
     if g.wishes().save is .Some(text) && script is .None { if s.save is .Some(path) { write(path, std.bytes.of_str(text))? } }
     hands.close()
 }
