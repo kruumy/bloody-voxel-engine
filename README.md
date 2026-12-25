@@ -6,11 +6,10 @@
 
 </div>
 
-A small, data-driven voxel ECS game engine in [Blood](https://github.com/anomalyco/blood), drawing with
+An experimental, data-driven voxel game engine in [Blood](https://github.com/anomalyco/blood), drawing with
 [bgpu](https://github.com/Joseluk/bgpu).
 
-It is made for games that an AI agent develops together with a person. The agent edits text, runs the game without a window,
-and looks at what came out. The person plays, and says what is wrong.
+It is designed for games that an AI agent develops together with a person, providing methods for agents to check their work.
 
 ## Packages
 
@@ -33,28 +32,12 @@ and looks at what came out. The person plays, and says what is wrong.
 |---|---|---|---|
 | Window | Win32 | X11, or else Wayland | AppKit |
 | Sound | `waveOut` | ALSA, for which PipeWire and PulseAudio stand in | Audio Queue |
-| Pads | XInput | `/dev/input` | Game Controller |
-| Shaking of pads | yes | yes | no |
-
-Libraries that Linux may lack, `libX11.so.6` and `libasound.so.2`, are looked for while the program runs: nothing of them is needed to
-build it, and without them it starts all the same. Where there is only Wayland, the mouse cannot be held in the window, and there is no
-fullscreen from within the game.
-
-Windows is what it is played on. The code for Linux and macOS is checked by the compiler, but has not run on them yet.
-
-## Working on it
-
-```sh
-git clone --recursive https://github.com/kruumy/bloody-voxel-engine
-cd bloody-voxel-engine
-blood check
-blood test pkg/voxel/grid.blood   # one file is quick: a whole folder also goes through bgpu's tests
-```
+| Gamepads | XInput | `/dev/input` | Game Controller |
 
 ## Making a game
 
 A game implements `bve.app.Game`, and has two programs, each with a `main` of its own. The one for players hands the game to
-`bve.app.run`, which opens the window and nothing else. The one for working on it hands the game to `bve.app.run_dev`:
+`bve.app.run`, which opens the window and nothing else. The one for developers hands the game to `bve.app.run_dev`:
 
 ```sh
 ./dev                                 # in a window, with the inspector on F9
@@ -64,10 +47,10 @@ A game implements `bve.app.Game`, and has two programs, each with a `main` of it
 ./dev pack PROGRAM FOLDER             # a folder for players; with --single all of it is in one program
 ```
 
-None of that is in the program for players. A package with two programs has no `entry` in its `package.blood`, as Blood would
-only let that one draw.
+### Games using Bloody Voxel Engine
 
 [rooLick, the game!](https://github.com/kruumy/rooLick-the-game) is one to look at.
+
 
 ### The inspector
 
