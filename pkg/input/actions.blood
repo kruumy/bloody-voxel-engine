@@ -128,7 +128,7 @@ priv fn words_of(line: str) -> Vec<str> {
     text.split(" ").filter { w => !w.is_empty() }
 }
 
-@derive(Copy) priv struct Change { step: u64, action: u64, value: f32 }
+@derive(Copy) priv struct Change { step: u64, line: u64, action: u64, value: f32 }
 
 /// What else is to happen at a step: a word that began with `!`, and those after it.
 pub struct Cue { pub step: u64, pub line: u64, pub words: Vec<str> }
@@ -166,14 +166,14 @@ pub fn Track.parse(text: str, a: Actions) -> Track fails { Mistake } {
         if words.len() != 3 { fail Mistake { line, message: "a change is written STEP ACTION VALUE" } }
         let .Some(action) = a.find(words[1]) else { fail Mistake { line, message: "the game has no action `${words[1]}`" } }
         let value = (try { std.num.parse_f64(words[2])? } catch { std.Malformed => fail Mistake { line, message: "`${words[2]}` is no number" } }).to_f32()
-        out.changes.push(Change { step, action, value })
+        out.changes.push(Change { step, line, action, value })
     }
     out
 }
 
-/// Plays the track: the values at a step. To be asked for each step in turn.
-pub fn Track.play(mut t: Track, step: u64) -> [f32] from { t } {
-    while t.next < t.changes.len() && t.changes[t.next].step <= step {
+/// Plays the track: the values at a step, by what is above a line of its text. To be asked for each step in turn.
+pub fn Track.play(mut t: Track, step: u64, line: u64) -> [f32] from { t } {
+    while t.next < t.changes.len() && t.changes[t.next].step <= step && t.changes[t.next].line < line {
         let c = t.changes[t.next]
         t.last[c.action] = c.value
         t.next += 1
@@ -209,7 +209,8 @@ test "a track plays as it is written" {
     let a = Actions.new(["jump", "move.x"])
     let steps: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.125], [1.0, -0.5], [0.0, -0.5]]
     let t = Track.parse("1 jump 1\n1 move.x 0.125\n2 move.x -0.5\n+1 jump 0", a)?
-    for i in 0..4 { assert t.play(i).to_vec() == steps[i].to_vec() }
+    assert t.play(3, 1).to_vec() == steps[0].to_vec()
+    for i in 0..4 { assert t.play(i, 9).to_vec() == steps[i].to_vec() }
     let cued = Track.parse("3 jump 1\n+4 !shot high up", a)?
     assert cued.end == 7 && cued.cues[0].step == 7 && cued.cues[0].words == ["shot", "high", "up"]
 }

@@ -1,0 +1,260 @@
+/// Scripts: how an agent plays a game, looks at it, and checks it. They are the same for every game, with a window or without.
+///
+/// A script is a track of `bve.input`, in a `.track` file, with cues for what to look at. `help` as the argument of a game's
+/// program lists the cues, and what that game has for them: its actions, its facts and its orders.
+///
+/// ```text
+/// 0 !tell go 0 5 0                 // an order of the game's own
+/// 1 jump 1
+/// +0 !film jump 8 6
+/// +0 !until hero.is_down = 0       // what is below it waits for this
+/// +0 jump 0
+/// +0 !until hero.is_down = 1 240
+/// +0 !expect hero.x > 3
+/// ```
+///
+/// Waiting for something is better than counting steps: it stays right when a number of the game is changed.
+namespace bve.app
+
+/// How each cue is written, and what it does. What is in brackets can be left out.
+const CUES: [(str, str); 10] = [
+    ("shot NAME", "a picture"),
+    ("film NAME COUNT EVERY [ZOOM]", "COUNT pictures on one sheet, EVERY steps apart, of the middle if ZOOM is more than 1"),
+    ("sound NAME", "all that was heard up to here, as a WAV file; not in a window"),
+    ("facts [START]", "all facts whose names begin so"),
+    ("trace EVERY [FACT ...]", "a row of these facts every so many steps, until `!trace 0`"),
+    ("expect FACT OP VALUE", "the run fails if it is not so; OP is one of = != < > <= >="),
+    ("until FACT OP VALUE [MOST]", "waits until it is so, with all actions held; after MOST steps, or 1200, the run fails and ends with a picture named `failed`"),
+    ("tell ORDER [...]", "an order for the game"),
+    ("say [WORDS ...]", "a line in what is printed"),
+    ("end", "ends the script here, and closes the window; without it, whoever watches plays on"),
+]
+const OPS: [str; 6] = ["=", "!=", "<", ">", "<=", ">="]
+const MOST: u64 = 1200
+
+priv struct Film { name: str, left: u64, every: u64, next: u64, zoom: u32, pictures: Vec<Picture> = [] }
+
+/// What a script asks of whoever runs it.
+enum Want { Shot(str), Frame(u64), Sound(str) }
+
+/// A script that is being played.
+struct Script {
+    priv track: bve.input.Track
+    priv out: str
+    /// The step in the script. It stands still while the script waits.
+    priv clock: u64 = 0
+    priv next: u64 = 0
+    priv waited: u64 = 0
+    priv trace: Vec<str> = []
+    priv every: u64 = 0
+    priv trace_next: u64 = 0
+    priv films: Vec<Film> = []
+    priv checks: u64 = 0
+    priv failures: u64 = 0
+    is_ended: bool = false
+}
+
+/// Reads a script, and finds what is wrong with it before anything is played.
+fn Script.parse(text: str, out: str, a: bve.input.Actions, orders: [str]) -> Script fails { bve.input.Mistake } {
+    let track = bve.input.Track.parse(text, a)?
+    for c in track.cues {
+        let wrong = mistake_in(c.words, orders)
+        if !wrong.is_empty() { fail bve.input.Mistake { line: c.line, message: wrong } }
+    }
+    Script { track: move track, out: out.clone() }
+}
+/// The script in a file, or an empty one.
+fn Script.read(path: Option<str>, out: str, a: bve.input.Actions, orders: [str]) -> Script needs { std.sys.Fs } fails { Trouble } {
+    let name = path ?? ""
+    let text = if path is .Some(p) { read(p)? } else { "" }
+    try { Script.parse(text, out, a, orders)? } catch { e => fail Trouble { message: "$name: ${e.text()}" } }
+}
+
+priv fn mistake_in(words: [str], orders: [str]) -> str {
+    let all: Vec<str> = []
+    for c in CUES { all.push(c.0.clone()) }
+    let wrong = misfit(words, all, "cue")
+    if !wrong.is_empty() { return wrong }
+    match words[0] {
+        "tell" => return misfit(words[1..], orders, "order"),
+        "expect" | "until" => if !OPS.to_vec().contains(words[2]) { return "`${words[2]}` is none of ${std.text.join(OPS.to_vec(), " ")}" },
+        _ => (),
+    }
+    let numbers = match words[0] { "film" => words[2..].to_vec(), "trace" => words[1..2].to_vec(), "until" => words[4..].to_vec(), _ => return "" }
+    for n in numbers {
+        // Only `!trace 0` means something.
+        if (std.num.parse_u64(n) ?? 0) == 0 && !(n == "0" && words[0] == "trace") { return "`$n` should be a whole number from 1 on" }
+    }
+    ""
+}
+/// What is wrong with words that should be written as one of these.
+priv fn misfit(words: [str], known: [str], what: str) -> str {
+    let names: Vec<str> = []
+    for usage in known {
+        let parts = usage.split(" ")
+        if parts[0] != words[0] {
+            names.push(parts[0].clone())
+            continue
+        }
+        let least: u64 = 0
+        while least < parts.len() && !parts[least].starts_with("[") { least += 1 }
+        if words.len() < least || (words.len() > parts.len() && !usage.contains("...")) { return "it is written `$usage`" }
+        return ""
+    }
+    "there is no $what `${words[0]}`, only ${std.text.join(names, ", ")}"
+}
+
+fn facts_of<G: Game>(g: G) -> Facts {
+    let f = Facts {}
+    g.facts(mut f)
+    f
+}
+
+/// Gives the actions what the script has for the next step.
+fn Script.act(mut s: Script, mut a: bve.input.Actions) {
+    // What is written below a wait has to wait too.
+    let line = std.u64.MAX
+    for i in s.next..s.track.cues.len() {
+        if s.track.cues[i].words[0] == "until" {
+            line = s.track.cues[i].line
+            break
+        }
+    }
+    a.step_to(s.track.play(s.clock, line))
+}
+
+/// Does what is due after a step of the game. To be asked until it wants nothing more.
+fn Script.look<G: Game>(mut s: Script, mut g: G, step: u64) -> Option<Want> needs { std.sys.Stdio } {
+    while !s.is_ended && s.is_due() {
+        let words = s.track.cues[s.next].words.clone()
+        if words[0] == "until" {
+            let is = facts_of(g).find(words[1])
+            let is_so = holds(is, words[2], words[3])
+            if !is_so && s.waited < whole(words, 4, MOST) { break }
+            s.check(step, words, is, is_so)
+            s.waited = 0
+            if !is_so {
+                // What is below counts on it.
+                s.is_ended = true
+                return .Some(.Shot("failed"))
+            }
+        }
+        s.next += 1
+        match words[0] {
+            "shot" => return .Some(.Shot(words[1].clone())),
+            "sound" => return .Some(.Sound(words[1].clone())),
+            "film" => s.films.push(Film { name: words[1].clone(), left: whole(words, 2, 8), every: whole(words, 3, 6), next: step, zoom: whole(words, 4, 1).to_u32() }),
+            "facts" => {
+                let start = if words.len() > 1 { words[1].clone() } else { "" }
+                for line in facts_of(g).to_text().lines() { if line.starts_with(start) { print("$step $line") } }
+            }
+            "trace" => {
+                s.every = whole(words, 1, 0)
+                s.trace_next = step
+                s.trace = words.slice(2, words.len())
+                if s.every > 0 { print("step\t${std.text.join(s.trace, "\t")}") }
+            }
+            "expect" => {
+                let is = facts_of(g).find(words[1])
+                s.check(step, words, is, holds(is, words[2], words[3]))
+            }
+            "tell" => {
+                let wrong = g.tell(words.view_of()[1..words.len()])
+                if !wrong.is_empty() { s.fail_at(step, wrong) }
+            }
+            "say" => print("$step ${std.text.join(words.slice(1, words.len()), " ")}"),
+            "end" => s.is_ended = true,
+            _ => (),
+        }
+    }
+    if s.every > 0 && step >= s.trace_next {
+        s.trace_next = step + s.every
+        let f = facts_of(g)
+        let row = "$step"
+        for name in s.trace { row.push("\t${f.find(name) ?? "?"}") }
+        print(row)
+    }
+    for i in 0..s.films.len() {
+        if s.films[i].left == 0 || s.films[i].next > step { continue }
+        s.films[i].left -= 1
+        s.films[i].next = step + s.films[i].every
+        return .Some(.Frame(i))
+    }
+    .None
+}
+
+/// Goes one step on, unless the script waits.
+fn Script.go_on(mut s: Script) { if s.is_due() { s.waited += 1 } else { s.clock += 1 } }
+
+/// Whether there is nothing left to play.
+fn Script.is_over(s: Script) -> bool {
+    if s.is_ended { return true }
+    for f in s.films { if f.left > 0 { return false } }
+    s.clock > s.track.end
+}
+
+/// Takes a picture that was wanted.
+fn Script.keep(mut s: Script, w: Want, p: Picture, step: u64) needs { std.sys.Fs, std.sys.Stdio } fails { Trouble } {
+    match w {
+        .Shot(name) => {
+            write("${s.out}/$name.png", p.to_png())?
+            print("$step shot ${s.out}/$name.png")
+        }
+        .Frame(i) => {
+            s.films[i].pictures.push(if s.films[i].zoom > 1 { p.middle(s.films[i].zoom) } else { p.half() })
+            if s.films[i].left > 0 { return }
+            let path = "${s.out}/${s.films[i].name}.png"
+            write(path, sheet(s.films[i].pictures, std.num.min(s.films[i].pictures.len().to_u32(), 4)).to_png())?
+            print("$step film $path")
+        }
+        .Sound(_) => (),
+    }
+}
+/// Takes the sound that was wanted.
+fn Script.keep_sound(s: Script, name: str, heard: [f32], step: u64) needs { std.sys.Fs, std.sys.Stdio } fails { Trouble } {
+    write("${s.out}/$name.wav", bve.sound.wav(heard))?
+    print("$step sound ${s.out}/$name.wav")
+}
+
+fn Script.fail_at(mut s: Script, step: u64, why: str) needs { std.sys.Stdio } {
+    s.failures += 1
+    print("$step FAILED: $why")
+}
+
+/// Prints how it went, and says whether all was well.
+fn Script.finish(mut s: Script, step: u64, how: str) -> bool needs { std.sys.Stdio } {
+    if !s.is_over() { s.fail_at(step, "the script was not played to its end") }
+    let checked = if s.checks == 0 { "nothing was expected, so nothing was checked" } else { "${s.checks} checked" }
+    print("$how: $checked, ${s.failures} failed")
+    s.failures == 0
+}
+
+priv fn Script.is_due(s: Script) -> bool { s.next < s.track.cues.len() && s.track.cues[s.next].step <= s.clock }
+
+priv fn Script.check(mut s: Script, step: u64, words: [str], is: Option<str>, is_so: bool) needs { std.sys.Stdio } {
+    s.checks += 1
+    let after = if words[0] == "until" { ", after ${s.waited} steps" } else { "" }
+    let said = "${words[1]} ${words[2]} ${words[3]} (${if is is .Some(x) { "is $x" } else { "there is no such fact" }}$after)"
+    if is_so { print("$step ok: $said") } else { s.fail_at(step, said) }
+}
+
+priv fn holds(is: Option<str>, op: str, value: str) -> bool {
+    let .Some(x) = is else { return false }
+    if (try std.num.parse_f64(x)).ok() is .Some(a) { if (try std.num.parse_f64(value)).ok() is .Some(b) {
+        return match op { "=" => a == b, "!=" => a != b, "<" => a < b, ">" => a > b, "<=" => a <= b, _ => a >= b }
+    } }
+    match op { "=" => x == value, "!=" => x != value, _ => false }
+}
+priv fn whole(words: [str], i: u64, or: u64) -> u64 { if i < words.len() { std.num.parse_u64(words[i]) ?? or } else { or } }
+
+/// Lists all that a script can use in this game.
+fn help<G: Game>(mut g: G, s: Setup) needs { System } fails { Trouble } {
+    let a = bve.input.Actions.new(s.actions.clone())
+    read_files(mut g, s, Files.find()?, mut a)?
+    print(ARGUMENTS)
+    print("\nEach line of a script is `STEP ACTION VALUE` or `STEP !CUE ...`. There are ${s.steps} steps in a second, and `+STEP` counts from the line above.\n\nCues:")
+    for c in CUES { print("  !${c.0}\n      ${c.1}") }
+    print("\nActions, which are 0 until they are changed:\n  ${std.text.join(s.actions, "\n  ")}\n\nOrders, for `!tell`:\n  ${std.text.join(g.orders(), "\n  ")}\n\nFacts, and what they are after the first step:")
+    advance(mut g, a, mut bve.sound.Mixer.new())
+    for line in facts_of(g).to_text().lines() { print("  $line") }
+}

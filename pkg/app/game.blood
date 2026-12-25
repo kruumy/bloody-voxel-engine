@@ -6,7 +6,10 @@ namespace bve.app
 pub trait Game {
     /// Takes in a file of `Setup.files`: at the start, and again whenever it changes. Answers what is wrong with it, or nothing.
     fn take(mut g: Self, path: str, bytes: [u8]) -> str
-    /// Does what an agent or a person asks for in words, such as to go somewhere. Answers, if there is something to say.
+    /// The orders that [[Game.tell]] knows, each as it is written: `go X Y Z [YAW]`. What can be left out is in brackets.
+    fn orders(g: Self) -> Vec<str>
+    /// Does an order of a script, such as to go somewhere, so that it can begin where it has something to check. Answers what is
+    /// wrong with it, or nothing.
     fn tell(mut g: Self, words: [str]) -> str
     /// Goes one step on.
     fn step(mut g: Self, a: bve.input.Actions, mut m: bve.sound.Mixer)
@@ -18,7 +21,7 @@ pub trait Game {
     fn go(g: Self, e: Errand) -> Fetched
     /// Takes in what came of an errand. They come in the order they were asked for.
     fn fetch(mut g: Self, move f: Fetched)
-    /// Tells how things are, for those who cannot see it.
+    /// Tells how things are, for those who cannot see it: scripts check these, and F9 shows them.
     fn facts(g: Self, mut f: Facts)
     fn wishes(mut g: Self) -> Wishes
 }

@@ -6,28 +6,34 @@ namespace bve.app
 /// What it takes to run a game.
 pub bundle System = { bve.render.Gpu, bgpu_window.System, bve.platform.Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
 
-/// Runs a game as the arguments of the program say, and gives the exit status:
-///
-/// - none: in a window.
-/// - `play SCRIPT [OUT] [WIDTHxHEIGHT]`: from a script, without a window. Pictures go to the folder `OUT`.
-/// - `watch SCRIPT [OUT]`: in a window, where the script plays first. Pictures go to the folder `OUT`.
-/// - `pack FOLDER [--single]`: puts the game into a folder to give to players: the program with its files beside it, or with
-///   them inside.
-/// - `vox SCULPTURE OUT`: writes a sculpture as a model for MagicaVoxel, with no game at all.
+/// What the program of a game can be told to do.
+const ARGUMENTS: str = "Without arguments the game runs in a window. With them it does this:
+  play SCRIPT [OUT] [WIDTHxHEIGHT]
+      plays a script without a window; its pictures go to the folder OUT, or to one beside the script and named as it
+  watch SCRIPT [OUT]
+      plays a script in a window
+  help
+      lists this, and all that a script can use
+  pack FOLDER [--single]
+      puts the game into a folder to give to players: the program with its files beside it, or with them inside
+  vox SCULPTURE OUT
+      writes a sculpture as a model for MagicaVoxel"
+
+/// Runs a game as the arguments of the program say, which `ARGUMENTS` lists, and gives the exit status: 1 if something went
+/// wrong or was not as a script expects.
 pub fn run<G: Game>(mut g: G, s: Setup) -> u8 needs { System } {
     let how = std.sys.Env.arg(0) ?? ""
+    let first = std.sys.Env.arg(1) ?? ""
     let trouble = try {
         return match how {
             "play" => {
                 let (width, height) = size_in(std.sys.Env.arg(3) ?? "1280x720")
-                if play_script(mut g, s, std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "out", width, height)? > 0 { 1 } else { 0 }
+                if play_script(mut g, s, first, std.sys.Env.arg(2) ?? beside(first), width, height)? { 0 } else { 1 }
             }
-            "" => {
-                run_window(mut g, s, .None, "")?
-                0
-            }
-            "watch" => {
-                run_window(mut g, s, .Some(std.sys.Env.arg(1) ?? ""), std.sys.Env.arg(2) ?? "out")?
+            "" => if run_window(mut g, s, .None, "")? { 0 } else { 1 },
+            "watch" => if run_window(mut g, s, .Some(first.clone()), std.sys.Env.arg(2) ?? beside(first))? { 0 } else { 1 },
+            "help" => {
+                help(mut g, s)?
                 0
             }
             "pack" => {
@@ -35,13 +41,12 @@ pub fn run<G: Game>(mut g: G, s: Setup) -> u8 needs { System } {
                 0
             }
             "vox" => {
-                let (from, to) = (std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "out/model.vox")
                 let palette = bve.voxel.Palette.new()
-                write(to, bve.voxel.sculpt(read(from)?, mut palette)?.to_vox(palette)?)?
+                write(std.sys.Env.arg(2) ?? "out/model.vox", bve.voxel.sculpt(read(first)?, mut palette)?.to_vox(palette)?)?
                 0
             }
             _ => {
-                std.sys.Stdio.eprintln("it knows `play SCRIPT [OUT] [WIDTHxHEIGHT]`, `watch SCRIPT [OUT]`, `pack FOLDER [--single]` and `vox SCULPTURE OUT`, not `$how`")
+                std.sys.Stdio.eprintln("there is no `$how`. $ARGUMENTS")
                 2
             }
         }
@@ -64,9 +69,12 @@ priv fn size_in(text: str) -> (u32, u32) {
     ((std.num.parse_u64(parts[0]) ?? 1280).to_u32(), (std.num.parse_u64(parts[1]) ?? 720).to_u32())
 }
 
+/// The folder for the pictures of a script: they stay with it.
+priv fn beside(script: str) -> str { if script.ends_with(".track") { script[..script.len() - 6].clone() } else { "$script.out" } }
+
 priv struct Watched { path: str, bytes: Vec<u8> }
 
-priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>, out: str) needs { System } fails { Trouble, bgpu.Error, bgpu_window.Error } {
+priv fn run_window<G: Game>(mut g: G, s: Setup, asked: Option<str>, out: str) -> bool needs { System } fails { Trouble, bgpu.Error, bgpu_window.Error } {
     let a = bve.input.Actions.new(s.actions.clone())
     let files = Files.find()?
     read_files(mut g, s, files, mut a)?
@@ -74,13 +82,9 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>, out: str) n
     let watched: Vec<Watched> = []
     for path in s.files { watched.push(Watched { path: path.clone(), bytes: files.read(path)? }) }
     let bindings = files.read(s.bindings)?
-    let track: Option<bve.input.Track> = .None
-    if script is .Some(path) {
-        track = .Some(try { bve.input.Track.parse(read(path)?, a)? } catch {
-            bve.input.Mistake { line, message } => fail Trouble { message: "$path: line $line: $message" }
-            Trouble { message } => fail Trouble { message }
-        })
-    } else {
+    let is_scripted = asked is .Some(_)
+    let script = Script.read(asked, out, a, g.orders())?
+    if !is_scripted {
         let saved = std.sys.Fs.read_text(save) ?? ""
         if !saved.is_empty() { let _ = g.take("save", std.bytes.of_str(saved)) }
     }
@@ -118,11 +122,10 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>, out: str) n
     let notice: str = ""
     let notice_until: u64 = 0
     let pace: f64 = 0.016
-    let (cues, next_cue): (Vec<bve.input.Cue>, u64) = (if track is .Some(t) { t.cues.clone() } else { [] }, 0)
-    let shots: Vec<str> = []
-    let (frames, slowest, is_done): (u64, f64, bool) = (0, 0.0, false)
+    let wants: Vec<Want> = []
+    let (frames, slowest): (u64, f64) = (0, 0.0)
     let began = last
-    while window.is_open() && !is_done {
+    while window.is_open() && !script.is_ended {
         while window.next_event() is .Some(e) {
             hands.take(e)
             if e is .Resized { width, height } && width > 0 && height > 0 {
@@ -134,7 +137,7 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>, out: str) n
         }
         let wishes = g.wishes()
         if wishes.is_over { break }
-        if wishes.save is .Some(text) && script is .None && !save.is_empty() { write(save, std.bytes.of_str(text))? }
+        if wishes.save is .Some(text) && !is_scripted && !save.is_empty() { write(save, std.bytes.of_str(text))? }
         hands.look(window, wishes.mouse)
         let now = std.sys.Clock.now()
         let passed = ((now - last).to_f64() / 1000000000.0).min(0.1)
@@ -171,23 +174,19 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>, out: str) n
 
         late += if is_still { 0.0 } else if is_slow { passed * 0.2 } else { passed }
         if does_step { late = length }
-        while late >= length {
+        while late >= length && !script.is_ended {
             late -= length
-            let is_played = if track is .Some(t) { step <= t.end } else { false }
-            if is_played { a.step_to(play_of(mut track, step)) } else {
+            let is_played = is_scripted && !script.is_over()
+            if is_played { script.act(mut a) } else {
                 a.step(hands.devices)
                 hands.devices.settle()
             }
             advance(mut g, a, mut mixer)
-            while next_cue < cues.len() && cues[next_cue].step <= step {
-                let words = cues[next_cue].words.clone()
-                next_cue += 1
-                match words[0] {
-                    "tell" => { let _ = g.tell(words.view_of()[1..words.len()]) }
-                    "shot" => shots.push(word(words, 1)),
-                    "end" => is_done = true,
-                    _ => (),
+            if is_played {
+                while script.look(mut g, step) is .Some(want) {
+                    if want is .Sound(_) { script.fail_at(step, "a sound is only kept without a window") } else { wants.push(move want) }
                 }
+                script.go_on()
             }
             step += 1
         }
@@ -203,16 +202,11 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>, out: str) n
         g.draw(mut meshes, mut scene, (late / length).to_f32())
         r.load(device, mut meshes)
 
-        for name in std.mem.replace(mut shots, []) {
-            write("$out/$name.png", snap(device, r, scene, config.width, config.height, format)?.to_png())?
-            print("$step shot $out/$name.png")
-        }
+        for want in std.mem.replace(mut wants, []) { script.keep(want, snap(device, r, scene, config.width, config.height, format)?, step)? }
         if shows_facts {
-            let f = Facts {}
-            g.facts(mut f)
             let y: f32 = 40.0
             scene.ui.label(12.0, 14.0, 2.0, WHITE, "${short((1.0 / pace).to_f32())} fps  ${scene.count()} things  step $step")
-            for line in f.to_text().lines() {
+            for line in facts_of(g).to_text().lines() {
                 scene.ui.label(12.0, y, 2.0, WHITE, line)
                 y += 19.0
             }
@@ -236,18 +230,11 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>, out: str) n
         frames += 1
     }
     let seconds = (std.sys.Clock.now() - began).to_f64() / 1000000000.0
-    if script is .Some(_) { print("$step steps and $frames frames in ${short(seconds.to_f32())} s, the slowest of ${short((slowest * 1000.0).to_f32())} ms") }
-    if g.wishes().save is .Some(text) && script is .None && !save.is_empty() { write(save, std.bytes.of_str(text))? }
+    if g.wishes().save is .Some(text) && !is_scripted && !save.is_empty() { write(save, std.bytes.of_str(text))? }
     hands.close()
+    !is_scripted || script.finish(step, "$step steps and $frames frames in ${short(seconds.to_f32())} s, the slowest of ${short((slowest * 1000.0).to_f32())} ms")
 }
 
 /// Where the keys from F1 on are, less one.
 priv const F: u64 = 80
 priv const WHITE: math.Vec4 = math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }
-
-priv fn play_of(mut t: Option<bve.input.Track>, step: u64) -> Vec<f32> {
-    let .Some(track) = std.mem.take(mut t) else { return [] }
-    let out = track.play(step).to_vec()
-    t = .Some(move track)
-    out
-}

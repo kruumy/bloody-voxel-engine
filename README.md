@@ -32,8 +32,9 @@ A game implements `bve.app.Game`, and its `main` hands it to `bve.app.run`. Its 
 
 ```sh
 ./game                                # in a window
-./game play SCRIPT.track OUT          # from a script: pictures, facts and checks, without a window
-./game watch SCRIPT.track OUT         # in a window, where the script plays first; only its pictures are taken
+./game play SCRIPT.track [OUT]        # plays a script without a window
+./game watch SCRIPT.track [OUT]       # plays a script in a window
+./game help                           # all that a script can use in this game
 ./game pack FOLDER                    # a folder for players; with --single all of it is in one program
 ```
 
@@ -46,6 +47,31 @@ A game reads its files beside its program, and nowhere else. It is saved in a fo
 | `.vox` | a model, with its parts as named groups: edit it in [MagicaVoxel](https://ephtracy.github.io) | `pkg/voxel/vox.blood` |
 | `.sculpt` | a world as text, a shape on each line; `./game vox IN.sculpt OUT.vox` makes a model of one | `pkg/voxel/sculpt.blood` |
 | `.json` | bindings, saved games, and numbers of the game | `pkg/input/actions.blood` |
-| `.track` | a script: what to press at which step, and what to look at | `pkg/app/play.blood` |
+| `.track` | a script: what to press at which step, and what to look at | `pkg/app/script.blood` |
 
 In a window F5, F6 and F7 stop, step and slow the time, and F9 shows the facts.
+
+## Checking a game
+
+An agent checks its work with scripts, which are the same for every game. A script presses actions, waits for things to
+happen, and says what it expects:
+
+```text
+0 !tell go 0 5 0                 // begins where there is something to check
+0 !until hero.is_down = 1
++0 jump 1
++0 !film jump 8 6                // eight pictures on one sheet
++0 !until hero.is_down = 0       // waits, however long the numbers of the game make it
++0 jump 0
++0 !until hero.is_down = 1 240   // but no longer than this
++0 !expect hero.y > 0
+```
+
+- Begin with `./game help`: it lists the cues, and the game's own actions, orders and facts.
+- The exit status is 1 if anything was not as expected. A script that expects nothing says that it checked nothing.
+- A wait that fails ends the script, with a picture named `failed`.
+- The same script plays the same way each time. To see what a change did, play one before and after it, with a `!trace`, and
+  compare what they print.
+
+A game does two things for this. `Game.facts` tells how things are, by name: what is not in there cannot be checked.
+`Game.orders` and `Game.tell` let a script begin anywhere. And it may only change by steps, never by the clock.

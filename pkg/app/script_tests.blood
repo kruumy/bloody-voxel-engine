@@ -1,0 +1,99 @@
+namespace bve.app
+
+/// A ball that jumps, which is all that a script needs of a game.
+@derive(Copy) priv struct Ball { y: f32 = 0.0, speed: f32 = 0.0, jumps: u64 = 0 }
+
+impl Game for Ball {
+    fn take(mut g: Ball, path: str, bytes: [u8]) -> str { "" }
+    fn orders(g: Ball) -> Vec<str> { ["drop Y [SPEED]"] }
+    fn tell(mut g: Ball, words: [str]) -> str {
+        g.y = (std.num.parse_f64(words[1]) ?? return "`${words[1]}` is no height").to_f32()
+        ""
+    }
+    fn step(mut g: Ball, a: bve.input.Actions, mut m: bve.sound.Mixer) {
+        if g.y <= 0.0 && a.is_pressed(0) {
+            g.speed = 1.0
+            g.jumps += 1
+        }
+        g.y += g.speed
+        g.speed -= 0.125
+        if g.y <= 0.0 {
+            g.y = 0.0
+            g.speed = 0.0
+        }
+    }
+    fn draw(mut g: Ball, mut meshes: bve.render.Store, mut s: bve.render.Scene, between: f32) {}
+    fn errands(mut g: Ball) -> Vec<Errand> { [] }
+    fn go(g: Ball, e: Errand) -> Fetched { match e { .Fill(at) => .Filled(at, bve.voxel.Chunk.empty()), .Mesh(at) => .Meshed(at, bve.voxel.Mesh {}) } }
+    fn fetch(mut g: Ball, move f: Fetched) {}
+    fn facts(g: Ball, mut f: Facts) {
+        f.number("ball.y", g.y)
+        f.number("jumps", g.jumps.to_f32())
+        f.word("mood", if g.y > 0.0 { "glad" } else { "calm" })
+    }
+    fn wishes(mut g: Ball) -> Wishes { Wishes {} }
+}
+
+/// How a script went: its wants as text, the steps it took, and whether all was well.
+priv struct Went { wants: Vec<str> = [], steps: u64 = 0, is_well: bool = false, checks: u64 = 0, jumps: u64 = 0 }
+
+priv fn went(text: str) -> Went needs { std.sys.Stdio } fails { bve.input.Mistake } {
+    let g = Ball {}
+    let a = bve.input.Actions.new(["jump"])
+    let s = Script.parse(text, "", a, g.orders())?
+    let m = bve.sound.Mixer.new()
+    let out = Went {}
+    while !s.is_over() {
+        s.act(mut a)
+        g.step(a, mut m)
+        while s.look(mut g, out.steps) is .Some(w) { out.wants.push("${out.steps} ${match w { .Shot(name) => name.clone(), .Sound(name) => name.clone(), .Frame(i) => "frame" }}") }
+        s.go_on()
+        out.steps += 1
+    }
+    out.is_well = s.finish(out.steps, "")
+    out.checks = s.checks
+    out.jumps = g.jumps
+    out
+}
+
+test "a script waits, and what is below waits with it" {
+    provide { std.sys.Host } {
+        // The second jump only counts if the button is held until the ball is down, and is let go before.
+        let w = went("1 jump 1\n+0 !until ball.y > 2\n+0 !shot high\n+0 jump 0\n+0 !until ball.y = 0\n+0 jump 1\n+0 !until ball.y > 0\n+0 !expect jumps = 2")?
+        assert w.is_well && w.checks == 4 && w.jumps == 2
+        assert w.wants == ["3 high"]
+    }
+}
+
+test "what is not so fails, and a wait that does ends the script" {
+    provide { std.sys.Host } {
+        assert went("0 !expect mood = calm\n0 !expect ball.y <= 0")?.is_well
+        assert !went("0 !expect mood = glad")?.is_well
+        // A fact that is not there is never as expected.
+        assert !went("0 !expect bal.y != 5")?.is_well
+        let w = went("0 !until ball.y > 5 20\n+0 !shot after")?
+        assert !w.is_well && w.wants == ["20 failed"] && w.steps == 21
+        assert !went("0 !tell drop far")?.is_well
+    }
+}
+
+test "a script ends by itself, once its films are full" {
+    provide { std.sys.Host } {
+        let w = went("2 !film fall 3 4")?
+        assert w.wants == ["2 frame", "6 frame", "10 frame"] && w.steps == 11 && w.checks == 0
+        assert went("0 !film fall 3 4\n1 !end\n9 !shot never")?.wants == ["0 frame"]
+    }
+}
+
+test "mistakes are found before anything is played" {
+    provide { std.sys.Host } {
+        let wrong: [(str, str); 7] = [
+            ("0 !shoot x", "there is no cue `shoot`"), ("0 !shot", "`shot NAME`"), ("0 !expect ball.y == 0", "`==` is none of"), ("0 !tell go 1", "there is no order `go`, only drop"),
+            ("0 !tell drop", "`drop Y [SPEED]`"), ("0 !film fall 3 0", "`0` should be"), ("0 !until ball.y > 1 soon", "`soon` should be"),
+        ]
+        for w in wrong {
+            let r = try went("0 jump 1\n${w.0}")
+            assert r is .Err(e) && e.line == 2 && e.message.contains(w.1)
+        }
+    }
+}
