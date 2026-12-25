@@ -3,7 +3,7 @@ Package {
     name: "bve.hello"
     entry: "bve.hello.main"
     deps: [
-        Dep { name: "bve.app", allow_ffi: true, caps: [.Stdio, .Env, .Fs, .Clock, .Scheduler] }
+        Dep { name: "bve.app", allow_ffi: true, caps: [.Stdio, .Env, .Fs, .Process, .Clock, .Scheduler] }
         Dep { name: "bve.input" }
         Dep { name: "bve.sound" }
         Dep { name: "bve.voxel" }
@@ -13,6 +13,6 @@ Package {
         Dep { name: "bgpu_window", allow_ffi: true, caps: [.Env] }
         Dep { name: "math", source: .Blood }
     ]
-    caps: [.Stdio, .Env, .Fs, .Clock, .Scheduler]
+    caps: [.Stdio, .Env, .Fs, .Process, .Clock, .Scheduler]
     ffi: Ffi {}
 }

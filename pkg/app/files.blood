@@ -1,0 +1,122 @@
+/// Where the files of a game are.
+///
+/// They are beside the program, at the paths that `Setup` names, or inside the program if it was packed as a single one. No other
+/// folder is looked at. `blood build` puts a program into the folder it is run in: that of the files.
+namespace bve.app
+
+/// Something that kept a game from running.
+pub struct Trouble { pub message: str }
+
+fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Trouble } {
+    try { std.sys.Fs.read(path)? } catch { _ => fail Trouble { message: "$path cannot be read" } }
+}
+fn read(path: str) -> str needs { std.sys.Fs } fails { Trouble } {
+    try { std.sys.Fs.read_text(path)? } catch { _ => fail Trouble { message: "$path cannot be read" } }
+}
+fn write(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Trouble } {
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        std.sys.Fs.write(path, bytes)?
+    } catch { _ => fail Trouble { message: "$path cannot be written" } }
+}
+
+/// The last bytes of a program with files inside. Before them is how long the files are together, in eight bytes. Of each file
+/// there is the length of its path, the path, the length of the file, and the file.
+priv const INSIDE: str = "BVEFILES"
+
+struct Files {
+    /// Where the program is.
+    folder: str
+    priv program: str
+    priv inside: Map<str, Vec<u8>> = Map.new()
+}
+
+fn Files.find() -> Files needs { System } fails { Trouble } {
+    let program = try { std.sys.Process.self_path()?.replace("\\", "/") } catch { _ => fail Trouble { message: "the system does not tell where this program is" } }
+    let f = Files { folder: std.path.parent(program) ?? ".", program: program.clone() }
+    let end = try { ending(program)? } catch { _ => fail Trouble { message: "$program cannot be read" } }
+    let r = std.bytes.Reader.new(end)
+    while !r.is_empty() {
+        let (path, bytes) = (piece(mut r)?, piece(mut r)?)
+        f.inside.insert(std.text.from_utf8_lossy(path), bytes)
+    }
+    f
+}
+/// The files at the end of a program, which most have not.
+priv fn ending(program: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let long = std.sys.Fs.stat(program)?.len
+    let fd = std.sys.Fs.open(program, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let mark = std.sys.Fs.read_exact_at(fd, long - 16, 16)?
+    if mark.view_of()[8..] != std.bytes.of_str(INSIDE).view_of() { return [] }
+    let n = std.bytes.load_u64_le(mark, 0)
+    std.sys.Fs.read_exact_at(fd, long - 16 - n, n)?
+}
+priv fn piece(mut r: std.bytes.Reader) -> Vec<u8> fails { Trouble } {
+    if r.u64_le() is .Some(n) { if r.take(n) is .Some(bytes) { return bytes.to_vec() } }
+    fail Trouble { message: "the files inside the program are damaged" }
+}
+
+fn Files.read(f: Files, path: str) -> Vec<u8> needs { std.sys.Fs } fails { Trouble } {
+    if !f.inside.is_empty() {
+        let .Some(bytes) = f.inside.get_cloned_str(path) else { fail Trouble { message: "$path is not inside the program" } }
+        return bytes
+    }
+    try { std.sys.Fs.read("${f.folder}/$path")? } catch { _ => fail Trouble { message: "$path should be beside the program, in ${f.folder}, but it cannot be read there" } }
+}
+
+/// Makes the folder that players get. It has only what the game reads.
+fn Files.pack(f: Files, s: Setup, to: str, is_single: bool) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Trouble } {
+    if !f.inside.is_empty() { fail Trouble { message: "this program is packed already" } }
+    if std.sys.Fs.exists(to) ?? true { fail Trouble { message: "$to is there already: take it away first" } }
+    let program = "$to/${std.path.file_name(f.program) ?? "game"}"
+    copy(f.program, program)?
+    let all = std.bytes.Bytes.new()
+    let paths = s.files.clone()
+    paths.push(s.bindings.clone())
+    for path in paths {
+        let bytes = f.read(path)?
+        if is_single {
+            all.push_u64_le(path.len())
+            all.push_str(path)
+            all.push_u64_le(bytes.len())
+            all.push_bytes(bytes)
+        } else { write("$to/$path", bytes)? }
+    }
+    if is_single {
+        let n = all.len()
+        all.push_u64_le(n)
+        all.push_str(INSIDE)
+        try {
+            let fd = std.sys.Fs.open(program, .Append)?
+            defer std.sys.Fs.close_quiet(move fd)
+            std.sys.Fs.write_all(fd, all.view_of())?
+        } catch { _ => fail Trouble { message: "$program cannot be written" } }
+    }
+    if std.os.target() is std.os.Os.Windows {
+        // Not every PC has it, and without it the program does not start.
+        let runtime = "vcruntime140.dll"
+        copy("${(std.sys.Env.var("SystemRoot") ?? "C:/Windows").replace("\\", "/")}/System32/$runtime", "$to/$runtime")?
+    }
+    print("$to is ready")
+}
+priv fn copy(from: str, to: str) needs { std.sys.Fs } fails { Trouble } {
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(to) ?? ".")?
+        let _ = std.sys.Fs.copy_file(from, to)?
+    } catch { _ => fail Trouble { message: "$from cannot be copied to $to" } }
+}
+
+/// Where a game is saved: in the player's own folder, which stays when the game is updated or cannot write beside itself.
+fn save_path(title: str, name: str) -> str needs { std.sys.Env } {
+    let game: str = ""
+    for i in 0..title.len() {
+        let c = title.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '-' { game.push(title[i..i + 1]) }
+    }
+    "${(std.sys.config_dir() ?? ".").replace("\\", "/")}/$game/$name"
+}
+
+test "a save has a folder named as the game, without what folders cannot have" {
+    provide { std.sys.Host } { assert save_path("Hello, island!", "save.json").ends_with("/Hello island/save.json") }
+}

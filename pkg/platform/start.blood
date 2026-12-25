@@ -1,0 +1,22 @@
+/// What a program needs that was started with a click, with nobody reading what it prints.
+namespace bve.platform
+
+/// Shows a message, and waits until it was read.
+pub fn tell(title: str, text: str) needs { Native } {
+    if std.os.target() is std.os.Os.Windows { let _ = Native.message(0, wide(text), wide(title), 0x10) }
+}
+
+/// A text as Windows wants it: UTF-16, with a zero at the end.
+priv fn wide(text: str) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for c in text.chars() {
+        if c < 0x10000 { out.push(c.to_u16()) } else {
+            out.push((0xD800 + ((c - 0x10000) >> 10)).to_u16())
+            out.push((0xDC00 + ((c - 0x10000) & 0x3FF)).to_u16())
+        }
+    }
+    out.push(0)
+    out
+}
+
+test "texts are UTF-16 to Windows" { assert wide("a\u{e9}\u{1F43C}") == [0x61, 0xE9, 0xD83D, 0xDC3C, 0] }

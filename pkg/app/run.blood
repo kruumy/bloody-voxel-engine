@@ -2,24 +2,26 @@
 ///
 /// Whoever plays can stop the time and look at things, and say what is wrong with them:
 ///
-/// - F8 stops the game to write a report: click on what it is about, type, and press Enter. It is saved in `reports/`, with a
+/// - F8 stops the game to write a report: click on what it is about, type, and press Enter. It is saved in `reports/` beside the program, with a
 ///   picture, the facts, and a script that plays the game up to that moment again.
 /// - F5 stops the time, F6 goes one step on, and F7 makes it slow. F9 shows the facts.
 namespace bve.app
 
 /// What it takes to run a game.
-pub bundle System = { bve.render.Gpu, bgpu_window.System, bve.platform.Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+pub bundle System = { bve.render.Gpu, bgpu_window.System, bve.platform.Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
 
 /// Runs a game as the arguments of the program say, and gives the exit status:
 ///
 /// - none: in a window.
 /// - `play SCRIPT [OUT] [WIDTHxHEIGHT]`: from a script, without a window. Pictures go to the folder `OUT`.
 /// - `watch SCRIPT`: in a window, where the script plays first.
+/// - `pack FOLDER [--single]`: puts the game into a folder to give to players: the program with its files beside it, or with
+///   them inside.
 /// - `vox SCULPTURE OUT`: writes a sculpture as a model for MagicaVoxel, with no game at all.
 pub fn run<G: Game>(mut g: G, s: Setup) -> u8 needs { System } {
-    try {
-        let how = std.sys.Env.arg(0) ?? ""
-        match how {
+    let how = std.sys.Env.arg(0) ?? ""
+    let trouble = try {
+        return match how {
             "play" => {
                 let (width, height) = size_in(std.sys.Env.arg(3) ?? "1280x720")
                 if play_script(mut g, s, std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "out", width, height)? > 0 { 1 } else { 0 }
@@ -32,6 +34,10 @@ pub fn run<G: Game>(mut g: G, s: Setup) -> u8 needs { System } {
                 run_window(mut g, s, .Some(std.sys.Env.arg(1) ?? ""))?
                 0
             }
+            "pack" => {
+                Files.find()?.pack(s, std.sys.Env.arg(1) ?? "out/pack", std.sys.Env.arg(2) == .Some("--single"))?
+                0
+            }
             "vox" => {
                 let (from, to) = (std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "out/model.vox")
                 let palette = bve.voxel.Palette.new()
@@ -39,21 +45,20 @@ pub fn run<G: Game>(mut g: G, s: Setup) -> u8 needs { System } {
                 0
             }
             _ => {
-                std.sys.Stdio.eprintln("it knows `play SCRIPT [OUT] [WIDTHxHEIGHT]`, `watch SCRIPT` and `vox SCULPTURE OUT`, not `$how`")
+                std.sys.Stdio.eprintln("it knows `play SCRIPT [OUT] [WIDTHxHEIGHT]`, `watch SCRIPT`, `pack FOLDER [--single]` and `vox SCULPTURE OUT`, not `$how`")
                 2
             }
         }
     } catch {
-        Trouble { message } => failed(message)
-        bve.voxel.SculptError { line, message } => failed("line $line: $message")
-        bve.voxel.VoxError { message } => failed(message)
-        bgpu.Error { message, .. } => failed(message)
-        bgpu_window.Error { message } => failed(message)
+        Trouble { message } => message
+        bve.voxel.SculptError { line, message } => "line $line: $message"
+        bve.voxel.VoxError { message } => message
+        bgpu.Error { message, .. } => message
+        bgpu_window.Error { message } => message
     }
-}
-
-priv fn failed(message: str) -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln(message)
+    std.sys.Stdio.eprintln(trouble)
+    // Whoever clicked on the game sees nothing of what it prints.
+    if how.is_empty() { bve.platform.tell(s.title, trouble) }
     1
 }
 
@@ -70,10 +75,12 @@ priv struct Watched { path: str, bytes: Vec<u8> }
 
 priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>) needs { System } fails { Trouble, bgpu.Error, bgpu_window.Error } {
     let a = bve.input.Actions.new(s.actions.clone())
-    read_files(mut g, s, mut a)?
+    let files = Files.find()?
+    read_files(mut g, s, files, mut a)?
+    let save = if s.save is .Some(name) { save_path(s.title, name) } else { "" }
     let watched: Vec<Watched> = []
-    for path in s.files { watched.push(Watched { path: path.clone(), bytes: read_bytes(path)? }) }
-    let bindings = read(s.bindings)?
+    for path in s.files { watched.push(Watched { path: path.clone(), bytes: files.read(path)? }) }
+    let bindings = files.read(s.bindings)?
     let saved: str = ""
     let track: Option<bve.input.Track> = .None
     if script is .Some(path) {
@@ -83,7 +90,7 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>) needs { Sys
         })
         let beside = std.path.join(std.path.parent(path) ?? ".", SAVED)
         if std.sys.Fs.exists(beside) ?? false { saved = read(beside)? }
-    } else if s.save is .Some(path) { saved = std.sys.Fs.read_text(path) ?? "" }
+    } else { saved = std.sys.Fs.read_text(save) ?? "" }
     if !saved.is_empty() { let _ = g.take("save", std.bytes.of_str(saved)) }
 
     bve.platform.see_every_pixel()
@@ -137,7 +144,7 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>) needs { Sys
         }
         let wishes = g.wishes()
         if wishes.is_over { break }
-        if wishes.save is .Some(text) && script is .None { if s.save is .Some(path) { write(path, std.bytes.of_str(text))? } }
+        if wishes.save is .Some(text) && script is .None && !save.is_empty() { write(save, std.bytes.of_str(text))? }
         hands.look(window, wishes.mouse && report is .None)
         let now = std.sys.Clock.now()
         let passed = ((now - last).to_f64() / 1000000000.0).min(0.1)
@@ -149,15 +156,15 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>) needs { Sys
         if now > look_again {
             // Files that changed are taken in while the game goes on.
             look_again = now + 500000000
-            let text = std.sys.Fs.read_text(s.bindings) ?? bindings.clone()
+            let text = files.read(s.bindings) ?? bindings.clone()
             if text != bindings {
                 notice = "${s.bindings} was read again"
-                try { a.bind(text)? } catch { e => { notice = "${s.bindings}: ${e.text()}" } }
+                try { a.bind(std.text.from_utf8_lossy(text))? } catch { e => { notice = "${s.bindings}: ${e.text()}" } }
                 notice_until = now + 4000000000
                 bindings = move text
             }
             for w in mut watched {
-                let bytes = std.sys.Fs.read(w.path) ?? w.bytes.clone()
+                let bytes = files.read(w.path) ?? w.bytes.clone()
                 if bytes == w.bytes { continue }
                 let wrong = g.take(w.path, bytes)
                 notice = if wrong.is_empty() { "${w.path} was read again" } else { "${w.path}: $wrong" }
@@ -223,7 +230,7 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>) needs { Sys
                 g.facts(mut f)
                 let c = scene.camera
                 let note = "${made.note}\n\nat: ${made.what}\nstep: $step\neye: ${short(c.eye.x)} ${short(c.eye.y)} ${short(c.eye.z)}\nway: ${short(c.way.x)} ${short(c.way.y)} ${short(c.way.z)}\n"
-                let to = file_report(note, p, f, "${record.to_text(s.actions)}$step !shot report\n", saved)?
+                let to = file_report("${files.folder}/reports", note, p, f, "${record.to_text(s.actions)}$step !shot report\n", saved)?
                 notice = "saved as $to"
                 notice_until = now + 5000000000
                 report = .None
@@ -266,7 +273,7 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>) needs { Sys
     }
     let seconds = (std.sys.Clock.now() - began).to_f64() / 1000000000.0
     if script is .Some(_) { print("$step steps and $frames frames in ${short(seconds.to_f32())} s, the slowest of ${short((slowest * 1000.0).to_f32())} ms") }
-    if g.wishes().save is .Some(text) && script is .None { if s.save is .Some(path) { write(path, std.bytes.of_str(text))? } }
+    if g.wishes().save is .Some(text) && script is .None && !save.is_empty() { write(save, std.bytes.of_str(text))? }
     hands.close()
 }
 
@@ -310,13 +317,13 @@ priv fn Report.show(p: Report, mut ui: bve.render.Ui, width: f32, height: f32) {
 }
 
 /// Writes a report into a new folder, and says which.
-priv fn file_report(note: str, p: Picture, f: Facts, script: str, saved: str) -> str needs { std.sys.Fs } fails { Trouble } {
+priv fn file_report(into: str, note: str, p: Picture, f: Facts, script: str, saved: str) -> str needs { std.sys.Fs } fails { Trouble } {
     let n: u64 = 1
-    while std.sys.Fs.exists("reports/$n") ?? false { n += 1 }
-    write("reports/$n/note.txt", std.bytes.of_str(note))?
-    write("reports/$n/picture.png", p.to_png())?
-    write("reports/$n/facts.txt", std.bytes.of_str(f.to_text()))?
-    write("reports/$n/replay.track", std.bytes.of_str(script))?
-    if !saved.is_empty() { write("reports/$n/$SAVED", std.bytes.of_str(saved))? }
-    "reports/$n"
+    while std.sys.Fs.exists("$into/$n") ?? false { n += 1 }
+    write("$into/$n/note.txt", std.bytes.of_str(note))?
+    write("$into/$n/picture.png", p.to_png())?
+    write("$into/$n/facts.txt", std.bytes.of_str(f.to_text()))?
+    write("$into/$n/replay.track", std.bytes.of_str(script))?
+    if !saved.is_empty() { write("$into/$n/$SAVED", std.bytes.of_str(saved))? }
+    "$into/$n"
 }

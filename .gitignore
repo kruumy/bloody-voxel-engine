@@ -1,4 +1,11 @@
 .blood/
-*.exe
-*.pdb
 out/
+reports/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/pkg/hello/hello

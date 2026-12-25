@@ -13,6 +13,6 @@ Package {
         Dep { name: "bgpu_window", allow_ffi: true, caps: [.Env] }
         Dep { name: "math", source: .Blood }
     ]
-    caps: [.Stdio, .Env, .Fs, .Clock, .Scheduler]
+    caps: [.Stdio, .Env, .Fs, .Process, .Clock, .Scheduler]
     ffi: Ffi {}
 }

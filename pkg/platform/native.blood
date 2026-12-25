@@ -25,6 +25,7 @@ pub extern service Native {
     @target(os: "windows") fn wave_at(out: u64, mut t: WaveTime, size: u32) -> u32 = "waveOutGetPosition"
     @target(os: "windows") fn tick_begin(ms: u32) -> u32 = "timeBeginPeriod"
     @target(os: "windows") fn tick_end(ms: u32) -> u32 = "timeEndPeriod"
+    @target(os: "windows") fn message(hwnd: u64, @ptr text: [u16], @ptr title: [u16], kind: u32) -> i32 = "MessageBoxW"
     @target(os: "windows") fn zeroed(count: u64, size: u64) -> u64 = "calloc"
     @target(os: "windows") fn put(to: u64, @ptr words: [u64], bytes: u64) -> u64 = "memcpy"
 }

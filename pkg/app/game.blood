@@ -56,11 +56,12 @@ pub struct Setup {
     pub height: u32 = 900
     /// The names of the actions, in an order of the game's own.
     pub actions: Vec<str>
-    /// The file that binds them: see `bve.input`. It is read again when it changes, as all others.
+    /// The file that binds them: see `bve.input`. It is read again when it changes, as all others. Paths are from where the
+    /// program is.
     pub bindings: str
     /// Files of the game's own.
     pub files: Vec<str> = []
-    /// Where the game is saved, if it is.
+    /// What the file is called that the game is saved in, if it is. It is in a folder of the player's own.
     pub save: Option<str> = .None
     /// Steps in a second.
     pub steps: u32 = 120

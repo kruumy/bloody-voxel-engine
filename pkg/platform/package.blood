@@ -12,7 +12,7 @@ Package {
     caps: [.Env]
     ffi: Ffi {
         symbols: [
-            "GetCursorPos", "SetCursorPos", "ShowCursor", "GetForegroundWindow", "ClientToScreen", "SetProcessDPIAware", "XInputGetState", "XInputSetState",
+            "GetCursorPos", "SetCursorPos", "ShowCursor", "GetForegroundWindow", "ClientToScreen", "SetProcessDPIAware", "MessageBoxW", "XInputGetState", "XInputSetState",
             "waveOutOpen", "waveOutPrepareHeader", "waveOutWrite", "waveOutReset", "waveOutClose", "waveOutGetPosition", "timeBeginPeriod", "timeEndPeriod", "calloc", "memcpy",
         ]
         windows: Link { libs: ["user32", "xinput", "winmm"] }

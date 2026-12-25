@@ -25,35 +25,19 @@ priv struct Desk { out: str, width: u32, height: u32, failures: u64 = 0, trace: 
 
 fn print(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? () }
 
-fn read_files<G: Game>(mut g: G, s: Setup, mut a: bve.input.Actions) needs { std.sys.Fs } fails { Trouble } {
-    let bindings = read(s.bindings)?
+fn read_files<G: Game>(mut g: G, s: Setup, files: Files, mut a: bve.input.Actions) needs { std.sys.Fs } fails { Trouble } {
+    let bindings = std.text.from_utf8_lossy(files.read(s.bindings)?)
     try { a.bind(bindings)? } catch { e => fail Trouble { message: "${s.bindings}: ${e.text()}" } }
     for path in s.files {
-        let wrong = g.take(path, read_bytes(path)?)
+        let wrong = g.take(path, files.read(path)?)
         if !wrong.is_empty() { fail Trouble { message: "$path: $wrong" } }
     }
-}
-
-/// Something that kept a game from running.
-pub struct Trouble { pub message: str }
-
-fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Trouble } {
-    try { std.sys.Fs.read(path)? } catch { _ => fail Trouble { message: "$path cannot be read" } }
-}
-fn read(path: str) -> str needs { std.sys.Fs } fails { Trouble } {
-    try { std.sys.Fs.read_text(path)? } catch { _ => fail Trouble { message: "$path cannot be read" } }
-}
-fn write(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Trouble } {
-    try {
-        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
-        std.sys.Fs.write(path, bytes)?
-    } catch { _ => fail Trouble { message: "$path cannot be written" } }
 }
 
 /// Plays a script to its end. Answers how many expectations were not met.
 fn play_script<G: Game>(mut g: G, s: Setup, path: str, out: str, width: u32, height: u32) -> u64 needs { System } fails { Trouble, bgpu.Error } {
     let a = bve.input.Actions.new(s.actions.clone())
-    read_files(mut g, s, mut a)?
+    read_files(mut g, s, Files.find()?, mut a)?
     let track = try { bve.input.Track.parse(read(path)?, a)? } catch {
         bve.input.Mistake { line, message } => fail Trouble { message: "$path: line $line: $message" }
         Trouble { message } => fail Trouble { message }

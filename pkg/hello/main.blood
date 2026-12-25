@@ -1,4 +1,4 @@
-/// Walk around on an island: a whole game in a page.
+/// Walk around on an island: a whole game in a page. To be built in this folder, where its files are.
 namespace bve.hello
 
 const MOVE_X: u64 = 0
@@ -82,8 +82,8 @@ impl bve.app.Game for Hello {
     fn wishes(mut g: Hello) -> bve.app.Wishes { bve.app.Wishes { mouse: true } }
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let g = Hello {}
-    let s = bve.app.Setup { title: "Hello, island!", actions: ["move.x", "move.y", "jump", "turn"], bindings: "pkg/hello/bindings.json", files: ["pkg/hello/island.sculpt"] }
+    let s = bve.app.Setup { title: "Hello, island!", actions: ["move.x", "move.y", "jump", "turn"], bindings: "data/bindings.json", files: ["data/island.sculpt"] }
     provide { std.Unsafe } { provide { bgpu.Gpu, bgpu_window.System, bve.platform.Native, std.Log.Null, std.tasks.PoolTasks } { bve.app.run(mut g, s) } }
 }
