@@ -10,33 +10,26 @@ namespace bve.motion
 }
 
 /// The parts of a model, parents first.
-@derive(bve.inspect.Inspect) pub struct Rig { pub bones: Vec<Bone> = [] }
+@derive(bve.inspect.Inspect) pub struct Rig {
+    pub bones: Vec<Bone> = []
+    /// What is in none of the parts.
+    @bve.inspect.Inspect(skip) pub still: Vec<bve.render.Mesh> = []
+}
 
-/// Takes the parts of a sculpture.
+/// Takes a sculpture and its parts.
 pub fn Rig.new(s: bve.voxel.Sculpture, p: bve.voxel.Palette, mut meshes: bve.render.Store) -> Rig {
     let bones: Vec<Bone> = []
     for part in s.parts {
-        let all: Vec<bve.render.Mesh> = []
-        if part.grid.bounds() is .Some((low, high)) {
-            for y in piece_of(low[1])..piece_of(high[1]) + 1 {
-                for z in piece_of(low[2])..piece_of(high[2]) + 1 {
-                    for x in piece_of(low[0])..piece_of(high[0]) + 1 {
-                        let from = [x * 32 - 16, y * 32 - 16, z * 32 - 16]
-                        let m = meshes.add(bve.voxel.mesh(part.grid.padded_from(from[0], from[1], from[2]), p), math.Vec3.new((-from[0]).to_f32(), (-from[1]).to_f32(), (-from[2]).to_f32()))
-                        if !m.is_empty() { all.push(m) }
-                    }
-                }
-            }
-        }
-        bones.push(Bone { name: part.name.clone(), parent: part.parent, joint: part.joint, meshes: move all })
+        bones.push(Bone { name: part.name.clone(), parent: part.parent, joint: part.joint, meshes: meshes.add_all(part.grid.pieces(p)) })
     }
-    Rig { bones: move bones }
+    Rig { bones: move bones, still: meshes.add_all(s.grid.pieces(p)) }
 }
-/// The joint is in the middle of a piece.
-priv fn piece_of(x: i32) -> i32 { (x + 16) >> 5 }
 
 /// Lets go of its meshes.
-pub fn Rig.free(r: Rig, mut meshes: bve.render.Store) { for b in r.bones { for m in b.meshes { meshes.free(m) } } }
+pub fn Rig.free(r: Rig, mut meshes: bve.render.Store) {
+    for m in r.still { meshes.free(m) }
+    for b in r.bones { for m in b.meshes { meshes.free(m) } }
+}
 pub fn Rig.find(r: Rig, name: str) -> Option<u64> {
     for i in 0..r.bones.len() { if r.bones[i].name == name { return .Some(i) } }
     .None
@@ -63,6 +56,10 @@ pub fn Rig.draw(r: Rig, mut s: bve.render.Scene, places: [math.Transform], paint
 /// Draws one part, with its joint at a place.
 pub fn Rig.draw_part(r: Rig, mut s: bve.render.Scene, part: u64, at: math.Transform, paint: bve.render.Paint = bve.render.Paint {}) {
     for m in r.bones[part].meshes { s.draw(m, at, paint) }
+}
+/// Draws what is in none of the parts, with the origin of the model at a place.
+pub fn Rig.draw_still(r: Rig, mut s: bve.render.Scene, at: math.Transform, paint: bve.render.Paint = bve.render.Paint {}) {
+    for m in r.still { s.draw(m, at, paint) }
 }
 
 test "a part may be larger than a chunk, and a name that is not there is not found" {

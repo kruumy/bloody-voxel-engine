@@ -1,4 +1,5 @@
-/// The ground of a world: its voxels, what they are made of, and all that it takes to have them drawn.
+/// The ground of a world: its voxels, what they are made of, the finer models that stand on it, and all that it takes to have them
+/// drawn.
 ///
 /// A game keeps one, and gives it to the engine with `Game.swap_terrain`. From then on the engine meshes what changes and draws
 /// it. For a world without an end the game says how to [[Reach]], calls [[Terrain.follow]], and makes a chunk whenever
@@ -23,11 +24,15 @@ namespace bve.terrain
 }
 
 @derive(Copy) priv struct Piece { mesh: bve.render.Mesh, since: f32 }
+/// The model of some props: its faces until they are drawn first, and then its meshes.
+priv struct Figure { model: str, pieces: Vec<bve.voxel.Piece>, meshes: Vec<bve.render.Mesh> = [] }
 
 @derive(bve.inspect.Inspect) pub struct Terrain {
     pub grid: bve.voxel.Grid
     pub palette: bve.voxel.Palette
     pub reach: Reach = Reach {}
+    pub props: Vec<bve.voxel.Prop> = []
+    @bve.inspect.Inspect(skip) priv figures: Vec<Figure> = []
     @bve.inspect.Inspect(skip) priv pieces: Map<bve.voxel.ChunkAt, Piece> = Map.new()
     @bve.inspect.Inspect(skip) priv meshed: Vec<(bve.voxel.ChunkAt, bve.voxel.Mesh)> = []
     /// One block of each voxel, for those that jump up.
@@ -43,8 +48,14 @@ namespace bve.terrain
 
 pub fn Terrain.new(reach: Reach = Reach {}) -> Terrain { Terrain { grid: bve.voxel.Grid.new(), palette: bve.voxel.Palette.new(), reach } }
 
-/// Starts over with other ground.
-pub fn Terrain.set_ground(mut t: Terrain, move grid: bve.voxel.Grid, move palette: bve.voxel.Palette) {
+/// Starts over with other ground. `props` stand on it, and `models` has what they look like, by the files that they name.
+pub fn Terrain.set_ground(mut t: Terrain, move grid: bve.voxel.Grid, move palette: bve.voxel.Palette, move props: Vec<bve.voxel.Prop> = [], models: Map<str, bve.voxel.Model> = Map.new()) {
+    for f in std.mem.replace(mut t.figures, []) { for m in f.meshes { t.gone.push(m) } }
+    for p in props {
+        if t.figures.any({ f => f.model == p.model }) { continue }
+        if models.get_view_str(p.model) is .Some(m) { t.figures.push(Figure { model: p.model.clone(), pieces: m.shape.grid.pieces(m.palette) }) }
+    }
+    t.props = move props
     for p in t.pieces.values_view() { t.gone.push(p.mesh) }
     for m in std.mem.replace(mut t.blocks, []) { t.gone.push(m) }
     t.pieces = Map.new()
@@ -193,6 +204,19 @@ pub fn Terrain.draw(mut t: Terrain, mut meshes: bve.render.Store, mut s: bve.ren
         let y = (at.y * 32).to_f32() - left * left * left * t.reach.rise
         s.draw(p.mesh, math.Transform.from_translation(math.Vec3.new((at.x * 32).to_f32(), y, (at.z * 32).to_f32())), bve.render.Paint { is_ground: true })
     }
+    t.draw_props(mut meshes, mut s)
+}
+
+/// Draws the props, those of one mesh in a row.
+priv fn Terrain.draw_props(mut t: Terrain, mut meshes: bve.render.Store, mut s: bve.render.Scene) {
+    for f in mut t.figures {
+        if !f.pieces.is_empty() {
+            f.meshes = meshes.add_all(f.pieces)
+            f.pieces.clear()
+        }
+        let stands: Vec<(math.Transform, bve.render.Paint)> = [(p.place(), bve.render.Paint { outline: s.outline() }) for p in t.props if p.model == f.model]
+        for m in f.meshes { for (at, paint) in stands { s.draw(m, at, paint) } }
+    }
 }
 
 /// How far up and down from its middle a heave looks for the ground.
@@ -263,6 +287,24 @@ test "the world is made around a place, and forgotten far from it" {
     t.follow(math.Vec3.new(1000.0, 0.0, 0.0))
     for _ in 0..12 { t.work() }
     assert !t.is_solid(40, -1, 0) && t.is_solid(1000, -1, 0) && t.is_solid(0, 0, 0)
+}
+
+test "props are drawn where they stand, until there is other ground" {
+    let model = bve.voxel.Model { shape: bve.voxel.Sculpture { grid: bve.voxel.Grid.new() }, palette: bve.voxel.Palette.new() }
+    model.shape.grid.set(0, 0, 0, model.palette.define("red", bve.voxel.Material { color: 0xFF0000 }))
+    let models: Map<str, bve.voxel.Model> = Map.new()
+    models.insert("post.vox", move model)
+    let t = Terrain.new()
+    let palette = bve.voxel.Palette.new()
+    let s = bve.voxel.sculpt("model post post.vox 0.9\nstamp post 0 0 0\nstamp post 5 0 0", mut palette, models)?
+    t.set_ground(s.grid.clone(), move palette, s.props.clone(), models)
+    let (store, scene) = (bve.render.Store.new(), bve.render.Scene.new())
+    t.draw(mut store, mut scene)
+    assert scene.count() == 2 && t.is_solid(5, 0, 0)
+    t.set_ground(bve.voxel.Grid.new(), bve.voxel.Palette.new())
+    scene.clear()
+    t.draw(mut store, mut scene)
+    assert scene.count() == 0
 }
 
 test "a heave lifts the ground where it is, step by step, and nothing in its middle or behind a wall" {

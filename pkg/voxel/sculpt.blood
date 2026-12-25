@@ -5,7 +5,7 @@
 /// in voxels.
 ///
 /// ```text
-/// color grass 5DBB3F            // name, RRGGBB, then maybe glow, leaf or water
+/// color grass 5DBB3F            // name, RRGGBB, then maybe glow, leaf, water or clear
 /// box 0 0 0  8 1 8  grass       // lowest corner, size, material
 /// ball 4 5 4  3 3 3  leaf       // middle and half sizes, which can have fractions
 /// ```
@@ -21,6 +21,10 @@
 /// - `MAT` can be several with `|` between, as in `stone|moss`: they lie in patches.
 /// - `mirror on` does each shape again at the other side of x = 0, until `mirror off`.
 /// - `define NAME` to `end` keeps commands for `stamp NAME X Y Z [TURNS] [flip]`, where a turn is a quarter.
+/// - `model NAME FILE [SCALE]` takes a `.vox` file, to `stamp` or `strew` as if it was defined here. Without a scale its voxels
+///   become blocks of the ground. With one, such as 0.07, it is finer: it keeps its small voxels, each so much of a block, and
+///   stands with its origin in the middle of the bottom of the block that is named. Bodies stop at the blocks that it fills a
+///   quarter of. Its named groups are left out, as they are for the game to move.
 /// - `strew NAME COUNT X Z RX RZ SEED [ON]` stamps on the ground here and there, on the material `ON` if one is named.
 /// - `part NAME PARENT X Y Z` begins another part, whose joint is at that place of the parent. `-` is no parent.
 /// - `mark NAME X Y Z [KEY=VALUE ...]` leaves a note for the game, such as where something lives.
@@ -49,11 +53,25 @@ pub fn Mark.number(m: Mark, key: str, fallback: f32) -> f32 {
 }
 pub fn Mark.word(m: Mark, key: str, fallback: str) -> str { m.values.lookup_str(key) ?? fallback.clone() }
 
+/// Where a model stands that is finer than the ground. In the grid there are clear voxels in its place.
+@derive(bve.inspect.Inspect) pub struct Prop {
+    /// The file it is from.
+    pub model: str
+    pub at: math.Vec3
+    pub turns: i32
+    /// How large its voxels are.
+    pub scale: f32
+}
+pub fn Prop.place(p: Prop) -> math.Transform {
+    math.Transform.from_scale_rotation_translation(math.Vec3.splat(p.scale), math.Quat.from_rotation_y(p.turns.to_f32() * -1.5707964), p.at)
+}
+
 /// What a text came to.
 pub struct Sculpture {
     pub grid: Grid
-    pub parts: Vec<Part>
-    pub marks: Vec<Mark>
+    pub parts: Vec<Part> = []
+    pub marks: Vec<Mark> = []
+    pub props: Vec<Prop> = []
 }
 /// Which part has this name.
 pub fn Sculpture.part(s: Sculpture, name: str) -> Option<u64> {
@@ -87,24 +105,62 @@ priv fn Frame.within(outer: Frame, inner: Frame) -> Frame {
 }
 
 @derive(Copy) priv struct Span { from: u64, to: u64 }
+/// What a name stands for.
+priv enum Stamp {
+    Lines(Span),
+    /// Voxels, and the file and the scale of the finer model that they stand in for, if they do.
+    Voxels(Vec<([i32; 3], u16)>, Option<(str, f32)>),
+}
+/// How much of a block a finer model has to fill for bodies to stop there.
+priv const ENOUGH: f32 = 0.25
+
+/// The voxels of a model, as blocks of the ground.
+priv fn Model.blocks(m: Model, mut palette: Palette) -> Vec<([i32; 3], u16)> {
+    let out: Vec<([i32; 3], u16)> = []
+    m.shape.grid.each() { p, voxel => out.push((p, palette.adopt(m.palette.material(voxel)))) }
+    out
+}
+/// The blocks that a finer model fills. They are clear, and of the color that it has the most of, for what asks the ground.
+priv fn Model.filled(m: Model, scale: f32, mut palette: Palette) -> Vec<([i32; 3], u16)> {
+    let blocks: Map<(i32, i32, i32), u32> = Map.new()
+    let colors: Vec<u32> = Vec.filled(m.palette.len(), 0)
+    m.shape.grid.each() { p, voxel =>
+        if m.palette.is_solid(voxel) {
+            let c = middle(p[0], p[1], p[2]).scale(scale)
+            let block = (floor_of(c.x + 0.5), floor_of(c.y), floor_of(c.z + 0.5))
+            blocks.insert(block, (blocks.lookup(block) ?? 0) + 1)
+            colors[voxel.to_u64()] += 1
+        }
+    }
+    let most: u64 = 0
+    for i in 0..colors.len() { if colors[i] > colors[most] { most = i } }
+    let voxel = palette.adopt(Material { color: m.palette.material(most.to_u16()).color, kind: .Clear })
+    let out: Vec<([i32; 3], u16)> = []
+    for i in 0..blocks.len() {
+        let (x, y, z) = blocks.keys_view()[i]
+        if blocks.values_view()[i].to_f32() * scale * scale * scale >= ENOUGH { out.push(([x, y, z], voxel)) }
+    }
+    out
+}
 
 priv struct Sculptor {
     lines: Vec<str>
     out: Sculpture
-    stamps: Map<str, Span>
+    stamps: Map<str, Stamp>
     is_mirrored: bool = false
     noise: noise.Noise
     /// How deep the stamps are within each other.
     depth: u32 = 0
 }
 
-/// Runs a sculpture. Its colors go to `palette`, where other sculptures can find them.
-pub fn sculpt(text: str, mut palette: Palette) -> Sculpture fails { SculptError } {
+/// Runs a sculpture. Its colors go to `palette`, where other sculptures can find them. `models` are those that it can name, by
+/// their files.
+pub fn sculpt(text: str, mut palette: Palette, models: Map<str, Model> = Map.new()) -> Sculpture fails { SculptError } {
     let s = Sculptor {
-        lines: text.lines(), out: Sculpture { grid: Grid.new(), parts: [], marks: [] }, stamps: Map.new(), noise: noise.Noise { seed: 7 },
+        lines: text.lines(), out: Sculpture { grid: Grid.new() }, stamps: Map.new(), noise: noise.Noise { seed: 7 },
     }
     let n = s.lines.len()
-    s.run(Span { from: 0, to: n }, Frame {}, mut palette)?
+    s.run(Span { from: 0, to: n }, Frame {}, models, mut palette)?
     let Sculptor { out, .. } = move s
     out
 }
@@ -122,7 +178,7 @@ priv fn words_of(line: str) -> Vec<str> {
     out
 }
 
-priv fn Sculptor.run(mut s: Sculptor, span: Span, frame: Frame, mut palette: Palette) fails { SculptError } {
+priv fn Sculptor.run(mut s: Sculptor, span: Span, frame: Frame, models: Map<str, Model>, mut palette: Palette) fails { SculptError } {
     let i = span.from
     while i < span.to {
         let line = i + 1
@@ -134,11 +190,11 @@ priv fn Sculptor.run(mut s: Sculptor, span: Span, frame: Frame, mut palette: Pal
             let from = i
             while i < span.to && words_of(s.lines[i]) != ["end"] { i += 1 }
             if i == span.to { fail SculptError { line, message: "there is no `end` for `define ${words[1]}`" } }
-            s.stamps.insert(words[1].clone(), Span { from, to: i })
+            s.stamps.insert(words[1].clone(), .Lines(Span { from, to: i }))
             i += 1
             continue
         }
-        s.command(Words { words: move words, line }, frame, mut palette)?
+        s.command(Words { words: move words, line }, frame, models, mut palette)?
     }
 }
 
@@ -170,7 +226,7 @@ priv fn Words.materials(mut w: Words, palette: Palette) -> Vec<u16> fails { Scul
 priv fn Words.stuff(mut w: Words, how: How, palette: Palette) -> Vec<u16> fails { SculptError } { if how is .Carve { [AIR] } else { w.materials(palette)? } }
 priv fn Words.end(w: Words) fails { SculptError } { if w.has_more() { fail w.fault("`${w.words[w.next]}` is too much") } }
 
-priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, mut palette: Palette) fails { SculptError } {
+priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: Map<str, Model>, mut palette: Palette) fails { SculptError } {
     let name = w.word("a command")?
     let how: How = match name { "carve" => .Carve, "fill" => .Fill, "paint" => .Paint, _ => .Put }
     if !(how is .Put) { name = w.word("a shape")? }
@@ -179,7 +235,12 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, mut palet
             let what = w.word("a name")?
             let hex = w.word("a color")?
             let color = try { std.num.parse_u64_radix(hex, 16)?.to_u32() } catch { _ => fail w.fault("`$hex` is not a color such as 5DBB3F") }
-            let kind: Kind = if !w.has_more() { .Solid } else { match w.word("a kind")? { "glow" => .Glow, "leaf" => .Leaf, "water" => .Water, k => fail w.fault("`$k` is not glow, leaf or water") } }
+            let kind: Kind = .Solid
+            if w.has_more() {
+                let word = w.word("a kind")?
+                let .Some(k) = Kind.of(word) else { fail w.fault("`$word` is not glow, leaf, water or clear") }
+                kind = k
+            }
             let _ = palette.define(what, Material { color, kind })
         }
         "seed" => s.noise = noise.Noise { seed: w.whole("a number")?.to_u32() },
@@ -202,12 +263,21 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, mut palet
             }
             s.out.marks.push(Mark { name: what, at, turns: frame.turns, values })
         }
+        "model" => {
+            let what = w.word("a name")?
+            let file = w.word("a file")?
+            let scale = if w.has_more() { w.number("a scale")? } else { 1.0 }
+            if !(scale > 0.0 && scale <= 1.0) { fail w.fault("a scale is more than 0, and 1 at most") }
+            let .Some(m) = models.get_view_str(file) else { fail w.fault("there is no model `$file`") }
+            if m.shape.grid.chunk_count() == 0 { fail w.fault("all of `$file` is in named groups, which are left to the game") }
+            s.stamps.insert(what, if scale == 1.0 { .Voxels(m.blocks(mut palette), .None) } else { .Voxels(m.filled(scale, mut palette), .Some((file, scale))) })
+        }
         "stamp" => {
             let what = w.word("a name")?
             let (x, y, z) = (w.whole("x")?, w.whole("y")?, w.whole("z")?)
             let turns = if w.has_more() { w.whole("turns")? } else { 0 }
             let flip = w.has_more() && w.word("flip")? == "flip"
-            s.stamp(what, frame.within(Frame { x, y, z, turns, flip }), w, mut palette)?
+            s.stamp(what, frame.within(Frame { x, y, z, turns, flip }), w, models, mut palette)?
         }
         "strew" => {
             let what = w.word("a name")?
@@ -221,7 +291,7 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, mut palet
                 let far = (dice.signed(i, 1, 0, 0) * 0.5 + 0.5).sqrt()
                 let (px, _, pz) = frame.of((x + angle.cos() * far * rx).round().to_i32(), 0, (z + angle.sin() * far * rz).round().to_i32())
                 let .Some(y) = s.top(px, pz, on) else { continue }
-                s.stamp(what, Frame { x: px, y: y + 1, z: pz, turns: (dice.hash(i, 2, 0, 0) & 3).to_i32() }, w, mut palette)?
+                s.stamp(what, Frame { x: px, y: y + 1, z: pz, turns: (dice.hash(i, 2, 0, 0) & 3).to_i32() }, w, models, mut palette)?
             }
         }
         _ => {
@@ -231,12 +301,23 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, mut palet
     w.end()?
 }
 
-priv fn Sculptor.stamp(mut s: Sculptor, name: str, frame: Frame, w: Words, mut palette: Palette) fails { SculptError } {
-    let .Some(span) = s.stamps.lookup_str(name) else { fail w.fault("nothing defines `$name`") }
-    if s.depth > 16 { fail w.fault("`$name` stamps itself") }
-    s.depth += 1
-    s.run(span, frame, mut palette)?
-    s.depth -= 1
+priv fn Sculptor.stamp(mut s: Sculptor, name: str, frame: Frame, w: Words, models: Map<str, Model>, mut palette: Palette) fails { SculptError } {
+    let .Some(stamp) = s.stamps.lookup_str(name) else { fail w.fault("nothing defines `$name`") }
+    match stamp {
+        .Lines(span) => {
+            if s.depth > 16 { fail w.fault("`$name` stamps itself") }
+            s.depth += 1
+            s.run(span, frame, models, mut palette)?
+            s.depth -= 1
+        }
+        .Voxels(voxels, finer) => {
+            if finer is .Some((model, scale)) {
+                if frame.flip || s.is_mirrored || !s.out.parts.is_empty() { fail w.fault("`$name` is finer than the ground, so it cannot be flipped or be in a part") }
+                s.out.props.push(Prop { model, at: frame.point(math.Vec3.new(0.5, 0.0, 0.5)), turns: frame.turns, scale })
+            }
+            for (p, voxel) in voxels { s.put(frame, .Put, p[0], p[1], p[2], [voxel]) }
+        }
+    }
 }
 
 /// The highest voxel of a column that is in the open, if it is one of `on`.

@@ -72,3 +72,53 @@ test "ways lead from one end to the other" {
     // A trail only paints.
     assert s.grid.at(6, 0, 22) == 2 && s.grid.at(6, 1, 22) == AIR && s.grid.at(6, 0, 24) == 1
 }
+
+/// A post that is four voxels wide and sixteen high, with a flame for the game, and a thin arm to the right.
+priv fn post() -> Map<str, Model> {
+    let p = Palette.new()
+    let shape = sculpt("
+        color stone 808080
+        color fire FF8800 glow
+        box -2 0 -2  4 16 4 stone
+        box 2 15 0  8 1 1 fire
+        part flame - 0 16 0
+        box 0 0 0  1 1 1 fire", mut p) ?? Sculpture { grid: Grid.new() }
+    let all: Map<str, Model> = Map.new()
+    all.insert("post.vox", Model { shape: move shape, palette: move p })
+    all
+}
+
+test "a model without a scale becomes blocks" {
+    let p = Palette.new()
+    let s = sculpt("model post post.vox\nstamp post 10 0 0 1", mut p, post())?
+    assert s.props.is_empty() && s.grid.bounds() == .Some(([9, 0, -2], [12, 15, 9]))
+    assert p.material(s.grid.at(10, 0, 0)).color == 0x808080 && p.material(s.grid.at(10, 15, 9)).kind is .Glow
+}
+
+test "a finer model stands where it is stamped, and bodies stop at it" {
+    let p = Palette.new()
+    let s = sculpt("
+        model post post.vox 0.125
+        define pair
+        stamp post 0 0 0
+        stamp post 3 0 0
+        end
+        stamp pair 10 5 20 1", mut p, post())?
+    assert s.props.len() == 2 && s.props[0].model == "post.vox" && s.props[0].scale == 0.125
+    assert s.props[0].at == math.Vec3.new(10.5, 5.0, 20.5) && s.props[1].at == math.Vec3.new(10.5, 5.0, 23.5)
+    // Two blocks high each. The arm is too thin to matter, but it turns with the rest.
+    assert s.grid.bounds() == .Some(([10, 5, 20], [10, 6, 23])) && s.grid.at(10, 5, 21) == AIR
+    assert p.is_solid(s.grid.at(10, 6, 23)) && !p.is_shown(s.grid.at(10, 6, 23)) && p.material(s.grid.at(10, 6, 23)).color == 0x808080
+    assert s.props[0].place().transform_point3(math.Vec3.new(8.0, 0.0, 0.0)).distance(math.Vec3.new(10.5, 5.0, 21.5)) < 0.001
+}
+
+test "a model that cannot be used is told" {
+    let p = Palette.new()
+    for (text, wrong) in [
+        ("model a tree.vox", "line 1: there is no model `tree.vox`"),
+        ("model a post.vox 2", "line 1: a scale is more than 0, and 1 at most"),
+        ("model a post.vox 0.5\nstamp a 0 0 0 0 flip", "line 2: `a` is finer than the ground, so it cannot be flipped or be in a part"),
+    ] {
+        assert (try sculpt(text, mut p, post())) is .Err(e) && e.text() == wrong
+    }
+}

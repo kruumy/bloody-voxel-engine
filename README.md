@@ -14,7 +14,7 @@ It is designed for games that an AI agent develops together with a person, provi
 ## Packages
 
 - `bve.ecs`: entities, and columns of components.
-- `bve.voxel`: chunks, materials, greedy meshing, sculpting worlds from text, models from MagicaVoxel, rays and collision.
+- `bve.voxel`: chunks, materials, greedy meshing, sculpting worlds from text, models from and for MagicaVoxel, rays and collision.
 - `bve.terrain`: ground to walk on, which can go on without an end: pieces of it are made and meshed on other threads.
 - `bve.render`: a voxel renderer with shadows, soft light, outlines, bloom, wind and water, text, and hooks for shaders of the game.
 - `bve.input`: actions that a JSON file binds to pads, keys and the mouse alike, that players can bind anew, and tracks that play
@@ -72,13 +72,27 @@ What a game can leave to the engine:
 
 | File | What it is | Described in |
 |---|---|---|
-| `.vox` | a model, with its parts as named groups: edit it in [MagicaVoxel](https://ephtracy.github.io) | `pkg/voxel/vox.blood` |
+| `.vox` | a model, with its parts as named groups: edit it in [MagicaVoxel](https://ephtracy.github.io); `./dev sculpt IN.vox OUT.sculpt` makes text of one | `pkg/voxel/vox.blood` |
 | `.sculpt` | a world as text, a shape on each line; `./dev vox IN.sculpt OUT.vox` makes a model of one | `pkg/voxel/sculpt.blood` |
 | `.json` | bindings, saved games, and numbers of the game | `pkg/input/actions.blood` |
 | `.json` | looks | `pkg/render/look.blood` |
 | `.wgsl` | what the game adds to the shaders | `Renderer.take_shader` in `pkg/render/renderer.blood` |
 | `.wav` | a sound | `pkg/sound/wave.blood` |
 | `.track` | a script: what to press at which step, and what to look at | `pkg/app/script.blood` |
+
+### Models in a world
+
+A block of the ground is one voxel of a `.sculpt`. Whatever needs smaller ones is a `.vox` model that the world names and stamps:
+
+```text
+model lamp data/models/lantern.vox 0.07   // each of its voxels is 0.07 of a block; without a number they are blocks
+stamp lamp 15 1 6
+strew lamp 8 0 0 40 40 3 grass
+```
+
+The engine draws it and has bodies stop at the blocks that it fills. Named groups of the model are left to the game, which moves and
+draws them with a `bve.motion.Rig`: the flame of a lantern, for one. The file has to be in `Setup.files`, and the game hands its
+models to `bve.voxel.sculpt` and to `Terrain.set_ground`.
 
 ## Checking a game
 

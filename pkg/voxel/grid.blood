@@ -136,20 +136,26 @@ pub fn Grid.take_dirty(mut g: Grid) -> Vec<ChunkAt> {
     all
 }
 
-/// The lowest and the highest voxel, or `.None` if there are none.
-pub fn Grid.bounds(g: Grid) -> Option<([i32; 3], [i32; 3])> {
-    let lo: [i32; 3] = [std.i32.MAX, std.i32.MAX, std.i32.MAX]
-    let hi: [i32; 3] = [std.i32.MIN, std.i32.MIN, std.i32.MIN]
+/// Does something for each voxel that is not air, chunk by chunk.
+pub fn Grid.each(g: Grid, f: ([i32; 3], u16) -> ()) {
     for at in g.chunks() {
         let .Some(c) = g.chunk(at) else { continue }
         for i in 0..CELLS {
             if c.cells[i] == AIR { continue }
             let n = i.to_i32()
-            let p: [i32; 3] = [at.x * 32 + (n & 31), at.y * 32 + (n >> 10), at.z * 32 + ((n >> 5) & 31)]
-            for k in 0..3 {
-                if p[k] < lo[k] { lo[k] = p[k] }
-                if p[k] > hi[k] { hi[k] = p[k] }
-            }
+            f([at.x * 32 + (n & 31), at.y * 32 + (n >> 10), at.z * 32 + ((n >> 5) & 31)], c.cells[i])
+        }
+    }
+}
+
+/// The lowest and the highest voxel, or `.None` if there are none.
+pub fn Grid.bounds(g: Grid) -> Option<([i32; 3], [i32; 3])> {
+    let lo: [i32; 3] = [std.i32.MAX, std.i32.MAX, std.i32.MAX]
+    let hi: [i32; 3] = [std.i32.MIN, std.i32.MIN, std.i32.MIN]
+    g.each() { p, _ =>
+        for k in 0..3 {
+            if p[k] < lo[k] { lo[k] = p[k] }
+            if p[k] > hi[k] { hi[k] = p[k] }
         }
     }
     if lo[0] > hi[0] { .None } else { .Some((lo, hi)) }

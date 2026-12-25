@@ -3,7 +3,7 @@ namespace bve.voxel
 priv fn scene(text: str) -> (Grid, Palette) {
     let p = Palette.new()
     let _ = p.define("a", Material { color: 0xFFFFFF })
-    let s = sculpt(text, mut p) ?? Sculpture { grid: Grid.new(), parts: [], marks: [] }
+    let s = sculpt(text, mut p) ?? Sculpture { grid: Grid.new() }
     let Sculpture { grid, .. } = move s
     (grid, p)
 }

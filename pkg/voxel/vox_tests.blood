@@ -52,3 +52,25 @@ test "a file that is cut off or no model is refused" {
     assert (try read_vox(std.bytes.of_str("{}"), mut p)) is .Err(e) && e.message == "this is no MagicaVoxel file"
     for n in 0..all.len() { assert (try read_vox(all.view_of()[..n], mut p)) is .Err(_) || n > 20 }
 }
+
+test "a model that goes to a text comes back the same" {
+    let p = Palette.new()
+    let a = sculpt("$DOLL\npart tail body 0.5 -1 2\ncarve box 0 0 0  1 1 1\nball 0 0 0  3 2 4 hair", mut p)?
+    a.parts[1].name = " the tête"
+    a.parts[2].name = "the_tête"
+    let q = Palette.new()
+    let text = a.to_text(p)
+    let b = sculpt(text, mut q)?
+    assert text.contains("color c1 3F9EDC water") && text.contains("box 0 0 0  2 1 1  c1")
+    assert b.parts.len() == 3 && b.parts[1].name == "the_tête" && b.parts[2].name == "the_tête_" && b.parts[2].parent == .Some(0)
+    assert b.parts[2].joint == a.parts[2].joint && b.grid.bounds() == a.grid.bounds()
+    for i in 0..3 {
+        let n: u64 = 0
+        a.parts[i].grid.each() { c, voxel =>
+            n += 1
+            assert p.material(voxel) == q.material(b.parts[i].grid.at(c[0], c[1], c[2]))
+        }
+        b.parts[i].grid.each() { _, _ => n -= 1 }
+        assert n == 0
+    }
+}

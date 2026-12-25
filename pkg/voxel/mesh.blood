@@ -59,7 +59,7 @@ priv const ALONG_U: [[i32; 3]; 6] = [[0, 0, 1], [0, 0, 1], [1, 0, 0], [1, 0, 0],
 priv const ALONG_V: [[i32; 3]; 6] = [[0, 1, 0], [0, 1, 0], [0, 0, 1], [0, 0, 1], [0, 1, 0], [0, 1, 0]]
 
 @inline priv fn step_of(d: [i32; 3]) -> i64 { (d[1] * PAD * PAD + d[2] * PAD + d[0]).to_i64() }
-@inline priv fn kind_bits(k: Kind) -> u32 { match k { .Solid => 0, .Glow => 1, .Leaf => 2, .Water => 3 } }
+@inline priv fn kind_bits(k: Kind) -> u32 { match k { .Solid => 0, .Glow => 1, .Leaf => 2, .Water => 3, .Clear => 0 } }
 
 /// The light of a corner: 3 if nothing is near, 0 if it is a nook.
 @inline
@@ -71,7 +71,7 @@ priv fn corner(a: bool, b: bool, c: bool) -> u32 {
 /// Makes the faces of what [[Grid.padded]] gave. Those that touch and look the same become one.
 pub fn mesh(cells: [u16], palette: Palette) -> Mesh {
     let out = Mesh {}
-    let is_opaque: Vec<bool> = [i > 0 && !(palette.material(i.to_u16()).kind is .Water) for i in 0..palette.len()]
+    let is_opaque: Vec<bool> = [i > 0 && !(palette.material(i.to_u16()).kind is .Water | .Clear) for i in 0..palette.len()]
     // Leaves sway, and what they grow on has to be there behind them.
     let is_leaf: Vec<bool> = [palette.material(i.to_u16()).kind is .Leaf for i in 0..palette.len()]
     // What each cell of a slice shows: its place bits above its look, or 0 for nothing.
@@ -87,7 +87,7 @@ pub fn mesh(cells: [u16], palette: Palette) -> Mesh {
                     mask[k] = 0
                     let at = pad_index(slice_x(d, s, i), slice_y(d, s, j), slice_z(d, s, i, j)).to_i64()
                     let voxel = cells[at.to_u64()]
-                    if voxel == AIR { continue }
+                    if !palette.is_shown(voxel) { continue }
                     let ahead = cells[(at + to_n).to_u64()]
                     if ahead == voxel || (is_opaque[ahead.to_u64()] && (is_leaf[voxel.to_u64()] || !is_leaf[ahead.to_u64()])) { continue }
                     let m = palette.material(voxel)
@@ -156,6 +156,25 @@ priv fn merge(mut mask: [u64; 1024], d: u32, s: i32, mut out: Mesh) {
     }
 }
 
+/// One of the meshes of something larger than a chunk. `pivot` is where its origin is, in the voxels of the mesh.
+pub struct Piece { pub mesh: Mesh, pub pivot: math.Vec3 }
+
+/// The faces of a whole model. Its origin is in the middle of a piece, so that small ones are one piece.
+pub fn Grid.pieces(g: Grid, palette: Palette) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let .Some((low, high)) = g.bounds() else { return out }
+    for y in piece_of(low[1])..piece_of(high[1]) + 1 {
+        for z in piece_of(low[2])..piece_of(high[2]) + 1 {
+            for x in piece_of(low[0])..piece_of(high[0]) + 1 {
+                let m = mesh(g.padded_from(x * 32 - 16, y * 32 - 16, z * 32 - 16), palette)
+                if !m.is_empty() { out.push(Piece { mesh: m, pivot: math.Vec3.new((16 - x * 32).to_f32(), (16 - y * 32).to_f32(), (16 - z * 32).to_f32()) }) }
+            }
+        }
+    }
+    out
+}
+priv fn piece_of(x: i32) -> i32 { (x + 16) >> 5 }
+
 priv fn one_material(kind: Kind) -> Palette {
     let p = Palette.new()
     let _ = p.define("stuff", Material { color: 0x123456, kind })
@@ -186,6 +205,17 @@ test "faces between chunks are not made, and corners there are dark" {
     let m = mesh(g.padded(ChunkAt { x: 0, y: 0, z: 0 }), one_material(.Solid))
     assert m.solid.len() == 5
     for f in m.solid { if (f.place >> 15 & 7) == 3 { assert f.look != 0x123456FF } }
+}
+
+test "what is clear has no faces, and hides none" {
+    let p = one_material(.Solid)
+    let _ = p.define("nothing", Material { color: 0, kind: .Clear })
+    let g = Grid.new()
+    g.set(1, 0, 0, 1)
+    g.set(2, 0, 0, 2)
+    let m = mesh(g.padded(ChunkAt { x: 0, y: 0, z: 0 }), p)
+    assert m.solid.len() == 6 && m.water.is_empty() && p.is_solid(2) && !p.is_shown(2)
+    for f in m.solid { assert f.look == 0x123456FF }
 }
 
 test "the ground goes on under leaves, which sway" {

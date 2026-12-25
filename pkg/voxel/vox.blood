@@ -12,6 +12,14 @@ namespace bve.voxel
 /// Why a model cannot be read, written or used.
 @derive(Eq) pub struct VoxError { pub message: str }
 
+/// A model of a file, with colors of its own.
+pub struct Model { pub shape: Sculpture, pub palette: Palette }
+pub fn Model.read(bytes: [u8]) -> Model fails { VoxError } {
+    let palette = Palette.new()
+    let shape = read_vox(bytes, mut palette)?
+    Model { shape: move shape, palette: move palette }
+}
+
 /// Where a node is: a turn by quarters, whose rows are these, and then a move.
 @derive(Copy) struct Place {
     rows: [[i32; 3]; 3] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
@@ -85,7 +93,7 @@ pub fn read_vox(bytes: [u8], mut palette: Palette) -> Sculpture fails { VoxError
         v.chunk(std.text.from_utf8_lossy(bytes[from..from + 4]), std.bytes.Reader.new(bytes[r.pos() - n..r.pos()]))?
     }
     if v.colors.is_empty() { fail VoxError { message: "it has no colors of its own: change one in MagicaVoxel and save" } }
-    let out = Sculpture { grid: Grid.new(), parts: [], marks: [] }
+    let out = Sculpture { grid: Grid.new() }
     if v.nodes.is_empty() {
         for i in 0..v.blocks.len() { v.fill(i, Place { by: [0, 0, v.blocks[i].size[2] / 2] }, mut out.grid, mut palette) }
         return out
@@ -188,8 +196,7 @@ fn Vox.fill(mut v: Vox, block: u64, at: Place, mut g: Grid, mut palette: Palette
         let color = v.blocks[block].voxels[i * 4 + 3].to_u64()
         if color == 0 { continue }
         if v.numbers[color] == AIR {
-            let m = Material { color: v.colors[color - 1], kind: v.kinds[color] }
-            v.numbers[color] = palette.define("${m.color} ${m.kind}", m)
+            v.numbers[color] = palette.adopt(Material { color: v.colors[color - 1], kind: v.kinds[color] })
         }
         g.set(-1 - p[0], p[2], p[1], v.numbers[color])
     }
@@ -251,7 +258,7 @@ priv fn put_group(mut out: std.bytes.Bytes, id: i32, children: [i32]) {
     put_chunk(mut out, "nGRP", b)
 }
 
-/// The sculpture as a file. Marks have no place there.
+/// The sculpture as a file. Marks, finer models and what is clear have no place there.
 pub fn Sculpture.to_vox(s: Sculpture, p: Palette) -> Vec<u8> fails { VoxError } {
     let (blocks, nodes) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
     let colors: Vec<u16> = []
@@ -276,7 +283,7 @@ pub fn Sculpture.to_vox(s: Sculpture, p: Palette) -> Vec<u8> fails { VoxError } 
                     for x in 0i32..size[0] {
                         let (gx, gy, gz) = (-1 - low[0] - x, low[2] + z, low[1] + y)
                         let voxel = if i == 0 { s.grid.at(gx, gy, gz) } else { s.parts[i - 1].grid.at(gx, gy, gz) }
-                        if voxel == AIR { continue }
+                        if !p.is_shown(voxel) { continue }
                         if !colors.contains(voxel) { colors.push(voxel) }
                         if colors.len() > 255 { fail VoxError { message: "a model can have 255 colors" } }
                         for n in [x, y, z] { voxels.push_byte(n.to_u8()) }

@@ -1,0 +1,77 @@
+/// Sculptures as text: from a model of an editor back to a `.sculpt` file.
+///
+/// All voxels, colors and parts are in it, but the shapes that they once came from cannot be known: there are only boxes, as large
+/// as they can be.
+namespace bve.voxel
+
+/// The sculpture as the text of a `.sculpt` file. Marks and finer models are left out.
+pub fn Sculpture.to_text(s: Sculpture, p: Palette) -> str {
+    let shapes: str = ""
+    // The voxels that there are, numbered as they come.
+    let colors: Map<u16, u64> = Map.new()
+    s.grid.write_boxes(mut colors, mut shapes)
+    let names: Vec<str> = []
+    for part in s.parts {
+        // A word of its own, whatever an editor lets it be called.
+        let name = std.text.join(words_of(part.name.replace("//", "__")), "_")
+        while name.is_empty() || name == "-" || names.contains(name) { name.push("_") }
+        names.push(name.clone())
+        let parent = if part.parent is .Some(i) { names[i].clone() } else { "-" }
+        shapes.push("\npart $name $parent ${plain(part.joint.x)} ${plain(part.joint.y)} ${plain(part.joint.z)}\n")
+        part.grid.write_boxes(mut colors, mut shapes)
+    }
+    let out: str = ""
+    for i in 0..colors.len() {
+        let m = p.material(colors.keys_view()[i])
+        out.push("color c${i + 1} ${hex_of(m.color)}")
+        if !(m.kind is .Solid) { out.push(" ${m.kind.word()}") }
+        out.push("\n")
+    }
+    "$out\n$shapes"
+}
+
+/// Whole numbers have no point, nor a sign if they are 0.
+priv fn plain(x: f32) -> str { if x == x.round() { "${x.to_i32()}" } else { "$x" } }
+
+priv fn hex_of(color: u32) -> str {
+    let digits = "0123456789ABCDEF"
+    let out: str = ""
+    for i in 0u32..6 {
+        let d = (color >> (20 - i * 4) & 15).to_u64()
+        out.push(digits[d..d + 1])
+    }
+    out
+}
+
+/// A line for each box, from below to above. A box goes on along x first, then z, then y, for as long as all of it is the same.
+priv fn Grid.write_boxes(g: Grid, mut colors: Map<u16, u64>, mut out: str) {
+    let .Some((low, high)) = g.bounds() else { return }
+    let left = g.clone()
+    for y in low[1]..high[1] + 1 {
+        for z in low[2]..high[2] + 1 {
+            for x in low[0]..high[0] + 1 {
+                let voxel = left.at(x, y, z)
+                if voxel == AIR { continue }
+                let size: [i32; 3] = [1, 1, 1]
+                for k in [0u64, 2, 1] {
+                    loop {
+                        let from = [x, y, z]
+                        from[k] += size[k]
+                        let slab = size
+                        slab[k] = 1
+                        if !left.is_all(from, slab, voxel) { break }
+                        size[k] += 1
+                    }
+                }
+                for j in y..y + size[1] { for k in z..z + size[2] { for i in x..x + size[0] { left.set(i, j, k, AIR) } } }
+                let number = colors.lookup(voxel) ?? colors.len() + 1
+                colors.insert(voxel, number)
+                out.push("box $x $y $z  ${size[0]} ${size[1]} ${size[2]}  c$number\n")
+            }
+        }
+    }
+}
+priv fn Grid.is_all(g: Grid, from: [i32; 3], size: [i32; 3], voxel: u16) -> bool {
+    for y in from[1]..from[1] + size[1] { for z in from[2]..from[2] + size[2] { for x in from[0]..from[0] + size[0] { if g.at(x, y, z) != voxel { return false } } } }
+    true
+}

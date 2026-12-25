@@ -14,7 +14,9 @@ const ARGUMENTS: str = "Without arguments the game runs in a window. With them i
   pack PROGRAM FOLDER [--single]
       puts the PROGRAM for players into a folder to give to them, with its files beside it, or with them inside
   vox SCULPTURE OUT
-      writes a sculpture as a model for MagicaVoxel"
+      writes a sculpture as a model for MagicaVoxel
+  sculpt MODEL OUT
+      writes a model of MagicaVoxel as a sculpture, with a box for each block of one color"
 
 /// Runs a game as the arguments of the program say, which `ARGUMENTS` lists, and gives the exit status: 1 if something went
 /// wrong or was not as a script expects. The game needs `@derive(bve.inspect.Inspect)` for the inspector to look into it.
@@ -41,7 +43,12 @@ pub fn run_dev<G: Game + bve.inspect.Inspect>(mut g: G, s: Setup) -> u8 needs { 
             }
             "vox" => {
                 let palette = bve.voxel.Palette.new()
-                write(second ?? "out/model.vox", bve.voxel.sculpt(read(first)?, mut palette)?.to_vox(palette)?)?
+                write(second ?? "out/model.vox", bve.voxel.sculpt(read(first)?, mut palette, models_of(s)?)?.to_vox(palette)?)?
+                0
+            }
+            "sculpt" => {
+                let m = bve.voxel.Model.read(read_bytes(first)?)?
+                write(second ?? "out/model.sculpt", std.bytes.of_str(m.shape.to_text(m.palette)))?
                 0
             }
             _ => {
@@ -58,6 +65,14 @@ pub fn run_dev<G: Game + bve.inspect.Inspect>(mut g: G, s: Setup) -> u8 needs { 
     }
     std.sys.Stdio.eprintln(trouble)
     1
+}
+
+/// The models of a game, which its sculptures can name.
+priv fn models_of(s: Setup) -> Map<str, bve.voxel.Model> needs { System } fails { Trouble, bve.voxel.VoxError } {
+    let files = Files.find()?
+    let out: Map<str, bve.voxel.Model> = Map.new()
+    for path in s.files { if path.ends_with(".vox") { out.insert(path.clone(), bve.voxel.Model.read(files.read(path)?)?) } }
+    out
 }
 
 priv fn size_in(text: str) -> (u32, u32) {

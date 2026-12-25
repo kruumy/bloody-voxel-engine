@@ -51,6 +51,13 @@ pub fn Store.add(mut s: Store, m: bve.voxel.Mesh, pivot: math.Vec3 = math.Vec3.Z
     Mesh { first, solid: m.solid.len().to_u32(), water: m.water.len().to_u32(), pivot, middle: low.lerp(high, 0.5), radius: low.distance(high) * 0.5 + 0.12, half: high.sub(low).scale(0.5) }
 }
 
+/// Takes in all pieces of a model, as they are to be drawn at one place.
+pub fn Store.add_all(mut s: Store, pieces: [bve.voxel.Piece]) -> Vec<Mesh> {
+    let out: Vec<Mesh> = []
+    for p in pieces { out.push(s.add(p.mesh, p.pivot)) }
+    out
+}
+
 /// Lets go of a mesh.
 pub fn Store.free(mut s: Store, m: Mesh) { s.arena.give(m.first, m.solid + m.water) }
 /// How many meshes were left out for want of room.

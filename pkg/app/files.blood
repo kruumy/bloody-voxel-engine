@@ -10,6 +10,9 @@ pub struct Trouble { pub message: str }
 fn read(path: str) -> str needs { std.sys.Fs } fails { Trouble } {
     try { std.sys.Fs.read_text(path)? } catch { _ => fail Trouble { message: "$path cannot be read" } }
 }
+fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Trouble } {
+    try { std.sys.Fs.read(path)? } catch { _ => fail Trouble { message: "$path cannot be read" } }
+}
 fn write(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Trouble } {
     try {
         std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?

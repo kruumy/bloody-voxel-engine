@@ -10,6 +10,18 @@ namespace bve.voxel
     Leaf,
     /// Bodies go through it, and the light too.
     Water,
+    /// Bodies stop at it, but nothing is to be seen: it stands in for what is drawn otherwise.
+    Clear,
+}
+/// Those that have a word in a `.sculpt` file, which all but `Solid` do.
+priv const KINDS: [(str, Kind); 4] = [("glow", .Glow), ("leaf", .Leaf), ("water", .Water), ("clear", .Clear)]
+fn Kind.of(word: str) -> Option<Kind> {
+    for (name, k) in KINDS { if name == word { return .Some(k) } }
+    .None
+}
+fn Kind.word(k: Kind) -> str {
+    for (name, own) in KINDS { if own == k { return name.clone() } }
+    ""
 }
 
 /// One color, as each voxel has only one.
@@ -52,5 +64,10 @@ pub fn Palette.find(p: Palette, name: str) -> Option<u16> { p.numbers.lookup_str
 @inline pub fn Palette.material(p: Palette, voxel: u16) -> Material { p.materials[voxel.to_u64()] }
 pub fn Palette.len(p: Palette) -> u64 { p.materials.len() }
 
+/// The number of a material that needs no name, as those of a model have none.
+fn Palette.adopt(mut p: Palette, m: Material) -> u16 { p.define("${m.color} ${m.kind}", m) }
+
+/// Whether there is something to see.
+@inline pub fn Palette.is_shown(p: Palette, voxel: u16) -> bool { voxel != AIR && !(p.materials[voxel.to_u64()].kind is .Clear) }
 /// Whether bodies stop at it.
 @inline pub fn Palette.is_solid(p: Palette, voxel: u16) -> bool { voxel != AIR && !(p.materials[voxel.to_u64()].kind is .Water) }
