@@ -34,22 +34,11 @@ It is designed for games that an AI agent develops together with a person, provi
 | Sound | `waveOut` | ALSA, for which PipeWire and PulseAudio stand in | Audio Queue |
 | Gamepads | XInput | `/dev/input` | Game Controller |
 
+
 ## Making a game
 
 A game implements `bve.app.Game`, and has two programs, each with a `main` of its own. The one for players hands the game to
 `bve.app.run`, which opens the window and nothing else. The one for developers hands the game to `bve.app.run_dev`:
-
-```sh
-./dev                                 # in a window, with the inspector on F9
-./dev play SCRIPT.track [OUT]         # plays a script without a window
-./dev watch SCRIPT.track [OUT]        # plays a script in a window
-./dev help                            # all that a script can use in this game
-./dev pack PROGRAM FOLDER             # a folder for players; with --single all of it is in one program
-```
-
-### Games using Bloody Voxel Engine
-
-[rooLick, the game!](https://github.com/kruumy/rooLick-the-game) is one to look at.
 
 
 ### The inspector
@@ -69,8 +58,7 @@ everything:
 - **orders** has those of `Game.orders`, and a line for them, for `PATH`, and for `PATH = VALUE`.
 - A place that is picked is marked in the picture, with three axes to drag it by. **go there** flies to it, and **watch** keeps a value
   and its graph in the corner, with the inspector closed too.
-- F5 stops the time, F6 goes one step on, F7 makes it slow, and F8 lets the camera fly.
-
+  
 What a game does not want in there has `@bve.inspect.Inspect(skip)` before it.
 
 What a game can leave to the engine:
@@ -82,14 +70,12 @@ What a game can leave to the engine:
 - **Its menu** is a `bve.ui.Menu`, which it gives rows, and which says what was chosen. `Actions.button` has the name of whatever an
   action is bound to, for hints.
 
-A game reads its files beside its program, and nowhere else. It is saved in a folder of the player's own.
-
 | File | What it is | Described in |
 |---|---|---|
 | `.vox` | a model, with its parts as named groups: edit it in [MagicaVoxel](https://ephtracy.github.io) | `pkg/voxel/vox.blood` |
 | `.sculpt` | a world as text, a shape on each line; `./dev vox IN.sculpt OUT.vox` makes a model of one | `pkg/voxel/sculpt.blood` |
 | `.json` | bindings, saved games, and numbers of the game | `pkg/input/actions.blood` |
-| | looks | `pkg/render/look.blood` |
+| `.json` | looks | `pkg/render/look.blood` |
 | `.wgsl` | what the game adds to the shaders | `Renderer.take_shader` in `pkg/render/renderer.blood` |
 | `.wav` | a sound | `pkg/sound/wave.blood` |
 | `.track` | a script: what to press at which step, and what to look at | `pkg/app/script.blood` |
@@ -98,6 +84,14 @@ A game reads its files beside its program, and nowhere else. It is saved in a fo
 
 An agent checks its work with scripts, which are the same for every game. A script presses actions, waits for things to
 happen, and says what it expects:
+
+```sh
+./dev                                 # in a window, with the inspector on F9
+./dev play SCRIPT.track [OUT]         # plays a script without a window
+./dev watch SCRIPT.track [OUT]        # plays a script in a window
+./dev help                            # all that a script can use in this game
+./dev pack PROGRAM FOLDER             # a folder for players; with --single all of it is in one program
+```
 
 ```text
 0 !tell go 0 5 0                 // begins where there is something to check
@@ -121,3 +115,7 @@ happen, and says what it expects:
 
 A game does two things for this. `Game.facts` tells what no field has, such as how far it is to something. `Game.orders` and
 `Game.tell` let a script begin anywhere. And it may only change by steps, never by the clock.
+
+## Games using Bloody Voxel Engine
+
+[rooLick, the game!](https://github.com/kruumy/rooLick-the-game)
