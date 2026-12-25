@@ -7,4 +7,3 @@ out/
 *.exp
 *.o
 *.obj
-/pkg/hello/hello

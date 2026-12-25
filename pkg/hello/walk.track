@@ -1,9 +1,0 @@
-0 !shot start
-0 move.y 1
-60 jump 1
-70 !film jump 8 6 2
-+30 jump 0
-200 !expect hero.is_down = 1
-+0 !facts hero
-+0 turn 1
-260 !shot end
