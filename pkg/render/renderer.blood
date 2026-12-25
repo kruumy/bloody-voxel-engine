@@ -155,6 +155,8 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
         .{ binding: 3, visibility: fragment, ty: .Sampler(.Filtering) },
     ])
     let bloom_code = "$COVER$BLOOM"
+    // The share of the wider glow is `Look.bloom_width`, which each frame sets as the blend constant. Mixing adds no light.
+    let share = bgpu_types.BlendComponent { src_factor: .Constant, dst_factor: .OneMinusConstant, operation: .Add }
 
     let marks = d.create_buffer(label: "marks", size: MAX_MARKS * 48, usage: storages | writes)
     let marks_size = d.create_buffer(label: "size of the picture", size: 16, usage: uniforms | writes)
@@ -176,7 +178,7 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
         shadow_pipeline, solid_pipeline, water_pipeline, sky_pipeline, flat_pipeline,
         bright_pipeline: cover(d, "bright", bloom_code, "fs_bright", [.Some(picture_layout)], LIGHT, .None),
         down_pipeline: cover(d, "down", bloom_code, "fs_down", [.Some(picture_layout)], LIGHT, .None),
-        up_pipeline: cover(d, "up", bloom_code, "fs_up", [.Some(picture_layout)], LIGHT, .Some(bgpu_types.BlendState.ALPHA_BLENDING)),
+        up_pipeline: cover(d, "up", bloom_code, "fs_up", [.Some(picture_layout)], LIGHT, .Some(.{ color: share, alpha: share })),
         tone_pipeline: cover(d, "tone", "$COMMON$COVER$TONE", "fs", [.Some(world_layout), .Some(tone_layout)], TONED, .None),
         smooth_pipeline: cover(d, "smooth", "$COVER$SMOOTH", "fs", [.Some(picture_layout)], format, .None),
         targets: make_targets(d, width, height, picture_layout, tone_layout, smooth_sampler), width, height,
@@ -262,7 +264,7 @@ priv fn Renderer.world_bytes(r: Renderer, s: Scene) -> Vec<u8> {
     }
     push_vec(mut out, c.eye.x, c.eye.y, c.eye.z, s.time)
     push_vec(mut out, l.sun.x, l.sun.y, l.sun.z, l.ambient)
-    push_vec(mut out, l.sun_color.x, l.sun_color.y, l.sun_color.z, 0.0)
+    push_vec(mut out, l.sun_color.x, l.sun_color.y, l.sun_color.z, l.bloom)
     push_vec(mut out, l.sky_high.x, l.sky_high.y, l.sky_high.z, l.glitch)
     push_vec(mut out, l.sky_low.x, l.sky_low.y, l.sky_low.z, l.air)
     push_vec(mut out, l.mist.x, l.mist.y, l.mist.z, l.mist_height)
@@ -274,10 +276,11 @@ priv fn Renderer.world_bytes(r: Renderer, s: Scene) -> Vec<u8> {
 
 priv const CLEAR: bgpu_types.LoadOp<bgpu_types.Color> = .Clear(bgpu_types.Color {})
 
-/// One pass that covers `to`.
-priv fn cover_pass(mut e: bgpu.CommandEncoder, to: bgpu.TextureView, load: bgpu_types.LoadOp<bgpu_types.Color>, pipeline: bgpu.RenderPipeline, group: bgpu.BindGroup) needs { Gpu } {
+/// One pass that covers `to`, or is mixed into it by `share`.
+priv fn cover_pass(mut e: bgpu.CommandEncoder, to: bgpu.TextureView, load: bgpu_types.LoadOp<bgpu_types.Color>, pipeline: bgpu.RenderPipeline, group: bgpu.BindGroup, share: f32 = 1.0) needs { Gpu } {
     let pass = e.begin_render_pass(label: "bloom", color_attachments: [.Some(.{ view: to, ops: .{ load: load } })])
     pass.set_pipeline(pipeline)
+    pass.set_blend_constant(.{ r: share.to_f64(), g: share.to_f64(), b: share.to_f64(), a: share.to_f64() })
     pass.set_bind_group(0, group)
     pass.draw(0..3)
     pass.end(mut e)
@@ -325,7 +328,7 @@ pub fn Renderer.draw(r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.TextureView
     cover_pass(mut e, t.blooms[0], CLEAR, r.bright_pipeline, t.of_light)
     for i in 1..BLOOMS { cover_pass(mut e, t.blooms[i], CLEAR, r.down_pipeline, t.of_blooms[i - 1]) }
     // Each one is mixed into the larger one before it.
-    for k in 1..BLOOMS { cover_pass(mut e, t.blooms[BLOOMS - k - 1], .Load, r.up_pipeline, t.of_blooms[BLOOMS - k]) }
+    for k in 1..BLOOMS { cover_pass(mut e, t.blooms[BLOOMS - k - 1], .Load, r.up_pipeline, t.of_blooms[BLOOMS - k], s.look.bloom_width) }
     let tone = e.begin_render_pass(label: "tone", color_attachments: [.Some(.{ view: t.toned, ops: .{ load: CLEAR } })])
     tone.set_pipeline(r.tone_pipeline)
     tone.set_bind_group(0, r.world_group)

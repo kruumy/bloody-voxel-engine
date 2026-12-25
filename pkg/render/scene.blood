@@ -43,6 +43,10 @@ pub fn Mesh.is_empty(m: Mesh) -> bool { m.solid + m.water == 0 }
     pub exposure: f32 = 1.0
     pub saturation: f32 = 1.0
     pub vignette: f32 = 0.35
+    /// How strong the glow around what is bright is.
+    pub bloom: f32 = 0.8
+    /// How far that glow reaches, from 0 to 1. A narrow one has the same light in less room, so it is brighter close by.
+    pub bloom_width: f32 = 0.855
     pub outline: f32 = 0.9
     /// How far the world has come apart, up to 1.
     pub glitch: f32 = 0.0
