@@ -1,0 +1,41 @@
+/// Springs: what makes motion lively. A value goes after another one, late, and past it.
+namespace bve.motion
+
+@derive(Copy) pub struct Spring { pub at: f32 = 0.0, pub speed: f32 = 0.0 }
+
+/// `pace` is how often it would swing in a second. With `calm` at 1 it does not swing at all, and at 0 it never stops.
+pub fn Spring.step(mut s: Spring, to: f32, pace: f32, calm: f32, dt: f32) {
+    let w = pace * 6.2831855
+    s.speed += ((to - s.at) * w * w - s.speed * 2.0 * calm * w) * dt
+    s.at += s.speed * dt
+}
+
+@derive(Copy) pub struct Spring3 { pub at: math.Vec3 = math.Vec3.ZERO, pub speed: math.Vec3 = math.Vec3.ZERO }
+
+pub fn Spring3.step(mut s: Spring3, to: math.Vec3, pace: f32, calm: f32, dt: f32) {
+    let w = pace * 6.2831855
+    s.speed = s.speed.add(to.sub(s.at).scale(w * w * dt)).sub(s.speed.scale(2.0 * calm * w * dt))
+    s.at = s.at.add(s.speed.scale(dt))
+}
+
+/// Goes nearer by the same part in the same time, whatever the length of a step: `rate` is about how often in a second.
+pub fn ease(at: f32, to: f32, rate: f32, dt: f32) -> f32 { to + (at - to) * (-rate * dt).exp() }
+pub fn ease3(at: math.Vec3, to: math.Vec3, rate: f32, dt: f32) -> math.Vec3 { to.add(at.sub(to).scale((-rate * dt).exp())) }
+/// Goes nearer by no more than `most`.
+pub fn toward(at: f32, to: f32, most: f32) -> f32 { if (to - at).abs() <= most { to } else if to > at { at + most } else { at - most } }
+/// An angle between -pi and pi.
+pub fn wrapped(a: f32) -> f32 { a - ((a + 3.1415927) / 6.2831855).floor() * 6.2831855 }
+/// The same for angles, by the shorter way.
+pub fn ease_angle(at: f32, to: f32, rate: f32, dt: f32) -> f32 { at + wrapped(to - at) * (1.0 - (-rate * dt).exp()) }
+pub fn turn_toward(at: f32, to: f32, most: f32) -> f32 { at + wrapped(to - at).clamp(-most, most) }
+
+test "a spring goes past and comes to rest" {
+    let s = Spring {}
+    let most: f32 = 0.0
+    for _ in 0..600 {
+        s.step(1.0, 3.0, 0.3, 1.0 / 120.0)
+        most = most.max(s.at)
+    }
+    assert most > 1.2 && (s.at - 1.0).abs() < 0.001
+    assert (wrapped(7.0) - 0.7168).abs() < 0.001 && toward(0.0, 1.0, 0.25) == 0.25
+}

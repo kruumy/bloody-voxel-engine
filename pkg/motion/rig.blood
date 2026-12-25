@@ -1,0 +1,41 @@
+/// Models of several parts, from a sculpture.
+namespace bve.motion
+
+pub struct Bone { pub name: str, pub parent: Option<u64>, pub joint: math.Vec3, pub mesh: bve.render.Mesh }
+
+/// The parts of a model, parents first.
+pub struct Rig { pub bones: Vec<Bone> = [] }
+
+/// Takes the parts of a sculpture. Each may reach 16 voxels from its joint.
+pub fn Rig.new(s: bve.voxel.Sculpture, p: bve.voxel.Palette, mut meshes: bve.render.Store) -> Rig {
+    let bones: Vec<Bone> = []
+    for part in s.parts {
+        bones.push(Bone { name: part.name.clone(), parent: part.parent, joint: part.joint, mesh: meshes.add(bve.voxel.mesh(part.grid.padded_from(-16, -16, -16), p)) })
+    }
+    Rig { bones: move bones }
+}
+/// Lets go of its meshes.
+pub fn Rig.free(r: Rig, mut meshes: bve.render.Store) { for b in r.bones { meshes.free(b.mesh) } }
+pub fn Rig.find(r: Rig, name: str) -> u64 {
+    for i in 0..r.bones.len() { if r.bones[i].name == name { return i } }
+    0
+}
+
+/// How a part is moved from where it was sculpted.
+@derive(Copy) pub struct Bend { pub turn: math.Quat = math.Quat.IDENTITY, pub by: math.Vec3 = math.Vec3.ZERO, pub size: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 } }
+
+/// Where each part is, for a model at `root`, which also says how large a voxel is.
+pub fn Rig.pose(r: Rig, root: math.Transform, bends: [Bend]) -> Vec<math.Transform> {
+    let out: Vec<math.Transform> = Vec.with_capacity(r.bones.len())
+    for i in 0..r.bones.len() {
+        let (b, how) = (r.bones[i].joint, bends[i])
+        let own = math.Transform.from_scale_rotation_translation(how.size, how.turn, b.add(how.by))
+        out.push(if r.bones[i].parent is .Some(p) { math.Transform.mul(out[p], own) } else { math.Transform.mul(root, own) })
+    }
+    out
+}
+
+pub fn Rig.draw(r: Rig, mut s: bve.render.Scene, places: [math.Transform], paint: bve.render.Paint) {
+    let corner = math.Transform.from_translation(math.Vec3.splat(-16.0))
+    for i in 0..r.bones.len() { s.draw(r.bones[i].mesh, math.Transform.mul(places[i], corner), paint) }
+}

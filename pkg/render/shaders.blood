@@ -166,7 +166,8 @@ fn lit(color: vec3<f32>, at: vec3<f32>, n: vec3<f32>, light: f32, far: f32) -> v
     if (ndl > 0.0) { sun = ndl * sunlight(at, n, far); }
     let up = n.y * 0.5 + 0.5;
     let shade = 0.42 + 0.58 * light;
-    let ambient = mix(w.mist.rgb * 0.55, w.sky_high.rgb * 0.7 + w.sky_low.rgb * 0.5, up) * w.sun.w * shade;
+    // From below comes what the sunny ground throws back.
+    let ambient = mix(w.sun_color.rgb * 0.46 + w.mist.rgb * 0.30, w.sky_high.rgb * 0.35 + w.sky_low.rgb * 0.75, up) * w.sun.w * shade;
     return color * (ambient + w.sun_color.rgb * sun * (0.75 + 0.25 * light));
 }
 
@@ -206,7 +207,7 @@ fn hazy(color: vec3<f32>, at: vec3<f32>, far: f32) -> vec3<f32> {
     if (o.look.y > 0.0) {
         // Whoever has an outline also has some light from behind, to stand out.
         let way = normalize(w.eye.xyz - v.at);
-        out += w.sky_low.rgb * pow(1.0 - max(dot(n, way), 0.0), 3.0) * 0.22;
+        out += w.sky_low.rgb * pow(1.0 - max(dot(n, way), 0.0), 3.0) * 0.22 + color * max(dot(n, way), 0.0) * 0.16;
     }
     return vec4<f32>(hazy(out, v.at, far), o.look.y);
 }

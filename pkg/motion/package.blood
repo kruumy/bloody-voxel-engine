@@ -1,0 +1,10 @@
+/// `bve.motion`: springs, and models of several parts that move.
+Package {
+    name: "bve.motion"
+    deps: [
+        Dep { name: "bve.voxel" }
+        Dep { name: "bve.render", allow_ffi: true, caps: [.Env] }
+        Dep { name: "math", source: .Blood }
+    ]
+    caps: [.Env]
+}
