@@ -1,0 +1,228 @@
+/// Actions: what a game asks for, instead of keys.
+///
+/// A text binds them, so that any device can do anything:
+///
+/// ```text
+/// jump   = pad.a key.space
+/// move.x = pad.left.x +key.d -key.a
+/// look.x = pad.right.x*3 mouse.x*0.1
+/// ```
+///
+/// The value of an action is the sum of its controls, each times the number after `*`, or the other way round after `-`. It
+/// counts as down above a half. Controls are `key.w`, `key.space`, `key.f8`, `mouse.left`, `mouse.right`, `mouse.middle`,
+/// `mouse.x`, `mouse.y`, `mouse.wheel`, `pad.a`, `pad.up`, `pad.lb`, `pad.l3`, `pad.start`, `pad.lt`, `pad.left.x`, `pad.right.y`
+/// and so on.
+///
+/// A [[Track]] is what someone did, as text too. It is what a session records, and what an agent writes to play the game:
+///
+/// ```text
+/// 0 move.y 1      // at step 0, all the way forward
+/// 60 jump 1
+/// +12 jump 0      // 12 steps later
+/// +0 !shot air    // a cue: not for the actions, but for who plays the track
+/// ```
+namespace bve.input
+
+/// Which line is wrong, and why.
+@derive(Eq) pub struct Mistake { pub line: u64, pub message: str }
+pub fn Mistake.text(e: Mistake) -> str { "line ${e.line}: ${e.message}" }
+
+@derive(Copy) priv enum Control { Key(u64), Button(u64), MouseX, MouseY, Wheel, PadButton(u32), LeftX, LeftY, RightX, RightY, LeftTrigger, RightTrigger }
+@derive(Copy) priv struct Binding { action: u64, control: Control, scale: f32 }
+
+/// The actions of a game, by the order of their names, and what they are at the moment.
+pub struct Actions {
+    pub names: Vec<str>
+    priv bindings: Vec<Binding> = []
+    priv now: Vec<f32>
+    priv before: Vec<f32>
+}
+
+pub fn Actions.new(move names: Vec<str>) -> Actions {
+    let n = names.len()
+    Actions { names: move names, now: Vec.filled(n, 0.0), before: Vec.filled(n, 0.0) }
+}
+pub fn Actions.find(a: Actions, name: str) -> Option<u64> {
+    for i in 0..a.names.len() { if a.names[i] == name { return .Some(i) } }
+    .None
+}
+
+priv fn control_named(name: str) -> Option<Control> {
+    if name.starts_with("key.") { return if key_named(name[4..]) is .Some(k) { .Some(.Key(k)) } else { .None } }
+    match name {
+        "mouse.left" => return .Some(.Button(0)), "mouse.right" => return .Some(.Button(1)), "mouse.middle" => return .Some(.Button(2)),
+        "mouse.x" => return .Some(.MouseX), "mouse.y" => return .Some(.MouseY), "mouse.wheel" => return .Some(.Wheel),
+        "pad.left.x" => return .Some(.LeftX), "pad.left.y" => return .Some(.LeftY), "pad.right.x" => return .Some(.RightX), "pad.right.y" => return .Some(.RightY),
+        "pad.lt" => return .Some(.LeftTrigger), "pad.rt" => return .Some(.RightTrigger),
+        _ => (),
+    }
+    if name.starts_with("pad.") { for i in 0..PAD_BUTTONS.len() { if PAD_BUTTONS[i] == name[4..] { return .Some(.PadButton(1u32 << i.to_u32())) } } }
+    .None
+}
+
+/// Binds the actions as a text says, in place of how they were bound.
+pub fn Actions.bind(mut a: Actions, text: str) fails { Mistake } {
+    let all: Vec<Binding> = []
+    let lines = text.lines()
+    for i in 0..lines.len() {
+        let words = words_of(lines[i])
+        if words.is_empty() { continue }
+        let line = i + 1
+        if words.len() < 2 || words[1] != "=" { fail Mistake { line, message: "a binding is written ACTION = CONTROL ..." } }
+        let .Some(action) = a.find(words[0]) else { fail Mistake { line, message: "the game has no action `${words[0]}`" } }
+        for k in 2..words.len() {
+            let w = words[k].clone()
+            let scale: f32 = 1.0
+            if w.starts_with("-") { scale = -1.0 }
+            if w.starts_with("-") || w.starts_with("+") { w = w[1..].clone() }
+            if (try w.find("*")).ok() is .Some(at) {
+                scale *= (try { std.num.parse_f64(w[at + 1..])? } catch { std.Malformed => fail Mistake { line, message: "`${words[k]}` has no number after `*`" } }).to_f32()
+                w = w[..at].clone()
+            }
+            let .Some(control) = control_named(w) else { fail Mistake { line, message: "there is no control `$w`" } }
+            all.push(Binding { action, control, scale })
+        }
+    }
+    a.bindings = move all
+}
+
+priv fn read(d: Devices, c: Control) -> f32 {
+    match c {
+        .Key(k) => if d.keys[k] || d.tapped[k] { 1.0 } else { 0.0 },
+        .Button(b) => if d.buttons[b] || d.clicked[b] { 1.0 } else { 0.0 },
+        .MouseX => d.mouse_x, .MouseY => d.mouse_y, .Wheel => d.wheel,
+        .PadButton(bit) => if d.pad.buttons & bit != 0 { 1.0 } else { 0.0 },
+        .LeftX => d.pad.left_x, .LeftY => d.pad.left_y, .RightX => d.pad.right_x, .RightY => d.pad.right_y,
+        .LeftTrigger => d.pad.left_trigger, .RightTrigger => d.pad.right_trigger,
+    }
+}
+
+/// Goes on to the next step, with what the devices say. Values are rounded, so that a recording has exactly the same.
+pub fn Actions.step(mut a: Actions, d: Devices) {
+    a.before = a.now.clone()
+    for v in mut a.now { v = 0.0 }
+    for b in a.bindings { a.now[b.action] += read(d, b.control) * b.scale }
+    for v in mut a.now { v = (v * 1000.0).round() / 1000.0 }
+}
+/// Goes on to the next step, with values from elsewhere.
+pub fn Actions.step_to(mut a: Actions, values: [f32]) {
+    a.before = a.now.clone()
+    for i in 0..a.now.len() { a.now[i] = values[i] }
+}
+pub fn Actions.values(a: Actions) -> [f32] from { a } { a.now }
+@inline pub fn Actions.value(a: Actions, i: u64) -> f32 { a.now[i] }
+@inline pub fn Actions.is_down(a: Actions, i: u64) -> bool { a.now[i] > 0.5 }
+@inline pub fn Actions.is_pressed(a: Actions, i: u64) -> bool { a.now[i] > 0.5 && a.before[i] <= 0.5 }
+@inline pub fn Actions.is_released(a: Actions, i: u64) -> bool { a.now[i] <= 0.5 && a.before[i] > 0.5 }
+
+/// The words of a line, without its comment.
+priv fn words_of(line: str) -> Vec<str> {
+    let end = line.find("//") ?? line.len()
+    let text = line[..end].clone().replace("\t", " ").trim()
+    text.split(" ").filter { w => !w.is_empty() }
+}
+
+@derive(Copy) priv struct Change { step: u64, action: u64, value: f32 }
+
+/// What else is to happen at a step: a word that began with `!`, and those after it.
+pub struct Cue { pub step: u64, pub line: u64, pub words: Vec<str> }
+
+/// What someone did, step by step: only the changes are kept.
+pub struct Track {
+    priv changes: Vec<Change> = []
+    pub cues: Vec<Cue> = []
+    /// The step of its last line.
+    pub end: u64 = 0
+    priv last: Vec<f32> = []
+    priv next: u64 = 0
+}
+
+pub fn Track.new() -> Track { Track {} }
+
+/// Takes down the values of a step.
+pub fn Track.record(mut t: Track, step: u64, values: [f32]) {
+    while t.last.len() < values.len() { t.last.push(0.0) }
+    for i in 0..values.len() {
+        if values[i] == t.last[i] { continue }
+        t.last[i] = values[i]
+        t.changes.push(Change { step, action: i, value: values[i] })
+        t.end = step
+    }
+}
+
+pub fn Track.to_text(t: Track, names: [str]) -> str {
+    let out: str = ""
+    for c in t.changes { out.push("${c.step} ${names[c.action]} ${c.value}\n") }
+    out
+}
+
+pub fn Track.parse(text: str, a: Actions) -> Track fails { Mistake } {
+    let out = Track { last: Vec.filled(a.names.len(), 0.0) }
+    let step: u64 = 0
+    let lines = text.lines()
+    for i in 0..lines.len() {
+        let words = words_of(lines[i])
+        if words.is_empty() { continue }
+        let line = i + 1
+        if words.len() < 2 { fail Mistake { line, message: "a line is written STEP ACTION VALUE, or STEP !CUE ..." } }
+        let is_later = words[0].starts_with("+")
+        let n = try { std.num.parse_u64(if is_later { words[0][1..].clone() } else { words[0].clone() })? } catch { _ => fail Mistake { line, message: "`${words[0]}` is no step" } }
+        step = if is_later { step + n } else { n }
+        if step < out.end { fail Mistake { line, message: "step $step is before the one above" } }
+        out.end = step
+        if words[1].starts_with("!") {
+            let rest: Vec<str> = [words[1][1..].clone()]
+            for k in 2..words.len() { rest.push(words[k].clone()) }
+            out.cues.push(Cue { step, line, words: move rest })
+            continue
+        }
+        if words.len() != 3 { fail Mistake { line, message: "a change is written STEP ACTION VALUE" } }
+        let .Some(action) = a.find(words[1]) else { fail Mistake { line, message: "the game has no action `${words[1]}`" } }
+        let value = (try { std.num.parse_f64(words[2])? } catch { std.Malformed => fail Mistake { line, message: "`${words[2]}` is no number" } }).to_f32()
+        out.changes.push(Change { step, action, value })
+    }
+    out
+}
+
+/// Plays the track: the values at a step. To be asked for each step in turn.
+pub fn Track.play(mut t: Track, step: u64) -> [f32] from { t } {
+    while t.next < t.changes.len() && t.changes[t.next].step <= step {
+        let c = t.changes[t.next]
+        t.last[c.action] = c.value
+        t.next += 1
+    }
+    t.last
+}
+
+test "any device can do an action" {
+    let a = Actions.new(["jump", "move.x"])
+    a.bind("jump = pad.a key.space  // both\nmove.x = pad.left.x*0.5 +key.d -key.a")?
+    let d = Devices {}
+    d.set_key(.Char('A'), true)
+    a.step(d)
+    assert a.value(1) == -1.0 && !a.is_down(0)
+    d.release()
+    d.settle()
+    d.pad = Pad { is_there: true, buttons: 0x1000, left_x: 0.5 }
+    a.step(d)
+    assert a.value(1) == 0.25 && a.is_pressed(0)
+    a.step(d)
+    assert a.is_down(0) && !a.is_pressed(0)
+}
+
+test "a mistake in a binding says where it is" {
+    let a = Actions.new(["jump"])
+    let r = try { a.bind("\njump = pad.q")? }
+    assert r is .Err(e) && e.text() == "line 2: there is no control `pad.q`"
+}
+
+test "a recording plays back as it was" {
+    let a = Actions.new(["jump", "move.x"])
+    let t = Track {}
+    let steps: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.125], [1.0, -0.5], [0.0, -0.5]]
+    for i in 0..4 { t.record(i, steps[i]) }
+    let again = Track.parse(t.to_text(a.names), a)?
+    for i in 0..4 { assert again.play(i).to_vec() == steps[i].to_vec() }
+    let cued = Track.parse("3 jump 1\n+4 !shot high up", a)?
+    assert cued.end == 7 && cued.cues[0].step == 7 && cued.cues[0].words == ["shot", "high", "up"]
+}

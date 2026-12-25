@@ -1,0 +1,164 @@
+/// A mixer: it holds the sounds of a game, and adds up those that are to be heard.
+namespace bve.sound
+
+/// Samples a second, of everything.
+pub const RATE: u32 = 48000
+
+/// A sound that the mixer has.
+@derive(Copy, Eq) pub struct Sound { priv index: u64 }
+/// A sound that is being played, as long as it is.
+@derive(Copy, Eq) pub struct Voice { priv number: u64 = 0 }
+
+/// How to play a sound.
+@derive(Copy) pub struct How {
+    pub gain: f32 = 1.0
+    /// From -1, on the left, to 1.
+    pub pan: f32 = 0.0
+    /// How fast, and so how high.
+    pub rate: f32 = 1.0
+    pub is_loop: bool = false
+}
+
+@derive(Copy) priv struct Playing { voice: Voice, sound: u64, at: f64 = 0.0, how: How, left: f32, right: f32, rate: f32, is_ending: bool = false }
+
+pub struct Mixer {
+    priv sounds: Vec<Vec<f32>> = []
+    priv playing: Vec<Playing> = []
+    priv count: u64 = 0
+    /// Of everything.
+    pub gain: f32 = 0.8
+    /// How much of an echo there is.
+    pub echo: f32 = 0.12
+    /// How much of the high tones to take away, up to 1: for being under water, or far from the world.
+    pub dull: f32 = 0.0
+    priv ring: Vec<f32> = []
+    priv ring_at: u64 = 0
+    priv low_left: f32 = 0.0
+    priv low_right: f32 = 0.0
+}
+priv const RING: u64 = 19200
+priv const MOST: u64 = 48
+
+pub fn Mixer.new() -> Mixer { Mixer { ring: Vec.filled(RING, 0.0) } }
+
+/// Takes a sound, as samples from -1 to 1.
+pub fn Mixer.add(mut m: Mixer, move samples: Vec<f32>) -> Sound {
+    m.sounds.push(move samples)
+    Sound { index: m.sounds.len() - 1 }
+}
+
+priv fn sides(h: How) -> (f32, f32) {
+    let a = (h.pan.clamp(-1.0, 1.0) + 1.0) * 0.7853982
+    (a.cos() * h.gain, a.sin() * h.gain)
+}
+
+pub fn Mixer.play(mut m: Mixer, s: Sound, how: How = How {}) -> Voice {
+    if m.playing.len() >= MOST { return Voice {} }
+    m.count += 1
+    let voice = Voice { number: m.count }
+    let (left, right) = sides(how)
+    // What goes on for long comes in softly.
+    let start: f32 = if how.is_loop { 0.0 } else { 1.0 }
+    m.playing.push(Playing { voice, sound: s.index, how, left: left * start, right: right * start, rate: how.rate })
+    voice
+}
+
+/// Changes how a voice sounds, smoothly.
+pub fn Mixer.change(mut m: Mixer, v: Voice, how: How) { for p in mut m.playing { if p.voice == v { p.how = how } } }
+/// Ends a voice, softly.
+pub fn Mixer.stop(mut m: Mixer, v: Voice) { for p in mut m.playing { if p.voice == v { p.is_ending = true } } }
+pub fn Mixer.is_playing(m: Mixer, v: Voice) -> bool {
+    for p in m.playing { if p.voice == v { return true } }
+    false
+}
+pub fn Mixer.voices(m: Mixer) -> u64 { m.playing.len() }
+
+/// The next `frames` of what is heard: left, right, left, right.
+pub fn Mixer.mix(mut m: Mixer, frames: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(frames * 2, 0.0)
+    let k: u64 = 0
+    while k < m.playing.len() {
+        let p = m.playing[k]
+        let is_over = add_voice(mut p, m.sounds[p.sound], mut out)
+        if is_over {
+            m.playing[k] = m.playing[m.playing.len() - 1]
+            let _ = m.playing.pop() ?? p
+        } else {
+            m.playing[k] = p
+            k += 1
+        }
+    }
+    let soft = 1.0 - m.dull.clamp(0.0, 0.97)
+    for i in 0..frames {
+        // The echo crosses over.
+        let (a, b) = (m.ring[m.ring_at], m.ring[m.ring_at + 1])
+        let (l, r) = (out[i * 2] + b * m.echo, out[i * 2 + 1] + a * m.echo)
+        m.ring[m.ring_at] = out[i * 2] + b * 0.45
+        m.ring[m.ring_at + 1] = out[i * 2 + 1] + a * 0.45
+        m.ring_at = (m.ring_at + 2) % RING
+        m.low_left += (l - m.low_left) * soft
+        m.low_right += (r - m.low_right) * soft
+        out[i * 2] = bent(m.low_left * m.gain)
+        out[i * 2 + 1] = bent(m.low_right * m.gain)
+    }
+    out
+}
+
+/// Adds a voice, and says whether it is over.
+priv fn add_voice(mut p: Playing, samples: [f32], mut out: [f32]) -> bool {
+    let n = samples.len()
+    if n < 2 { return true }
+    let (left, right) = if p.is_ending { (0.0f32, 0.0f32) } else { sides(p.how) }
+    let end = (n - 1).to_f64()
+    for i in 0..out.len() / 2 {
+        if p.at >= end {
+            if !p.how.is_loop { return true }
+            p.at -= end
+        }
+        let j = p.at.to_u64()
+        let part = (p.at - j.to_f64()).to_f32()
+        let x = samples[j] * (1.0 - part) + samples[j + 1] * part
+        out[i * 2] += x * p.left
+        out[i * 2 + 1] += x * p.right
+        p.left += (left - p.left) * 0.0015
+        p.right += (right - p.right) * 0.0015
+        p.rate += (p.how.rate - p.rate) * 0.002
+        p.at += p.rate.max(0.01).to_f64()
+    }
+    p.is_ending && p.left + p.right < 0.001
+}
+
+/// Keeps loud sums within bounds without a crack.
+priv fn bent(x: f32) -> f32 {
+    let a = x.abs()
+    if a < 0.6 { return x }
+    let y = 0.6 + 0.4 * (1.0 - 1.0 / (1.0 + (a - 0.6) * 2.5))
+    if x < 0.0 { -y } else { y }
+}
+
+/// A WAV file with two channels.
+pub fn wav(samples: [f32]) -> Vec<u8> {
+    let out = std.bytes.of_str("RIFF")
+    let size = samples.len().to_u32() * 2
+    out.push_u32_le(36 + size)
+    for b in std.bytes.of_str("WAVEfmt ") { out.push(b) }
+    for x in [16u32, 0x0002_0001, RATE, RATE * 4, 0x0010_0004] { out.push_u32_le(x) }
+    for b in std.bytes.of_str("data") { out.push(b) }
+    out.push_u32_le(size)
+    for s in samples { out.push_u16_le(sample16(s)) }
+    out
+}
+/// The bits of a sample of 16.
+pub fn sample16(x: f32) -> u16 { (x.clamp(-1.0, 1.0) * 32767.0).to_i16().to_u16() }
+
+test "a voice plays to its end, and a loop goes on until it is stopped" {
+    let m = Mixer.new()
+    let s = m.add(Vec.filled(100, 0.5))
+    let once = m.play(s)
+    let on = m.play(s, How { is_loop: true })
+    let out = m.mix(480)
+    assert out.len() == 960 && out[10] > 0.2 && !m.is_playing(once) && m.is_playing(on)
+    m.stop(on)
+    let _ = m.mix(9600)
+    assert m.voices() == 0
+}

@@ -1,0 +1,69 @@
+/// The speakers.
+namespace bve.platform
+
+/// Frames in a block, and how many blocks go round.
+priv const BLOCK: u64 = 480
+priv const BLOCKS: u64 = 32
+priv const HEADER: u64 = 48
+
+/// The speakers, if there are any. What they are given is heard within a twentieth of a second.
+pub linear struct Speaker {
+    priv out: u64
+    /// Its headers, and then its blocks: the system reads them while they wait.
+    priv memory: u64
+    /// In blocks.
+    priv written: u64 = 0
+}
+
+pub fn Speaker.open() -> Speaker needs { Native } {
+    let out = WaveOut {}
+    let memory: u64 = 0
+    if std.os.target() is std.os.Os.Windows {
+        // `WAVE_MAPPER`: the one that the person chose.
+        if Native.wave_open(mut out, 0xFFFF_FFFF, WaveFormat {}, 0, 0, 0) != 0 { out.handle = 0 }
+        if out.handle != 0 {
+            memory = Native.zeroed(BLOCKS, HEADER + BLOCK * 4)
+            for i in 0..BLOCKS {
+                let header: [u64; 6] = [memory + BLOCKS * HEADER + i * BLOCK * 4, BLOCK * 4, 0, 0, 0, 0]
+                let _ = Native.put(memory + i * HEADER, header, HEADER)
+                let _ = Native.wave_prepare(out.handle, memory + i * HEADER, HEADER.to_u32())
+            }
+        }
+    }
+    Speaker { out: out.handle, memory }
+}
+
+/// Goes on with what the mixer has, as far as it is time.
+pub fn Speaker.feed(mut s: Speaker, mut m: bve.sound.Mixer, ahead: u64 = 5) needs { Native } {
+    if s.out == 0 { return }
+    if std.os.target() is std.os.Os.Windows {
+        let t = WaveTime {}
+        let _ = Native.wave_at(s.out, mut t, 12)
+        let played = if t.kind == 4 { t.value.to_u64() / 4 } else { t.value.to_u64() }
+        let waiting = (s.written * BLOCK).saturating_sub(played) / BLOCK
+        // After a long wait it goes on from now.
+        for _ in waiting..std.num.max(ahead, waiting) {
+            let samples = m.mix(BLOCK)
+            let words: Vec<u64> = Vec.with_capacity(BLOCK / 2)
+            for i in 0..BLOCK / 2 {
+                let w: u64 = 0
+                for k in 0..4u64 { w |= bve.sound.sample16(samples[i * 4 + k]).to_u64() << (k * 16).to_u32() }
+                words.push(w)
+            }
+            let i = s.written % BLOCKS
+            let _ = Native.put(s.memory + BLOCKS * HEADER + i * BLOCK * 4, words, BLOCK * 4)
+            let _ = Native.wave_write(s.out, s.memory + i * HEADER, HEADER.to_u32())
+            s.written += 1
+        }
+    }
+}
+
+/// The memory stays, for the system may still look at it.
+pub fn Speaker.close(move s: Speaker) needs { Native } {
+    let Speaker { out, .. } = move s
+    if out == 0 { return }
+    if std.os.target() is std.os.Os.Windows {
+        let _ = Native.wave_reset(out)
+        let _ = Native.wave_close(out)
+    }
+}

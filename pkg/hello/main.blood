@@ -1,0 +1,88 @@
+/// Walk around on an island: a whole game in a page.
+namespace bve.hello
+
+const MOVE_X: u64 = 0
+const MOVE_Y: u64 = 1
+const JUMP: u64 = 2
+const TURN: u64 = 3
+
+struct Hello {
+    palette: bve.voxel.Palette = bve.voxel.Palette.new()
+    grid: bve.voxel.Grid = bve.voxel.Grid.new()
+    at: math.Vec3 = math.Vec3 { x: 0.0, y: 6.0, z: 0.0 }
+    before: math.Vec3 = math.Vec3 { x: 0.0, y: 6.0, z: 0.0 }
+    speed: math.Vec3 = math.Vec3.ZERO
+    is_down: bool = false
+    turn: f32 = 0.6
+    ground: Vec<Piece> = []
+    hero: bve.render.Mesh = bve.render.Mesh {}
+}
+@derive(Copy) struct Piece { at: math.Vec3, mesh: bve.render.Mesh }
+
+const BODY: bve.voxel.Body = bve.voxel.Body { radius: 0.4, height: 1.6 }
+
+impl bve.app.Game for Hello {
+    fn take(mut g: Hello, path: str, text: str) -> str {
+        g.palette = bve.voxel.Palette.new()
+        let made = try { bve.voxel.sculpt(text, mut g.palette)? } catch { e => return e.text() }
+        g.grid = made.grid.clone()
+        ""
+    }
+    fn tell(mut g: Hello, words: [str]) -> str { "" }
+    fn step(mut g: Hello, a: bve.input.Actions, mut m: bve.sound.Mixer) {
+        g.before = g.at
+        g.turn += a.value(TURN) * 0.02
+        let ahead = math.Vec3.new(-g.turn.sin(), 0.0, -g.turn.cos())
+        let right = math.Vec3.new(-ahead.z, 0.0, ahead.x)
+        let to = ahead.scale(a.value(MOVE_Y)).add(right.scale(a.value(MOVE_X))).scale(7.0)
+        g.speed.x += (to.x - g.speed.x) * 0.12
+        g.speed.z += (to.z - g.speed.z) * 0.12
+        g.speed.y -= 0.25
+        if g.is_down && a.is_pressed(JUMP) { g.speed.y = 12.0 }
+        let _ = g.grid.move_body(g.palette, BODY, mut g.at, g.speed.scale(1.0 / 120.0))
+        g.is_down = false
+        if g.speed.y <= 0.0 { if g.grid.ground(g.palette, g.at, 0.6, 0.1) is .Some(on) {
+            g.at.y = on.y
+            g.speed.y = 0.0
+            g.is_down = true
+        } }
+        if g.at.y < -40.0 { g.at = math.Vec3.new(0.0, 6.0, 0.0) }
+    }
+    fn draw(mut g: Hello, mut meshes: bve.render.Store, mut s: bve.render.Scene, between: f32) {
+        for at in g.grid.take_dirty() {
+            let corner = math.Vec3.new((at.x * 32).to_f32(), (at.y * 32).to_f32(), (at.z * 32).to_f32())
+            for p in g.ground { if p.at == corner { meshes.free(p.mesh) } }
+            g.ground = g.ground.filter { p => p.at != corner }
+            g.ground.push(Piece { at: corner, mesh: meshes.add(bve.voxel.mesh(g.grid.padded(at), g.palette)) })
+        }
+        if g.hero.is_empty() {
+            let colors = bve.voxel.Palette.new()
+            let made = bve.voxel.sculpt("color coat D8503C\ncolor face F2C9A0\nbox -4 0 -3 8 10 6 coat\nbox -4 10 -4 8 7 8 face", mut colors) ?? return
+            g.hero = meshes.add(bve.voxel.mesh(made.grid.padded_from(-16, 0, -16), colors))
+        }
+        for p in g.ground { s.draw_ground(p.mesh, p.at, true, true) }
+        let at = g.before.lerp(g.at, between)
+        let size = math.Vec3.splat(0.1)
+        s.draw(g.hero, math.Transform.from_scale_rotation_translation(size, math.Quat.from_rotation_y(g.turn), at.sub(math.Vec3.new(1.6, 0.0, 1.6))), bve.render.Paint { outline: 1.0 })
+        let way = math.Vec3.new(-g.turn.sin(), -0.42, -g.turn.cos()).normalize_or_zero()
+        s.camera = bve.render.Camera { eye: at.add(math.Vec3.new(0.0, 1.5, 0.0)).sub(way.scale(14.0)), way }
+        s.ui.label(16.0, 16.0, 3.0, math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }, "Hello, island!")
+    }
+    fn errands(mut g: Hello) -> Vec<bve.app.Errand> { [] }
+    fn go(g: Hello, e: bve.app.Errand) -> bve.app.Fetched { match e { .Fill(at) => .Filled(at, bve.voxel.Chunk.empty()), .Mesh(at) => .Meshed(at, bve.voxel.Mesh {}) } }
+    fn fetch(mut g: Hello, move f: bve.app.Fetched) {}
+    fn facts(g: Hello, mut f: bve.app.Facts) {
+        f.vector("hero", g.at)
+        f.whether("hero.is_down", g.is_down)
+    }
+    fn point(g: Hello, eye: math.Vec3, way: math.Vec3) -> str {
+        if g.grid.cast(g.palette, eye, way, 200.0) is .Some(h) { "ground at ${bve.app.short(h.at.x)} ${bve.app.short(h.at.y)} ${bve.app.short(h.at.z)}" } else { "nothing" }
+    }
+    fn wishes(mut g: Hello) -> bve.app.Wishes { bve.app.Wishes { mouse: true } }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let g = Hello {}
+    let s = bve.app.Setup { title: "Hello, island!", actions: ["move.x", "move.y", "jump", "turn"], bindings: "pkg/hello/bindings.txt", files: ["pkg/hello/island.txt"] }
+    provide { std.Unsafe } { provide { bgpu.Gpu, bgpu_window.System, bve.platform.Native, std.Log.Null, std.tasks.PoolTasks } { bve.app.run(mut g, s) } }
+}

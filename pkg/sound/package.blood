@@ -1,0 +1,5 @@
+/// `bve.sound`: mixes sounds that are made of samples.
+Package {
+    name: "bve.sound"
+    caps: []
+}

@@ -1,0 +1,432 @@
+/// What runs on the GPU.
+namespace bve.render
+
+/// What every shader of the world begins with. `World` is written by [[Renderer.draw]], in this order.
+const COMMON: str = "
+struct World {
+    view_proj: mat4x4<f32>,
+    from_clip: mat4x4<f32>,
+    sun_proj: array<mat4x4<f32>, 3>,
+    eye: vec4<f32>,        // and the time
+    sun: vec4<f32>,        // the way to it, and how strong the light of the sky is
+    sun_color: vec4<f32>,
+    sky_high: vec4<f32>,   // and the glitch
+    sky_low: vec4<f32>,    // and how thick the air is
+    mist: vec4<f32>,       // and how high it goes
+    splits: vec4<f32>,     // how far each shadow map reaches
+    screen: vec4<f32>,     // its size, the exposure, and how strong outlines are
+    tone: vec4<f32>,       // saturation, vignette, flash, rush
+};
+@group(0) @binding(0) var<uniform> w: World;
+
+fn hash3(p: vec3<f32>) -> f32 {
+    var q = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+
+fn sky(way: vec3<f32>) -> vec3<f32> {
+    let up = clamp(way.y, 0.0, 1.0);
+    var c = mix(w.sky_low.rgb, w.sky_high.rgb, pow(up, 0.55));
+    c = mix(c, w.mist.rgb, smoothstep(0.02, -0.25, way.y));
+    let near_sun = max(dot(way, w.sun.xyz), 0.0);
+    return c + w.sun_color.rgb * (pow(near_sun, 6.0) * 0.06 + pow(near_sun, 40.0) * 0.10);
+}
+"
+
+/// Pulls the faces of `bve.voxel` out of a buffer: six vertices each, placed by the object that the instance names.
+const FACES: str = "
+struct Object {
+    row0: vec4<f32>, row1: vec4<f32>, row2: vec4<f32>,
+    tint: vec4<f32>,   // a color, and how much of it
+    look: vec4<f32>,   // glow, outline, whether it is ground, and a seed
+};
+@group(0) @binding(1) var<storage, read> faces: array<vec2<u32>>;
+@group(0) @binding(2) var<storage, read> objects: array<Object>;
+
+struct Corner { local: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, light: f32, look: u32, kind: u32 };
+
+fn corner_of(vertex: u32) -> Corner {
+    let face = faces[vertex / 6u];
+    let d = (face.x >> 15u) & 7u;
+    let size = vec2<f32>(f32((face.x >> 18u) & 31u) + 1.0, f32((face.x >> 23u) & 31u) + 1.0);
+    let l = vec4<u32>(face.y & 3u, (face.y >> 2u) & 3u, (face.y >> 4u) & 3u, (face.y >> 6u) & 3u);
+    // The two triangles share the diagonal along which the light is more even.
+    var order = array<u32, 6>(0u, 1u, 2u, 0u, 2u, 3u);
+    if (l.x + l.z < l.y + l.w) { order = array<u32, 6>(1u, 2u, 3u, 1u, 3u, 0u); }
+    var i = vertex % 6u;
+    if (d == 1u || d == 3u || d == 4u) { i = 5u - i; }
+    let c = order[i];
+    let far_side = vec2<f32>(select(0.0, 1.0, c == 1u || c == 2u), select(0.0, 1.0, c >= 2u));
+    // A little larger than it is, or the sky would shine through where a long edge meets short ones.
+    let uv = far_side * size + (far_side - 0.5) * 0.006;
+    var at = vec3<f32>(f32(face.x & 31u), f32((face.x >> 5u) & 31u), f32((face.x >> 10u) & 31u));
+    var n = vec3<f32>(0.0);
+    let side = f32(d & 1u);
+    if (d < 2u) { n.x = side * 2.0 - 1.0; at += vec3<f32>(side, uv.y, uv.x); }
+    else if (d < 4u) { n.y = side * 2.0 - 1.0; at += vec3<f32>(uv.x, side, uv.y); }
+    else { n.z = side * 2.0 - 1.0; at += vec3<f32>(uv.x, uv.y, side); }
+    var out: Corner;
+    out.local = at;
+    out.normal = n;
+    out.uv = uv;
+    out.light = f32(l[c]) / 3.0;
+    out.look = face.y;
+    out.kind = (face.x >> 28u) & 3u;
+    return out;
+}
+
+fn placed(o: Object, p: vec3<f32>) -> vec3<f32> {
+    let q = vec4<f32>(p, 1.0);
+    return vec3<f32>(dot(o.row0, q), dot(o.row1, q), dot(o.row2, q));
+}
+
+fn windy(p: vec3<f32>, kind: u32) -> vec3<f32> {
+    if (kind != 2u) { return p; }
+    let t = w.eye.w;
+    return p + vec3<f32>(sin(t * 1.7 + p.x * 0.35 + p.y * 0.5), 0.0, cos(t * 1.3 + p.z * 0.4 + p.y * 0.45)) * 0.055;
+}
+
+// Far out, the world is not where it should be.
+fn torn(p: vec3<f32>, is_ground: f32) -> vec3<f32> {
+    let g = w.sky_high.w;
+    if (g < 0.02 || is_ground < 0.5) { return p; }
+    let far = smoothstep(24.0, 90.0, distance(p, w.eye.xyz));
+    let slab = floor(p.y * 0.25);
+    let beat = floor(w.eye.w * 3.0);
+    let h = hash3(vec3<f32>(slab, beat, floor(p.x / 48.0) + floor(p.z / 48.0) * 7.0));
+    return p + vec3<f32>(h - 0.5, 0.0, fract(h * 7.3) - 0.5) * step(1.0 - g * 0.32, h) * g * far * 9.0;
+}
+"
+
+const SHADOW: str = "
+struct Which { at: vec4<u32> };
+@group(1) @binding(0) var<uniform> which: Which;
+@vertex fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> @builtin(position) vec4<f32> {
+    let c = corner_of(vertex);
+    let o = objects[instance];
+    return w.sun_proj[which.at.x] * vec4<f32>(torn(windy(placed(o, c.local), c.kind), o.look.z), 1.0);
+}
+"
+
+const SOLID: str = "
+@group(1) @binding(0) var shadows: texture_depth_2d_array;
+@group(1) @binding(1) var shadow_sampler: sampler_comparison;
+
+struct Seen {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) at: vec3<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) light: f32,
+    @location(3) @interpolate(flat) normal: vec3<f32>,
+    @location(4) @interpolate(flat) look: vec2<u32>,
+    @location(5) @interpolate(flat) instance: u32,
+    @location(6) local: vec3<f32>,
+};
+
+@vertex fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Seen {
+    let c = corner_of(vertex);
+    let o = objects[instance];
+    var out: Seen;
+    out.at = torn(windy(placed(o, c.local), c.kind), o.look.z);
+    out.clip = w.view_proj * vec4<f32>(out.at, 1.0);
+    out.uv = c.uv;
+    out.light = c.light;
+    out.normal = normalize(vec3<f32>(dot(o.row0.xyz, c.normal), dot(o.row1.xyz, c.normal), dot(o.row2.xyz, c.normal)));
+    out.look = vec2<u32>(c.look, c.kind);
+    out.instance = instance;
+    out.local = c.local - c.normal * 0.5;
+    return out;
+}
+
+fn sunlight(at: vec3<f32>, n: vec3<f32>, far: f32) -> f32 {
+    if (far > w.splits.z) { return 1.0; }
+    var i = 0;
+    if (far > w.splits.x) { i = 1; }
+    if (far > w.splits.y) { i = 2; }
+    let p = w.sun_proj[i] * vec4<f32>(at + n * (0.04 + 0.05 * f32(i)), 1.0);
+    let uv = p.xy * vec2<f32>(0.5, -0.5) + 0.5;
+    var sum = 0.0;
+    let texel = w.splits.w;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            sum += textureSampleCompareLevel(shadows, shadow_sampler, uv + vec2<f32>(f32(x), f32(y)) * texel, i, p.z - 0.0006);
+        }
+    }
+    let end = smoothstep(w.splits.z * 0.8, w.splits.z, far);
+    return mix(sum / 9.0, 1.0, end);
+}
+
+fn to_linear(c: vec3<f32>) -> vec3<f32> { return pow(c, vec3<f32>(2.2)); }
+fn color_of(look: u32) -> vec3<f32> { return to_linear(vec3<f32>(f32(look >> 24u), f32((look >> 16u) & 255u), f32((look >> 8u) & 255u)) / 255.0); }
+
+fn lit(color: vec3<f32>, at: vec3<f32>, n: vec3<f32>, light: f32, far: f32) -> vec3<f32> {
+    let ndl = max(dot(n, w.sun.xyz), 0.0);
+    var sun = 0.0;
+    if (ndl > 0.0) { sun = ndl * sunlight(at, n, far); }
+    let up = n.y * 0.5 + 0.5;
+    let shade = 0.42 + 0.58 * light;
+    let ambient = mix(w.mist.rgb * 0.55, w.sky_high.rgb * 0.7 + w.sky_low.rgb * 0.5, up) * w.sun.w * shade;
+    return color * (ambient + w.sun_color.rgb * sun * (0.75 + 0.25 * light));
+}
+
+fn hazy(color: vec3<f32>, at: vec3<f32>, far: f32) -> vec3<f32> {
+    let way = (at - w.eye.xyz) / max(far, 0.001);
+    let air = 1.0 - exp(-pow(far * w.sky_low.w, 1.5));
+    let deep = smoothstep(w.mist.w, w.mist.w - 46.0, at.y) * 0.94;
+    return mix(mix(color, w.mist.rgb, deep), sky(way), air);
+}
+
+@fragment fn fs(v: Seen) -> @location(0) vec4<f32> {
+    let o = objects[v.instance];
+    let n = v.normal;
+    let far = distance(v.at, w.eye.xyz);
+    let is_ground = o.look.z > 0.5;
+    var color = color_of(v.look.x);
+    // Each voxel is one color, a little unlike the next, with an edge that catches the light.
+    let cell = floor(select(v.local, v.local + vec3<f32>(o.row0.w, o.row1.w, o.row2.w), is_ground));
+    color *= 1.0 + (hash3(cell + o.look.w) - 0.5) * select(0.05, 0.10, is_ground);
+    let inside = min(fract(v.uv), 1.0 - fract(v.uv));
+    let wide = max(fwidth(v.uv.x), fwidth(v.uv.y));
+    let rim = 1.0 - smoothstep(0.03, 0.03 + max(wide, 0.03), min(inside.x, inside.y));
+    color *= 1.0 + rim * clamp(1.0 - wide * 5.0, 0.0, 1.0) * select(-0.10, 0.12, n.y > 0.5);
+    color = mix(color, to_linear(o.tint.rgb), o.tint.a);
+    let g = w.sky_high.w;
+    if (g > 0.05 && is_ground) {
+        // What the world has forgotten is only a pattern.
+        let h = hash3(floor(cell * 0.25) + 3.0);
+        if (h < g * g * 0.42) {
+            let check = (i32(cell.x) + i32(cell.y) + i32(cell.z)) & 1;
+            color = select(vec3<f32>(0.012, 0.010, 0.016), vec3<f32>(0.55, 0.02, 0.45), check == 0);
+        }
+    }
+    var out = lit(color, v.at, n, v.light, far);
+    if (v.look.y == 1u) { out = color * 2.6; }
+    out += color * o.look.x * 2.5;
+    if (o.look.y > 0.0) {
+        // Whoever has an outline also has some light from behind, to stand out.
+        let way = normalize(w.eye.xyz - v.at);
+        out += w.sky_low.rgb * pow(1.0 - max(dot(n, way), 0.0), 3.0) * 0.22;
+    }
+    return vec4<f32>(hazy(out, v.at, far), o.look.y);
+}
+
+@fragment fn fs_water(v: Seen) -> @location(0) vec4<f32> {
+    let n = v.normal;
+    let far = distance(v.at, w.eye.xyz);
+    let t = w.eye.w;
+    var color = color_of(v.look.x);
+    var foam = 0.0;
+    if (abs(n.y) > 0.5) {
+        let c = floor(v.at.xz * 2.0);
+        let wave = sin(c.x * 0.55 + t * 1.6) + sin(c.y * 0.7 - t * 1.3) + sin((c.x + c.y) * 0.4 + t * 2.1);
+        foam = step(2.05, wave) * 0.55 + smoothstep(0.6, 2.0, wave) * 0.12;
+    } else {
+        let side = select(v.at.x, v.at.z, abs(n.x) > 0.5);
+        let col = floor(side * 2.0);
+        let speed = 9.0 + 5.0 * hash3(vec3<f32>(col, 1.0, 2.0));
+        let row = floor(v.at.y * 1.0 + t * speed);
+        let h = hash3(vec3<f32>(col, floor(row / 3.0), 5.0));
+        foam = step(0.72, h) * 0.5 + step(0.5, h) * 0.12;
+    }
+    color = mix(color, vec3<f32>(0.85, 0.95, 1.0), foam);
+    let way = normalize(v.at - w.eye.xyz);
+    let mirror = pow(1.0 - max(dot(-way, n), 0.0), 4.0) * 0.5;
+    var out = lit(color, v.at, n, 1.0, far) * 1.1;
+    out = mix(out, sky(reflect(way, n)), mirror);
+    return vec4<f32>(hazy(out, v.at, far), 0.80 + foam * 0.2);
+}
+"
+
+/// A triangle over the whole picture.
+const COVER: str = "
+struct Cover { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32> };
+@vertex fn vs(@builtin(vertex_index) i: u32) -> Cover {
+    var out: Cover;
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    out.clip = vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+    out.uv = vec2<f32>(p.x, 1.0 - p.y);
+    return out;
+}
+"
+
+const SKY: str = "
+@fragment fn fs(v: Cover) -> @location(0) vec4<f32> {
+    let ndc = vec2<f32>(v.uv.x * 2.0 - 1.0, 1.0 - v.uv.y * 2.0);
+    let p = w.from_clip * vec4<f32>(ndc, 0.5, 1.0);
+    let way = normalize(p.xyz / p.w - w.eye.xyz);
+    var c = sky(way);
+    // The sun is a square, as all things are here.
+    let side = normalize(cross(w.sun.xyz, vec3<f32>(0.0, 1.0, 0.0)));
+    let top = cross(side, w.sun.xyz);
+    let ahead = dot(way, w.sun.xyz);
+    if (ahead > 0.0) {
+        let q = abs(vec2<f32>(dot(way, side), dot(way, top)) / ahead);
+        let far = max(q.x, q.y);
+        c += w.sun_color.rgb * (step(far, 0.045) * 2.2 + step(far, 0.065) * 0.35);
+    }
+    let g = w.sky_high.w;
+    if (g > 0.02) {
+        // Holes in the sky, and stars that are not stars.
+        let cell = floor(way / max(max(abs(way.x), abs(way.y)), abs(way.z)) * 36.0);
+        let h = hash3(cell + floor(w.eye.w * 0.7) * step(0.93, hash3(cell * 1.7)));
+        c = mix(c, vec3<f32>(0.0), step(1.0 - g * g * 0.35, h));
+        c += vec3<f32>(0.9, 0.2, 0.7) * step(0.9975, h) * g * 1.5;
+    }
+    return vec4<f32>(c, 0.0);
+}
+"
+
+/// Halves a picture, or adds one that is half as large.
+const BLOOM: str = "
+@group(0) @binding(0) var picture: texture_2d<f32>;
+@group(0) @binding(1) var smooth_sampler: sampler;
+fn tap(uv: vec2<f32>) -> vec3<f32> { return textureSampleLevel(picture, smooth_sampler, uv, 0.0).rgb; }
+@fragment fn fs_bright(v: Cover) -> @location(0) vec4<f32> {
+    let t = 1.0 / vec2<f32>(textureDimensions(picture));
+    let c = (tap(v.uv + t * vec2<f32>(-1.0, -1.0)) + tap(v.uv + t * vec2<f32>(1.0, -1.0)) + tap(v.uv + t * vec2<f32>(-1.0, 1.0)) + tap(v.uv + t)) * 0.25;
+    let high = max(c.r, max(c.g, c.b));
+    return vec4<f32>(min(c * smoothstep(1.0, 2.2, high), vec3<f32>(6.0)), 1.0);
+}
+@fragment fn fs_down(v: Cover) -> @location(0) vec4<f32> {
+    let t = 1.0 / vec2<f32>(textureDimensions(picture));
+    let c = tap(v.uv) * 4.0 + tap(v.uv - t) + tap(v.uv + t) + tap(v.uv + vec2<f32>(t.x, -t.y)) + tap(v.uv + vec2<f32>(-t.x, t.y));
+    return vec4<f32>(c / 8.0, 1.0);
+}
+@fragment fn fs_up(v: Cover) -> @location(0) vec4<f32> {
+    let t = 0.5 / vec2<f32>(textureDimensions(picture));
+    var c = tap(v.uv + vec2<f32>(-2.0 * t.x, 0.0)) + tap(v.uv + vec2<f32>(2.0 * t.x, 0.0)) + tap(v.uv + vec2<f32>(0.0, 2.0 * t.y)) + tap(v.uv + vec2<f32>(0.0, -2.0 * t.y));
+    c += 2.0 * (tap(v.uv + vec2<f32>(-t.x, t.y)) + tap(v.uv + t) + tap(v.uv + vec2<f32>(t.x, -t.y)) + tap(v.uv - t));
+    return vec4<f32>(c / 12.0, 1.0);
+}
+"
+
+/// From light to colors of a screen.
+const TONE: str = "
+@group(1) @binding(0) var picture: texture_2d<f32>;
+@group(1) @binding(1) var bloom: texture_2d<f32>;
+@group(1) @binding(2) var depth: texture_depth_2d;
+@group(1) @binding(3) var smooth_sampler: sampler;
+
+fn neutral(c0: vec3<f32>) -> vec3<f32> {
+    var c = c0;
+    let x = min(c.r, min(c.g, c.b));
+    let offset = select(0.04, x - 6.25 * x * x, x < 0.08);
+    c -= offset;
+    let peak = max(c.r, max(c.g, c.b));
+    if (peak < 0.76) { return c; }
+    let new_peak = 1.0 - 0.0576 / (peak + 0.24 - 0.76);
+    c *= new_peak / peak;
+    return mix(vec3<f32>(new_peak), c, 1.0 / (0.15 * (peak - new_peak) + 1.0));
+}
+
+@fragment fn fs(v: Cover) -> @location(0) vec4<f32> {
+    let size = w.screen.xy;
+    let g = w.sky_high.w;
+    let t = w.eye.w;
+    var uv = v.uv;
+    if (g > 0.02) {
+        let beat = floor(t * 9.0);
+        let block = floor(uv * vec2<f32>(18.0, 34.0));
+        let h = hash3(vec3<f32>(block, beat));
+        let quake = step(0.86, hash3(vec3<f32>(beat, 3.0, 1.0)));
+        uv.x += (h - 0.5) * step(1.0 - g * 0.10, h) * quake * 0.10;
+        uv.x += (hash3(vec3<f32>(floor(uv.y * 220.0), beat, 9.0)) - 0.5) * 0.004 * g * g;
+    }
+    let middle = uv - 0.5;
+    let split = g * 0.006 + w.tone.w * 0.0035;
+    var c = vec3<f32>(
+        textureSampleLevel(picture, smooth_sampler, uv + middle * split, 0.0).r,
+        textureSampleLevel(picture, smooth_sampler, uv, 0.0).g,
+        textureSampleLevel(picture, smooth_sampler, uv - middle * split, 0.0).b,
+    );
+    // Outlines: where something that has one ends in front of what is behind it.
+    let here = vec2<i32>(uv * size);
+    let own = textureLoad(picture, here, 0).a;
+    let own_depth = textureLoad(depth, here, 0);
+    var edge = 0.0;
+    let thick = max(1, i32(round(size.y / 720.0)));
+    for (var i = 0; i < 8; i++) {
+        var step_to = array<vec2<i32>, 8>(vec2<i32>(1, 0), vec2<i32>(-1, 0), vec2<i32>(0, 1), vec2<i32>(0, -1), vec2<i32>(1, 1), vec2<i32>(-1, -1), vec2<i32>(1, -1), vec2<i32>(-1, 1));
+        let p = clamp(here + step_to[i] * thick, vec2<i32>(0), vec2<i32>(size) - 1);
+        let other = textureLoad(picture, p, 0).a;
+        let other_depth = textureLoad(depth, p, 0);
+        if (abs(other - own) > 0.01 && other > 0.0 && other_depth > own_depth) { edge = 1.0; }
+    }
+    c = mix(c, vec3<f32>(0.012, 0.010, 0.022), edge * w.screen.w);
+    c += textureSampleLevel(bloom, smooth_sampler, uv, 0.0).rgb * 0.55;
+    c = neutral(c * w.screen.z);
+    let grey = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    c = mix(vec3<f32>(grey), c, w.tone.x);
+    let far = dot(middle, middle);
+    c *= 1.0 - far * w.tone.y;
+    // Lines that rush by at great speed.
+    if (w.tone.w > 0.01) {
+        let angle = atan2(middle.y * size.y / size.x, middle.x);
+        let ray = hash3(vec3<f32>(floor(angle * 38.0), floor(t * 22.0), 4.0));
+        let out = smoothstep(0.34, 0.62, length(middle));
+        c += vec3<f32>(1.0) * step(0.93, ray) * out * w.tone.w * 0.22;
+    }
+    c = mix(c, vec3<f32>(1.0), w.tone.z);
+    if (g > 0.02) { c *= 1.0 - 0.10 * g * f32(here.y & 1); }
+    c = pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
+    return vec4<f32>(c, dot(c, vec3<f32>(0.299, 0.587, 0.114)));
+}
+"
+
+/// Smooths the steps along edges, by the brightness in alpha.
+const SMOOTH: str = "
+@group(0) @binding(0) var picture: texture_2d<f32>;
+@group(0) @binding(1) var smooth_sampler: sampler;
+fn tap(uv: vec2<f32>) -> vec4<f32> { return textureSampleLevel(picture, smooth_sampler, uv, 0.0); }
+@fragment fn fs(v: Cover) -> @location(0) vec4<f32> {
+    let t = 1.0 / vec2<f32>(textureDimensions(picture));
+    let m = tap(v.uv);
+    let nw = tap(v.uv + vec2<f32>(-t.x, -t.y)).a;
+    let ne = tap(v.uv + vec2<f32>(t.x, -t.y)).a;
+    let sw = tap(v.uv + vec2<f32>(-t.x, t.y)).a;
+    let se = tap(v.uv + vec2<f32>(t.x, t.y)).a;
+    let low = min(m.a, min(min(nw, ne), min(sw, se)));
+    let high = max(m.a, max(max(nw, ne), max(sw, se)));
+    if (high - low < max(0.04, high * 0.10)) { return vec4<f32>(m.rgb, 1.0); }
+    var way = vec2<f32>(-((nw + ne) - (sw + se)), (nw + sw) - (ne + se));
+    let less = max((nw + ne + sw + se) * 0.03125, 0.0078125);
+    way = clamp(way / (min(abs(way.x), abs(way.y)) + less), vec2<f32>(-8.0), vec2<f32>(8.0)) * t;
+    let a = 0.5 * (tap(v.uv + way * (1.0 / 3.0 - 0.5)) + tap(v.uv + way * (2.0 / 3.0 - 0.5)));
+    let b = a * 0.5 + 0.25 * (tap(v.uv - way * 0.5) + tap(v.uv + way * 0.5));
+    if (b.a < low || b.a > high) { return vec4<f32>(a.rgb, 1.0); }
+    return vec4<f32>(b.rgb, 1.0);
+}
+"
+
+const FLAT: str = "
+struct Mark { place: vec4<f32>, color: vec4<f32>, dots: vec4<u32> };
+@group(0) @binding(0) var<storage, read> marks: array<Mark>;
+@group(0) @binding(1) var<uniform> size: vec4<f32>;
+struct Seen { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) @interpolate(flat) i: u32 };
+@vertex fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) i: u32) -> Seen {
+    let m = marks[i];
+    let c = vec2<f32>(f32(vertex & 1u), f32(vertex >> 1u));
+    let p = (m.place.xy + c * m.place.zw) / size.xy;
+    var out: Seen;
+    out.clip = vec4<f32>(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
+    out.uv = c;
+    out.i = i;
+    return out;
+}
+@fragment fn fs(v: Seen) -> @location(0) vec4<f32> {
+    let m = marks[v.i];
+    if (m.dots.z == 0u) {
+        let x = min(u32(v.uv.x * 5.0), 4u);
+        let y = min(u32(v.uv.y * 8.0), 7u);
+        let bits = select(m.dots.x >> (x * 8u), m.dots.y, x == 4u);
+        if (((bits >> y) & 1u) == 0u) { discard; }
+        return m.color;
+    }
+    let half = m.place.zw * 0.5;
+    let r = min(bitcast<f32>(m.dots.w), min(half.x, half.y));
+    let q = abs((v.uv - 0.5) * m.place.zw) - half + r;
+    let d = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
+    return vec4<f32>(m.color.rgb, m.color.a * clamp(0.5 - d, 0.0, 1.0));
+}
+"

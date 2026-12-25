@@ -1,0 +1,12 @@
+/// `bve.render`: draws voxels, and text over them, with bgpu.
+Package {
+    name: "bve.render"
+    deps: [
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_types", caps: [.Env] }
+        Dep { name: "bve.voxel" }
+        Dep { name: "math", source: .Blood }
+    ]
+    caps: [.Env]
+    ffi: Ffi {}
+}

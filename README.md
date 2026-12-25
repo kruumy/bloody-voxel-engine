@@ -19,3 +19,16 @@ cd bloody-voxel-engine
 blood check
 blood test pkg/voxel/grid.blood   # one file is quick: a whole folder also goes through bgpu's tests
 ```
+
+## Try it
+
+`bve.hello` is a whole game in a page: `pkg/hello`.
+
+```sh
+blood build bve.hello.main --dev -o out/hello.exe
+./out/hello.exe                                  # in a window
+./out/hello.exe play pkg/hello/walk.txt out/walk # from a script: pictures, facts and checks, without a window
+```
+
+Scripts are described in `pkg/app/play.blood`. In a window F8 writes a report about what you point at, which plays again from
+its script; F5, F6 and F7 stop, step and slow the time.

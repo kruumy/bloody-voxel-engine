@@ -1,0 +1,289 @@
+/// Runs a game in a window.
+///
+/// Whoever plays can stop the time and look at things, and say what is wrong with them:
+///
+/// - F8 stops the game to write a report: click on what it is about, type, and press Enter. It is saved in `reports/`, with a
+///   picture, the facts, and a script that plays the game up to that moment again.
+/// - F5 stops the time, F6 goes one step on, and F7 makes it slow. F9 shows the facts.
+namespace bve.app
+
+/// What it takes to run a game.
+pub bundle System = { bve.render.Gpu, bgpu_window.System, bve.platform.Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+
+/// Runs a game as the arguments of the program say, and gives the exit status:
+///
+/// - none: in a window.
+/// - `play SCRIPT [OUT] [WIDTHxHEIGHT]`: from a script, without a window. Pictures go to the folder `OUT`.
+/// - `watch SCRIPT`: in a window, where the script plays first.
+pub fn run<G: Game>(mut g: G, s: Setup) -> u8 needs { System } {
+    try {
+        let how = std.sys.Env.arg(0) ?? ""
+        match how {
+            "play" => {
+                let (width, height) = size_in(std.sys.Env.arg(3) ?? "1280x720")
+                if play_script(mut g, s, std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "out", width, height)? > 0 { 1 } else { 0 }
+            }
+            "" => {
+                run_window(mut g, s, .None)?
+                0
+            }
+            "watch" => {
+                run_window(mut g, s, .Some(std.sys.Env.arg(1) ?? ""))?
+                0
+            }
+            _ => {
+                std.sys.Stdio.eprintln("it knows `play SCRIPT [OUT] [WIDTHxHEIGHT]` and `watch SCRIPT`, not `$how`")
+                2
+            }
+        }
+    } catch {
+        Trouble { message } => failed(message)
+        bgpu.Error { message, .. } => failed(message)
+        bgpu_window.Error { message } => failed(message)
+    }
+}
+
+priv fn failed(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(message)
+    1
+}
+
+priv fn size_in(text: str) -> (u32, u32) {
+    let parts = text.split("x")
+    if parts.len() != 2 { return (1280, 720) }
+    ((std.num.parse_u64(parts[0]) ?? 1280).to_u32(), (std.num.parse_u64(parts[1]) ?? 720).to_u32())
+}
+
+/// A report that is being written.
+priv struct Report { note: str = "", x: f32, y: f32, what: str = "nothing yet: click on it" }
+
+priv struct Watched { path: str, text: str }
+
+priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>) needs { System } fails { Trouble, bgpu.Error, bgpu_window.Error } {
+    let a = bve.input.Actions.new(s.actions.clone())
+    read_files(mut g, s, mut a)?
+    let watched: Vec<Watched> = []
+    for path in s.files { watched.push(Watched { path: path.clone(), text: read(path)? }) }
+    let bindings = read(s.bindings)?
+    let saved: str = ""
+    let track: Option<bve.input.Track> = .None
+    if script is .Some(path) {
+        track = .Some(try { bve.input.Track.parse(read(path)?, a)? } catch {
+            bve.input.Mistake { line, message } => fail Trouble { message: "$path: line $line: $message" }
+            Trouble { message } => fail Trouble { message }
+        })
+        let beside = std.path.join(std.path.parent(path) ?? ".", "save.txt")
+        if std.sys.Fs.exists(beside) ?? false { saved = read(beside)? }
+    } else if s.save is .Some(path) { saved = std.sys.Fs.read_text(path) ?? "" }
+    if !saved.is_empty() { let _ = g.take("save", saved) }
+
+    bve.platform.see_every_pixel()
+    let window = bgpu_window.Window.open(title: s.title.clone(), width: s.width, height: s.height)?
+    defer window.close()
+    let instance = bgpu.Instance.from_env(window.handle().display)
+    defer instance.close()
+    let surface = instance.create_surface(window.handle())?
+    defer surface.close()
+    let adapter = instance.request_adapter(power_preference: .HighPerformance, compatible_surface: .Some(surface))?
+    defer adapter.close()
+    let device = adapter.request_device()?
+    defer device.close()
+    let (width, height) = window.size()
+    let .Some(config) = surface.get_default_config(adapter, width, height) else { fail Trouble { message: "nothing can be drawn in this window" } }
+    let format = config.format.remove_srgb_suffix()
+    config.view_formats = [format]
+    config.desired_maximum_frame_latency = 1
+    surface.configure(device, config)
+    let r = bve.render.Renderer.new(device, config.width, config.height, format)
+    let meshes = bve.render.Store.new()
+    let scene = bve.render.Scene.new()
+    let mixer = bve.sound.Mixer.new()
+    let speaker = bve.platform.Speaker.open()
+    defer speaker.close()
+    let hands = bve.platform.Hands.new()
+
+    let record = bve.input.Track.new()
+    let step: u64 = 0
+    let length = 1.0 / s.steps.to_f64()
+    let (last, late): (u64, f64) = (std.sys.Clock.now(), 0.0)
+    let (is_still, is_slow, shows_facts) = (false, false, false)
+    let look_again: u64 = last + 500000000
+    let notice: str = ""
+    let notice_until: u64 = 0
+    let report: Option<Report> = .None
+    let pace: f64 = 0.016
+    while window.is_open() {
+        while window.next_event() is .Some(e) {
+            hands.take(e)
+            if e is .Resized { width, height } && width > 0 && height > 0 {
+                config.width = width
+                config.height = height
+                surface.configure(device, config)
+                r.resize(device, width, height)
+            }
+        }
+        let wishes = g.wishes()
+        if wishes.is_over { break }
+        if wishes.save is .Some(text) && script is .None { if s.save is .Some(path) { write(path, std.bytes.of_str(text))? } }
+        hands.look(window, wishes.mouse && report is .None)
+        let now = std.sys.Clock.now()
+        let passed = ((now - last).to_f64() / 1000000000.0).min(0.1)
+        last = now
+        pace += (passed - pace) * 0.05
+
+        if now > look_again {
+            // Files that changed are taken in while the game goes on.
+            look_again = now + 500000000
+            let text = std.sys.Fs.read_text(s.bindings) ?? bindings.clone()
+            if text != bindings {
+                notice = "${s.bindings} was read again"
+                try { a.bind(text)? } catch { e => { notice = "${s.bindings}: ${e.text()}" } }
+                notice_until = now + 4000000000
+                bindings = move text
+            }
+            for w in mut watched {
+                let text = std.sys.Fs.read_text(w.path) ?? w.text.clone()
+                if text == w.text { continue }
+                let wrong = g.take(w.path, text)
+                notice = if wrong.is_empty() { "${w.path} was read again" } else { "${w.path}: $wrong" }
+                notice_until = now + 4000000000
+                w.text = move text
+            }
+        }
+
+        let d = hands.devices.tapped
+        let (does_report, does_stop, does_step, does_slow, does_facts) = (d[F + 8], d[F + 5], d[F + 6], d[F + 7], d[F + 9])
+        if does_report { report = if report is .None { .Some(Report { x: config.width.to_f32() * 0.5, y: config.height.to_f32() * 0.5 }) } else { .None } }
+        if does_stop { is_still = !is_still }
+        if does_slow { is_slow = !is_slow }
+        if does_facts { shows_facts = !shows_facts }
+
+        if report is .None {
+            late += if is_still { 0.0 } else if is_slow { passed * 0.2 } else { passed }
+            if does_step { late = length }
+            while late >= length {
+                late -= length
+                let is_played = if track is .Some(t) { step <= t.end } else { false }
+                if is_played { a.step_to(play_of(mut track, step)) } else {
+                    a.step(hands.devices)
+                    hands.devices.settle()
+                }
+                record.record(step, a.values())
+                advance(mut g, a, mut mixer)
+                step += 1
+            }
+            if is_still { hands.devices.settle() }
+            let (slow, quick) = if is_still { (0.0f32, 0.0f32) } else { (wishes.shake_slow, wishes.shake_quick) }
+            hands.shake(slow, quick)
+        }
+        speaker.feed(mut mixer, 5)
+
+        scene.clear()
+        scene.time = (step.to_f64() * length + late).to_f32()
+        g.draw(mut meshes, mut scene, (late / length).to_f32())
+        r.load(device, mut meshes)
+
+        if report is .Some(shown) {
+            let made = shown.clone()
+            let is_done = made.edit(hands.devices, g, scene.camera, config.width.to_f32(), config.height.to_f32())
+            hands.devices.settle()
+            if is_done {
+                let mark = math.Vec4 { x: 1.0, y: 0.2, z: 0.3, w: 1.0 }
+                scene.ui.rect(made.x - 14.0, made.y - 1.5, 28.0, 3.0, mark)
+                scene.ui.rect(made.x - 1.5, made.y - 14.0, 3.0, 28.0, mark)
+                let p = snap(device, r, scene, config.width, config.height, format)?
+                let f = Facts {}
+                g.facts(mut f)
+                let c = scene.camera
+                let note = "${made.note}\n\nat: ${made.what}\nstep: $step\neye: ${short(c.eye.x)} ${short(c.eye.y)} ${short(c.eye.z)}\nway: ${short(c.way.x)} ${short(c.way.y)} ${short(c.way.z)}\n"
+                let to = file_report(note, p, f, "${record.to_text(s.actions)}$step !shot report\n", saved)?
+                notice = "saved as $to"
+                notice_until = now + 5000000000
+                report = .None
+            } else {
+                made.show(mut scene.ui, config.width.to_f32(), config.height.to_f32())
+                report = .Some(move made)
+            }
+        }
+        if shows_facts {
+            let f = Facts {}
+            g.facts(mut f)
+            let y: f32 = 40.0
+            scene.ui.label(12.0, 14.0, 2.0, WHITE, "${short((1.0 / pace).to_f32())} fps  ${scene.count()} things  step $step")
+            for line in f.to_text().lines() {
+                scene.ui.label(12.0, y, 2.0, WHITE, line)
+                y += 19.0
+            }
+        }
+        if is_still && report is .None { scene.ui.label(12.0, config.height.to_f32() - 30.0, 2.0, WHITE, "still - F5 goes on, F6 one step") }
+        if now < notice_until { scene.ui.label(12.0, config.height.to_f32() - 56.0, 2.0, WHITE, notice) }
+
+        let (w, h) = window.size()
+        if w == 0 || h == 0 {
+            std.sys.Clock.sleep(std.time.millis(30))
+            continue
+        }
+        let frame = try { surface.get_current_texture(device)? } catch { why => {
+            if why is .Lost | .Validation { fail Trouble { message: "the window can no longer be drawn in" } }
+            if why is .Outdated { surface.configure(device, config) }
+            continue
+        } }
+        let on = device.create_view(frame.texture(), .{ format: .Some(format) })
+        r.draw(device, scene, on)
+        frame.present(surface, device)
+        device.drop(on)
+    }
+    if g.wishes().save is .Some(text) && script is .None { if s.save is .Some(path) { write(path, std.bytes.of_str(text))? } }
+    hands.close()
+}
+
+/// Where the keys from F1 on are, less one.
+priv const F: u64 = 80
+priv const WHITE: math.Vec4 = math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }
+
+priv fn play_of(mut t: Option<bve.input.Track>, step: u64) -> Vec<f32> {
+    let .Some(track) = std.mem.take(mut t) else { return [] }
+    let out = track.play(step).to_vec()
+    t = .Some(move track)
+    out
+}
+
+/// Takes in what was typed and clicked, and says whether it is done.
+priv fn Report.edit<G: Game>(mut p: Report, d: bve.input.Devices, g: G, c: bve.render.Camera, width: f32, height: f32) -> bool {
+    if d.clicked[0] {
+        p.x = d.pointer_x
+        p.y = d.pointer_y
+        p.what = g.point(c.eye, c.through(p.x, p.y, width, height))
+    }
+    let is_high = d.keys[bve.input.Key.index(.Shift)]
+    for n in 32..=122u64 {
+        let c = n.to_u8()
+        let k: bve.input.Key = if c == ' ' { .Space } else if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || c == ',' || c == '.' || c == '-' || c == '/' { .Char(if c >= 'a' { c - 32 } else { c }) } else { continue }
+        if d.tapped[k.index()] { p.note.push(std.text.from_utf8([if is_high && c >= 'a' { c - 32 } else { c }]) ?? "") }
+    }
+    if d.tapped[bve.input.Key.index(.Backspace)] && !p.note.is_empty() { p.note = p.note[..p.note.len() - 1].clone() }
+    d.tapped[bve.input.Key.index(.Enter)] && !p.note.is_empty()
+}
+
+priv fn Report.show(p: Report, mut ui: bve.render.Ui, width: f32, height: f32) {
+    let mark = math.Vec4 { x: 1.0, y: 0.2, z: 0.3, w: 1.0 }
+    ui.rect(p.x - 14.0, p.y - 1.5, 28.0, 3.0, mark)
+    ui.rect(p.x - 1.5, p.y - 14.0, 3.0, 28.0, mark)
+    let top = height - 128.0
+    ui.rect(16.0, top, width - 32.0, 112.0, math.Vec4 { x: 0.06, y: 0.05, z: 0.09, w: 0.88 }, 10.0)
+    ui.text(32.0, top + 14.0, 2.0, math.Vec4 { x: 1.0, y: 0.75, z: 0.4, w: 1.0 }, "What is wrong here? Click on it, type, Enter saves, F8 leaves.")
+    ui.text(32.0, top + 42.0, 2.0, math.Vec4 { x: 0.6, y: 0.85, z: 1.0, w: 1.0 }, p.what)
+    ui.text(32.0, top + 72.0, 3.0, WHITE, "${p.note}_")
+}
+
+/// Writes a report into a new folder, and says which.
+priv fn file_report(note: str, p: Picture, f: Facts, script: str, saved: str) -> str needs { std.sys.Fs } fails { Trouble } {
+    let n: u64 = 1
+    while std.sys.Fs.exists("reports/$n") ?? false { n += 1 }
+    write("reports/$n/note.txt", std.bytes.of_str(note))?
+    write("reports/$n/picture.png", p.to_png())?
+    write("reports/$n/facts.txt", std.bytes.of_str(f.to_text()))?
+    write("reports/$n/replay.txt", std.bytes.of_str(script))?
+    if !saved.is_empty() { write("reports/$n/save.txt", std.bytes.of_str(saved))? }
+    "reports/$n"
+}

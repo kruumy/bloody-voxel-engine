@@ -1,0 +1,352 @@
+/// The renderer: what it keeps on the GPU, and the passes of a frame.
+namespace bve.render
+
+/// What it takes to draw.
+pub bundle Gpu = { bgpu.Gpu, std.Log }
+
+const DEPTH: bgpu_types.TextureFormat = .Depth32Float
+const LIGHT: bgpu_types.TextureFormat = .Rgba16Float
+const TONED: bgpu_types.TextureFormat = .Rgba8Unorm
+const MAX_FACES: u32 = 12000000
+priv const WORLD_SIZE: u64 = 464
+priv const SHADOW_SIZE: u32 = 2048
+priv const SPLITS: [f32; 3] = [16.0, 52.0, 170.0]
+priv const BLOOMS: u64 = 5
+priv const MAX_MARKS: u64 = 8000
+
+/// What depends on the size of the picture.
+@derive(Copy) priv struct Targets {
+    light: bgpu.TextureView
+    depth: bgpu.TextureView
+    toned: bgpu.TextureView
+    blooms: [bgpu.TextureView; 5]
+    /// To read the picture, and to read each bloom.
+    of_light: bgpu.BindGroup
+    of_blooms: [bgpu.BindGroup; 5]
+    tone: bgpu.BindGroup
+    smooth: bgpu.BindGroup
+}
+
+pub struct Renderer {
+    priv faces: bgpu.Buffer
+    priv objects: bgpu.Buffer
+    priv world: bgpu.Buffer
+    priv marks: bgpu.Buffer
+    priv marks_size: bgpu.Buffer
+    priv world_group: bgpu.BindGroup
+    priv shadow_views: [bgpu.TextureView; 3]
+    priv which: [bgpu.BindGroup; 3]
+    priv shadow_group: bgpu.BindGroup
+    priv flat_group: bgpu.BindGroup
+    priv picture_layout: bgpu.BindGroupLayout
+    priv tone_layout: bgpu.BindGroupLayout
+    priv smooth_sampler: bgpu.Sampler
+    priv shadow_pipeline: bgpu.RenderPipeline
+    priv solid_pipeline: bgpu.RenderPipeline
+    priv water_pipeline: bgpu.RenderPipeline
+    priv sky_pipeline: bgpu.RenderPipeline
+    priv bright_pipeline: bgpu.RenderPipeline
+    priv down_pipeline: bgpu.RenderPipeline
+    priv up_pipeline: bgpu.RenderPipeline
+    priv tone_pipeline: bgpu.RenderPipeline
+    priv smooth_pipeline: bgpu.RenderPipeline
+    priv flat_pipeline: bgpu.RenderPipeline
+    priv targets: Targets
+    priv width: u32
+    priv height: u32
+}
+
+priv fn uniform(size: u64) -> bgpu_types.BindingType { .Buffer { ty: .Uniform, has_dynamic_offset: false, min_binding_size: .Some(size) } }
+priv fn storage() -> bgpu_types.BindingType { .Buffer { ty: .Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: .None } }
+priv fn picture() -> bgpu_types.BindingType { .Texture { sample_type: .Float { filterable: true }, view_dimension: .D2, multisampled: false } }
+
+/// Makes a pipeline that covers the picture.
+priv fn cover(d: bgpu.Device, name: view str, code: str, entry: str, layouts: [Option<bgpu.BindGroupLayout>], format: bgpu_types.TextureFormat, blend: Option<bgpu_types.BlendState>) -> bgpu.RenderPipeline needs { Gpu } {
+    let module = d.create_shader_module(label: name.to_owned(), source: .Wgsl(code))
+    d.create_render_pipeline(
+        label: name.to_owned(), layout: .Some(d.create_pipeline_layout(bind_group_layouts: layouts)),
+        vertex: .{ module: module, entry_point: "vs" }, fragment: .Some(.{ module: module, entry_point: entry.clone(), targets: [.Some(.{ format: format, blend: blend })] }),
+    )
+}
+
+priv fn render_view(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.TextureFormat) -> bgpu.TextureView needs { Gpu } {
+    let texture = d.create_texture(
+        size: .{ width: std.num.max(width, 1), height: std.num.max(height, 1), depth_or_array_layers: 1 }, format: format,
+        usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.TEXTURE_BINDING,
+    )
+    let out = d.create_view(texture)
+    d.drop(texture)
+    out
+}
+
+/// `format` is that of what it draws on in the end, and no sRGB one: the colors are already as a screen wants them.
+pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.TextureFormat) -> Renderer needs { Gpu } {
+    let (vertex, fragment) = (bgpu_types.ShaderStages.VERTEX, bgpu_types.ShaderStages.FRAGMENT)
+    let (writes, uniforms, storages) = (bgpu_types.BufferUsages.COPY_DST, bgpu_types.BufferUsages.UNIFORM, bgpu_types.BufferUsages.STORAGE)
+    let faces = d.create_buffer(label: "faces", size: MAX_FACES.to_u64() * 8, usage: storages | writes)
+    let objects = d.create_buffer(label: "objects", size: MAX_OBJECTS.to_u64() * OBJECT_SIZE, usage: storages | writes)
+    let world = d.create_buffer(label: "world", size: WORLD_SIZE, usage: uniforms | writes)
+    let world_layout = d.create_bind_group_layout(label: "world", entries: [
+        .{ binding: 0, visibility: vertex | fragment, ty: uniform(WORLD_SIZE) },
+        .{ binding: 1, visibility: vertex, ty: storage() },
+        .{ binding: 2, visibility: vertex | fragment, ty: storage() },
+    ])
+    let world_group = d.create_bind_group(label: "world", layout: world_layout, entries: [
+        .{ binding: 0, resource: world.as_entire_binding() },
+        .{ binding: 1, resource: faces.as_entire_binding() },
+        .{ binding: 2, resource: objects.as_entire_binding() },
+    ])
+
+    let shadows = d.create_texture(
+        label: "shadows", size: .{ width: SHADOW_SIZE, height: SHADOW_SIZE, depth_or_array_layers: 3 }, format: DEPTH,
+        usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.TEXTURE_BINDING,
+    )
+    let which_layout = d.create_bind_group_layout(label: "which shadow", entries: [.{ binding: 0, visibility: vertex, ty: uniform(16) }])
+    let shadow_views = [shadow_view(d, shadows, 0), shadow_view(d, shadows, 1), shadow_view(d, shadows, 2)]
+    let which = [which_group(d, which_layout, 0), which_group(d, which_layout, 1), which_group(d, which_layout, 2)]
+    let shadow_layout = d.create_bind_group_layout(label: "shadows", entries: [
+        .{ binding: 0, visibility: fragment, ty: .Texture { sample_type: .Depth, view_dimension: .D2Array, multisampled: false } },
+        .{ binding: 1, visibility: fragment, ty: .Sampler(.Comparison) },
+    ])
+    let shadow_group = d.create_bind_group(label: "shadows", layout: shadow_layout, entries: [
+        .{ binding: 0, resource: .TextureView(d.create_view(shadows, .{ dimension: .Some(.D2Array) })) },
+        .{ binding: 1, resource: .Sampler(d.create_sampler(mag_filter: .Linear, min_filter: .Linear, compare: .Some(.LessEqual))) },
+    ])
+
+    let shadow_module_code = "$COMMON$FACES$SHADOW"
+    let shadow_module = d.create_shader_module(label: "shadow", source: .Wgsl(shadow_module_code))
+    let to_shadow = bgpu_types.DepthStencilState { format: DEPTH, depth_write_enabled: .Some(true), depth_compare: .Some(.Less) }
+    to_shadow.bias = bgpu_types.DepthBiasState { constant: 2, slope_scale: 2.0 }
+    let shadow_pipeline = d.create_render_pipeline(
+        label: "shadow", layout: .Some(d.create_pipeline_layout(bind_group_layouts: [.Some(world_layout), .Some(which_layout)])),
+        vertex: .{ module: shadow_module, entry_point: "vs" }, depth_stencil: .Some(to_shadow),
+    )
+
+    let module_code = "$COMMON$FACES$SOLID"
+    let module = d.create_shader_module(label: "voxels", source: .Wgsl(module_code))
+    let layout = d.create_pipeline_layout(bind_group_layouts: [.Some(world_layout), .Some(shadow_layout)])
+    // Depth goes from 1 near the eye to 0 without end, which keeps it exact far away.
+    let solid_pipeline = d.create_render_pipeline(
+        label: "solid", layout: .Some(layout), vertex: .{ module: module, entry_point: "vs" },
+        fragment: .Some(.{ module: module, entry_point: "fs", targets: [.Some(.{ format: LIGHT })] }),
+        primitive: .{ cull_mode: .Some(.Back) }, depth_stencil: .Some(.{ format: DEPTH, depth_write_enabled: .Some(true), depth_compare: .Some(.Greater) }),
+    )
+    // Alpha has the outlines, so water leaves it alone.
+    let over = bgpu_types.BlendState { color: .{ src_factor: .SrcAlpha, dst_factor: .OneMinusSrcAlpha, operation: .Add }, alpha: .{ src_factor: .Zero, dst_factor: .One, operation: .Add } }
+    let water_pipeline = d.create_render_pipeline(
+        label: "water", layout: .Some(layout), vertex: .{ module: module, entry_point: "vs" },
+        fragment: .Some(.{ module: module, entry_point: "fs_water", targets: [.Some(.{ format: LIGHT, blend: .Some(over) })] }),
+        primitive: .{ cull_mode: .Some(.Back) }, depth_stencil: .Some(.{ format: DEPTH, depth_write_enabled: .Some(true), depth_compare: .Some(.Greater) }),
+    )
+    let sky_module_code = "$COMMON$COVER$SKY"
+    let sky_module = d.create_shader_module(label: "sky", source: .Wgsl(sky_module_code))
+    let sky_pipeline = d.create_render_pipeline(
+        label: "sky", layout: .Some(d.create_pipeline_layout(bind_group_layouts: [.Some(world_layout)])), vertex: .{ module: sky_module, entry_point: "vs" },
+        fragment: .Some(.{ module: sky_module, entry_point: "fs", targets: [.Some(.{ format: LIGHT })] }),
+        depth_stencil: .Some(.{ format: DEPTH, depth_write_enabled: .Some(false), depth_compare: .Some(.GreaterEqual) }),
+    )
+
+    let picture_layout = d.create_bind_group_layout(label: "picture", entries: [
+        .{ binding: 0, visibility: fragment, ty: picture() }, .{ binding: 1, visibility: fragment, ty: .Sampler(.Filtering) },
+    ])
+    let tone_layout = d.create_bind_group_layout(label: "tone", entries: [
+        .{ binding: 0, visibility: fragment, ty: picture() }, .{ binding: 1, visibility: fragment, ty: picture() },
+        .{ binding: 2, visibility: fragment, ty: .Texture { sample_type: .Depth, view_dimension: .D2, multisampled: false } },
+        .{ binding: 3, visibility: fragment, ty: .Sampler(.Filtering) },
+    ])
+    let bloom_code = "$COVER$BLOOM"
+
+    let marks = d.create_buffer(label: "marks", size: MAX_MARKS * 48, usage: storages | writes)
+    let marks_size = d.create_buffer(label: "size of the picture", size: 16, usage: uniforms | writes)
+    let flat_layout = d.create_bind_group_layout(label: "flat", entries: [
+        .{ binding: 0, visibility: vertex | fragment, ty: storage() }, .{ binding: 1, visibility: vertex, ty: uniform(16) },
+    ])
+    let flat_group = d.create_bind_group(label: "flat", layout: flat_layout, entries: [
+        .{ binding: 0, resource: marks.as_entire_binding() }, .{ binding: 1, resource: marks_size.as_entire_binding() },
+    ])
+    let flat_module = d.create_shader_module(label: "flat", source: .Wgsl(FLAT))
+    let flat_pipeline = d.create_render_pipeline(
+        label: "flat", layout: .Some(d.create_pipeline_layout(bind_group_layouts: [.Some(flat_layout)])), vertex: .{ module: flat_module, entry_point: "vs" },
+        fragment: .Some(.{ module: flat_module, entry_point: "fs", targets: [.Some(.{ format: format, blend: .Some(bgpu_types.BlendState.ALPHA_BLENDING) })] }),
+        primitive: .{ topology: .TriangleStrip },
+    )
+    let smooth_sampler = d.create_sampler(mag_filter: .Linear, min_filter: .Linear)
+    Renderer {
+        faces, objects, world, marks, marks_size, world_group, shadow_views, which, shadow_group, flat_group, picture_layout, tone_layout, smooth_sampler,
+        shadow_pipeline, solid_pipeline, water_pipeline, sky_pipeline, flat_pipeline,
+        bright_pipeline: cover(d, "bright", bloom_code, "fs_bright", [.Some(picture_layout)], LIGHT, .None),
+        down_pipeline: cover(d, "down", bloom_code, "fs_down", [.Some(picture_layout)], LIGHT, .None),
+        up_pipeline: cover(d, "up", bloom_code, "fs_up", [.Some(picture_layout)], LIGHT, .Some(bgpu_types.BlendState.ADDITIVE)),
+        tone_pipeline: cover(d, "tone", "$COMMON$COVER$TONE", "fs", [.Some(world_layout), .Some(tone_layout)], TONED, .None),
+        smooth_pipeline: cover(d, "smooth", "$COVER$SMOOTH", "fs", [.Some(picture_layout)], format, .None),
+        targets: make_targets(d, width, height, picture_layout, tone_layout, smooth_sampler), width, height,
+    }
+}
+
+priv fn shadow_view(d: bgpu.Device, t: bgpu.Texture, i: u32) -> bgpu.TextureView needs { Gpu } { d.create_view(t, .{ dimension: .Some(.D2), base_array_layer: i, array_layer_count: .Some(1) }) }
+priv fn which_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, i: u32) -> bgpu.BindGroup needs { Gpu } {
+    let b = d.create_buffer_init(label: "which shadow", contents: bgpu.bytes_of([i, 0, 0, 0]), usage: bgpu_types.BufferUsages.UNIFORM)
+    d.create_bind_group(layout: layout, entries: [.{ binding: 0, resource: b.as_entire_binding() }])
+}
+
+priv fn picture_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, v: bgpu.TextureView, s: bgpu.Sampler) -> bgpu.BindGroup needs { Gpu } {
+    d.create_bind_group(layout: layout, entries: [.{ binding: 0, resource: .TextureView(v) }, .{ binding: 1, resource: .Sampler(s) }])
+}
+
+priv fn make_targets(d: bgpu.Device, width: u32, height: u32, picture_layout: bgpu.BindGroupLayout, tone_layout: bgpu.BindGroupLayout, s: bgpu.Sampler) -> Targets needs { Gpu } {
+    let light = render_view(d, width, height, LIGHT)
+    let depth = render_view(d, width, height, DEPTH)
+    let toned = render_view(d, width, height, TONED)
+    let blooms = [light; 5]
+    let of_light = picture_group(d, picture_layout, light, s)
+    let of_blooms = [of_light; 5]
+    for i in 0..BLOOMS {
+        blooms[i] = render_view(d, width >> (i + 1).to_u32(), height >> (i + 1).to_u32(), LIGHT)
+        of_blooms[i] = picture_group(d, picture_layout, blooms[i], s)
+    }
+    let tone = d.create_bind_group(layout: tone_layout, entries: [
+        .{ binding: 0, resource: .TextureView(light) }, .{ binding: 1, resource: .TextureView(blooms[0]) },
+        .{ binding: 2, resource: .TextureView(depth) }, .{ binding: 3, resource: .Sampler(s) },
+    ])
+    Targets { light, depth, toned, blooms, of_light, of_blooms, tone, smooth: picture_group(d, picture_layout, toned, s) }
+}
+
+/// To be called when what it draws on has another size.
+pub fn Renderer.resize(mut r: Renderer, d: bgpu.Device, width: u32, height: u32) needs { Gpu } {
+    if width == r.width && height == r.height { return }
+    let t = r.targets
+    for i in 0..BLOOMS {
+        d.drop(t.of_blooms[i])
+        d.drop(t.blooms[i])
+    }
+    d.drop(t.of_light)
+    d.drop(t.tone)
+    d.drop(t.smooth)
+    d.drop(t.light)
+    d.drop(t.depth)
+    d.drop(t.toned)
+    r.targets = make_targets(d, width, height, r.picture_layout, r.tone_layout, r.smooth_sampler)
+    r.width = width
+    r.height = height
+}
+
+pub fn Renderer.aspect(r: Renderer) -> f32 { r.width.to_f32() / std.num.max(r.height, 1).to_f32() }
+
+/// The picture that the sun has of what is near the eye.
+priv fn sun_proj(c: Camera, sun: math.Vec3, near: f32, far: f32, aspect: f32) -> math.Mat4 {
+    let t = (c.angle * 0.5).tan() * (1.0 + aspect * aspect).sqrt()
+    // The smallest ball around that part of what the camera sees.
+    let middle = std.num.min((near + far) * 0.5 * (1.0 + t * t), far)
+    let radius = ((far - middle) * (far - middle) + far * far * t * t).sqrt().ceil()
+    let to = math.Mat4.look_to_rh(math.Vec3.ZERO, sun.neg(), if sun.y.abs() > 0.98 { math.Vec3.X } else { math.Vec3.Y })
+    let p = to.transform_point3(c.eye.add(c.way.scale(middle)))
+    // Moved by whole texels only, so that edges of shadows do not crawl.
+    let texel = radius * 2.0 / SHADOW_SIZE.to_f32()
+    let (x, y) = ((p.x / texel).floor() * texel, (p.y / texel).floor() * texel)
+    math.Mat4.orthographic_rh_zo(x - radius, x + radius, y - radius, y + radius, -p.z - radius - 220.0, -p.z + radius).mul(to)
+}
+
+priv fn push_mat(mut out: Vec<u8>, m: math.Mat4) { for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis] { push_vec(mut out, c.x, c.y, c.z, c.w) } }
+priv fn push_vec(mut out: Vec<u8>, x: f32, y: f32, z: f32, w: f32) { for v in [x, y, z, w] { out.push_u32_le(v.to_bits()) } }
+
+priv fn Renderer.world_bytes(r: Renderer, s: Scene) -> Vec<u8> {
+    let (c, l) = (s.camera, s.look)
+    let view_proj = math.Mat4.perspective_infinite_reverse_rh(c.angle, r.aspect(), 0.08).mul(math.Mat4.look_to_rh(c.eye, c.way, c.up))
+    let out: Vec<u8> = Vec.with_capacity(WORLD_SIZE)
+    push_mat(mut out, view_proj)
+    push_mat(mut out, view_proj.try_inverse() ?? math.Mat4.IDENTITY)
+    let near: f32 = 0.0
+    for far in SPLITS {
+        push_mat(mut out, sun_proj(c, l.sun, near, far, r.aspect()))
+        near = far
+    }
+    push_vec(mut out, c.eye.x, c.eye.y, c.eye.z, s.time)
+    push_vec(mut out, l.sun.x, l.sun.y, l.sun.z, l.ambient)
+    push_vec(mut out, l.sun_color.x, l.sun_color.y, l.sun_color.z, 0.0)
+    push_vec(mut out, l.sky_high.x, l.sky_high.y, l.sky_high.z, l.glitch)
+    push_vec(mut out, l.sky_low.x, l.sky_low.y, l.sky_low.z, l.air)
+    push_vec(mut out, l.mist.x, l.mist.y, l.mist.z, l.mist_height)
+    push_vec(mut out, SPLITS[0], SPLITS[1], SPLITS[2], 1.0 / SHADOW_SIZE.to_f32())
+    push_vec(mut out, r.width.to_f32(), r.height.to_f32(), l.exposure, l.outline)
+    push_vec(mut out, l.saturation, l.vignette, l.flash, l.rush)
+    out
+}
+
+priv const CLEAR: bgpu_types.LoadOp<bgpu_types.Color> = .Clear(bgpu_types.Color {})
+
+/// One pass that covers `to`.
+priv fn cover_pass(mut e: bgpu.CommandEncoder, to: bgpu.TextureView, load: bgpu_types.LoadOp<bgpu_types.Color>, pipeline: bgpu.RenderPipeline, group: bgpu.BindGroup) needs { Gpu } {
+    let pass = e.begin_render_pass(label: "bloom", color_attachments: [.Some(.{ view: to, ops: .{ load: load } })])
+    pass.set_pipeline(pipeline)
+    pass.set_bind_group(0, group)
+    pass.draw(0..3)
+    pass.end(mut e)
+}
+
+/// Puts what is new in the store on the GPU.
+pub fn Renderer.load(r: Renderer, d: bgpu.Device, mut s: Store) needs { Gpu } {
+    for l in s.loads { d.write_buffer(r.faces, l.first.to_u64() * 8, l.bytes) }
+    s.loads.clear()
+}
+
+/// Draws a scene on `to`, which has the size and the format that the renderer was told.
+pub fn Renderer.draw(r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.TextureView) needs { Gpu } {
+    d.write_buffer(r.world, 0, r.world_bytes(s))
+    if s.count > 0 { d.write_buffer(r.objects, 0, s.objects) }
+    let marks = std.num.min(s.ui.count.to_u64(), MAX_MARKS)
+    if marks > 0 {
+        d.write_buffer(r.marks, 0, s.ui.bytes.view_of()[0..marks * 48])
+        d.write_buffer(r.marks_size, 0, bgpu.bytes_of([r.width.to_f32(), r.height.to_f32(), 0.0, 0.0]))
+    }
+    let t = r.targets
+    let e = d.create_command_encoder("frame")
+    for i in 0..3 {
+        let pass = e.begin_render_pass(label: "shadow", color_attachments: [], depth_stencil_attachment: .Some(.{ view: r.shadow_views[i], depth_ops: .Some(.{ load: .Clear(1.0) }) }))
+        pass.set_pipeline(r.shadow_pipeline)
+        pass.set_bind_group(0, r.world_group)
+        pass.set_bind_group(1, r.which[i])
+        for b in s.batches { if b.is_shadow && b.mesh.solid > 0 { draw_faces(mut pass, b, b.mesh.first, b.mesh.solid) } }
+        pass.end(mut e)
+    }
+    let pass = e.begin_render_pass(
+        label: "world", color_attachments: [.Some(.{ view: t.light, ops: .{ load: CLEAR } })],
+        depth_stencil_attachment: .Some(.{ view: t.depth, depth_ops: .Some(.{ load: .Clear(0.0) }) }),
+    )
+    pass.set_bind_group(0, r.world_group)
+    pass.set_bind_group(1, r.shadow_group)
+    pass.set_pipeline(r.solid_pipeline)
+    for b in s.batches { if b.is_seen && b.mesh.solid > 0 { draw_faces(mut pass, b, b.mesh.first, b.mesh.solid) } }
+    pass.set_pipeline(r.sky_pipeline)
+    pass.draw(0..3)
+    pass.set_pipeline(r.water_pipeline)
+    for b in s.batches { if b.is_seen && b.mesh.water > 0 { draw_faces(mut pass, b, b.mesh.first + b.mesh.solid, b.mesh.water) } }
+    pass.end(mut e)
+
+    cover_pass(mut e, t.blooms[0], CLEAR, r.bright_pipeline, t.of_light)
+    for i in 1..BLOOMS { cover_pass(mut e, t.blooms[i], CLEAR, r.down_pipeline, t.of_blooms[i - 1]) }
+    // Each one adds itself to the larger one before it.
+    for k in 1..BLOOMS { cover_pass(mut e, t.blooms[BLOOMS - k - 1], .Load, r.up_pipeline, t.of_blooms[BLOOMS - k]) }
+    let tone = e.begin_render_pass(label: "tone", color_attachments: [.Some(.{ view: t.toned, ops: .{ load: CLEAR } })])
+    tone.set_pipeline(r.tone_pipeline)
+    tone.set_bind_group(0, r.world_group)
+    tone.set_bind_group(1, t.tone)
+    tone.draw(0..3)
+    tone.end(mut e)
+
+    let last = e.begin_render_pass(label: "screen", color_attachments: [.Some(.{ view: to, ops: .{ load: CLEAR } })])
+    last.set_pipeline(r.smooth_pipeline)
+    last.set_bind_group(0, t.smooth)
+    last.draw(0..3)
+    if marks > 0 {
+        last.set_pipeline(r.flat_pipeline)
+        last.set_bind_group(0, r.flat_group)
+        last.draw(0..4, 0..marks)
+    }
+    last.end(mut e)
+    let _ = d.submit([e.finish()])
+}
+
+@inline priv fn draw_faces(mut pass: bgpu.RenderPass, b: Batch, first: u32, count: u32) {
+    let from = first.to_u64() * 6
+    pass.draw(from..from + count.to_u64() * 6, b.first.to_u64()..(b.first + b.count).to_u64())
+}

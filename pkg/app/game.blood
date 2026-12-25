@@ -1,0 +1,110 @@
+/// What a game is to the engine.
+namespace bve.app
+
+/// A game goes on by steps of one fixed length, so that the same actions always lead to the same game. What it is, is only
+/// changed by [[Game.step]], [[Game.take]] and [[Game.tell]]; [[Game.draw]] shows it.
+pub trait Game {
+    /// Takes in a file of `Setup.files`: at the start, and again whenever it changes. Answers what is wrong with it, or nothing.
+    fn take(mut g: Self, path: str, text: str) -> str
+    /// Does what an agent or a person asks for in words, such as to go somewhere. Answers, if there is something to say.
+    fn tell(mut g: Self, words: [str]) -> str
+    /// Goes one step on.
+    fn step(mut g: Self, a: bve.input.Actions, mut m: bve.sound.Mixer)
+    /// Puts what there is to see into an empty scene. `between` is how far it is from the step before to the last one.
+    fn draw(mut g: Self, mut meshes: bve.render.Store, mut s: bve.render.Scene, between: f32)
+    /// Slow work that is due before the next step.
+    fn errands(mut g: Self) -> Vec<Errand>
+    /// Does an errand. Many are done at once, on all cores.
+    fn go(g: Self, e: Errand) -> Fetched
+    /// Takes in what came of an errand. They come in the order they were asked for.
+    fn fetch(mut g: Self, move f: Fetched)
+    /// Tells how things are, for those who cannot see it.
+    fn facts(g: Self, mut f: Facts)
+    /// Tells what is there, from a point in a direction of length 1.
+    fn point(g: Self, eye: math.Vec3, way: math.Vec3) -> str
+    fn wishes(mut g: Self) -> Wishes
+}
+
+/// Slow work on a chunk.
+@derive(Copy, Eq) pub enum Errand { Fill(bve.voxel.ChunkAt), Mesh(bve.voxel.ChunkAt) }
+pub enum Fetched { Filled(bve.voxel.ChunkAt, bve.voxel.Chunk), Meshed(bve.voxel.ChunkAt, bve.voxel.Mesh) }
+
+/// One step, and the errands that came of it.
+fn advance<G: Game>(mut g: G, a: bve.input.Actions, mut m: bve.sound.Mixer) needs { std.tasks.Tasks } {
+    g.step(a, mut m)
+    let errands = g.errands()
+    if errands.is_empty() { return }
+    let all = std.tasks.par_map_dynamic(errands, 1, |e: Errand| -> Fetched { g.go(e) })
+    for f in all { g.fetch(f.clone()) }
+}
+
+/// What a game wants of whoever runs it.
+pub struct Wishes {
+    /// Whether the mouse steers the game, and is hidden.
+    pub mouse: bool = false
+    /// How much the heavy motor of the pad shakes, and the light one.
+    pub shake_slow: f32 = 0.0
+    pub shake_quick: f32 = 0.0
+    /// What to write into the file of `Setup.save`, if that has changed.
+    pub save: Option<str> = .None
+    pub is_over: bool = false
+}
+
+pub struct Setup {
+    pub title: str
+    pub width: u32 = 1600
+    pub height: u32 = 900
+    /// The names of the actions, in an order of the game's own.
+    pub actions: Vec<str>
+    /// The file that binds them: see `bve.input`. It is read again when it changes, as all others.
+    pub bindings: str
+    /// Files of the game's own.
+    pub files: Vec<str> = []
+    /// Where the game is saved, if it is.
+    pub save: Option<str> = .None
+    /// Steps in a second.
+    pub steps: u32 = 120
+}
+
+/// How things are, as names and what goes with them.
+pub struct Facts { priv names: Vec<str> = [], priv texts: Vec<str> = [] }
+
+pub fn Facts.word(mut f: Facts, name: str, text: str) {
+    f.names.push(name.clone())
+    f.texts.push(text.clone())
+}
+pub fn Facts.number(mut f: Facts, name: str, x: f32) { f.word(name, short(x)) }
+pub fn Facts.whether(mut f: Facts, name: str, is_so: bool) { f.word(name, if is_so { "1" } else { "0" }) }
+/// Three facts: `name.x`, `name.y` and `name.z`.
+pub fn Facts.vector(mut f: Facts, name: str, v: math.Vec3) {
+    f.number("$name.x", v.x)
+    f.number("$name.y", v.y)
+    f.number("$name.z", v.z)
+}
+pub fn Facts.find(f: Facts, name: str) -> Option<str> {
+    for i in 0..f.names.len() { if f.names[i] == name { return .Some(f.texts[i].clone()) } }
+    .None
+}
+/// A line for each.
+pub fn Facts.to_text(f: Facts) -> str {
+    let out: str = ""
+    for i in 0..f.names.len() { out.push("${f.names[i]} ${f.texts[i]}\n") }
+    out
+}
+
+/// A number with at most three places.
+pub fn short(x: f32) -> str {
+    if !(x.abs() < 1000000.0) { return "$x" }
+    let n = (x.abs() * 1000.0).round().to_u64()
+    let sign = if x < 0.0 && n > 0 { "-" } else { "" }
+    let (whole, part) = (n / 1000, n % 1000)
+    if part == 0 { return "$sign$whole" }
+    let all = "${1000 + part}"
+    let digits = all[1..].clone()
+    while digits.ends_with("0") { digits = digits[..digits.len() - 1].clone() }
+    "$sign$whole.$digits"
+}
+
+test "numbers are short" {
+    assert short(1.5) == "1.5" && short(-0.0001) == "0" && short(-12.03) == "-12.03" && short(3.0) == "3"
+}

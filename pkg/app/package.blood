@@ -1,0 +1,18 @@
+/// `bve.app`: runs a game: in a window for a person, or from a script for an agent.
+Package {
+    name: "bve.app"
+    deps: [
+        Dep { name: "bve.input" }
+        Dep { name: "bve.sound" }
+        Dep { name: "bve.voxel" }
+        Dep { name: "bve.render", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bve.platform", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_core", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_types", caps: [.Env] }
+        Dep { name: "bgpu_window", allow_ffi: true, caps: [.Env] }
+        Dep { name: "math", source: .Blood }
+    ]
+    caps: [.Stdio, .Env, .Fs, .Clock, .Scheduler]
+    ffi: Ffi {}
+}

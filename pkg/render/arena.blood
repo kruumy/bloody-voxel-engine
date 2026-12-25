@@ -1,0 +1,68 @@
+/// Room for the faces of all meshes in one buffer.
+namespace bve.render
+
+struct Load { first: u32, bytes: Vec<u8> }
+
+/// The meshes that can be drawn. It is only told of here: [[Renderer.load]] puts them on the GPU.
+pub struct Store { priv arena: Arena, loads: Vec<Load> = [] }
+
+pub fn Store.new() -> Store { Store { arena: Arena.new(MAX_FACES) } }
+
+/// Takes in a mesh. If there is no room for it, it is empty.
+pub fn Store.add(mut s: Store, m: bve.voxel.Mesh) -> Mesh {
+    let count = (m.solid.len() + m.water.len()).to_u32()
+    if count == 0 { return Mesh {} }
+    let .Some(first) = s.arena.take(count) else { return Mesh {} }
+    let bytes: Vec<u8> = Vec.with_capacity(count.to_u64() * 8)
+    for f in m.solid { bytes.push_u64_le(f.place.to_u64() | f.look.to_u64() << 32) }
+    for f in m.water { bytes.push_u64_le(f.place.to_u64() | f.look.to_u64() << 32) }
+    s.loads.push(Load { first, bytes })
+    Mesh { first, solid: m.solid.len().to_u32(), water: m.water.len().to_u32() }
+}
+
+/// Lets go of a mesh.
+pub fn Store.free(mut s: Store, m: Mesh) { s.arena.give(m.first, m.solid + m.water) }
+
+@derive(Copy, Eq) priv struct Room { first: u32, count: u32 }
+
+/// Which parts of the buffer are free, by where they start. No two touch.
+struct Arena { free: Vec<Room> }
+fn Arena.new(count: u32) -> Arena { Arena { free: [Room { first: 0, count }] } }
+
+/// The start of `count` free places in a row.
+fn Arena.take(mut a: Arena, count: u32) -> Option<u32> {
+    for i in 0..a.free.len() {
+        let r = a.free[i]
+        if r.count < count { continue }
+        if r.count == count { let _ = a.free.remove(i) ?? r } else { a.free[i] = Room { first: r.first + count, count: r.count - count } }
+        return .Some(r.first)
+    }
+    .None
+}
+
+/// Gives places back.
+fn Arena.give(mut a: Arena, first: u32, count: u32) {
+    if count == 0 { return }
+    let i: u64 = 0
+    while i < a.free.len() && a.free[i].first < first { i += 1 }
+    let room = Room { first, count }
+    if i < a.free.len() && a.free[i].first == first + count {
+        room.count += a.free[i].count
+        let _ = a.free.remove(i) ?? room
+    }
+    if i > 0 && a.free[i - 1].first + a.free[i - 1].count == first {
+        a.free[i - 1].count += room.count
+    } else {
+        a.free.insert(i, room) ?? ()
+    }
+}
+
+test "what is given back becomes one again" {
+    let a = Arena.new(100)
+    assert a.take(30) == .Some(0) && a.take(30) == .Some(30) && a.take(30) == .Some(60) && a.take(30) is .None
+    a.give(0, 30)
+    a.give(60, 30)
+    assert a.free.len() == 2
+    a.give(30, 30)
+    assert a.free == [Room { first: 0, count: 100 }] && a.take(100) == .Some(0) && a.free.is_empty()
+}

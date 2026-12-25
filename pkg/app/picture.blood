@@ -1,0 +1,133 @@
+/// Pictures that nobody has to look at a screen for.
+namespace bve.app
+
+/// Red, green, blue and alpha, by rows from the top.
+pub struct Picture { pub width: u32, pub height: u32, pub bytes: Vec<u8> }
+
+/// Draws a scene off the screen. The renderer has to have this size.
+pub fn snap(d: bgpu.Device, r: bve.render.Renderer, s: bve.render.Scene, width: u32, height: u32, format: bgpu_types.TextureFormat) -> Picture needs { bve.render.Gpu } fails { bgpu.Error } {
+    let target = d.create_texture(
+        label: "picture", size: .{ width: width, height: height, depth_or_array_layers: 1 }, format: format,
+        usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC,
+    )
+    let on = d.create_view(target)
+    r.draw(d, s, on)
+    // Rows are copied at multiples of 256 bytes.
+    let row = (width * 4 + 255) / 256 * 256
+    let copied = d.create_buffer(size: row.to_u64() * height.to_u64(), usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.MAP_READ)
+    let e = d.create_command_encoder("picture")
+    e.copy_texture_to_buffer(.{ texture: target }, .{ buffer: copied, layout: .{ bytes_per_row: .Some(row) } }, target.size())
+    let _ = d.submit([e.finish()])
+    let all = d.read_buffer(copied)?
+    d.drop(copied)
+    d.drop(on)
+    d.drop(target)
+    let is_turned = format is .Bgra8Unorm
+    let bytes: Vec<u8> = Vec.with_capacity(width.to_u64() * height.to_u64() * 4)
+    for y in 0..height.to_u64() {
+        let from = y * row.to_u64()
+        for x in 0..width.to_u64() {
+            let i = from + x * 4
+            bytes.push(all[if is_turned { i + 2 } else { i }])
+            bytes.push(all[i + 1])
+            bytes.push(all[if is_turned { i } else { i + 2 }])
+            bytes.push(255)
+        }
+    }
+    Picture { width, height, bytes }
+}
+
+/// Half as wide and as high.
+pub fn Picture.half(p: Picture) -> Picture {
+    let (w, h, row) = ((p.width / 2).to_u64(), (p.height / 2).to_u64(), p.width.to_u64() * 4)
+    let bytes: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for y in 0..h {
+        for x in 0..w {
+            for c in 0..4u64 {
+                let i = y * 2 * row + x * 8 + c
+                bytes.push(((p.bytes[i].to_u32() + p.bytes[i + 4].to_u32() + p.bytes[i + row].to_u32() + p.bytes[i + row + 4].to_u32() + 2) / 4).to_u8())
+            }
+        }
+    }
+    Picture { width: p.width / 2, height: p.height / 2, bytes }
+}
+
+/// The part in the middle, `1 / times` as wide and as high.
+pub fn Picture.middle(p: Picture, times: u32) -> Picture {
+    let (w, h) = (p.width / times, p.height / times)
+    let (left, top) = ((p.width - w) / 2, (p.height - h) / 2)
+    let bytes: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
+    for y in 0..h {
+        let from = ((top + y) * p.width + left).to_u64() * 4
+        for b in p.bytes.view_of()[from..from + w.to_u64() * 4] { bytes.push(b) }
+    }
+    Picture { width: w, height: h, bytes }
+}
+
+/// Pictures of one size next to each other, from left to right and then down, to see how something moves.
+pub fn sheet(pictures: [Picture], columns: u32) -> Picture {
+    let (w, h) = (pictures[0].width, pictures[0].height)
+    let rows = (pictures.len().to_u32() + columns - 1) / columns
+    let width = w * columns
+    let bytes: Vec<u8> = Vec.filled(width.to_u64() * (h * rows).to_u64() * 4, 0)
+    for i in 0..pictures.len() {
+        let (left, top) = (i.to_u32() % columns * w, i.to_u32() / columns * h)
+        for y in 0..h {
+            let to = ((top + y) * width + left).to_u64() * 4
+            let from = (y * w).to_u64() * 4
+            for k in 0..w.to_u64() * 4 { bytes[to + k] = pictures[i].bytes[from + k] }
+        }
+    }
+    Picture { width, height: h * rows, bytes }
+}
+
+pub fn Picture.to_png(p: Picture) -> Vec<u8> {
+    let out: Vec<u8> = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+    let head: Vec<u8> = []
+    head.push_u32_be(p.width)
+    head.push_u32_be(p.height)
+    for b in [8u8, 2, 0, 0, 0] { head.push(b) }
+    push_chunk(mut out, "IHDR", head)
+    let raw: Vec<u8> = Vec.with_capacity(p.height.to_u64() * (p.width.to_u64() * 3 + 1))
+    let row = p.width.to_u64() * 4
+    for y in 0..p.height.to_u64() {
+        // Each byte as what it is more than the one to its left.
+        raw.push(1)
+        for x in 0..p.width.to_u64() {
+            let i = y * row + x * 4
+            for c in 0..3u64 { raw.push(if x == 0 { p.bytes[i + c] } else { less(p.bytes[i + c], p.bytes[i + c - 4]) }) }
+        }
+    }
+    push_chunk(mut out, "IDAT", std.compress.deflate.deflate_zlib_level(raw, 1))
+    push_chunk(mut out, "IEND", [])
+    out
+}
+@inline @overflow(wrap) priv fn less(a: u8, b: u8) -> u8 { a - b }
+
+priv fn push_chunk(mut out: Vec<u8>, name: str, data: [u8]) {
+    out.push_u32_be(data.len().to_u32())
+    let from = out.len()
+    for b in std.bytes.of_str(name) { out.push(b) }
+    for b in data { out.push(b) }
+    out.push_u32_be(crc(out.view_of()[from..out.len()]))
+}
+
+priv fn crc(bytes: [u8]) -> u32 {
+    let table: [u32; 256] = [0; 256]
+    for i in 0..256u32 {
+        let c = i
+        for _ in 0..8 { c = if c & 1 == 1 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 } }
+        table[i.to_u64()] = c
+    }
+    let c: u32 = 0xFFFF_FFFF
+    for b in bytes { c = table[((c ^ b.to_u32()) & 0xFF).to_u64()] ^ (c >> 8) }
+    c ^ 0xFFFF_FFFF
+}
+
+test "a sheet puts pictures side by side" {
+    let dots: Vec<Picture> = []
+    for x in [1u8, 2, 3] { dots.push(Picture { width: 1, height: 1, bytes: [x, x, x, 255] }) }
+    let s = sheet(dots, 2)
+    assert s.width == 2 && s.height == 2 && s.bytes[4] == 2 && s.bytes[8] == 3 && s.bytes[12] == 0
+    assert crc(std.bytes.of_str("IEND")) == 0xAE42_6082
+}

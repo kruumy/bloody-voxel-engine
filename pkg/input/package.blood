@@ -1,0 +1,5 @@
+/// `bve.input`: what the player wants, from any device, a script or a recording.
+Package {
+    name: "bve.input"
+    caps: []
+}

@@ -1,0 +1,165 @@
+/// Runs a game from a script, with no window: how an agent plays, looks and checks.
+///
+/// A script is a track of `bve.input`, and these cues are for here:
+///
+/// ```text
+/// !shot NAME                       a picture
+/// !film NAME COUNT EVERY [ZOOM]    COUNT pictures on one sheet, EVERY steps apart, of the middle if ZOOM is more than 1
+/// !facts [START]                   all facts whose names begin so
+/// !trace EVERY FACT ...            a row of these facts every so many steps, until `!trace 0`
+/// !expect FACT OP VALUE            OP is one of = != < >; if it is not so, the run fails in the end
+/// !tell WORDS ...                  for the game
+/// !say WORDS ...                   a line in what is printed
+/// !sound NAME                      all that was heard up to here, as a WAV file
+/// ```
+namespace bve.app
+
+priv struct Film { name: str, left: u64, every: u64, next: u64, zoom: u32, pictures: Vec<Picture> = [] }
+
+/// What a script needs besides the game.
+priv struct Desk { out: str, width: u32, height: u32, failures: u64 = 0, trace: Vec<str> = [], every: u64 = 0, trace_from: u64 = 0 }
+
+fn print(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? () }
+
+fn read_files<G: Game>(mut g: G, s: Setup, mut a: bve.input.Actions) needs { std.sys.Fs, std.sys.Stdio } fails { Trouble } {
+    let bindings = read(s.bindings)?
+    try { a.bind(bindings)? } catch { e => fail Trouble { message: "${s.bindings}: ${e.text()}" } }
+    for path in s.files {
+        let wrong = g.take(path, read(path)?)
+        if !wrong.is_empty() { fail Trouble { message: "$path: $wrong" } }
+    }
+}
+
+/// Something that kept a game from running.
+pub struct Trouble { pub message: str }
+
+fn read(path: str) -> str needs { std.sys.Fs } fails { Trouble } {
+    try { std.sys.Fs.read_text(path)? } catch { _ => fail Trouble { message: "$path cannot be read" } }
+}
+fn write(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Trouble } {
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        std.sys.Fs.write(path, bytes)?
+    } catch { _ => fail Trouble { message: "$path cannot be written" } }
+}
+
+/// Plays a script to its end. Answers how many expectations were not met.
+fn play_script<G: Game>(mut g: G, s: Setup, path: str, out: str, width: u32, height: u32) -> u64 needs { System } fails { Trouble, bgpu.Error } {
+    let a = bve.input.Actions.new(s.actions.clone())
+    read_files(mut g, s, mut a)?
+    let track = try { bve.input.Track.parse(read(path)?, a)? } catch {
+        bve.input.Mistake { line, message } => fail Trouble { message: "$path: line $line: $message" }
+        Trouble { message } => fail Trouble { message }
+    }
+    // A report has the saved game that it began with.
+    let saved = std.path.join(std.path.parent(path) ?? ".", "save.txt")
+    if std.sys.Fs.exists(saved) ?? false { let _ = g.take("save", read(saved)?) }
+
+    let instance = bgpu.Instance.from_env()
+    defer instance.close()
+    let adapter = instance.request_adapter(power_preference: .HighPerformance)?
+    defer adapter.close()
+    let device = adapter.request_device()?
+    defer device.close()
+    let r = bve.render.Renderer.new(device, width, height, .Rgba8Unorm)
+    let meshes = bve.render.Store.new()
+    let scene = bve.render.Scene.new()
+    let mixer = bve.sound.Mixer.new()
+    let heard: Vec<f32> = []
+    let frames = (bve.sound.RATE / s.steps).to_u64()
+    let desk = Desk { out: out.clone(), width, height }
+    let films: Vec<Film> = []
+    let step: u64 = 0
+    let next: u64 = 0
+    let began = std.sys.Clock.now()
+    while step <= track.end || films.len() > 0 {
+        a.step_to(track.play(step))
+        advance(mut g, a, mut mixer)
+        for x in mixer.mix(frames) { heard.push(x) }
+        while next < track.cues.len() && track.cues[next].step <= step {
+            let words = track.cues[next].words.clone()
+            next += 1
+            match words[0] {
+                "shot" => {
+                    let p = shoot(mut g, device, r, mut meshes, mut scene, s, desk, step)?
+                    write("$out/${word(words, 1)}.png", p.to_png())?
+                    print("$step shot $out/${word(words, 1)}.png")
+                }
+                "film" => films.push(Film { name: word(words, 1), left: whole(words, 2, 8), every: whole(words, 3, 6), next: step, zoom: whole(words, 4, 1).to_u32() }),
+                "sound" => {
+                    write("$out/${word(words, 1)}.wav", bve.sound.wav(heard))?
+                    print("$step sound $out/${word(words, 1)}.wav")
+                }
+                "tell" => {
+                    let answer = g.tell(words.view_of()[1..words.len()])
+                    if !answer.is_empty() { print("$step $answer") }
+                }
+                "say" => print("$step ${std.text.join(words.slice(1, words.len()), " ")}"),
+                _ => {
+                    let f = Facts {}
+                    g.facts(mut f)
+                    desk.ask(f, words, step)
+                }
+            }
+        }
+        if desk.every > 0 && (step - desk.trace_from) % desk.every == 0 {
+            let f = Facts {}
+            g.facts(mut f)
+            let row = "$step"
+            for name in desk.trace { row.push("\t${f.find(name) ?? "?"}") }
+            print(row)
+        }
+        for f in mut films {
+            if f.next != step { continue }
+            let p = shoot(mut g, device, r, mut meshes, mut scene, s, desk, step)?
+            f.pictures.push(if f.zoom > 1 { p.middle(f.zoom) } else { p.half() })
+            f.left -= 1
+            f.next += f.every
+            if f.left == 0 {
+                write("$out/${f.name}.png", sheet(f.pictures, std.num.min(f.pictures.len().to_u32(), 4)).to_png())?
+                print("$step film $out/${f.name}.png")
+            }
+        }
+        films = films.filter { f => f.left > 0 }
+        step += 1
+    }
+    let ms = (std.sys.Clock.now() - began) / 1000000
+    print("$step steps in $ms ms, ${desk.failures} expectations not met")
+    desk.failures
+}
+
+priv fn word(words: [str], i: u64) -> str { if i < words.len() { words[i].clone() } else { "" } }
+priv fn whole(words: [str], i: u64, or: u64) -> u64 { if i < words.len() { std.num.parse_u64(words[i]) ?? or } else { or } }
+
+priv fn shoot<G: Game>(mut g: G, d: bgpu.Device, r: bve.render.Renderer, mut meshes: bve.render.Store, mut scene: bve.render.Scene, s: Setup, desk: Desk, step: u64) -> Picture needs { System } fails { bgpu.Error } {
+    scene.clear()
+    scene.time = step.to_f32() / s.steps.to_f32()
+    g.draw(mut meshes, mut scene, 1.0)
+    r.load(d, mut meshes)
+    snap(d, r, scene, desk.width, desk.height, .Rgba8Unorm)?
+}
+
+/// The cues that are about facts.
+priv fn Desk.ask(mut desk: Desk, f: Facts, words: [str], step: u64) needs { std.sys.Stdio } {
+    match words[0] {
+        "facts" => { for line in f.to_text().lines() { if line.starts_with(word(words, 1)) { print("$step $line") } } }
+        "trace" => {
+            desk.every = whole(words, 1, 0)
+            desk.trace_from = step
+            desk.trace = words[std.num.min(2, words.len())..].to_vec()
+            if desk.every > 0 { print("step\t${std.text.join(desk.trace, "\t")}") }
+        }
+        "expect" => {
+            let is = f.find(word(words, 1)) ?? "?"
+            let (op, value) = (word(words, 2), word(words, 3))
+            let (x, y) = (std.num.parse_f64(is) ?? 0.0, std.num.parse_f64(value) ?? 0.0)
+            let is_so = match op { "=" => is == value, "!=" => is != value, "<" => is != "?" && x < y, ">" => is != "?" && x > y, _ => false }
+            if !is_so { desk.failures += 1 }
+            print("$step ${if is_so { "ok" } else { "FAILED" }}: ${word(words, 1)} $op $value (is $is)")
+        }
+        _ => {
+            desk.failures += 1
+            print("$step FAILED: there is no cue `!${words[0]}`")
+        }
+    }
+}

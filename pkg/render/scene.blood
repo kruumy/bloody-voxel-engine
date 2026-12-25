@@ -1,0 +1,144 @@
+/// What to draw in a frame.
+namespace bve.render
+
+/// Where the faces of a mesh are on the GPU: see [[Store.add]].
+@derive(Copy, Eq) pub struct Mesh { first: u32 = 0, solid: u32 = 0, water: u32 = 0 }
+pub fn Mesh.is_empty(m: Mesh) -> bool { m.solid + m.water == 0 }
+
+/// How one thing looks.
+@derive(Copy) pub struct Paint {
+    /// Goes over its colors, as far as `w` says.
+    pub tint: math.Vec4 = math.Vec4.ZERO
+    /// Light of its own.
+    pub glow: f32 = 0.0
+    /// Things with an outline have a number here, and there is a line where the number changes. 0 is none.
+    pub outline: f32 = 0.0
+    /// Makes its voxels differ from those of its twins.
+    pub seed: f32 = 0.0
+}
+
+@derive(Copy) pub struct Camera {
+    pub eye: math.Vec3
+    /// Where it looks, with length 1.
+    pub way: math.Vec3
+    pub up: math.Vec3 = math.Vec3.Y
+    /// From the lower edge of the picture to the upper one, in radians.
+    pub angle: f32 = 1.0
+}
+
+/// Light, air and color. All colors are linear.
+@derive(Copy) pub struct Look {
+    /// The way to the sun, with length 1.
+    pub sun: math.Vec3 = math.Vec3 { x: 0.48, y: 0.72, z: 0.5 }
+    pub sun_color: math.Vec3 = math.Vec3 { x: 1.22, y: 1.08, z: 0.86 }
+    /// How strong the light of the sky is.
+    pub ambient: f32 = 0.56
+    pub sky_high: math.Vec3 = math.Vec3 { x: 0.10, y: 0.33, z: 0.86 }
+    pub sky_low: math.Vec3 = math.Vec3 { x: 0.55, y: 0.80, z: 0.98 }
+    pub mist: math.Vec3 = math.Vec3 { x: 0.86, y: 0.93, z: 1.0 }
+    /// The world sinks into mist below this height.
+    pub mist_height: f32 = -20.0
+    /// How thick the air is.
+    pub air: f32 = 0.0028
+    pub exposure: f32 = 1.0
+    pub saturation: f32 = 1.0
+    pub vignette: f32 = 0.35
+    pub outline: f32 = 0.9
+    /// How far the world has come apart, up to 1.
+    pub glitch: f32 = 0.0
+    /// White over everything.
+    pub flash: f32 = 0.0
+    /// Lines at the edges that tell of speed.
+    pub rush: f32 = 0.0
+}
+
+@derive(Copy) struct Batch { mesh: Mesh, first: u32, count: u32, is_shadow: bool, is_seen: bool }
+const OBJECT_SIZE: u64 = 80
+const MAX_OBJECTS: u32 = 24000
+
+/// All that is in the picture. Clear it and fill it again for each frame.
+pub struct Scene {
+    pub camera: Camera = Camera { eye: math.Vec3.ZERO, way: math.Vec3.NEG_Z }
+    pub look: Look = Look {}
+    pub time: f32 = 0.0
+    pub ui: Ui = Ui {}
+    priv objects: Vec<u8> = []
+    priv count: u32 = 0
+    priv batches: Vec<Batch> = []
+}
+
+pub fn Scene.new() -> Scene { Scene {} }
+
+/// Takes everything out but the camera and the look.
+pub fn Scene.clear(mut s: Scene) {
+    s.objects.clear()
+    s.count = 0
+    s.batches.clear()
+    s.ui.clear()
+}
+pub fn Scene.batches(s: Scene) -> [Batch] from { s } { s.batches }
+/// How many things are in it.
+pub fn Scene.count(s: Scene) -> u32 { s.count }
+
+/// Puts a mesh somewhere. Several in a row of the same mesh cost little more than one.
+pub fn Scene.draw(mut s: Scene, mesh: Mesh, at: math.Transform, paint: Paint = Paint {}) { s.put(mesh, at, paint, false, true, true) }
+
+/// Puts a piece of the ground somewhere, unscaled. What is out of sight may still throw a shadow.
+pub fn Scene.draw_ground(mut s: Scene, mesh: Mesh, at: math.Vec3, is_shadow: bool, is_seen: bool) {
+    s.put(mesh, math.Transform.from_translation(at), Paint {}, true, is_shadow, is_seen)
+}
+
+priv fn Scene.put(mut s: Scene, mesh: Mesh, t: math.Transform, p: Paint, is_ground: bool, is_shadow: bool, is_seen: bool) {
+    if mesh.is_empty() || s.count >= MAX_OBJECTS { return }
+    let ground: f32 = if is_ground { 1.0 } else { 0.0 }
+    let numbers: [f32; 20] = [
+        t.x_axis.x, t.y_axis.x, t.z_axis.x, t.translation.x, t.x_axis.y, t.y_axis.y, t.z_axis.y, t.translation.y, t.x_axis.z, t.y_axis.z, t.z_axis.z, t.translation.z,
+        p.tint.x, p.tint.y, p.tint.z, p.tint.w, p.glow, p.outline, ground, p.seed,
+    ]
+    for x in numbers { s.objects.push_u32_le(x.to_bits()) }
+    let n = s.batches.len()
+    if n > 0 && s.batches[n - 1].mesh == mesh && s.batches[n - 1].is_shadow == is_shadow && s.batches[n - 1].is_seen == is_seen {
+        s.batches[n - 1].count += 1
+    } else {
+        s.batches.push(Batch { mesh, first: s.count, count: 1, is_shadow, is_seen })
+    }
+    s.count += 1
+}
+
+/// Where a point is in a picture of this size, and how far away. `.None` if it is behind.
+pub fn Camera.project(c: Camera, p: math.Vec3, width: f32, height: f32) -> Option<math.Vec3> {
+    let right = c.way.cross(c.up).normalize_or_zero()
+    let up = right.cross(c.way)
+    let d = p.sub(c.eye)
+    let far = d.dot(c.way)
+    if far < 0.1 { return .None }
+    let k = height * 0.5 / (c.angle * 0.5).tan() / far
+    .Some(math.Vec3.new(width * 0.5 + d.dot(right) * k, height * 0.5 - d.dot(up) * k, far))
+}
+
+/// The way from the eye through a point of the picture.
+pub fn Camera.through(c: Camera, x: f32, y: f32, width: f32, height: f32) -> math.Vec3 {
+    let right = c.way.cross(c.up).normalize_or_zero()
+    let up = right.cross(c.way)
+    let k = (c.angle * 0.5).tan() / (height * 0.5)
+    c.way.add(right.scale((x - width * 0.5) * k)).add(up.scale((height * 0.5 - y) * k)).normalize_or_zero()
+}
+
+/// Whether a ball can be in the picture.
+pub fn Camera.sees(c: Camera, middle: math.Vec3, radius: f32, aspect: f32) -> bool {
+    let d = middle.sub(c.eye)
+    let far = d.dot(c.way)
+    if far < -radius { return false }
+    // A cone around the corners of the picture.
+    let t = (c.angle * 0.5).tan() * (1.0 + aspect * aspect).sqrt()
+    let side = (d.length_sq() - far * far).max(0.0).sqrt()
+    side <= far.max(0.0) * t + radius * (1.0 + t * t).sqrt()
+}
+
+test "what the camera looks at is in the middle, and the way back leads there" {
+    let c = Camera { eye: math.Vec3.new(1.0, 2.0, 3.0), way: math.Vec3.X }
+    let p = c.project(math.Vec3.new(11.0, 3.0, 5.0), 800.0, 600.0)
+    assert p is .Some(q) && q.z == 10.0 && q.x > 400.0 && q.y < 300.0
+    if p is .Some(q) { assert c.through(q.x, q.y, 800.0, 600.0).distance(math.Vec3.new(10.0, 1.0, 2.0).normalize_or_zero()) < 0.0001 }
+    assert c.sees(math.Vec3.new(11.0, 2.0, 3.0), 1.0, 1.6) && !c.sees(math.Vec3.new(-11.0, 2.0, 3.0), 1.0, 1.6)
+}

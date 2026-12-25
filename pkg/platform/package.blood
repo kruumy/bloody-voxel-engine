@@ -1,0 +1,20 @@
+/// `bve.platform`: what a game needs of the system besides a picture: keys, mouse, pads and speakers. So far that of Windows
+/// is complete; elsewhere there are keys and a mouse, but no capture, pads or sound.
+Package {
+    name: "bve.platform"
+    deps: [
+        Dep { name: "bve.input" }
+        Dep { name: "bve.sound" }
+        Dep { name: "bgpu_window", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_types", caps: [.Env] }
+        Dep { name: "bgpu_core", allow_ffi: true, caps: [.Env] }
+    ]
+    caps: [.Env]
+    ffi: Ffi {
+        symbols: [
+            "GetCursorPos", "SetCursorPos", "ShowCursor", "GetForegroundWindow", "ClientToScreen", "SetProcessDPIAware", "XInputGetState", "XInputSetState",
+            "waveOutOpen", "waveOutPrepareHeader", "waveOutWrite", "waveOutReset", "waveOutClose", "waveOutGetPosition", "timeBeginPeriod", "timeEndPeriod", "calloc", "memcpy",
+        ]
+        windows: Link { libs: ["user32", "xinput", "winmm"] }
+    }
+}

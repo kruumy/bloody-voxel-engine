@@ -1,0 +1,30 @@
+/// What is asked of Windows.
+namespace bve.platform
+
+@derive(Copy) @repr(C) struct Point { x: i32 = 0, y: i32 = 0 }
+@derive(Copy) @repr(C) struct PadState { packet: u32 = 0, buttons: u16 = 0, left_trigger: u8 = 0, right_trigger: u8 = 0, left_x: i16 = 0, left_y: i16 = 0, right_x: i16 = 0, right_y: i16 = 0 }
+@derive(Copy) @repr(C) struct Vibration { slow: u16 = 0, quick: u16 = 0 }
+@derive(Copy) @repr(C) struct WaveFormat { tag: u16 = 1, channels: u16 = 2, rate: u32 = 48000, bytes: u32 = 192000, frame: u16 = 4, bits: u16 = 16, extra: u16 = 0 }
+@derive(Copy) @repr(C) struct WaveTime { kind: u32 = 2, value: u32 = 0, more: u32 = 0 }
+@derive(Copy) @repr(C) struct WaveOut { handle: u64 = 0 }
+
+pub extern service Native {
+    @target(os: "windows") fn cursor(mut p: Point) -> i32 = "GetCursorPos"
+    @target(os: "windows") fn set_cursor(x: i32, y: i32) -> i32 = "SetCursorPos"
+    @target(os: "windows") fn show_cursor(is_shown: i32) -> i32 = "ShowCursor"
+    @target(os: "windows") fn front_window() -> u64 = "GetForegroundWindow"
+    @target(os: "windows") fn to_screen(hwnd: u64, mut p: Point) -> i32 = "ClientToScreen"
+    @target(os: "windows") fn see_every_pixel() -> i32 = "SetProcessDPIAware"
+    @target(os: "windows") fn pad(user: u32, mut s: PadState) -> u32 = "XInputGetState"
+    @target(os: "windows") fn shake(user: u32, v: Vibration) -> u32 = "XInputSetState"
+    @target(os: "windows") fn wave_open(mut out: WaveOut, device: u32, format: WaveFormat, call: u64, user: u64, flags: u32) -> u32 = "waveOutOpen"
+    @target(os: "windows") fn wave_prepare(out: u64, header: u64, size: u32) -> u32 = "waveOutPrepareHeader"
+    @target(os: "windows") fn wave_write(out: u64, header: u64, size: u32) -> u32 = "waveOutWrite"
+    @target(os: "windows") fn wave_reset(out: u64) -> u32 = "waveOutReset"
+    @target(os: "windows") fn wave_close(out: u64) -> u32 = "waveOutClose"
+    @target(os: "windows") fn wave_at(out: u64, mut t: WaveTime, size: u32) -> u32 = "waveOutGetPosition"
+    @target(os: "windows") fn tick_begin(ms: u32) -> u32 = "timeBeginPeriod"
+    @target(os: "windows") fn tick_end(ms: u32) -> u32 = "timeEndPeriod"
+    @target(os: "windows") fn zeroed(count: u64, size: u64) -> u64 = "calloc"
+    @target(os: "windows") fn put(to: u64, @ptr words: [u64], bytes: u64) -> u64 = "memcpy"
+}

@@ -1,0 +1,18 @@
+/// `bve.hello`: the smallest game: walk around on an island.
+Package {
+    name: "bve.hello"
+    entry: "bve.hello.main"
+    deps: [
+        Dep { name: "bve.app", allow_ffi: true, caps: [.Stdio, .Env, .Fs, .Clock, .Scheduler] }
+        Dep { name: "bve.input" }
+        Dep { name: "bve.sound" }
+        Dep { name: "bve.voxel" }
+        Dep { name: "bve.render", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bve.platform", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_window", allow_ffi: true, caps: [.Env] }
+        Dep { name: "math", source: .Blood }
+    ]
+    caps: [.Stdio, .Env, .Fs, .Clock, .Scheduler]
+    ffi: Ffi {}
+}
