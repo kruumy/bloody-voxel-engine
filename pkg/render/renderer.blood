@@ -11,7 +11,7 @@ const MAX_FACES: u32 = 12000000
 priv const WORLD_SIZE: u64 = 464
 priv const SHADOW_SIZE: u32 = 2048
 priv const SPLITS: [f32; 3] = [16.0, 52.0, 170.0]
-priv const BLOOMS: u64 = 5
+priv const BLOOMS: u64 = 7
 priv const MAX_MARKS: u64 = 8000
 
 /// What depends on the size of the picture.
@@ -19,10 +19,10 @@ priv const MAX_MARKS: u64 = 8000
     light: bgpu.TextureView
     depth: bgpu.TextureView
     toned: bgpu.TextureView
-    blooms: [bgpu.TextureView; 5]
+    blooms: [bgpu.TextureView; 7]
     /// To read the picture, and to read each bloom.
     of_light: bgpu.BindGroup
-    of_blooms: [bgpu.BindGroup; 5]
+    of_blooms: [bgpu.BindGroup; 7]
     tone: bgpu.BindGroup
     smooth: bgpu.BindGroup
 }
@@ -176,7 +176,7 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
         shadow_pipeline, solid_pipeline, water_pipeline, sky_pipeline, flat_pipeline,
         bright_pipeline: cover(d, "bright", bloom_code, "fs_bright", [.Some(picture_layout)], LIGHT, .None),
         down_pipeline: cover(d, "down", bloom_code, "fs_down", [.Some(picture_layout)], LIGHT, .None),
-        up_pipeline: cover(d, "up", bloom_code, "fs_up", [.Some(picture_layout)], LIGHT, .Some(bgpu_types.BlendState.ADDITIVE)),
+        up_pipeline: cover(d, "up", bloom_code, "fs_up", [.Some(picture_layout)], LIGHT, .Some(bgpu_types.BlendState.ALPHA_BLENDING)),
         tone_pipeline: cover(d, "tone", "$COMMON$COVER$TONE", "fs", [.Some(world_layout), .Some(tone_layout)], TONED, .None),
         smooth_pipeline: cover(d, "smooth", "$COVER$SMOOTH", "fs", [.Some(picture_layout)], format, .None),
         targets: make_targets(d, width, height, picture_layout, tone_layout, smooth_sampler), width, height,
@@ -197,9 +197,9 @@ priv fn make_targets(d: bgpu.Device, width: u32, height: u32, picture_layout: bg
     let light = render_view(d, width, height, LIGHT)
     let depth = render_view(d, width, height, DEPTH)
     let toned = render_view(d, width, height, TONED)
-    let blooms = [light; 5]
+    let blooms = [light; 7]
     let of_light = picture_group(d, picture_layout, light, s)
-    let of_blooms = [of_light; 5]
+    let of_blooms = [of_light; 7]
     for i in 0..BLOOMS {
         blooms[i] = render_view(d, width >> (i + 1).to_u32(), height >> (i + 1).to_u32(), LIGHT)
         of_blooms[i] = picture_group(d, picture_layout, blooms[i], s)
@@ -324,7 +324,7 @@ pub fn Renderer.draw(r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.TextureView
 
     cover_pass(mut e, t.blooms[0], CLEAR, r.bright_pipeline, t.of_light)
     for i in 1..BLOOMS { cover_pass(mut e, t.blooms[i], CLEAR, r.down_pipeline, t.of_blooms[i - 1]) }
-    // Each one adds itself to the larger one before it.
+    // Each one is mixed into the larger one before it.
     for k in 1..BLOOMS { cover_pass(mut e, t.blooms[BLOOMS - k - 1], .Load, r.up_pipeline, t.of_blooms[BLOOMS - k]) }
     let tone = e.begin_render_pass(label: "tone", color_attachments: [.Some(.{ view: t.toned, ops: .{ load: CLEAR } })])
     tone.set_pipeline(r.tone_pipeline)
