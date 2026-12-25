@@ -12,10 +12,21 @@ fn read_files<G: Game>(mut g: G, s: Setup, files: Files, mut a: bve.input.Action
     }
 }
 
+/// A renderer with the shader of the game.
+fn renderer_for(s: Setup, files: Files, d: bgpu.Device, width: u32, height: u32, format: bgpu_types.TextureFormat) -> bve.render.Renderer needs { System } fails { Trouble } {
+    let r = bve.render.Renderer.new(d, width, height, format)
+    if s.shader is .Some(path) {
+        let wrong = r.take_shader(d, std.text.from_utf8_lossy(files.read(path)?))
+        if !wrong.is_empty() { fail Trouble { message: "$path: $wrong" } }
+    }
+    r
+}
+
 /// Plays a script to its end, and says whether all was as it expects.
 fn play_script<G: Game>(mut g: G, s: Setup, move script: Script, width: u32, height: u32) -> bool needs { System } fails { Trouble, bgpu.Error } {
     let a = bve.input.Actions.new(s.actions.clone())
-    read_files(mut g, s, Files.find()?, mut a)?
+    let files = Files.find()?
+    read_files(mut g, s, files, mut a)?
 
     let instance = bgpu.Instance.from_env()
     defer instance.close()
@@ -23,7 +34,7 @@ fn play_script<G: Game>(mut g: G, s: Setup, move script: Script, width: u32, hei
     defer adapter.close()
     let device = adapter.request_device()?
     defer device.close()
-    let r = bve.render.Renderer.new(device, width, height, .Rgba8Unorm)
+    let r = renderer_for(s, files, device, width, height, .Rgba8Unorm)?
     let meshes = bve.render.Store.new()
     let scene = bve.render.Scene.new()
     let mixer = bve.sound.Mixer.new()
@@ -33,7 +44,7 @@ fn play_script<G: Game>(mut g: G, s: Setup, move script: Script, width: u32, hei
     let began = std.sys.Clock.now()
     while !script.is_over() {
         script.act(mut a)
-        advance(mut g, a, mut mixer)
+        advance(mut g, mut a, mut mixer)
         for x in mixer.mix(frames) { heard.push(x) }
         while script.look(mut g, step) is .Some(want) {
             if want is .Sound(name) {
@@ -44,7 +55,7 @@ fn play_script<G: Game>(mut g: G, s: Setup, move script: Script, width: u32, hei
             scene.time = step.to_f32() / s.steps.to_f32()
             scene.width = width.to_f32()
             scene.height = height.to_f32()
-            show(mut g, mut meshes, mut scene, 1.0)
+            show(mut g, mut meshes, mut scene, a, 1.0)
             r.load(device, mut meshes)
             script.keep(want, snap(device, mut r, scene, width, height, .Rgba8Unorm)?, step)?
         }

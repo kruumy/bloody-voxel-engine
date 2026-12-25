@@ -1,0 +1,60 @@
+/// The controls of all devices: what they are called in a file, and what is written on them.
+namespace bve.input
+
+@derive(Copy, Eq) enum Control { Key(u64), Button(u64), MouseX, MouseY, AtX, AtY, Wheel, PadButton(u32), LeftX, LeftY, RightX, RightY, LeftTrigger, RightTrigger }
+
+priv const MOUSE_BUTTONS: [str; 3] = ["left", "right", "middle"]
+priv const PLAIN: [(str, Control); 11] = [
+    ("mouse.x", .MouseX), ("mouse.y", .MouseY), ("mouse.at.x", .AtX), ("mouse.at.y", .AtY), ("mouse.wheel", .Wheel),
+    ("pad.left.x", .LeftX), ("pad.left.y", .LeftY), ("pad.right.x", .RightX), ("pad.right.y", .RightY), ("pad.lt", .LeftTrigger), ("pad.rt", .RightTrigger),
+]
+
+fn control_named(name: str) -> Option<Control> {
+    if name.starts_with("key.") { return if key_named(name[4..]) is .Some(k) { .Some(.Key(k)) } else { .None } }
+    for (plain, c) in PLAIN { if plain == name { return .Some(c) } }
+    for i in 0..MOUSE_BUTTONS.len() { if name == "mouse.${MOUSE_BUTTONS[i]}" { return .Some(.Button(i)) } }
+    for i in 0..PAD_BUTTONS.len() { if PAD_BUTTONS[i] != "-" && name == "pad.${PAD_BUTTONS[i]}" { return .Some(.PadButton(i.to_u32())) } }
+    .None
+}
+fn Control.name(c: Control) -> str {
+    match c {
+        .Key(k) => return "key.${name_of_key(k)}",
+        .Button(b) => return "mouse.${MOUSE_BUTTONS[b]}",
+        .PadButton(b) => return "pad.${PAD_BUTTONS[b.to_u64()]}",
+        _ => for (plain, x) in PLAIN { if x == c { return plain.clone() } },
+    }
+    ""
+}
+
+/// What is written on it, for hints.
+fn Control.title(c: Control) -> str {
+    match c {
+        .Key(k) => match name_of_key(k) { "escape" => "ESC", "control" => "CTRL", "pageup" => "PAGE UP", "pagedown" => "PAGE DOWN", "delete" => "DEL", "insert" => "INS", x => capitals(x) },
+        .Button(b) => "${capitals(MOUSE_BUTTONS[b])} CLICK",
+        .MouseX | .MouseY | .AtX | .AtY => "MOUSE", .Wheel => "WHEEL",
+        .PadButton(b) => if b < 4 { "D-PAD ${capitals(PAD_BUTTONS[b.to_u64()])}" } else { capitals(PAD_BUTTONS[b.to_u64()]) },
+        .LeftX | .LeftY => "LEFT STICK", .RightX | .RightY => "RIGHT STICK", .LeftTrigger => "LT", .RightTrigger => "RT",
+    }
+}
+priv fn capitals(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        out.push(if c >= 'a' && c <= 'z' { std.text.from_utf8_lossy([c - 32]) } else { s[i..i + 1].clone() })
+    }
+    out
+}
+
+fn Control.is_of_pad(c: Control) -> bool { match c { .PadButton(_) | .LeftX | .LeftY | .RightX | .RightY | .LeftTrigger | .RightTrigger => true, _ => false } }
+/// Whether it is pressed, and not moved.
+fn Control.is_button(c: Control) -> bool { match c { .Key(_) | .Button(_) | .PadButton(_) | .LeftTrigger | .RightTrigger => true, _ => false } }
+
+test "each control is found by its name" {
+    let n: u64 = 0
+    for name in ["key.w", "key.7", "key.space", "key.f12", "key.[", "key.`", "key.;", "key.delete", "mouse.right", "mouse.at.y", "mouse.wheel", "pad.y", "pad.up", "pad.rt", "pad.left.x"] {
+        assert control_named(name) is .Some(c) && c.name() == name
+        n += 1
+    }
+    assert n == 15 && control_named("key.nothing") is .None && control_named("pad.-") is .None
+    assert Control.title(.Button(0)) == "LEFT CLICK" && Control.title(.PadButton(0)) == "D-PAD UP" && Control.title(.Key(66)) == "ESC"
+}

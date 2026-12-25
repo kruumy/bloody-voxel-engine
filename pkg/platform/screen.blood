@@ -1,0 +1,54 @@
+/// The whole screen instead of a window.
+namespace bve.platform
+
+/// Whether a window fills the screen, and what it was like before.
+pub struct Screen {
+    priv is_full: bool = false
+    priv style: i64 = 0
+    priv edges: Edges = Edges {}
+}
+pub fn Screen.new() -> Screen { Screen {} }
+
+/// Fills the screen that the window is on, or goes back to a window. It does so when `is_full` changes, so that what the person does
+/// with the system's own buttons stays.
+pub fn Screen.fill(mut s: Screen, w: bgpu_window.Window, is_full: bool) needs { Native } {
+    if s.is_full == is_full { return }
+    s.is_full = is_full
+    if std.os.target() is std.os.Os.Windows {
+        let hwnd = hwnd_of(w)
+        // `GWL_STYLE`; the last call makes Windows look at the style again: `SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOOWNERZORDER`.
+        if is_full {
+            let m = Monitor {}
+            s.style = Native.style(hwnd, -16)
+            let _ = Native.edges(hwnd, mut s.edges)
+            let _ = Native.monitor(Native.monitor_of(hwnd, 2), mut m)
+            // Without `WS_OVERLAPPEDWINDOW`.
+            let _ = Native.set_style(hwnd, -16, s.style & ~0xCF0000)
+            let _ = Native.place(hwnd, 0, m.all.left, m.all.top, m.all.right - m.all.left, m.all.bottom - m.all.top, 0x224)
+        } else {
+            let e = s.edges
+            let _ = Native.set_style(hwnd, -16, s.style)
+            let _ = Native.place(hwnd, 0, e.left, e.top, e.right - e.left, e.bottom - e.top, 0x224)
+        }
+    }
+    if std.os.target() is std.os.Os.Linux { if X11.of(w) is .Some(x) {
+        // A `ClientMessage` to whatever manages the windows: `_NET_WM_STATE`, to add or to take away.
+        let atoms = symbol(x.library, c"XInternAtom")
+        let (state, full) = (Native.x11_atom(atoms, x.display, c"_NET_WM_STATE", 0), Native.x11_atom(atoms, x.display, c"_NET_WM_STATE_FULLSCREEN", 0))
+        let event: [u64; 24] = [0; 24]
+        for (i, v) in [(0u64, 33u64), (4, x.window), (5, state), (6, 32), (7, if is_full { 1 } else { 0 }), (8, full), (10, 1)] { event[i] = v }
+        let root = Native.call1(symbol(x.library, c"XDefaultRootWindow"), x.display)
+        let _ = Native.x11_send(symbol(x.library, c"XSendEvent"), x.display, root, 0, 0x180000, mut event)
+        x.flush()
+    } }
+    if std.os.target() is std.os.Os.MacOs {
+        let m = Mac.open()
+        let window = m.window(w)
+        // `NSWindowStyleMaskFullScreen`, for the person may have done it themselves; `NSWindowCollectionBehaviorFullScreenPrimary`.
+        if (m.get(window, c"styleMask") & 0x4000 != 0) != is_full {
+            let _ = m.with(window, c"setCollectionBehavior:", 0x80)
+            let _ = m.with(window, c"toggleFullScreen:", 0)
+        }
+        m.close()
+    }
+}

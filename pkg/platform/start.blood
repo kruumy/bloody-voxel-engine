@@ -1,9 +1,33 @@
 /// What a program needs that was started with a click, with nobody reading what it prints.
 namespace bve.platform
 
-/// Shows a message, and waits until it was read.
-pub fn tell(title: str, text: str) needs { Native } {
+/// Opens a window. On Linux it is one of X11 if it can be, for Wayland lets no program hold the mouse.
+pub fn open_window(title: str, width: u32, height: u32) -> bgpu_window.Window needs { bgpu_window.System, Native } fails { bgpu_window.Error } {
+    // Or Windows would draw it small and make it bigger, which looks blurred.
+    if std.os.target() is std.os.Os.Windows { let _ = Native.see_every_pixel() }
+    if std.os.target() is std.os.Os.Linux {
+        if (try bgpu_window.Window.open(title: title.clone(), width: width, height: height, display: .X11)) is .Ok(w) { return w }
+    }
+    bgpu_window.Window.open(title: title.clone(), width: width, height: height)?
+}
+
+/// Shows a message, and waits until it was read. Linux has no way of its own for that, so there it needs `zenity` or `kdialog`.
+pub fn tell(title: str, text: str) needs { Native, std.sys.Process } {
     if std.os.target() is std.os.Os.Windows { let _ = Native.message(0, wide(text), wide(title), 0x10) }
+    if std.os.target() is std.os.Os.Linux { if !runs("zenity", ["--error", "--no-markup", "--title", title.clone(), "--text", text.clone()]) { let _ = runs("kdialog", ["--title", title.clone(), "--error", text.clone()]) } }
+    if std.os.target() is std.os.Os.MacOs { let _ = runs("osascript", ["-e", "on run a", "-e", "display alert (item 1 of a) message (item 2 of a)", "-e", "end run", title.clone(), text.clone()]) }
+}
+/// Whether there is such a program. That it was closed in some other way than with its button is as good.
+priv fn runs(program: str, move args: Vec<str>) -> bool needs { std.sys.Process } {
+    let c = std.sys.command(program)
+    c.args = move args
+    try {
+        let _ = std.sys.Process.run(c)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+        std.sys.Nonzero { .. } => true
+    }
 }
 
 /// A text as Windows wants it: UTF-16, with a zero at the end.

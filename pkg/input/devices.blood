@@ -2,7 +2,7 @@
 namespace bve.input
 
 /// Keys, by the letter or by what they are called.
-@derive(Copy, Eq) pub enum Key { Char(u8), Space, Enter, Escape, Tab, Backspace, Shift, Control, Alt, Left, Right, Up, Down, F(u8) }
+@derive(Copy, Eq) pub enum Key { Char(u8), Space, Enter, Escape, Tab, Backspace, Shift, Control, Alt, Left, Right, Up, Down, Insert, Delete, Home, End, PageUp, PageDown, F(u8) }
 
 /// Everything a person can touch. A platform fills it in; no device comes before another.
 pub struct Devices {
@@ -17,12 +17,16 @@ pub struct Devices {
     pub mouse_x: f32 = 0.0
     pub mouse_y: f32 = 0.0
     pub wheel: f32 = 0.0
+    /// Where it points: from the middle of the picture, right and down, in heights of it.
+    pub at_x: f32 = 0.0
+    pub at_y: f32 = 0.0
     pub pad: Pad = Pad {}
     /// Whether the pad was the last to be touched, so that hints can show its buttons.
     pub is_pad_last: bool = false
 }
 
-/// A game pad. Sticks go from -1 to 1, with up and right positive, and triggers from 0 to 1.
+/// A game pad. Sticks go from -1 to 1, with up and right positive, as the pad says it, and triggers from 0 to 1. The letters are
+/// where an Xbox pad has them.
 @derive(Copy) pub struct Pad {
     pub is_there: bool = false
     /// The bits of `PAD_BUTTONS`, in that order.
@@ -39,26 +43,38 @@ const PAD_BUTTONS: [str; 16] = ["up", "down", "left", "right", "start", "back", 
 pub fn Key.index(k: Key) -> u64 {
     match k {
         .Char(c) => (c & 63).to_u64(), .Space => 64, .Enter => 65, .Escape => 66, .Tab => 67, .Backspace => 68, .Shift => 69, .Control => 70, .Alt => 71,
-        .Left => 72, .Right => 73, .Up => 74, .Down => 75, .F(n) => 80 + (n & 31).to_u64(),
+        .Left => 72, .Right => 73, .Up => 74, .Down => 75, .F(n) => 80 + (n & 15).to_u64(), .Insert => 96, .Delete => 97, .Home => 98, .End => 99, .PageUp => 100, .PageDown => 101,
     }
 }
-const KEY_NAMES: [str; 12] = ["space", "enter", "escape", "tab", "backspace", "shift", "control", "alt", "left", "right", "up", "down"]
+priv const KEY_NAMES: [(str, u64); 18] = [
+    ("space", 64), ("enter", 65), ("escape", 66), ("tab", 67), ("backspace", 68), ("shift", 69), ("control", 70), ("alt", 71), ("left", 72), ("right", 73), ("up", 74), ("down", 75),
+    ("insert", 96), ("delete", 97), ("home", 98), ("end", 99), ("pageup", 100), ("pagedown", 101),
+]
 
 /// Where a key of this name is, such as `w`, `7`, `space` or `f8`.
 fn key_named(name: str) -> Option<u64> {
-    for i in 0..KEY_NAMES.len() { if KEY_NAMES[i] == name { return .Some(64 + i) } }
+    for (x, i) in KEY_NAMES { if x == name { return .Some(i) } }
     if name.len() == 1 {
         let c = name.byte(0)
         if c >= 'a' && c <= 'z' { return .Some(Key.index(.Char(c - 32))) }
         return .Some(Key.index(.Char(c)))
     }
-    if name.starts_with("f") { if (try std.num.parse_u64(name[1..])).ok() is .Some(n) { return .Some(Key.index(.F(n.to_u8()))) } }
+    if name.starts_with("f") { if (try std.num.parse_u64(name[1..])).ok() is .Some(n) { if n >= 1 && n <= 12 { return .Some(80 + n) } } }
     .None
+}
+fn name_of_key(i: u64) -> str {
+    for (x, k) in KEY_NAMES { if k == i { return x.clone() } }
+    if i > 80 && i <= 92 { return "f${i - 80}" }
+    // The letters are at 1, `[ \ ]` behind them, and the rest where they are in ASCII.
+    let c = if i <= 26 { i + 96 } else if i < 32 { i + 64 } else if i == 32 { 96 } else { i }
+    std.text.from_utf8_lossy([c.to_u8()])
 }
 
 pub fn Devices.set_key(mut d: Devices, k: Key, is_down: bool) {
+    // Systems say it again and again while a key is held.
+    let is_new = is_down && !d.keys[k.index()]
     d.keys[k.index()] = is_down
-    if is_down {
+    if is_new {
         d.tapped[k.index()] = true
         d.is_pad_last = false
     }
@@ -70,6 +86,34 @@ pub fn Devices.set_button(mut d: Devices, i: u64, is_down: bool) {
         d.is_pad_last = false
     }
 }
+/// The mouse went so far, in pixels.
+pub fn Devices.move_mouse(mut d: Devices, x: f32, y: f32) {
+    d.mouse_x += x
+    d.mouse_y += y
+    // A table that shakes is nobody's hand.
+    if x.abs() + y.abs() > 3.0 { d.is_pad_last = false }
+}
+pub fn Devices.set_pad(mut d: Devices, p: Pad) {
+    d.pad = p
+    if p.buttons != 0 || p.left_x.abs().max(p.left_y.abs()).max(p.right_x.abs()).max(p.right_y.abs()) > 0.4 || p.left_trigger.max(p.right_trigger) > 0.3 { d.is_pad_last = true }
+}
+
+/// A button that was pressed since the last look. `was` is the pad of that time.
+fn Devices.pressed(d: Devices, was: Pad) -> Option<Control> {
+    for i in 0..d.tapped.len() { if d.tapped[i] { return .Some(.Key(i)) } }
+    for i in 0..d.clicked.len() { if d.clicked[i] { return .Some(.Button(i)) } }
+    for i in 0..16u32 { if (d.pad.buttons & ~was.buttons) >> i & 1 != 0 { return .Some(.PadButton(i)) } }
+    if d.pad.left_trigger > 0.5 && was.left_trigger <= 0.5 { return .Some(.LeftTrigger) }
+    if d.pad.right_trigger > 0.5 && was.right_trigger <= 0.5 { return .Some(.RightTrigger) }
+    .None
+}
+/// Whether any button is held.
+fn Devices.is_touched(d: Devices) -> bool {
+    for x in d.keys { if x { return true } }
+    for x in d.buttons { if x { return true } }
+    d.pad.buttons != 0 || d.pad.left_trigger > 0.5 || d.pad.right_trigger > 0.5
+}
+
 /// Nothing is held: for when the window is left.
 pub fn Devices.release(mut d: Devices) {
     d.keys = [false; 128]

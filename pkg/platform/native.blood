@@ -1,12 +1,19 @@
-/// What is asked of Windows.
+/// What is asked of each system. Whatever is not in every one of them is found while the program runs, so that it starts without
+/// it, and so that nothing here needs that system to be built.
 namespace bve.platform
 
 @derive(Copy) @repr(C) struct Point { x: i32 = 0, y: i32 = 0 }
+@derive(Copy) @repr(C) struct Edges { left: i32 = 0, top: i32 = 0, right: i32 = 0, bottom: i32 = 0 }
+@derive(Copy) @repr(C) struct Monitor { size: u32 = 40, all: Edges = Edges {}, free: Edges = Edges {}, flags: u32 = 0 }
 @derive(Copy) @repr(C) struct PadState { packet: u32 = 0, buttons: u16 = 0, left_trigger: u8 = 0, right_trigger: u8 = 0, left_x: i16 = 0, left_y: i16 = 0, right_x: i16 = 0, right_y: i16 = 0 }
 @derive(Copy) @repr(C) struct Vibration { slow: u16 = 0, quick: u16 = 0 }
 @derive(Copy) @repr(C) struct WaveFormat { tag: u16 = 1, channels: u16 = 2, rate: u32 = 48000, bytes: u32 = 192000, frame: u16 = 4, bits: u16 = 16, extra: u16 = 0 }
 @derive(Copy) @repr(C) struct WaveTime { kind: u32 = 2, value: u32 = 0, more: u32 = 0 }
-@derive(Copy) @repr(C) struct WaveOut { handle: u64 = 0 }
+@derive(Copy) @repr(C) struct Address { at: u64 = 0 }
+@derive(Copy) @repr(C) struct Place { x: f64 = 0.0, y: f64 = 0.0 }
+@derive(Copy) @repr(C) struct Area { x: f64 = 0.0, y: f64 = 0.0, width: f64 = 0.0, height: f64 = 0.0 }
+/// `AudioStreamBasicDescription`: whole numbers of 16 bits, on two channels.
+@derive(Copy) @repr(C) struct QueueFormat { rate: f64 = 48000.0, id: u32 = 0x6C70_636D, flags: u32 = 12, packet: u32 = 4, frames: u32 = 1, frame: u32 = 4, channels: u32 = 2, bits: u32 = 16, more: u32 = 0 }
 
 pub extern service Native {
     @target(os: "windows") fn cursor(mut p: Point) -> i32 = "GetCursorPos"
@@ -15,9 +22,15 @@ pub extern service Native {
     @target(os: "windows") fn front_window() -> u64 = "GetForegroundWindow"
     @target(os: "windows") fn to_screen(hwnd: u64, mut p: Point) -> i32 = "ClientToScreen"
     @target(os: "windows") fn see_every_pixel() -> i32 = "SetProcessDPIAware"
+    @target(os: "windows") fn style(hwnd: u64, which: i32) -> i64 = "GetWindowLongPtrW"
+    @target(os: "windows") fn set_style(hwnd: u64, which: i32, style: i64) -> i64 = "SetWindowLongPtrW"
+    @target(os: "windows") fn edges(hwnd: u64, mut e: Edges) -> i32 = "GetWindowRect"
+    @target(os: "windows") fn place(hwnd: u64, after: u64, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32 = "SetWindowPos"
+    @target(os: "windows") fn monitor_of(hwnd: u64, flags: u32) -> u64 = "MonitorFromWindow"
+    @target(os: "windows") fn monitor(monitor: u64, mut m: Monitor) -> i32 = "GetMonitorInfoW"
     @target(os: "windows") fn pad(user: u32, mut s: PadState) -> u32 = "XInputGetState"
     @target(os: "windows") fn shake(user: u32, v: Vibration) -> u32 = "XInputSetState"
-    @target(os: "windows") fn wave_open(mut out: WaveOut, device: u32, format: WaveFormat, call: u64, user: u64, flags: u32) -> u32 = "waveOutOpen"
+    @target(os: "windows") fn wave_open(mut out: Address, device: u32, format: WaveFormat, call: u64, user: u64, flags: u32) -> u32 = "waveOutOpen"
     @target(os: "windows") fn wave_prepare(out: u64, header: u64, size: u32) -> u32 = "waveOutPrepareHeader"
     @target(os: "windows") fn wave_write(out: u64, header: u64, size: u32) -> u32 = "waveOutWrite"
     @target(os: "windows") fn wave_reset(out: u64) -> u32 = "waveOutReset"
@@ -28,4 +41,91 @@ pub extern service Native {
     @target(os: "windows") fn message(hwnd: u64, @ptr text: [u16], @ptr title: [u16], kind: u32) -> i32 = "MessageBoxW"
     @target(os: "windows") fn zeroed(count: u64, size: u64) -> u64 = "calloc"
     @target(os: "windows") fn put(to: u64, @ptr words: [u64], bytes: u64) -> u64 = "memcpy"
+
+    @target(os: "linux") fn linux_library(name: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
+    @target(os: "linux") fn linux_symbol(library: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+    @target(os: "linux") fn open_device(@ptr path: [u8], flags: i32) -> i32 = "open"
+    @target(os: "linux") fn close_device(fd: i32) -> i32 = "close"
+    @target(os: "linux") fn ask_device(fd: i32, what: u64, @ptr mut answer: [u32]) -> i32 = "ioctl"
+    @target(os: "linux") fn tell_device(fd: i32, @ptr event: [u64], bytes: u64) -> i64 = "write"
+
+    @target(os: "macos") fn mac_library(name: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
+    @target(os: "macos") fn mac_symbol(library: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+    @target(os: "macos") fn mac_put(to: u64, @ptr words: [u64], bytes: u64) -> u64 = "memcpy"
+    @target(os: "macos") fn mac_get(@ptr mut to: [u64], from: u64, bytes: u64) -> u64 = "memmove"
+    @c_symbol("bve_platform_played") fn played() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+
+    // What is found at run time, by what it takes and gives.
+    @indirect fn call(f: u64) -> u64
+    @indirect fn call1(f: u64, a: u64) -> u64
+    @indirect fn call2(f: u64, a: u64, b: u64) -> u64
+    @indirect fn call3(f: u64, a: u64, b: u64, c: u64) -> u64
+    @indirect fn named(f: u64, name: std.ffi.CStr) -> u64
+    @indirect fn x11_atom(f: u64, display: u64, name: std.ffi.CStr, only_if_exists: i32) -> u64
+    @indirect fn x11_pointer(f: u64, display: u64, window: u64, @ptr mut root: [u64], @ptr mut child: [u64], @ptr mut root_x: [i32], @ptr mut root_y: [i32], @ptr mut x: [i32], @ptr mut y: [i32], @ptr mut mask: [u32]) -> i32
+    @indirect fn x11_warp(f: u64, display: u64, from: u64, to: u64, from_x: i32, from_y: i32, width: u32, height: u32, x: i32, y: i32) -> i32
+    @indirect fn x11_focus(f: u64, display: u64, @ptr mut window: [u64], @ptr mut revert: [i32]) -> i32
+    @indirect fn x11_bitmap(f: u64, display: u64, window: u64, @ptr dots: [u8], width: u32, height: u32) -> u64
+    @indirect fn x11_cursor(f: u64, display: u64, source: u64, mask: u64, @ptr mut front: [u32], @ptr mut back: [u32], x: u32, y: u32) -> u64
+    @indirect fn x11_repeat(f: u64, display: u64, detects: i32, @ptr mut can: [i32]) -> i32
+    @indirect fn x11_send(f: u64, display: u64, window: u64, propagate: i32, mask: i64, @ptr mut event: [u64]) -> i32
+    @indirect fn alsa_open(f: u64, mut pcm: Address, name: std.ffi.CStr, stream: i32, mode: i32) -> i32
+    @indirect fn alsa_set(f: u64, pcm: u64, format: i32, access: i32, channels: u32, rate: u32, resample: i32, latency: u32) -> i32
+    @indirect fn alsa_size(f: u64, pcm: u64, @ptr mut buffer: [u64], @ptr mut period: [u64]) -> i32
+    @indirect fn alsa_write(f: u64, pcm: u64, @ptr words: [u64], frames: u64) -> i64
+    @indirect fn alsa_recover(f: u64, pcm: u64, error: i32, is_silent: i32) -> i32
+    @indirect fn mac_f32(f: u64, to: u64, selector: u64) -> f32
+    @indirect fn mac_f64(f: u64, to: u64, selector: u64) -> f64
+    @indirect fn mac_area(f: u64, to: u64, selector: u64) -> Area
+    @indirect fn mac_area_of(f: u64, to: u64, selector: u64, x: f64, y: f64, width: f64, height: f64) -> Area
+    @indirect fn mac_bounds(f: u64, display: u32) -> Area
+    @indirect fn mac_place(f: u64, event: u64) -> Place
+    @indirect fn mac_warp(f: u64, x: f64, y: f64) -> i32
+    @indirect fn queue_new(f: u64, format: QueueFormat, played: u64, user: u64, loop_: u64, mode: u64, flags: u32, mut queue: Address) -> i32
+    @indirect fn queue_buffer(f: u64, queue: u64, bytes: u32, mut buffer: Address) -> i32
+    @indirect fn queue_at(f: u64, queue: u64, timeline: u64, @ptr mut time: [f64], broken: u64) -> i32
+    @indirect fn queue_put(f: u64, queue: u64, buffer: u64, packets: u32, descriptions: u64) -> i32
 }
+
+/// A library of Linux, or 0 if it is not there.
+fn library(name: std.ffi.CStr) -> u64 needs { Native } {
+    if std.os.target() is std.os.Os.Linux { return Native.linux_library(name, 2) }
+    if std.os.target() is std.os.Os.MacOs { return Native.mac_library(name, 2) }
+    0
+}
+fn symbol(library: u64, name: std.ffi.CStr) -> u64 needs { Native } {
+    if library == 0 { return 0 }
+    if std.os.target() is std.os.Os.Linux { return Native.linux_symbol(library, name) }
+    if std.os.target() is std.os.Os.MacOs { return Native.mac_symbol(library, name) }
+    0
+}
+
+/// The connection to X11 that a window has, and its number there.
+@derive(Copy) struct X11 { library: u64, display: u64, window: u64 }
+fn X11.of(w: bgpu_window.Window) -> Option<X11> needs { Native } {
+    let h = w.handle()
+    if h.display is .Some(.Xlib { display, .. }) { if h.window is .Xlib { window } {
+        let x = library(c"libX11.so.6")
+        if x != 0 { return .Some(X11 { library: x, display, window }) }
+    } }
+    .None
+}
+fn X11.flush(x: X11) needs { Native } { let _ = Native.call1(symbol(x.library, c"XFlush"), x.display) }
+
+/// Sends messages to the objects of macOS. What they give back is gone when the pool closes, unless something has it.
+@derive(Copy) struct Mac { library: u64, send: u64, register: u64, pool: u64 }
+fn Mac.open() -> Mac needs { Native } {
+    let l = library(c"/usr/lib/libobjc.A.dylib")
+    Mac { library: l, send: symbol(l, c"objc_msgSend"), register: symbol(l, c"sel_registerName"), pool: Native.call(symbol(l, c"objc_autoreleasePoolPush")) }
+}
+fn Mac.close(m: Mac) needs { Native } { let _ = Native.call1(symbol(m.library, c"objc_autoreleasePoolPop"), m.pool) }
+fn Mac.selector(m: Mac, name: std.ffi.CStr) -> u64 needs { Native } { Native.named(m.register, name) }
+fn Mac.class_of(m: Mac, name: std.ffi.CStr) -> u64 needs { Native } { Native.named(symbol(m.library, c"objc_getClass"), name) }
+/// Nothing gives nothing, whatever it is asked.
+fn Mac.get(m: Mac, to: u64, name: std.ffi.CStr) -> u64 needs { Native } { Native.call2(m.send, to, m.selector(name)) }
+fn Mac.with(m: Mac, to: u64, name: std.ffi.CStr, x: u64) -> u64 needs { Native } { Native.call3(m.send, to, m.selector(name), x) }
+/// Of what is only true or false, the lowest byte counts.
+fn Mac.is(m: Mac, to: u64, name: std.ffi.CStr) -> bool needs { Native } { m.get(to, name) & 0xFF != 0 }
+/// The window that a view is in.
+fn Mac.window(m: Mac, w: bgpu_window.Window) -> u64 needs { Native } { if w.handle().window is .AppKit { ns_view } { m.get(ns_view, c"window") } else { 0 } }
+fn graphics() -> u64 needs { Native } { library(c"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics") }

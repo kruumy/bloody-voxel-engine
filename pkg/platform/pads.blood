@@ -1,0 +1,165 @@
+/// Pads: with XInput on Windows, from the kernel on Linux, and with the Game Controller framework on macOS.
+namespace bve.platform
+
+@derive(Copy) struct PadAt {
+    /// Its number on Windows, or its file on Linux.
+    id: u64 = 0
+    /// How it is made, for Linux tells only of numbered axes and buttons.
+    make: Make = Make {}
+    /// The number of its shaking on Linux.
+    effect: u32 = 0xFFFF
+}
+@derive(Copy, Eq) struct Make {
+    /// Whether the buttons on the left and at the top are where Linux says they are. With Xbox pads it is the other way round.
+    is_placed: bool = false
+    /// Whether the triggers are a gas and a brake pedal, and the right stick is where triggers would be, as some pads have it over
+    /// Bluetooth.
+    has_pedals: bool = false
+}
+
+fn find_pad() -> Option<PadAt> needs { Native } {
+    if std.os.target() is std.os.Os.Windows {
+        for i in 0..4u32 {
+            let s = PadState {}
+            if Native.pad(i, mut s) == 0 { return .Some(PadAt { id: i.to_u64() }) }
+        }
+        return .None
+    }
+    if std.os.target() is std.os.Os.Linux {
+        for i in 0..32u64 {
+            let path = std.bytes.of_str("/dev/input/event$i")
+            path.push(0)
+            // To read and write without waiting, or at least to read.
+            let fd = Native.open_device(path, 0x802)
+            if fd < 0 { fd = Native.open_device(path, 0x800) }
+            if fd < 0 { continue }
+            if make_of(fd) is .Some(make) { return .Some(PadAt { id: fd.to_u64(), make }) }
+            let _ = Native.close_device(fd)
+        }
+        return .None
+    }
+    let p = PadAt {}
+    if p.read() is .Some(_) { .Some(p) } else { .None }
+}
+
+/// The state of a pad, or `.None` if it is gone.
+fn PadAt.read(p: PadAt) -> Option<bve.input.Pad> needs { Native } {
+    if std.os.target() is std.os.Os.Windows {
+        let s = PadState {}
+        if Native.pad(p.id.to_u32(), mut s) != 0 { return .None }
+        return .Some(bve.input.Pad {
+            is_there: true, buttons: s.buttons.to_u32(), left_x: s.left_x.to_f32() / 32767.0, left_y: s.left_y.to_f32() / 32767.0, right_x: s.right_x.to_f32() / 32767.0, right_y: s.right_y.to_f32() / 32767.0,
+            left_trigger: s.left_trigger.to_f32() / 255.0, right_trigger: s.right_trigger.to_f32() / 255.0,
+        })
+    }
+    if std.os.target() is std.os.Os.Linux {
+        let keys: [u32; 24] = [0; 24]
+        // `EVIOCGKEY`.
+        if !asks(p.id, 0x18, mut keys, 96) { return .None }
+        let axes: [f32; 18] = [0.0; 18]
+        for i in [0u64, 1, 2, 3, 4, 5, 9, 10, 16, 17] { axes[i] = axis(p.id, i) }
+        return .Some(evdev_pad(p.make, keys, axes))
+    }
+    if std.os.target() is std.os.Os.MacOs { return mac_pad() }
+    .None
+}
+
+/// The two motors, each up to 65535.
+fn PadAt.shake(mut p: PadAt, slow: u16, quick: u16) needs { Native } {
+    if std.os.target() is std.os.Os.Windows { let _ = Native.shake(p.id.to_u32(), Vibration { slow, quick }) }
+    if std.os.target() is std.os.Os.Linux {
+        // `ff_effect`: `FF_RUMBLE`, for a minute, or until there is another.
+        let effect: [u32; 12] = [0x50 | p.effect << 16, 0, 60000 << 16, 0, slow.to_u32() | quick.to_u32() << 16, 0, 0, 0, 0, 0, 0, 0]
+        if Native.ask_device(p.id.to_i32(), 0x4030_4580, mut effect) < 0 { return }
+        p.effect = effect[0] >> 16
+        let is_on: u64 = if slow == 0 && quick == 0 { 0 } else { 1 }
+        // `input_event`: a time, `EV_FF`, which one, and whether it goes.
+        let _ = Native.tell_device(p.id.to_i32(), [0u64, 0, 0x15 | p.effect.to_u64() << 16 | is_on << 32], 24)
+    }
+}
+fn PadAt.close(p: PadAt) needs { Native } { if std.os.target() is std.os.Os.Linux { let _ = Native.close_device(p.id.to_i32()) } }
+
+/// Asks something of a device of Linux, which gives so many bytes: `_IOR('E', what, bytes)`.
+priv fn asks(fd: u64, what: u64, mut answer: [u32], bytes: u64) -> bool needs { Native } {
+    if std.os.target() is std.os.Os.Linux { return Native.ask_device(fd.to_i32(), 0x8000_4500 | bytes << 16 | what, mut answer) >= 0 }
+    false
+}
+/// From -1 to 1. An axis that is not there is at 0.
+priv fn axis(fd: u64, i: u64) -> f32 needs { Native } {
+    // `input_absinfo`: what it is, the least, the most, and more.
+    let a: [u32; 6] = [0; 6]
+    if !asks(fd, 0x40 + i, mut a, 24) { return 0.0 }
+    let (x, least, most) = (a[0].to_i32().to_f32(), a[1].to_i32().to_f32(), a[2].to_i32().to_f32())
+    if most <= least { 0.0 } else { (x - least) / (most - least) * 2.0 - 1.0 }
+}
+priv fn has_bit(words: [u32], i: u64) -> bool { words[i / 32] >> (i % 32).to_u32() & 1 != 0 }
+
+/// How a device is made, if it is a pad.
+priv fn make_of(fd: i32) -> Option<Make> needs { Native } {
+    let (keys, axes, id): ([u32; 24], [u32; 2], [u32; 2]) = ([0; 24], [0; 2], [0; 2])
+    // What buttons and what axes it has: `EVIOCGBIT`.
+    if !asks(fd.to_u64(), 0x21, mut keys, 96) || !asks(fd.to_u64(), 0x23, mut axes, 8) { return .None }
+    if !has_bit(keys, 0x130) || !has_bit(axes, 0) || !has_bit(axes, 1) { return .None }
+    let _ = asks(fd.to_u64(), 0x02, mut id, 8)
+    let maker = id[0] >> 16
+    // Sony and Nintendo.
+    .Some(Make { is_placed: maker == 0x054C || maker == 0x057E, has_pedals: has_bit(axes, 9) || has_bit(axes, 10) })
+}
+
+/// Where Linux has what `bve.input` numbers from 0 on.
+priv const EVDEV: [(u64, u32); 15] = [
+    (0x220, 0), (0x221, 1), (0x222, 2), (0x223, 3), (0x13B, 4), (0x13A, 5), (0x13D, 6), (0x13E, 7), (0x136, 8), (0x137, 9), (0x13C, 10), (0x130, 12), (0x131, 13), (0x133, 14), (0x134, 15),
+]
+priv fn evdev_pad(m: Make, keys: [u32], axes: [f32]) -> bve.input.Pad {
+    let buttons: u32 = 0
+    for (key, bit) in EVDEV { if has_bit(keys, key) { buttons |= 1u32 << (if m.is_placed && bit >= 14 { 29 - bit } else { bit }) } }
+    for (is_on, bit) in [(axes[17] < -0.5, 0u32), (axes[17] > 0.5, 1), (axes[16] < -0.5, 2), (axes[16] > 0.5, 3)] { if is_on { buttons |= 1u32 << bit } }
+    let (x, y, left, right) = if m.has_pedals { (axes[2], axes[5], axes[10], axes[9]) } else { (axes[3], axes[4], axes[2], axes[5]) }
+    // Some have buttons for triggers, and no axis, which then is in the middle.
+    let trigger = [left, right]
+    for (i, key) in [(0u64, 0x138u64), (1, 0x139)] { trigger[i] = if has_bit(keys, key) { if trigger[i] == 0.0 { 1.0 } else { trigger[i] * 0.5 + 0.5 } } else if trigger[i] == 0.0 { 0.0 } else { trigger[i] * 0.5 + 0.5 } }
+    bve.input.Pad { is_there: true, buttons, left_x: axes[0], left_y: -axes[1], right_x: x, right_y: -y, left_trigger: trigger[0], right_trigger: trigger[1] }
+}
+
+/// The first pad of macOS that has all that a pad should have. It hears of them with the events of the window.
+priv fn mac_pad() -> Option<bve.input.Pad> needs { Native } {
+    if library(c"/System/Library/Frameworks/GameController.framework/GameController") == 0 { return .None }
+    let m = Mac.open()
+    let out: Option<bve.input.Pad> = .None
+    let all = m.get(m.class_of(c"GCController"), c"controllers")
+    for i in 0..m.get(all, c"count") {
+        let g = m.get(m.with(all, c"objectAtIndex:", i), c"extendedGamepad")
+        if g == 0 { continue }
+        let cross = m.get(g, c"dpad")
+        let buttons: u32 = 0
+        for (of, name, bit) in [
+            (cross, c"up", 0u32), (cross, c"down", 1), (cross, c"left", 2), (cross, c"right", 3), (g, c"buttonMenu", 4), (g, c"buttonOptions", 5), (g, c"leftThumbstickButton", 6), (g, c"rightThumbstickButton", 7),
+            (g, c"leftShoulder", 8), (g, c"rightShoulder", 9), (g, c"buttonA", 12), (g, c"buttonB", 13), (g, c"buttonX", 14), (g, c"buttonY", 15),
+        ] { if m.is(m.get(of, name), c"isPressed") { buttons |= 1u32 << bit } }
+        let (left, right) = (m.get(g, c"leftThumbstick"), m.get(g, c"rightThumbstick"))
+        out = .Some(bve.input.Pad {
+            is_there: true, buttons, left_x: m.how_far(left, c"xAxis"), left_y: m.how_far(left, c"yAxis"), right_x: m.how_far(right, c"xAxis"), right_y: m.how_far(right, c"yAxis"),
+            left_trigger: m.how_far(g, c"leftTrigger"), right_trigger: m.how_far(g, c"rightTrigger"),
+        })
+        break
+    }
+    m.close()
+    out
+}
+priv fn Mac.how_far(m: Mac, of: u64, name: std.ffi.CStr) -> f32 needs { Native } { Native.mac_f32(m.send, m.get(of, name), m.selector(c"value")) }
+
+test "a pad of Linux is read as any other" {
+    let (keys, axes): ([u32; 24], [f32; 18]) = ([0; 24], [0.0; 18])
+    for k in [0x130u64, 0x133, 0x13B] { keys[k / 32] |= 1u32 << (k % 32).to_u32() }
+    axes[1] = -1.0
+    axes[3] = 0.5
+    axes[2] = -1.0
+    axes[5] = 1.0
+    axes[16] = -1.0
+    let p = evdev_pad(Make {}, keys, axes)
+    assert p.buttons == 0x1000 | 0x4000 | 0x10 | 0x4 && p.left_y == 1.0 && p.right_x == 0.5 && p.left_trigger == 0.0 && p.right_trigger == 1.0
+    // Triangle is at the top.
+    assert evdev_pad(Make { is_placed: true }, keys, axes).buttons == 0x1000 | 0x8000 | 0x10 | 0x4
+    let q = evdev_pad(Make { has_pedals: true }, keys, axes)
+    assert q.right_x == -1.0 && q.right_y == -1.0 && q.left_trigger == 0.0
+}

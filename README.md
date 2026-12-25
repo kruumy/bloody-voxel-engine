@@ -16,12 +16,30 @@ and looks at what came out. The person plays, and says what is wrong.
 
 - `bve.ecs`: entities, and columns of components.
 - `bve.voxel`: chunks, materials, greedy meshing, sculpting worlds from text, models from MagicaVoxel, rays and collision.
-- `bve.render`: a voxel renderer with shadows, soft light, outlines, bloom, text, and a world that can come apart.
-- `bve.input`: actions that a JSON file binds to pads, keys and the mouse alike, and tracks that play them.
-- `bve.motion`: springs, easing, and rigs of voxel parts.
-- `bve.sound`: a mixer for sounds that games make in code.
-- `bve.platform`: what the system has to give: pads, the mouse, and speakers.
-- `bve.app`: runs a game, in a window or from a script.
+- `bve.terrain`: ground to walk on, which can go on without an end: pieces of it are made and meshed on other threads.
+- `bve.render`: a voxel renderer with shadows, soft light, outlines, bloom, wind and water, text, and hooks for shaders of the game.
+- `bve.input`: actions that a JSON file binds to pads, keys and the mouse alike, that players can bind anew, and tracks that play
+  them.
+- `bve.motion`: springs, paths, rigs of voxel parts, bits that fly about, and a camera that follows and never goes into a wall.
+- `bve.sound`: makes sounds or reads WAV files, and mixes them, on buses and from places in the world.
+- `bve.ui`: menus for pads, keys and the mouse: pages, sliders, switches, and rows to bind buttons with.
+- `bve.platform`: what the system has to give: the window, the whole screen, the mouse, pads, and speakers.
+- `bve.app`: runs a game, in a window or from a script, and keeps what is saved.
+
+## Systems
+
+| | Windows | Linux | macOS |
+|---|---|---|---|
+| Window | Win32 | X11, or else Wayland | AppKit |
+| Sound | `waveOut` | ALSA, for which PipeWire and PulseAudio stand in | Audio Queue |
+| Pads | XInput | `/dev/input` | Game Controller |
+| Shaking of pads | yes | yes | no |
+
+Libraries that Linux may lack, `libX11.so.6` and `libasound.so.2`, are looked for while the program runs: nothing of them is needed to
+build it, and without them it starts all the same. Where there is only Wayland, the mouse cannot be held in the window, and there is no
+fullscreen from within the game.
+
+Windows is what it is played on. The code for Linux and macOS is checked by the compiler, but has not run on them yet.
 
 ## Working on it
 
@@ -50,6 +68,15 @@ only let that one draw.
 
 [rooLick, the game!](https://github.com/kruumy/rooLick-the-game) is one to look at.
 
+What a game can leave to the engine:
+
+- **How the world looks** is a `bve.render.Look`: light, sky, mist, bloom, wind, grain, outlines, water. A game can keep its looks
+  in a JSON file (`read_looks`), and blend them (`Look.lerp`). What a look cannot do, a shader of its own can: `Setup.shader` names a
+  `.wgsl` file with any of the functions `own_place`, `own_color`, `own_sky`, `own_uv` and `own_picture`.
+- **What it wishes for** it says each frame with `bve.app.Wishes`: the mouse, fullscreen, v-sync, quality, shaking, and saving.
+- **Its menu** is a `bve.ui.Menu`, which it gives rows, and which says what was chosen. `Actions.button` has the name of whatever an
+  action is bound to, for hints.
+
 A game reads its files beside its program, and nowhere else. It is saved in a folder of the player's own.
 
 | File | What it is | Described in |
@@ -57,6 +84,9 @@ A game reads its files beside its program, and nowhere else. It is saved in a fo
 | `.vox` | a model, with its parts as named groups: edit it in [MagicaVoxel](https://ephtracy.github.io) | `pkg/voxel/vox.blood` |
 | `.sculpt` | a world as text, a shape on each line; `./dev vox IN.sculpt OUT.vox` makes a model of one | `pkg/voxel/sculpt.blood` |
 | `.json` | bindings, saved games, and numbers of the game | `pkg/input/actions.blood` |
+| | looks | `pkg/render/look.blood` |
+| `.wgsl` | what the game adds to the shaders | `Renderer.take_shader` in `pkg/render/renderer.blood` |
+| `.wav` | a sound | `pkg/sound/wave.blood` |
 | `.track` | a script: what to press at which step, and what to look at | `pkg/app/script.blood` |
 
 ## Checking a game

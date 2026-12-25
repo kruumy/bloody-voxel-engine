@@ -1,5 +1,5 @@
-/// `bve.platform`: what a game needs of the system besides a picture: keys, mouse, pads and speakers. So far that of Windows
-/// is complete; elsewhere there are keys and a mouse, but no capture, pads or sound.
+/// `bve.platform`: what a game needs of the system besides a picture: keys, mouse, pads, speakers, the whole screen and messages, on
+/// Windows, Linux and macOS. What a system may lack is looked for while the program runs, so that without it the game still starts.
 Package {
     name: "bve.platform"
     deps: [
@@ -12,8 +12,9 @@ Package {
     caps: [.Env]
     ffi: Ffi {
         symbols: [
-            "GetCursorPos", "SetCursorPos", "ShowCursor", "GetForegroundWindow", "ClientToScreen", "SetProcessDPIAware", "MessageBoxW", "XInputGetState", "XInputSetState",
-            "waveOutOpen", "waveOutPrepareHeader", "waveOutWrite", "waveOutReset", "waveOutClose", "waveOutGetPosition", "timeBeginPeriod", "timeEndPeriod", "calloc", "memcpy",
+            "GetCursorPos", "SetCursorPos", "ShowCursor", "GetForegroundWindow", "ClientToScreen", "SetProcessDPIAware", "GetWindowLongPtrW", "SetWindowLongPtrW", "GetWindowRect", "SetWindowPos",
+            "MonitorFromWindow", "GetMonitorInfoW", "MessageBoxW", "XInputGetState", "XInputSetState", "waveOutOpen", "waveOutPrepareHeader", "waveOutWrite", "waveOutReset", "waveOutClose",
+            "waveOutGetPosition", "timeBeginPeriod", "timeEndPeriod", "calloc", "memcpy", "memmove", "dlopen", "dlsym", "@indirect", "open", "close", "ioctl", "write", "bve_platform_*",
         ]
         windows: Link { libs: ["user32", "xinput", "winmm"] }
     }

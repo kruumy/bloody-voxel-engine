@@ -34,16 +34,18 @@ fn run_window<G: Game, T: Tools>(mut g: G, s: Setup, asked: Option<Script>, tool
     let files = Files.find()?
     read_files(mut g, s, files, mut a)?
     let watched: Vec<Watched> = []
-    for path in s.files { watched.push(Watched { path: path.clone(), bytes: files.read(path)? }) }
+    let paths = s.files.clone()
+    if s.shader is .Some(path) { paths.push(path.clone()) }
+    for path in paths { watched.push(Watched { path: path.clone(), bytes: files.read(path)? }) }
     let bindings = files.read(s.bindings)?
     let is_dev = tools.are_here()
     let is_scripted = is_dev && asked is .Some(_)
     let script = asked ?? Script { track: bve.input.Track.new() }
     // A script always begins with a new game, and leaves that of the player alone.
-    let (saves, notice) = if is_scripted { (Saves { path: "" }, "") } else { Saves.open(s, mut g) }
+    let (saves, notice) = if is_scripted { (Saves {}, "") } else { Saves.open(s, mut g, mut a) }
+    let changes = a.changes
 
-    bve.platform.see_every_pixel()
-    let window = bgpu_window.Window.open(title: s.title.clone(), width: s.width, height: s.height)?
+    let window = bve.platform.open_window(s.title, s.width, s.height)?
     defer window.close()
     let instance = bgpu.Instance.from_env(window.handle().display)
     defer instance.close()
@@ -59,13 +61,14 @@ fn run_window<G: Game, T: Tools>(mut g: G, s: Setup, asked: Option<Script>, tool
     config.view_formats = [format]
     config.desired_maximum_frame_latency = 1
     surface.configure(device, config)
-    let r = bve.render.Renderer.new(device, config.width, config.height, format)
+    let r = renderer_for(s, files, device, config.width, config.height, format)?
     let meshes = bve.render.Store.new()
     let scene = bve.render.Scene.new()
     let mixer = bve.sound.Mixer.new()
     let speaker = bve.platform.Speaker.open()
     defer speaker.close()
-    let hands = bve.platform.Hands.new()
+    let hands = bve.platform.Hands.new(window)
+    let screen = bve.platform.Screen.new()
 
     let step: u64 = 0
     let length = 1.0 / s.steps.to_f64()
@@ -74,6 +77,7 @@ fn run_window<G: Game, T: Tools>(mut g: G, s: Setup, asked: Option<Script>, tool
     let look_again: u64 = last + 500000000
     let notice_until: u64 = if notice.is_empty() { 0 } else { last + 12000000000 }
     let pace: f64 = 0.016
+    let is_synced = true
     let wants: Vec<Want> = []
     let (frames, slowest): (u64, f64) = (0, 0.0)
     let began = last
@@ -96,6 +100,21 @@ fn run_window<G: Game, T: Tools>(mut g: G, s: Setup, asked: Option<Script>, tool
                 notice_until = last + 8000000000
             }
         }
+        if a.changes != changes {
+            changes = a.changes
+            let wrong = saves.keep_buttons(a)
+            if !wrong.is_empty() {
+                notice = wrong
+                notice_until = last + 8000000000
+            }
+        }
+        if wishes.is_synced != is_synced {
+            is_synced = wishes.is_synced
+            config.present_mode = if is_synced { .AutoVsync } else { .AutoNoVsync }
+            surface.configure(device, config)
+        }
+        r.set_quality(device, wishes.quality)
+        screen.fill(window, wishes.is_full)
         hands.look(window, wishes.mouse)
         let now = std.sys.Clock.now()
         let passed = ((now - last).to_f64() / 1000000000.0).min(0.1)
@@ -117,7 +136,7 @@ fn run_window<G: Game, T: Tools>(mut g: G, s: Setup, asked: Option<Script>, tool
             for w in mut watched {
                 let bytes = files.read(w.path) ?? w.bytes.clone()
                 if bytes == w.bytes { continue }
-                let wrong = g.take(w.path, bytes)
+                let wrong = if s.shader is .Some(path) && path == w.path { r.take_shader(device, std.text.from_utf8_lossy(bytes)) } else { g.take(w.path, bytes) }
                 notice = if wrong.is_empty() { "${w.path} was read again" } else { "${w.path}: $wrong" }
                 notice_until = now + 4000000000
                 w.bytes = move bytes
@@ -137,7 +156,7 @@ fn run_window<G: Game, T: Tools>(mut g: G, s: Setup, asked: Option<Script>, tool
             let is_played = is_scripted && !script.is_over()
             if is_played { script.act(mut a) } else { a.step(hands.devices) }
             hands.devices.settle()
-            advance(mut g, a, mut mixer)
+            advance(mut g, mut a, mut mixer)
             if is_played {
                 while script.look(mut g, step) is .Some(want) {
                     if want is .Sound(_) { script.fail_at(step, "a sound is only kept without a window") } else { wants.push(move want) }
@@ -155,7 +174,7 @@ fn run_window<G: Game, T: Tools>(mut g: G, s: Setup, asked: Option<Script>, tool
         scene.time = (step.to_f64() * length + late).to_f32()
         scene.width = config.width.to_f32()
         scene.height = config.height.to_f32()
-        show(mut g, mut meshes, mut scene, (late / length).to_f32())
+        show(mut g, mut meshes, mut scene, a, (late / length).to_f32())
         r.load(device, mut meshes)
 
         if is_dev { for want in std.mem.replace(mut wants, []) { script.keep(want, snap(device, mut r, scene, config.width, config.height, format)?, step)? } }
@@ -190,7 +209,7 @@ fn run_window<G: Game, T: Tools>(mut g: G, s: Setup, asked: Option<Script>, tool
         let wrong = saves.keep(text)
         if !wrong.is_empty() { bve.platform.tell(s.title, wrong) }
     }
-    hands.close()
+    hands.close(window)
     !is_scripted || script.finish(step, "$step steps and $frames frames in ${short(seconds.to_f32())} s, the slowest of ${short((slowest * 1000.0).to_f32())} ms")
 }
 

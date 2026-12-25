@@ -1,0 +1,31 @@
+/// What keys are called.
+namespace bve.platform
+
+/// The keys beyond those that windows know by name: by their number on Windows, X11 and Wayland, and macOS.
+priv const OTHERS: [(bve.input.Key, u32, u32, u32); 29] = [
+    (.F(1), 0x70, 0xFFBE, 122), (.F(2), 0x71, 0xFFBF, 120), (.F(3), 0x72, 0xFFC0, 99), (.F(4), 0x73, 0xFFC1, 118), (.F(5), 0x74, 0xFFC2, 96), (.F(6), 0x75, 0xFFC3, 97),
+    (.F(7), 0x76, 0xFFC4, 98), (.F(8), 0x77, 0xFFC5, 100), (.F(9), 0x78, 0xFFC6, 101), (.F(10), 0x79, 0xFFC7, 109), (.F(11), 0x7A, 0xFFC8, 103), (.F(12), 0x7B, 0xFFC9, 111),
+    (.Char(','), 0xBC, 0x2C, 43), (.Char('-'), 0xBD, 0x2D, 27), (.Char('.'), 0xBE, 0x2E, 47), (.Char('/'), 0xBF, 0x2F, 44), (.Char(';'), 0xBA, 0x3B, 41), (.Char('='), 0xBB, 0x3D, 24),
+    (.Char('`'), 0xC0, 0x60, 50), (.Char('['), 0xDB, 0x5B, 33), (.Char('\\'), 0xDC, 0x5C, 42), (.Char(']'), 0xDD, 0x5D, 30), (.Char(0x27), 0xDE, 0x27, 39),
+    (.Insert, 0x2D, 0xFF63, 114), (.Delete, 0x2E, 0xFFFF, 117), (.Home, 0x24, 0xFF50, 115), (.End, 0x23, 0xFF57, 119), (.PageUp, 0x21, 0xFF55, 116), (.PageDown, 0x22, 0xFF56, 121),
+]
+
+fn key_of(k: bgpu_window.Key) -> Option<bve.input.Key> {
+    .Some(match k {
+        .Escape => .Escape, .Enter => .Enter, .Space => .Space, .Tab => .Tab, .Backspace => .Backspace, .Left => .Left, .Right => .Right, .Up => .Up, .Down => .Down,
+        .Shift => .Shift, .Control => .Control, .Alt => .Alt, .Char(c) => .Char(c),
+        .Other(n) => return other_key(n, if std.os.target() is std.os.Os.Windows { 0 } else if std.os.target() is std.os.Os.MacOs { 2 } else { 1 }),
+    })
+}
+priv fn other_key(n: u32, system: u64) -> Option<bve.input.Key> {
+    // The Enter of the keypad.
+    if system == 1 && n == 0xFF8D { return .Some(.Enter) }
+    for (key, windows, x11, mac) in OTHERS { if n == (match system { 0 => windows, 1 => x11, _ => mac }) { return .Some(key) } }
+    .None
+}
+
+test "each system has its own numbers for the same keys" {
+    for (system, f5, minus, home) in [(0u64, 0x74u32, 0xBDu32, 0x24u32), (1, 0xFFC2, 0x2D, 0xFF50), (2, 96, 27, 115)] {
+        assert other_key(f5, system) == .Some(.F(5)) && other_key(minus, system) == .Some(.Char('-')) && other_key(home, system) == .Some(.Home) && other_key(0x1FF, system) is .None
+    }
+}

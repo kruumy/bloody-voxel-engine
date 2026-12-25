@@ -11,35 +11,48 @@
 /// ```
 ///
 /// The value of an action is the sum of its controls, each times the number after `*`, or the other way round after `-`. It
-/// counts as down above a half. Controls are `key.w`, `key.space`, `key.f8`, `mouse.left`, `mouse.right`, `mouse.middle`,
-/// `mouse.x`, `mouse.y`, `mouse.wheel`, `pad.a`, `pad.up`, `pad.lb`, `pad.l3`, `pad.start`, `pad.lt`, `pad.left.x`, `pad.right.y`
-/// and so on.
+/// counts as down above a half. Controls are
 ///
-/// A [[Track]] is what to do at which step, as text too. It is what an agent writes to play the game:
+/// - `key.w`, `key.7`, `key.;`, `key.space`, `key.enter`, `key.left`, `key.pageup`, `key.f8` and so on,
+/// - `mouse.left`, `mouse.right` and `mouse.middle`, `mouse.x` and `mouse.y` for how far it went, in pixels, `mouse.wheel`, and
+///   `mouse.at.x` and `mouse.at.y` for where it points: from the middle of the picture, right and down, in heights of it,
+/// - `pad.a`, `pad.up`, `pad.lb`, `pad.l3`, `pad.start`, `pad.lt`, `pad.left.x`, `pad.right.y` and so on.
 ///
-/// ```text
-/// 0 move.y 1      // at step 0, all the way forward
-/// 60 jump 1
-/// +12 jump 0      // 12 steps later
-/// +0 !shot air    // a cue: not for the actions, but for who plays the track
-/// ```
+/// Whoever plays can bind the buttons of an action anew: see [[Actions.listen]].
 namespace bve.input
 
 /// Which line is wrong, and why.
 @derive(Eq) pub struct Mistake { pub line: u64, pub message: str }
 pub fn Mistake.text(e: Mistake) -> str { "line ${e.line}: ${e.message}" }
 
-@derive(Copy) priv enum Control { Key(u64), Button(u64), MouseX, MouseY, Wheel, PadButton(u32), LeftX, LeftY, RightX, RightY, LeftTrigger, RightTrigger }
 @derive(Copy) priv struct Binding { action: u64, control: Control, scale: f32 }
+priv fn Binding.word(b: Binding) -> str { if b.scale == 1.0 { b.control.name() } else if b.scale == -1.0 { "-${b.control.name()}" } else { "${b.control.name()}*${b.scale}" } }
+
+/// An action, or one way of it, such as `-move.x`.
+@derive(Copy, Eq) priv struct Way { action: u64, sign: f32 }
+priv fn Way.has(w: Way, b: Binding) -> bool { b.action == w.action && b.control.is_button() && (w.sign == 0.0 || w.sign * b.scale > 0.0) }
 
 /// The actions of a game, by the order of their names, and what they are at the moment.
 pub struct Actions {
     pub names: Vec<str>
     priv bindings: Vec<Binding> = []
+    /// Those of the game, and the actions that the player has bound anew.
+    priv given: Vec<Binding> = []
+    priv own: Vec<u64> = []
+    /// Goes up when the player binds something.
+    pub changes: u64 = 0
     priv now: Vec<f32>
     priv before: Vec<f32>
-    /// Whether a pad was touched last: for hints that name buttons.
+    /// Whether a pad was touched last: hints name its buttons then.
     pub is_pad: bool = false
+    /// How far a stick can be from its middle and still count as let go. Few come back to it exactly.
+    pub dead: f32 = 0.16
+    /// What the next button is for, and what else must not share it.
+    priv wanted: Option<Way> = .None
+    priv others: Vec<Way> = []
+    /// What is held does nothing until all is let go.
+    priv is_deaf: bool = false
+    priv pad_was: Pad = Pad {}
 }
 
 pub fn Actions.new(move names: Vec<str>) -> Actions {
@@ -51,21 +64,39 @@ pub fn Actions.find(a: Actions, name: str) -> Option<u64> {
     .None
 }
 
-priv fn control_named(name: str) -> Option<Control> {
-    if name.starts_with("key.") { return if key_named(name[4..]) is .Some(k) { .Some(.Key(k)) } else { .None } }
-    match name {
-        "mouse.left" => return .Some(.Button(0)), "mouse.right" => return .Some(.Button(1)), "mouse.middle" => return .Some(.Button(2)),
-        "mouse.x" => return .Some(.MouseX), "mouse.y" => return .Some(.MouseY), "mouse.wheel" => return .Some(.Wheel),
-        "pad.left.x" => return .Some(.LeftX), "pad.left.y" => return .Some(.LeftY), "pad.right.x" => return .Some(.RightX), "pad.right.y" => return .Some(.RightY),
-        "pad.lt" => return .Some(.LeftTrigger), "pad.rt" => return .Some(.RightTrigger),
-        _ => (),
+/// Binds the actions as a JSON text says, in place of how they were bound. What the player has bound stays.
+pub fn Actions.bind(mut a: Actions, text: str) fails { Mistake } {
+    let given = a.read(text)?
+    let kept = a.bindings.filter { b => a.own.contains(b.action) }
+    for b in given { if !a.own.contains(b.action) { kept.push(b) } }
+    a.given = move given
+    a.bindings = move kept
+}
+/// Binds some of the actions in place of how the game has them: what [[Actions.own_text]] once said.
+pub fn Actions.bind_own(mut a: Actions, text: str) fails { Mistake } {
+    let read = a.read(text)?
+    for b in read { if !a.own.contains(b.action) { a.own.push(b.action) } }
+    a.bindings = a.bindings.filter { b => !a.own.contains(b.action) }
+    for b in read { a.bindings.push(b) }
+}
+/// What the player has bound, to keep it.
+pub fn Actions.own_text(a: Actions) -> str {
+    let all: Map<str, Vec<str>> = Map.new()
+    for i in a.own {
+        let words: Vec<str> = []
+        for b in a.bindings { if b.action == i { words.push(b.word()) } }
+        all.insert(a.names[i].clone(), move words)
     }
-    if name.starts_with("pad.") { for i in 0..PAD_BUTTONS.len() { if PAD_BUTTONS[i] == name[4..] { return .Some(.PadButton(1u32 << i.to_u32())) } } }
-    .None
+    std.json.encode(all)
+}
+/// Binds all as the game has it.
+pub fn Actions.forget_own(mut a: Actions) {
+    a.own.clear()
+    a.bindings = a.given.clone()
+    a.changes += 1
 }
 
-/// Binds the actions as a JSON text says, in place of how they were bound.
-pub fn Actions.bind(mut a: Actions, text: str) fails { Mistake } {
+priv fn Actions.read(a: Actions, text: str) -> Vec<Binding> fails { Mistake } {
     let all: Vec<Binding> = []
     let said = try { std.json.decode<Map<str, Vec<str>>>(text)? } catch { e => fail Mistake { line: e.location(std.bytes.of_str(text)).line, message: e.format() } }
     for name in said.keys_view() {
@@ -83,9 +114,8 @@ pub fn Actions.bind(mut a: Actions, text: str) fails { Mistake } {
             all.push(Binding { action, control, scale })
         }
     }
-    a.bindings = move all
+    all
 }
-
 /// The first line that has this in quotes.
 priv fn line_of(text: str, word: str) -> u64 {
     let lines = text.lines()
@@ -93,15 +123,90 @@ priv fn line_of(text: str, word: str) -> u64 {
     1
 }
 
-priv fn read(d: Devices, c: Control) -> f32 {
+priv fn Actions.way(a: Actions, name: str) -> Option<Way> {
+    let sign: f32 = if name.starts_with("+") { 1.0 } else if name.starts_with("-") { -1.0 } else { 0.0 }
+    let .Some(action) = a.find(if sign == 0.0 { name } else { name[1..] }) else { return .None }
+    .Some(Way { action, sign })
+}
+priv fn Actions.first(a: Actions, w: Way, is_pad: bool) -> Option<Control> {
+    for b in a.bindings { if w.has(b) && b.control.is_of_pad() == is_pad { return .Some(b.control) } }
+    .None
+}
+
+/// What is written on the first button of an action, for hints: that of a pad if one was touched last, else of the keys and the
+/// mouse. `-move.x` is one way of an action, and `move` is both `move.x` and `move.y`: such as `WASD`, or `LEFT STICK`.
+pub fn Actions.button(a: Actions, name: str) -> str {
+    let .Some(across) = a.find("$name.x") else {
+        let .Some(w) = a.way(name) else { return "?" }
+        if a.first(w, a.is_pad) is .Some(c) { return c.title() }
+        for b in a.bindings { if b.action == w.action && b.control.is_of_pad() == a.is_pad { return b.control.title() } }
+        return "-"
+    }
+    for b in a.bindings {
+        if b.action != across || b.control.is_of_pad() != a.is_pad { continue }
+        if b.control.is_button() { break }
+        return b.control.title()
+    }
+    let all: Vec<str> = []
+    for x in ["+$name.y", "-$name.x", "-$name.y", "+$name.x"] { all.push(a.button(x)) }
+    if all.all({ x => x == "-" }) { return "-" }
+    let together = std.text.join(all, "")
+    if together == "UPLEFTDOWNRIGHT" { "ARROWS" } else if together.len() == 4 { together } else { std.text.join(all, " ") }
+}
+
+/// Binds the next button that is pressed to an action, or to one way of it such as `-move.x`, in place of the buttons it had on
+/// that device. Nothing else happens meanwhile. If one of the `others` had this button, it gets the old one in turn. ESC and
+/// START leave all as it is.
+pub fn Actions.listen(mut a: Actions, name: str, others: [str]) {
+    a.wanted = a.way(name)
+    a.others.clear()
+    for x in others { if a.way(x) is .Some(w) { if a.wanted is .Some(me) && me != w { a.others.push(w) } } }
+}
+/// Whether it waits for a button to bind.
+pub fn Actions.is_listening(a: Actions) -> bool { a.wanted is .Some(_) }
+/// Whether it waits for one for this action, or this way of it.
+pub fn Actions.is_listening_to(a: Actions, name: str) -> bool { a.wanted is .Some(w) && a.way(name) is .Some(x) && x == w }
+
+priv fn Actions.give(mut a: Actions, w: Way, c: Control) {
+    let was = a.first(w, c.is_of_pad())
+    for o in a.others.clone() {
+        let has = false
+        for b in a.bindings { if o.has(b) && b.control == c { has = true } }
+        if !has { continue }
+        a.bindings = a.bindings.filter { b => !(o.has(b) && b.control == c) }
+        if was is .Some(old) { a.put_first(o, old) }
+        a.changed(o.action)
+    }
+    a.bindings = a.bindings.filter { b => !(w.has(b) && b.control.is_of_pad() == c.is_of_pad()) }
+    a.put_first(w, c)
+    a.changed(w.action)
+}
+/// The first is what hints name.
+priv fn Actions.put_first(mut a: Actions, w: Way, control: Control) {
+    let all: Vec<Binding> = [Binding { action: w.action, control, scale: if w.sign < 0.0 { -1.0 } else { 1.0 } }]
+    for b in a.bindings { all.push(b) }
+    a.bindings = move all
+}
+priv fn Actions.changed(mut a: Actions, action: u64) {
+    if !a.own.contains(action) { a.own.push(action) }
+    a.changes += 1
+}
+
+priv fn read(d: Devices, c: Control, dead: f32) -> f32 {
     match c {
         .Key(k) => if d.keys[k] || d.tapped[k] { 1.0 } else { 0.0 },
         .Button(b) => if d.buttons[b] || d.clicked[b] { 1.0 } else { 0.0 },
-        .MouseX => d.mouse_x, .MouseY => d.mouse_y, .Wheel => d.wheel,
-        .PadButton(bit) => if d.pad.buttons & bit != 0 { 1.0 } else { 0.0 },
-        .LeftX => d.pad.left_x, .LeftY => d.pad.left_y, .RightX => d.pad.right_x, .RightY => d.pad.right_y,
+        .MouseX => d.mouse_x, .MouseY => d.mouse_y, .AtX => d.at_x, .AtY => d.at_y, .Wheel => d.wheel,
+        .PadButton(i) => if d.pad.buttons >> i & 1 != 0 { 1.0 } else { 0.0 },
+        .LeftX => stick(d.pad.left_x, d.pad.left_y, dead), .LeftY => stick(d.pad.left_y, d.pad.left_x, dead),
+        .RightX => stick(d.pad.right_x, d.pad.right_y, dead), .RightY => stick(d.pad.right_y, d.pad.right_x, dead),
         .LeftTrigger => d.pad.left_trigger, .RightTrigger => d.pad.right_trigger,
     }
+}
+/// One way of a stick with a round dead zone, stretched so that it still begins at 0 and ends at 1.
+priv fn stick(x: f32, other: f32, dead: f32) -> f32 {
+    let far = (x * x + other * other).sqrt()
+    if far <= dead { 0.0 } else { x * ((far - dead) / (0.96 - dead)).min(1.0) / far }
 }
 
 /// Goes on to the next step, with what the devices say.
@@ -109,11 +214,24 @@ pub fn Actions.step(mut a: Actions, d: Devices) {
     a.before = a.now.clone()
     a.is_pad = d.is_pad_last
     for v in mut a.now { v = 0.0 }
-    for b in a.bindings { a.now[b.action] += read(d, b.control) * b.scale }
+    let fresh = d.pressed(a.pad_was)
+    a.pad_was = d.pad
+    if a.is_deaf && d.is_touched() { return }
+    a.is_deaf = false
+    if a.wanted is .Some(w) {
+        if fresh is .Some(c) {
+            a.wanted = .None
+            a.is_deaf = true
+            if c != Control.Key(Key.index(.Escape)) && c.name() != "pad.start" { a.give(w, c) }
+        }
+        return
+    }
+    for b in a.bindings { a.now[b.action] += read(d, b.control, a.dead) * b.scale }
 }
 /// Goes on to the next step, with values from elsewhere.
 pub fn Actions.step_to(mut a: Actions, values: [f32]) {
     a.before = a.now.clone()
+    a.wanted = .None
     for i in 0..a.now.len() { a.now[i] = values[i] }
 }
 @inline pub fn Actions.value(a: Actions, i: u64) -> f32 { a.now[i] }
@@ -121,67 +239,29 @@ pub fn Actions.step_to(mut a: Actions, values: [f32]) {
 @inline pub fn Actions.is_pressed(a: Actions, i: u64) -> bool { a.now[i] > 0.5 && a.before[i] <= 0.5 }
 @inline pub fn Actions.is_released(a: Actions, i: u64) -> bool { a.now[i] <= 0.5 && a.before[i] > 0.5 }
 
-/// The words of a line, without its comment.
-priv fn words_of(line: str) -> Vec<str> {
-    let end = line.find("//") ?? line.len()
-    let text = line[..end].clone().replace("\t", " ").trim()
-    text.split(" ").filter { w => !w.is_empty() }
+/// A direction that is held: it counts at once, and after a while again and again, as in a menu.
+@derive(Copy, Eq) pub struct Held {
+    pub way: i32 = 0
+    pub left: f32 = 0.0
+    /// Seconds until it counts again: the first time, and from then on.
+    pub first: f32 = 0.35
+    pub then: f32 = 0.07
 }
-
-@derive(Copy) priv struct Change { step: u64, line: u64, action: u64, value: f32 }
-
-/// What else is to happen at a step: a word that began with `!`, and those after it.
-pub struct Cue { pub step: u64, pub line: u64, pub words: Vec<str> }
-
-/// What to do, step by step: only the changes are kept.
-pub struct Track {
-    priv changes: Vec<Change> = []
-    pub cues: Vec<Cue> = []
-    /// The step of its last line.
-    pub end: u64 = 0
-    priv last: Vec<f32> = []
-    priv next: u64 = 0
-}
-
-/// One with nothing to do.
-pub fn Track.new() -> Track { Track {} }
-
-pub fn Track.parse(text: str, a: Actions) -> Track fails { Mistake } {
-    let out = Track { last: Vec.filled(a.names.len(), 0.0) }
-    let step: u64 = 0
-    let lines = text.lines()
-    for i in 0..lines.len() {
-        let words = words_of(lines[i])
-        if words.is_empty() { continue }
-        let line = i + 1
-        if words.len() < 2 { fail Mistake { line, message: "a line is written STEP ACTION VALUE, or STEP !CUE ..." } }
-        let is_later = words[0].starts_with("+")
-        let n = try { std.num.parse_u64(if is_later { words[0][1..].clone() } else { words[0].clone() })? } catch { _ => fail Mistake { line, message: "`${words[0]}` is no step" } }
-        step = if is_later { step + n } else { n }
-        if step < out.end { fail Mistake { line, message: "step $step is before the one above" } }
-        out.end = step
-        if words[1].starts_with("!") {
-            let rest: Vec<str> = [words[1][1..].clone()]
-            for k in 2..words.len() { rest.push(words[k].clone()) }
-            out.cues.push(Cue { step, line, words: move rest })
-            continue
-        }
-        if words.len() != 3 { fail Mistake { line, message: "a change is written STEP ACTION VALUE" } }
-        let .Some(action) = a.find(words[1]) else { fail Mistake { line, message: "the game has no action `${words[1]}`" } }
-        let value = (try { std.num.parse_f64(words[2])? } catch { std.Malformed => fail Mistake { line, message: "`${words[2]}` is no number" } }).to_f32()
-        out.changes.push(Change { step, line, action, value })
+/// One that has to be let go before it counts.
+pub fn Held.already(x: f32) -> Held { Held { way: way_in(x), left: std.f32.INFINITY } }
+priv fn way_in(x: f32) -> i32 { if x > 0.5 { 1 } else if x < -0.5 { -1 } else { 0 } }
+/// Goes on, and answers 1 or -1 whenever it counts.
+pub fn Held.step(mut h: Held, x: f32, dt: f32) -> i32 {
+    let way = way_in(x)
+    if way != h.way {
+        h.way = way
+        h.left = h.first
+        return way
     }
-    out
-}
-
-/// Plays the track: the values at a step, by what is above a line of its text. To be asked for each step in turn.
-pub fn Track.play(mut t: Track, step: u64, line: u64) -> [f32] from { t } {
-    while t.next < t.changes.len() && t.changes[t.next].step <= step && t.changes[t.next].line < line {
-        let c = t.changes[t.next]
-        t.last[c.action] = c.value
-        t.next += 1
-    }
-    t.last
+    h.left -= dt
+    if h.left > 0.0 { return 0 }
+    h.left = h.then
+    way
 }
 
 test "any device can do an action" {
@@ -193,9 +273,9 @@ test "any device can do an action" {
     assert a.value(1) == -1.0 && !a.is_down(0)
     d.release()
     d.settle()
-    d.pad = Pad { is_there: true, buttons: 0x1000, left_x: 0.5 }
+    d.pad = Pad { is_there: true, buttons: 0x1000, left_x: 1.0 }
     a.step(d)
-    assert a.value(1) == 0.25 && a.is_pressed(0)
+    assert a.value(1) == 0.5 && a.is_pressed(0)
     a.step(d)
     assert a.is_down(0) && !a.is_pressed(0)
 }
@@ -208,12 +288,64 @@ test "a mistake in a binding says where it is" {
     assert r is .Err(e) && e.line == 3
 }
 
-test "a track plays as it is written" {
-    let a = Actions.new(["jump", "move.x"])
-    let steps: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.125], [1.0, -0.5], [0.0, -0.5]]
-    let t = Track.parse("1 jump 1\n1 move.x 0.125\n2 move.x -0.5\n+1 jump 0", a)?
-    assert t.play(3, 1).to_vec() == steps[0].to_vec()
-    for i in 0..4 { assert t.play(i, 9).to_vec() == steps[i].to_vec() }
-    let cued = Track.parse("3 jump 1\n+4 !shot high up", a)?
-    assert cued.end == 7 && cued.cues[0].step == 7 && cued.cues[0].words == ["shot", "high", "up"]
+priv const SOME: str = r#"{ "jump": ["pad.a", "key.space"], "stick": ["pad.x", "mouse.left", "key.j"], "move.x": ["pad.left.x", "+key.d", "-key.a"], "move.y": ["pad.left.y", "+key.w", "-key.s"], "look.x": ["mouse.x*0.055"], "look.y": ["mouse.y*-0.055"] }"#
+priv fn some() -> Actions fails { Mistake } {
+    let a = Actions.new(["jump", "stick", "move.x", "move.y", "look.x", "look.y"])
+    a.bind(SOME)?
+    a
+}
+
+test "hints name the button that an action has" {
+    let a = some()?
+    assert a.button("jump") == "SPACE" && a.button("stick") == "LEFT CLICK" && a.button("move") == "WASD" && a.button("-move.x") == "A" && a.button("look") == "MOUSE"
+    a.is_pad = true
+    assert a.button("jump") == "A" && a.button("move") == "LEFT STICK" && a.button("look") == "-" && a.button("nothing") == "?"
+}
+
+test "the next button is bound, and whoever had it gets the old one" {
+    let a = some()?
+    let d = Devices {}
+    let all = ["jump", "stick", "+move.x", "-move.x", "+move.y", "-move.y"]
+    d.set_key(.Enter, true)
+    a.step(d)
+    d.settle()
+    a.listen("jump", all)
+    // What was held before is not meant.
+    a.step(d)
+    assert a.is_listening()
+    d.set_key(.Enter, false)
+    d.set_key(.Char('A'), true)
+    a.step(d)
+    d.settle()
+    assert !a.is_listening() && a.button("jump") == "A" && a.button("-move.x") == "SPACE" && a.button("move") == "W SPACE S D" && a.changes == 2
+    // And it does nothing yet.
+    a.step(d)
+    assert a.value(0) == 0.0
+    d.set_key(.Char('A'), false)
+    a.step(d)
+    d.set_key(.Char('A'), true)
+    a.step(d)
+    assert a.is_pressed(0) && a.value(2) == 0.0
+    // The pad still has its own, and all of it can be kept.
+    let b = some()?
+    b.bind_own(a.own_text())?
+    b.bind(SOME)?
+    assert b.button("jump") == "A" && b.button("-move.x") == "SPACE" && b.button("stick") == "LEFT CLICK"
+    b.is_pad = true
+    assert b.button("jump") == "A" && b.button("move") == "LEFT STICK"
+    b.is_pad = false
+    b.forget_own()
+    assert b.button("jump") == "SPACE" && b.own_text() == "{}"
+}
+
+test "a stick has a dead zone, and still goes all the way" {
+    assert stick(0.1, 0.1, 0.16) == 0.0 && stick(0.97, 0.0, 0.16) == 1.0 && (stick(-0.56, 0.0, 0.16) + 0.5).abs() < 0.001
+}
+
+test "what is held counts again and again" {
+    let (h, n): (Held, i32) = (Held { first: 0.5, then: 0.125 }, 0)
+    for _ in 0..17 { n += h.step(1.0, 0.0625) }
+    assert n == 6 && h.step(0.0, 0.01) == 0 && h.step(-1.0, 0.01) == -1
+    let h = Held.already(1.0)
+    for _ in 0..60 { assert h.step(1.0, 0.01) == 0 }
 }

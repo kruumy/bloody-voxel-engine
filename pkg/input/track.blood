@@ -1,0 +1,82 @@
+/// A [[Track]] is what to do at which step, as text. It is what an agent writes to play the game:
+///
+/// ```text
+/// 0 move.y 1      // at step 0, all the way forward
+/// 60 jump 1
+/// +12 jump 0      // 12 steps later
+/// +0 !shot air    // a cue: not for the actions, but for who plays the track
+/// ```
+namespace bve.input
+
+/// The words of a line, without its comment.
+priv fn words_of(line: str) -> Vec<str> {
+    let end = line.find("//") ?? line.len()
+    let text = line[..end].clone().replace("\t", " ").trim()
+    text.split(" ").filter { w => !w.is_empty() }
+}
+
+@derive(Copy) priv struct Change { step: u64, line: u64, action: u64, value: f32 }
+
+/// What else is to happen at a step: a word that began with `!`, and those after it.
+pub struct Cue { pub step: u64, pub line: u64, pub words: Vec<str> }
+
+/// What to do, step by step: only the changes are kept.
+pub struct Track {
+    priv changes: Vec<Change> = []
+    pub cues: Vec<Cue> = []
+    /// The step of its last line.
+    pub end: u64 = 0
+    priv last: Vec<f32> = []
+    priv next: u64 = 0
+}
+
+/// One with nothing to do.
+pub fn Track.new() -> Track { Track {} }
+
+pub fn Track.parse(text: str, a: Actions) -> Track fails { Mistake } {
+    let out = Track { last: Vec.filled(a.names.len(), 0.0) }
+    let step: u64 = 0
+    let lines = text.lines()
+    for i in 0..lines.len() {
+        let words = words_of(lines[i])
+        if words.is_empty() { continue }
+        let line = i + 1
+        if words.len() < 2 { fail Mistake { line, message: "a line is written STEP ACTION VALUE, or STEP !CUE ..." } }
+        let is_later = words[0].starts_with("+")
+        let n = try { std.num.parse_u64(if is_later { words[0][1..].clone() } else { words[0].clone() })? } catch { _ => fail Mistake { line, message: "`${words[0]}` is no step" } }
+        step = if is_later { step + n } else { n }
+        if step < out.end { fail Mistake { line, message: "step $step is before the one above" } }
+        out.end = step
+        if words[1].starts_with("!") {
+            let rest: Vec<str> = [words[1][1..].clone()]
+            for k in 2..words.len() { rest.push(words[k].clone()) }
+            out.cues.push(Cue { step, line, words: move rest })
+            continue
+        }
+        if words.len() != 3 { fail Mistake { line, message: "a change is written STEP ACTION VALUE" } }
+        let .Some(action) = a.find(words[1]) else { fail Mistake { line, message: "the game has no action `${words[1]}`" } }
+        let value = (try { std.num.parse_f64(words[2])? } catch { std.Malformed => fail Mistake { line, message: "`${words[2]}` is no number" } }).to_f32()
+        out.changes.push(Change { step, line, action, value })
+    }
+    out
+}
+
+/// Plays the track: the values at a step, by what is above a line of its text. To be asked for each step in turn.
+pub fn Track.play(mut t: Track, step: u64, line: u64) -> [f32] from { t } {
+    while t.next < t.changes.len() && t.changes[t.next].step <= step && t.changes[t.next].line < line {
+        let c = t.changes[t.next]
+        t.last[c.action] = c.value
+        t.next += 1
+    }
+    t.last
+}
+
+test "a track plays as it is written" {
+    let a = Actions.new(["jump", "move.x"])
+    let steps: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.125], [1.0, -0.5], [0.0, -0.5]]
+    let t = Track.parse("1 jump 1\n1 move.x 0.125\n2 move.x -0.5\n+1 jump 0", a)?
+    assert t.play(3, 1).to_vec() == steps[0].to_vec()
+    for i in 0..4 { assert t.play(i, 9).to_vec() == steps[i].to_vec() }
+    let cued = Track.parse("3 jump 1\n+4 !shot high up", a)?
+    assert cued.end == 7 && cued.cues[0].step == 7 && cued.cues[0].words == ["shot", "high", "up"]
+}

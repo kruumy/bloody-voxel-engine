@@ -1,0 +1,209 @@
+/// Light, air and color, and files of them.
+///
+/// A game can keep its looks in a JSON file, each with a name, and with only what differs from the look that it is `like`, or from
+/// the usual one. A color is `[red, green, blue]` in linear light, or as in a picture, such as `"#7DE08A"`.
+///
+/// ```json
+/// {
+///   "day": { "air": 0.002 },
+///   "night": { "like": "day", "sun_color": [0.1, 0.12, 0.2], "sky_high": "#0A1030", "ambient": 0.3 }
+/// }
+/// ```
+namespace bve.render
+
+/// How the world is seen. All colors are linear.
+@derive(Copy, Eq) pub struct Look {
+    /// The way to the sun, with length 1.
+    pub sun: math.Vec3 = math.Vec3 { x: 0.48, y: 0.72, z: 0.5 }
+    pub sun_color: math.Vec3 = math.Vec3 { x: 1.12, y: 1.0, z: 0.82 }
+    /// How strong the light of the sky is.
+    pub ambient: f32 = 0.72
+    pub sky_high: math.Vec3 = math.Vec3 { x: 0.10, y: 0.33, z: 0.86 }
+    pub sky_low: math.Vec3 = math.Vec3 { x: 0.55, y: 0.80, z: 0.98 }
+    pub mist: math.Vec3 = math.Vec3 { x: 0.70, y: 0.84, z: 0.97 }
+    /// The world sinks into mist below this height.
+    pub mist_height: f32 = -20.0
+    /// How thick the air is.
+    pub air: f32 = 0.0018
+    /// How far each of the three pictures reaches that the sun has. Shadows are sharp in the first, and there are none behind the last.
+    pub shadow_reach: math.Vec3 = math.Vec3 { x: 16.0, y: 52.0, z: 170.0 }
+    /// Where the wind blows, and how strong. Leaves feel it, and so does what asks [[Scene.wind]].
+    pub wind: math.Vec3 = math.Vec3 { x: 0.10, y: 0.0, z: 0.06 }
+    pub exposure: f32 = 1.0
+    pub saturation: f32 = 1.0
+    pub vignette: f32 = 0.35
+    /// How strong the glow around what is bright is.
+    pub bloom: f32 = 0.8
+    /// How far that glow reaches, from 0 to 1. A narrow one has the same light in less room, so it is brighter close by.
+    pub bloom_width: f32 = 0.855
+    /// How bright something has to be to glow, and how bright to do so fully.
+    pub bloom_from: f32 = 1.0
+    pub bloom_full: f32 = 2.2
+    /// How bright voxels are that have light of their own.
+    pub shine: f32 = 2.6
+    /// How bright a `Paint.glow` of 1 is.
+    pub glow: f32 = 2.5
+    /// How much voxels of one color differ: those of things, and those of the ground.
+    pub grain: f32 = 0.05
+    pub ground_grain: f32 = 0.10
+    /// How much the edges of voxels catch the light on top, and how dark they are on the sides.
+    pub edge_light: f32 = 0.12
+    pub edge_dark: f32 = 0.10
+    /// How strong outlines are.
+    pub outline: f32 = 0.9
+    pub outline_color: math.Vec3 = math.Vec3 { x: 0.012, y: 0.010, z: 0.022 }
+    /// How much light from behind there is on what has an outline.
+    pub rim: f32 = 1.0
+    /// How little can be seen through water, how much of the sky is in it, and how much foam is on it.
+    pub water_dense: f32 = 0.80
+    pub water_mirror: f32 = 0.5
+    pub water_foam: f32 = 1.0
+    /// How far red and blue come apart at the border of the picture.
+    pub fringe: f32 = 0.0
+    /// White over everything.
+    pub flash: f32 = 0.0
+    /// Lines at the edges that tell of speed.
+    pub rush: f32 = 0.0
+    /// For the shader of the game, which knows it as `w.own`: see [[Renderer.take_shader]].
+    pub own: math.Vec4 = math.Vec4.ZERO
+    /// How far that shader moves pieces of the ground at most, or they would be left out too early.
+    pub loose: f32 = 0.0
+}
+
+/// What a look has, by name, and how many numbers each is.
+priv const PARTS: [(str, u64); 34] = [
+    ("sun", 3), ("sun_color", 3), ("ambient", 1), ("sky_high", 3), ("sky_low", 3), ("mist", 3), ("mist_height", 1), ("air", 1),
+    ("shadow_reach", 3), ("wind", 3), ("exposure", 1), ("saturation", 1), ("vignette", 1), ("bloom", 1), ("bloom_width", 1),
+    ("bloom_from", 1), ("bloom_full", 1), ("shine", 1), ("glow", 1), ("grain", 1), ("ground_grain", 1), ("edge_light", 1), ("edge_dark", 1),
+    ("outline", 1), ("outline_color", 3), ("rim", 1), ("water_dense", 1), ("water_mirror", 1), ("water_foam", 1), ("fringe", 1),
+    ("flash", 1), ("rush", 1), ("own", 4), ("loose", 1),
+]
+priv fn one(x: f32) -> math.Vec4 { math.Vec4 { x, y: 0.0, z: 0.0, w: 0.0 } }
+priv fn three(v: math.Vec3) -> math.Vec4 { math.Vec4 { x: v.x, y: v.y, z: v.z, w: 0.0 } }
+priv fn first_three(v: math.Vec4) -> math.Vec3 { math.Vec3.new(v.x, v.y, v.z) }
+priv fn Look.part(l: Look, i: u64) -> math.Vec4 {
+    match i {
+        0 => three(l.sun), 1 => three(l.sun_color), 2 => one(l.ambient), 3 => three(l.sky_high), 4 => three(l.sky_low), 5 => three(l.mist),
+        6 => one(l.mist_height), 7 => one(l.air), 8 => three(l.shadow_reach), 9 => three(l.wind), 10 => one(l.exposure), 11 => one(l.saturation),
+        12 => one(l.vignette), 13 => one(l.bloom), 14 => one(l.bloom_width), 15 => one(l.bloom_from), 16 => one(l.bloom_full), 17 => one(l.shine),
+        18 => one(l.glow), 19 => one(l.grain), 20 => one(l.ground_grain), 21 => one(l.edge_light), 22 => one(l.edge_dark), 23 => one(l.outline),
+        24 => three(l.outline_color), 25 => one(l.rim), 26 => one(l.water_dense), 27 => one(l.water_mirror), 28 => one(l.water_foam),
+        29 => one(l.fringe), 30 => one(l.flash), 31 => one(l.rush), 32 => l.own, _ => one(l.loose),
+    }
+}
+priv fn Look.set_part(mut l: Look, i: u64, v: math.Vec4) {
+    match i {
+        0 => l.sun = first_three(v), 1 => l.sun_color = first_three(v), 2 => l.ambient = v.x, 3 => l.sky_high = first_three(v), 4 => l.sky_low = first_three(v),
+        5 => l.mist = first_three(v), 6 => l.mist_height = v.x, 7 => l.air = v.x, 8 => l.shadow_reach = first_three(v), 9 => l.wind = first_three(v),
+        10 => l.exposure = v.x, 11 => l.saturation = v.x, 12 => l.vignette = v.x, 13 => l.bloom = v.x, 14 => l.bloom_width = v.x,
+        15 => l.bloom_from = v.x, 16 => l.bloom_full = v.x, 17 => l.shine = v.x, 18 => l.glow = v.x, 19 => l.grain = v.x, 20 => l.ground_grain = v.x,
+        21 => l.edge_light = v.x, 22 => l.edge_dark = v.x, 23 => l.outline = v.x, 24 => l.outline_color = first_three(v), 25 => l.rim = v.x,
+        26 => l.water_dense = v.x, 27 => l.water_mirror = v.x, 28 => l.water_foam = v.x, 29 => l.fringe = v.x, 30 => l.flash = v.x,
+        31 => l.rush = v.x, 32 => l.own = v, _ => l.loose = v.x,
+    }
+}
+
+/// Part of the way from one look to another: all of it, or nothing if `much` is 0.
+pub fn Look.lerp(a: Look, b: Look, much: f32) -> Look {
+    if much <= 0.0 { return a }
+    if much >= 1.0 { return b }
+    let out = a
+    for i in 0..PARTS.len() {
+        let (from, to) = (a.part(i), b.part(i))
+        out.set_part(i, from.add(to.sub(from).scale(much)))
+    }
+    out
+}
+
+/// Which line of a file of looks is wrong, and why.
+@derive(Eq) pub struct LookMistake { pub line: u64, pub message: str }
+pub fn LookMistake.text(e: LookMistake) -> str { "line ${e.line}: ${e.message}" }
+
+/// Reads a file of looks.
+pub fn read_looks(text: str) -> Map<str, Look> fails { LookMistake } {
+    let bytes = std.bytes.of_str(text)
+    try { looks_in(text)? } catch {
+        LookMistake { line, message } => fail LookMistake { line, message }
+        std.json.Bad { at, field, expected, found } => {
+            let e = std.json.Bad { at, field, expected, found }
+            fail LookMistake { line: e.location(bytes).line, message: e.format() }
+        }
+    }
+}
+priv fn looks_in(text: str) -> Map<str, Look> fails { LookMistake, std.json.Bad } {
+    let bytes = std.bytes.of_str(text)
+    // What follows is quick, and trusts what it reads.
+    let _ = std.json.format_pretty(text)?
+    let all: Map<str, Look> = Map.new()
+    let looks = std.json.Cursor.new(bytes)
+    while looks.next_field()? is .Some(entry) {
+        let (called, look) = (std.text.from_utf8_lossy(entry.key_raw), Look {})
+        let parts = entry.value
+        while parts.next_field()? is .Some(f) {
+            let name = std.text.from_utf8_lossy(f.key_raw)
+            let line = line_of(text, called, name)
+            if name == "like" {
+                let other = f.value.as_str()?
+                let .Some(known) = all.lookup_str(other) else { fail LookMistake { line, message: "there is no look `$other` above it" } }
+                look = known
+                continue
+            }
+            let found: Option<u64> = .None
+            for i in 0..PARTS.len() { if PARTS[i].0 == name { found = .Some(i) } }
+            let .Some(i) = found else { fail LookMistake { line, message: "a look has no `$name`" } }
+            let .Some(v) = (try numbers_of(f.value, PARTS[i].1)).ok() else { fail LookMistake { line, message: if PARTS[i].1 == 1 { "`$name` is a number" } else if PARTS[i].1 == 3 { "`$name` is [x, y, z] or a color" } else { "`$name` is [x, y, z, w]" } } }
+            look.set_part(i, v)
+            if name == "sun" { look.sun = look.sun.normalize_or_zero() }
+        }
+        all.insert(move called, look)
+    }
+    all
+}
+/// The line of a part of a look.
+priv fn line_of(text: str, look: str, part: str) -> u64 {
+    let (lines, is_in) = (text.lines(), false)
+    for i in 0..lines.len() {
+        if lines[i].contains("\"$look\"") { is_in = true }
+        if is_in && lines[i].contains("\"$part\"") { return i + 1 }
+    }
+    1
+}
+priv fn numbers_of(c: std.json.Cursor, n: u64) -> math.Vec4 fails { std.json.Bad, std.Malformed, std.Overflow } {
+    if n == 1 { return one(c.as_f64()?.to_f32()) }
+    if c.kind()? is .Str {
+        let s = c.as_str()?
+        if n != 3 || s.len() != 7 || !s.starts_with("#") { fail std.Malformed { at: 0 } }
+        let v = hex(std.num.parse_i64_radix(s[1..], 16)?.to_u32())
+        return three(math.Vec3.new(v.x.pow(2.2), v.y.pow(2.2), v.z.pow(2.2)))
+    }
+    let (v, many): ([f32; 4], u64) = ([0.0; 4], 0)
+    let all = c
+    while all.next_elem()? is .Some(x) {
+        if many == n { fail std.Malformed { at: 0 } }
+        v[many] = x.as_f64()?.to_f32()
+        many += 1
+    }
+    if many < n { fail std.Malformed { at: 0 } }
+    math.Vec4 { x: v[0], y: v[1], z: v[2], w: v[3] }
+}
+
+test "looks have all their parts, and go over into each other" {
+    let (a, b) = (Look {}, Look {})
+    for i in 0..PARTS.len() {
+        let was = b.part(i)
+        b.set_part(i, math.Vec4 { x: 3.0, y: was.y, z: was.z, w: was.w })
+        assert b.part(i).x == 3.0
+    }
+    assert a.lerp(b, 0.0) == a && a.lerp(b, 1.0) == b && (a.lerp(b, 0.5).air - 1.5009).abs() < 0.001 && a.lerp(b, 0.5).own.x == 1.5
+}
+
+test "a file of looks says what differs, and what is wrong with it" {
+    let all = read_looks("{\n\"day\": { \"air\": 0.5, \"mist\": \"#FF0000\" },\n\"night\": { \"like\": \"day\", \"sky_low\": [1, 2, 3] } }")?
+    let .Some(night) = all.lookup_str("night") else { assert false }
+    assert night.air == 0.5 && night.mist == math.Vec3.X && night.sky_low == math.Vec3.new(1.0, 2.0, 3.0) && night.bloom == Look {}.bloom
+    for (text, wrong) in [("{\n\"day\": { \"aire\": 1 } }", "line 2: a look has no `aire`"), ("{\"day\": { \"air\": [1] } }", "line 1: `air` is a number"), ("{\"day\": { \"mist\": [1, 2] } }", "line 1: `mist` is [x, y, z] or a color"), ("{\"day\": { \"like\": \"dusk\" } }", "line 1: there is no look `dusk` above it")] {
+        let got = (try read_looks(text)).err()
+        let .Some(e) = got else { assert false }
+        assert e.text() == wrong
+    }
+}

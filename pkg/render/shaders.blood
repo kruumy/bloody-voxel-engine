@@ -10,12 +10,19 @@ struct World {
     eye: vec4<f32>,        // and the time
     sun: vec4<f32>,        // the way to it, and how strong the light of the sky is
     sun_color: vec4<f32>,  // and how strong the bloom is
-    sky_high: vec4<f32>,   // and the glitch
+    sky_high: vec4<f32>,   // and how far colors come apart
     sky_low: vec4<f32>,    // and how thick the air is
     mist: vec4<f32>,       // and how high it goes
     splits: vec4<f32>,     // how far each shadow map reaches
     screen: vec4<f32>,     // its size, the exposure, and how strong outlines are
     tone: vec4<f32>,       // saturation, vignette, flash, rush
+    matter: vec4<f32>,     // light of voxels, light of glowing things, how much voxels differ, and those of the ground
+    edges: vec4<f32>,      // light and dark ones, light from behind, and nothing
+    line: vec4<f32>,       // the color of outlines, and nothing
+    wind: vec4<f32>,       // and nothing
+    water: vec4<f32>,      // how dense, how much of a mirror, foam, and nothing
+    bright: vec4<f32>,     // from where to where it glows, and nothing
+    own: vec4<f32>,        // for the shader of the game
 };
 @group(0) @binding(0) var<uniform> w: World;
 
@@ -33,6 +40,15 @@ fn sky(way: vec3<f32>) -> vec3<f32> {
     return c + w.sun_color.rgb * (pow(near_sun, 6.0) * 0.06 + pow(near_sun, 40.0) * 0.10);
 }
 "
+
+/// What a game can put in place of these with a shader of its own: see [[Renderer.take_shader]].
+const HOOKS: [(str, str); 5] = [
+    ("fn own_place(", "p: vec3<f32>, is_ground: bool) -> vec3<f32> { return p; }"),
+    ("fn own_color(", "color: vec3<f32>, cell: vec3<f32>, at: vec3<f32>, is_ground: bool) -> vec3<f32> { return color; }"),
+    ("fn own_sky(", "color: vec3<f32>, way: vec3<f32>) -> vec3<f32> { return color; }"),
+    ("fn own_uv(", "uv: vec2<f32>) -> vec2<f32> { return uv; }"),
+    ("fn own_picture(", "color: vec3<f32>, uv: vec2<f32>, pixel: vec2<i32>) -> vec3<f32> { return color; }"),
+]
 
 /// Pulls the faces of `bve.voxel` out of a buffer: six vertices each, placed by the object that the instance names.
 const FACES: str = "
@@ -81,21 +97,13 @@ fn placed(o: Object, p: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(dot(o.row0, q), dot(o.row1, q), dot(o.row2, q));
 }
 
+// Leaves tremble, and give way to the same gusts as in `Scene.wind`.
 fn windy(p: vec3<f32>, kind: u32) -> vec3<f32> {
-    if (kind != 2u) { return p; }
+    let much = length(w.wind.xyz);
+    if (kind != 2u || much < 0.0001) { return p; }
     let t = w.eye.w;
-    return p + vec3<f32>(sin(t * 1.7 + p.x * 0.35 + p.y * 0.5), 0.0, cos(t * 1.3 + p.z * 0.4 + p.y * 0.45)) * 0.055;
-}
-
-// Far out, the world is not where it should be.
-fn torn(p: vec3<f32>, is_ground: f32) -> vec3<f32> {
-    let g = w.sky_high.w;
-    if (g < 0.02 || is_ground < 0.5) { return p; }
-    let far = smoothstep(24.0, 90.0, distance(p, w.eye.xyz));
-    let slab = floor(p.y * 0.25);
-    let beat = floor(w.eye.w * 3.0);
-    let h = hash3(vec3<f32>(slab, beat, floor(p.x / 48.0) + floor(p.z / 48.0) * 7.0));
-    return p + vec3<f32>(h - 0.5, 0.0, fract(h * 7.3) - 0.5) * step(1.0 - g * 0.32, h) * g * far * 9.0;
+    let gust = sin(t * 1.6 - dot(p, w.wind.xyz) * 0.139 / much);
+    return p + vec3<f32>(sin(t * 1.7 + p.x * 0.35 + p.y * 0.5), 0.0, cos(t * 1.3 + p.z * 0.4 + p.y * 0.45)) * 0.47 * much + w.wind.xyz * gust * abs(gust);
 }
 "
 
@@ -105,7 +113,7 @@ struct Which { at: vec4<u32> };
 @vertex fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> @builtin(position) vec4<f32> {
     let c = corner_of(vertex);
     let o = objects[instance];
-    return w.sun_proj[which.at.x] * vec4<f32>(torn(windy(placed(o, c.local), c.kind), o.look.z), 1.0);
+    return w.sun_proj[which.at.x] * vec4<f32>(own_place(windy(placed(o, c.local), c.kind), o.look.z > 0.5), 1.0);
 }
 "
 
@@ -128,7 +136,7 @@ struct Seen {
     let c = corner_of(vertex);
     let o = objects[instance];
     var out: Seen;
-    out.at = torn(windy(placed(o, c.local), c.kind), o.look.z);
+    out.at = own_place(windy(placed(o, c.local), c.kind), o.look.z > 0.5);
     out.clip = w.view_proj * vec4<f32>(out.at, 1.0);
     out.uv = c.uv;
     out.light = c.light;
@@ -186,28 +194,20 @@ fn hazy(color: vec3<f32>, at: vec3<f32>, far: f32) -> vec3<f32> {
     var color = color_of(v.look.x);
     // Each voxel is one color, a little unlike the next, with an edge that catches the light.
     let cell = floor(select(v.local, v.local + vec3<f32>(o.row0.w, o.row1.w, o.row2.w), is_ground));
-    color *= 1.0 + (hash3(cell + o.look.w) - 0.5) * select(0.05, 0.10, is_ground);
+    color *= 1.0 + (hash3(cell + o.look.w) - 0.5) * select(w.matter.z, w.matter.w, is_ground);
     let inside = min(fract(v.uv), 1.0 - fract(v.uv));
     let wide = max(fwidth(v.uv.x), fwidth(v.uv.y));
     let rim = 1.0 - smoothstep(0.03, 0.03 + max(wide, 0.03), min(inside.x, inside.y));
-    color *= 1.0 + rim * clamp(1.0 - wide * 5.0, 0.0, 1.0) * select(-0.10, 0.12, n.y > 0.5);
+    color *= 1.0 + rim * clamp(1.0 - wide * 5.0, 0.0, 1.0) * select(-w.edges.y, w.edges.x, n.y > 0.5);
     color = mix(color, to_linear(o.tint.rgb), o.tint.a);
-    let g = w.sky_high.w;
-    if (g > 0.05 && is_ground) {
-        // What the world has forgotten is only a pattern.
-        let h = hash3(floor(cell * 0.25) + 3.0);
-        if (h < g * g * 0.42) {
-            let check = (i32(cell.x) + i32(cell.y) + i32(cell.z)) & 1;
-            color = select(vec3<f32>(0.012, 0.010, 0.016), vec3<f32>(0.55, 0.02, 0.45), check == 0);
-        }
-    }
+    color = own_color(color, cell, v.at, is_ground);
     var out = lit(color, v.at, n, v.light, far);
-    if (v.look.y == 1u) { out = color * 2.6; }
-    out += color * o.look.x * 2.5;
+    if (v.look.y == 1u) { out = color * w.matter.x; }
+    out += color * o.look.x * w.matter.y;
     if (o.look.y > 0.0) {
         // Whoever has an outline also has some light from behind, to stand out.
         let way = normalize(w.eye.xyz - v.at);
-        out += w.sky_low.rgb * pow(1.0 - max(dot(n, way), 0.0), 3.0) * 0.22 + color * max(dot(n, way), 0.0) * 0.16;
+        out += w.sky_low.rgb * pow(1.0 - max(dot(n, way), 0.0), 3.0) * 0.22 * w.edges.z + color * max(dot(n, way), 0.0) * 0.16 * w.edges.z;
     }
     return vec4<f32>(hazy(out, v.at, far), o.look.y);
 }
@@ -230,12 +230,13 @@ fn hazy(color: vec3<f32>, at: vec3<f32>, far: f32) -> vec3<f32> {
         let h = hash3(vec3<f32>(col, floor(row / 3.0), 5.0));
         foam = step(0.72, h) * 0.5 + step(0.5, h) * 0.12;
     }
+    foam *= w.water.z;
     color = mix(color, vec3<f32>(0.85, 0.95, 1.0), foam);
     let way = normalize(v.at - w.eye.xyz);
-    let mirror = pow(1.0 - max(dot(-way, n), 0.0), 4.0) * 0.5;
+    let mirror = pow(1.0 - max(dot(-way, n), 0.0), 4.0) * w.water.y;
     var out = lit(color, v.at, n, 1.0, far) * 1.1;
     out = mix(out, sky(reflect(way, n)), mirror);
-    return vec4<f32>(hazy(out, v.at, far), 0.80 + foam * 0.2);
+    return vec4<f32>(hazy(out, v.at, far), w.water.x + foam * (1.0 - w.water.x));
 }
 "
 
@@ -266,15 +267,21 @@ const SKY: str = "
         let far = max(q.x, q.y);
         c += w.sun_color.rgb * (step(far, 0.045) * 2.2 + step(far, 0.065) * 0.35);
     }
-    let g = w.sky_high.w;
-    if (g > 0.02) {
-        // Holes in the sky, and stars that are not stars.
-        let cell = floor(way / max(max(abs(way.x), abs(way.y)), abs(way.z)) * 35.99);
-        let h = hash3(cell + floor(w.eye.w * 0.7) * step(0.93, hash3(cell * 1.7)));
-        c = mix(c, vec3<f32>(0.0), step(1.0 - g * g * 0.35, h));
-        c += vec3<f32>(0.9, 0.2, 0.7) * step(0.9975, h) * g * 1.5;
-    }
+    c = own_sky(c, way);
     return vec4<f32>(c, 0.0);
+}
+"
+
+/// Keeps what is bright enough to glow, at half the size.
+const BRIGHT: str = "
+@group(1) @binding(0) var picture: texture_2d<f32>;
+@group(1) @binding(1) var smooth_sampler: sampler;
+fn tap(uv: vec2<f32>) -> vec3<f32> { return textureSampleLevel(picture, smooth_sampler, uv, 0.0).rgb; }
+@fragment fn fs(v: Cover) -> @location(0) vec4<f32> {
+    let t = 1.0 / vec2<f32>(textureDimensions(picture));
+    let c = (tap(v.uv + t * vec2<f32>(-1.0, -1.0)) + tap(v.uv + t * vec2<f32>(1.0, -1.0)) + tap(v.uv + t * vec2<f32>(-1.0, 1.0)) + tap(v.uv + t)) * 0.25;
+    let high = max(c.r, max(c.g, c.b));
+    return vec4<f32>(min(c * smoothstep(w.bright.x, w.bright.y, high), vec3<f32>(6.0)), 1.0);
 }
 "
 
@@ -283,12 +290,6 @@ const BLOOM: str = "
 @group(0) @binding(0) var picture: texture_2d<f32>;
 @group(0) @binding(1) var smooth_sampler: sampler;
 fn tap(uv: vec2<f32>) -> vec3<f32> { return textureSampleLevel(picture, smooth_sampler, uv, 0.0).rgb; }
-@fragment fn fs_bright(v: Cover) -> @location(0) vec4<f32> {
-    let t = 1.0 / vec2<f32>(textureDimensions(picture));
-    let c = (tap(v.uv + t * vec2<f32>(-1.0, -1.0)) + tap(v.uv + t * vec2<f32>(1.0, -1.0)) + tap(v.uv + t * vec2<f32>(-1.0, 1.0)) + tap(v.uv + t)) * 0.25;
-    let high = max(c.r, max(c.g, c.b));
-    return vec4<f32>(min(c * smoothstep(1.0, 2.2, high), vec3<f32>(6.0)), 1.0);
-}
 @fragment fn fs_down(v: Cover) -> @location(0) vec4<f32> {
     let t = 1.0 / vec2<f32>(textureDimensions(picture));
     let c = tap(v.uv) * 4.0 + tap(v.uv - t) + tap(v.uv + t) + tap(v.uv + vec2<f32>(t.x, -t.y)) + tap(v.uv + vec2<f32>(-t.x, t.y));
@@ -323,19 +324,10 @@ fn neutral(c0: vec3<f32>) -> vec3<f32> {
 
 @fragment fn fs(v: Cover) -> @location(0) vec4<f32> {
     let size = w.screen.xy;
-    let g = w.sky_high.w;
     let t = w.eye.w;
-    var uv = v.uv;
-    if (g > 0.02) {
-        let beat = floor(t * 9.0);
-        let block = floor(uv * vec2<f32>(18.0, 34.0));
-        let h = hash3(vec3<f32>(block, beat));
-        let quake = step(0.86, hash3(vec3<f32>(beat, 3.0, 1.0)));
-        uv.x += (h - 0.5) * step(1.0 - g * 0.10, h) * quake * 0.10;
-        uv.x += (hash3(vec3<f32>(floor(uv.y * 220.0), beat, 9.0)) - 0.5) * 0.004 * g * g;
-    }
+    let uv = own_uv(v.uv);
     let middle = uv - 0.5;
-    let split = g * 0.006 + w.tone.w * 0.0035;
+    let split = w.sky_high.w + w.tone.w * 0.0035;
     var c = vec3<f32>(
         textureSampleLevel(picture, smooth_sampler, uv + middle * split, 0.0).r,
         textureSampleLevel(picture, smooth_sampler, uv, 0.0).g,
@@ -354,7 +346,7 @@ fn neutral(c0: vec3<f32>) -> vec3<f32> {
         let other_depth = textureLoad(depth, p, 0);
         if (abs(other - own) > 0.01 && other > 0.0 && other_depth > own_depth) { edge = max(edge, clamp(other_depth * 420.0 - 0.15, 0.0, 1.0)); }
     }
-    c = mix(c, vec3<f32>(0.012, 0.010, 0.022), edge * w.screen.w);
+    c = mix(c, w.line.rgb, edge * w.screen.w);
     c += textureSampleLevel(bloom, smooth_sampler, uv, 0.0).rgb * w.sun_color.w;
     c = neutral(c * w.screen.z);
     let grey = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
@@ -369,7 +361,7 @@ fn neutral(c0: vec3<f32>) -> vec3<f32> {
         c += vec3<f32>(1.0) * step(0.93, ray) * out * w.tone.w * 0.22;
     }
     c = mix(c, vec3<f32>(1.0), w.tone.z);
-    if (g > 0.02) { c *= 1.0 - 0.10 * g * f32(here.y & 1); }
+    c = own_picture(c, uv, here);
     c = pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
     return vec4<f32>(c, dot(c, vec3<f32>(0.299, 0.587, 0.114)));
 }

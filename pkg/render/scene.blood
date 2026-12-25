@@ -45,36 +45,6 @@ pub fn Mesh.is_empty(m: Mesh) -> bool { m.solid + m.water == 0 }
 /// A camera that looks at a place.
 pub fn Camera.looking_at(eye: math.Vec3, at: math.Vec3, angle: f32 = 0.9) -> Camera { Camera { eye, way: at.sub(eye).normalize_or_zero(), angle } }
 
-/// Light, air and color. All colors are linear.
-@derive(Copy) pub struct Look {
-    /// The way to the sun, with length 1.
-    pub sun: math.Vec3 = math.Vec3 { x: 0.48, y: 0.72, z: 0.5 }
-    pub sun_color: math.Vec3 = math.Vec3 { x: 1.12, y: 1.0, z: 0.82 }
-    /// How strong the light of the sky is.
-    pub ambient: f32 = 0.72
-    pub sky_high: math.Vec3 = math.Vec3 { x: 0.10, y: 0.33, z: 0.86 }
-    pub sky_low: math.Vec3 = math.Vec3 { x: 0.55, y: 0.80, z: 0.98 }
-    pub mist: math.Vec3 = math.Vec3 { x: 0.70, y: 0.84, z: 0.97 }
-    /// The world sinks into mist below this height.
-    pub mist_height: f32 = -20.0
-    /// How thick the air is.
-    pub air: f32 = 0.0018
-    pub exposure: f32 = 1.0
-    pub saturation: f32 = 1.0
-    pub vignette: f32 = 0.35
-    /// How strong the glow around what is bright is.
-    pub bloom: f32 = 0.8
-    /// How far that glow reaches, from 0 to 1. A narrow one has the same light in less room, so it is brighter close by.
-    pub bloom_width: f32 = 0.855
-    pub outline: f32 = 0.9
-    /// How far the world has come apart, up to 1.
-    pub glitch: f32 = 0.0
-    /// White over everything.
-    pub flash: f32 = 0.0
-    /// Lines at the edges that tell of speed.
-    pub rush: f32 = 0.0
-}
-
 /// One thing, as it was put into the scene.
 @derive(Copy) priv struct Thing { mesh: Mesh, at: math.Transform, paint: Paint, middle: math.Vec3, radius: f32 }
 
@@ -122,6 +92,13 @@ pub fn Scene.aspect(s: Scene) -> f32 { s.width / s.height.max(1.0) }
 /// Whether a ball can be in the picture: to be asked before working out much about something small. The camera has to be there.
 pub fn Scene.sees(s: Scene, middle: math.Vec3, radius: f32) -> bool { s.camera.sees(middle, radius, s.aspect()) }
 
+/// How far the wind bends what stands there, in gusts that go through the world the way it blows. Set the look before.
+pub fn Scene.wind(s: Scene, at: math.Vec3) -> math.Vec3 {
+    let w = s.look.wind
+    let gust = (s.time * 1.6 - at.dot(w) * 0.139 / w.length().max(0.0001)).sin()
+    w.scale(gust * gust.abs())
+}
+
 /// Where a point is in a picture of this size, and how far away. `.None` if it is behind.
 pub fn Camera.project(c: Camera, p: math.Vec3, width: f32, height: f32) -> Option<math.Vec3> {
     let right = c.way.cross(c.up).normalize_or_zero()
@@ -131,6 +108,24 @@ pub fn Camera.project(c: Camera, p: math.Vec3, width: f32, height: f32) -> Optio
     if far < 0.1 { return .None }
     let k = height * 0.5 / (c.angle * 0.5).tan() / far
     .Some(math.Vec3.new(width * 0.5 + d.dot(right) * k, height * 0.5 - d.dot(up) * k, far))
+}
+
+/// Where to mark something in a picture of this size: at its own place, or at the edge if that is out of the picture, and then also
+/// which way it is from there. `edge` is how far the marks stay from the border.
+pub fn Camera.mark(c: Camera, at: math.Vec3, w: f32, h: f32, edge: f32) -> (math.Vec2, Option<math.Vec2>) {
+    let right = c.way.cross(c.up).normalize_or_zero()
+    let d = at.sub(c.eye)
+    let (x, y, far) = (d.dot(right), d.dot(right.cross(c.way)), d.dot(c.way))
+    let k = h * 0.5 / (c.angle * 0.5).tan()
+    let (long, high) = (w * 0.5 - edge, h * 0.5 - edge)
+    if far > 0.1 {
+        let p = math.Vec2 { x: x * k / far, y: -y * k / far }
+        if p.x.abs() <= long && p.y.abs() <= high { return (math.Vec2 { x: w * 0.5 + p.x, y: h * 0.5 + p.y }, .None) }
+    }
+    // What is behind is to one side, never above.
+    let way = math.Vec3.new(if x.abs() < 0.01 { 0.01 } else { x }, if far > 0.1 { -y } else { 0.0 }, 0.0).normalize_or_zero()
+    let u = (long / way.x.abs().max(0.0001)).min(high / way.y.abs().max(0.0001))
+    (math.Vec2 { x: w * 0.5 + way.x * u, y: h * 0.5 + way.y * u }, .Some(math.Vec2 { x: way.x, y: way.y }))
 }
 
 /// Whether a ball can be in a picture so many times as wide as high.
@@ -162,8 +157,9 @@ fn Scene.arrange(s: Scene, suns: [math.Mat4], aspect: f32, most: u64, mut o: Ord
     let ways: Vec<u8> = Vec.with_capacity(s.things.len())
     for t in s.things {
         let is_near = t.paint.far <= 0.0 || t.middle.distance_sq(s.camera.eye) <= t.paint.far * t.paint.far
-        let is_seen = is_near && s.camera.sees(t.middle, t.radius, aspect)
-        let is_shadow = is_near && t.paint.casts && t.mesh.solid > 0 && suns.any({ m => is_lit(m, t.middle, t.radius) })
+        let radius = t.radius + if t.paint.is_ground { s.look.loose } else { 0.0 }
+        let is_seen = is_near && s.camera.sees(t.middle, radius, aspect)
+        let is_shadow = is_near && t.paint.casts && t.mesh.solid > 0 && suns.any({ m => is_lit(m, t.middle, radius) })
         ways.push((if is_seen { 1u8 } else { 0 }) | (if is_shadow { 2u8 } else { 0 }))
     }
     let from: u64 = 0
@@ -229,4 +225,14 @@ test "a wide picture has more in it, and what is out of it goes but for its shad
     assert o.count == 3 && o.seen == 2 && o.left_out == 0
     s.arrange([sun], s.aspect(), 1, mut o)
     assert o.count == 1 && o.left_out == 2
+}
+
+test "what is ahead is marked where it is, and all else at the edge that is nearer to it" {
+    let c = Camera { eye: math.Vec3.ZERO, way: math.Vec3.NEG_Z }
+    let (a, on) = c.mark(math.Vec3.new(0.0, 0.0, -50.0), 1600.0, 900.0, 60.0)
+    assert on is .None && (a.x - 800.0).abs() < 0.1 && (a.y - 450.0).abs() < 0.1
+    for (x, z) in [(80.0f32, -5.0f32), (3.0, 60.0), (-80.0, -5.0), (-3.0, 60.0)] {
+        let (p, way) = c.mark(math.Vec3.new(x, 10.0, z), 1600.0, 900.0, 60.0)
+        assert way is .Some(to) && to.x * x > 0.0 && (p.x - 800.0) * x > 0.0 && p.x > 59.0 && p.x < 1541.0 && p.y > 59.0 && p.y < 841.0
+    }
 }

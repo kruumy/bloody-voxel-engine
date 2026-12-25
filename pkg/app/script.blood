@@ -253,6 +253,6 @@ fn help<G: Game>(mut g: G, s: Setup) needs { System } fails { Trouble } {
     print("\nEach line of a script is `STEP ACTION VALUE` or `STEP !CUE ...`. There are ${s.steps} steps in a second, and `+STEP` counts from the line above.\n\nCues:")
     for c in CUES { print("  !${c.0}\n      ${c.1}") }
     print("\nActions, which are 0 until they are changed:\n  ${std.text.join(s.actions, "\n  ")}\n\nOrders, for `!tell`:\n  ${std.text.join(g.orders(), "\n  ")}\n\nFacts, and what they are after the first step:")
-    advance(mut g, a, mut bve.sound.Mixer.new())
+    advance(mut g, mut a, mut bve.sound.Mixer.new())
     for line in facts_of(g).to_text().lines() { print("  $line") }
 }

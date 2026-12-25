@@ -1,0 +1,292 @@
+/// A menu with pages, for keys, mouse and pad alike.
+///
+/// A game says what rows a page has, each time anew, so that they always show how things are:
+///
+/// ```text
+/// fn rows(g: Island, name: str, a: bve.input.Actions) -> Vec<bve.ui.Row> {
+///     if name == "controls" { return [bve.ui.control("jump", "Jump", a), bve.ui.control("-move.x", "Left", a), bve.ui.back("Back")] }
+///     [bve.ui.back("Go on"), bve.ui.slider("music", "Music", g.music), bve.ui.toggle("full", "Fullscreen", g.is_full), bve.ui.page("controls", "Controls")]
+/// }
+/// ```
+///
+/// Every step it asks [[Menu.step]] what whoever plays does with them, and [[Menu.draw]] shows them. The menu is moved with the
+/// actions named in [[ACTIONS]], which the game has beside its own.
+///
+/// Places are from the middle of the picture, right and down, in heights of it: so a step can tell what the pointer is on,
+/// whatever the size of the window.
+namespace bve.ui
+
+/// Left and right, up and down, to choose, to go back, where the pointer is, and its button.
+pub const ACTIONS: [str; 7] = ["menu.x", "menu.y", "menu.choose", "menu.back", "menu.at.x", "menu.at.y", "menu.press"]
+
+pub struct Row {
+    /// What the menu calls it when something was done with it: see [[Said]].
+    pub id: str
+    /// What is written on it.
+    pub name: str
+    pub kind: Kind
+}
+pub enum Kind {
+    Button,
+    /// Goes to the page of its `id`.
+    Page,
+    /// Goes back to the page before, or out of the menu.
+    Back,
+    Slider { value: f32, least: f32, most: f32, step: f32 },
+    Toggle { is_on: bool },
+    Choice { at: u64, of: Vec<str> },
+    /// Binds the action of its `id` to the next button that is pressed.
+    Control { button: str },
+}
+
+pub fn button(id: str, name: str) -> Row { Row { id: id.clone(), name: name.clone(), kind: .Button } }
+pub fn page(id: str, name: str) -> Row { Row { id: id.clone(), name: name.clone(), kind: .Page } }
+pub fn back(name: str) -> Row { Row { id: "", name: name.clone(), kind: .Back } }
+pub fn slider(id: str, name: str, value: f32, least: f32 = 0.0, most: f32 = 1.0, step: f32 = 0.05) -> Row { Row { id: id.clone(), name: name.clone(), kind: .Slider { value, least, most, step } } }
+pub fn toggle(id: str, name: str, is_on: bool) -> Row { Row { id: id.clone(), name: name.clone(), kind: .Toggle { is_on } } }
+pub fn choice(id: str, name: str, at: u64, move of: Vec<str>) -> Row { Row { id: id.clone(), name: name.clone(), kind: .Choice { at, of: move of } } }
+/// `action` is as in `bve.input.Actions.listen`: also one way of it, such as `-move.x`.
+pub fn control(action: str, name: str, a: bve.input.Actions) -> Row { Row { id: action.clone(), name: name.clone(), kind: .Control { button: if a.is_listening_to(action) { "press one" } else { a.button(action) } } } }
+
+/// What a step of the menu came to.
+@derive(Eq) pub enum Said {
+    Nothing,
+    /// Another row is meant now, or there is another page: for a sound.
+    Moved, Turned,
+    /// A button.
+    Chosen(str),
+    /// A slider has a new value, a toggle is 0 or 1, or of a choice it is the one with this number.
+    Set(str, f32),
+    /// It was left.
+    Left,
+}
+
+priv struct Place { name: str, at: u64 = 0 }
+
+pub struct Menu {
+    /// The top of the rows, how high one is if all have room, how much room there is, and how wide they are.
+    pub top: f32 = -0.2025
+    pub tall: f32 = 0.065
+    pub room: f32 = 0.54
+    pub wide: f32 = 0.72
+    /// Where sliders and all other values begin, and how long sliders are.
+    pub from: f32 = -0.01
+    pub long: f32 = 0.24
+    /// The page that is open, and those that led to it.
+    priv way: Vec<Place> = []
+    priv keys: [u64; 7] = [std.u64.MAX; 7]
+    priv across: bve.input.Held = bve.input.Held {}
+    priv up: bve.input.Held = bve.input.Held {}
+    priv x: f32 = 0.0
+    priv y: f32 = 0.0
+    priv is_dragging: bool = false
+    /// How long it has been open, and this page of it.
+    pub time: f32 = 0.0
+    priv since: f32 = 0.0
+    /// Where the light is between the rows, and how new the row under it is, from 1 to 0.
+    priv light: f32 = 0.0
+    priv beat: f32 = 0.0
+}
+
+/// One that is not open.
+pub fn Menu.new() -> Menu { Menu {} }
+
+/// Opens it with its first page. A direction that somebody was running in has to be let go before it counts.
+pub fn Menu.open(a: bve.input.Actions, first: str) -> Menu {
+    let m = Menu { way: [Place { name: first.clone() }] }
+    for i in 0..ACTIONS.len() { m.keys[i] = a.find(ACTIONS[i]) ?? std.u64.MAX }
+    m.across = bve.input.Held.already(m.value(a, 0))
+    m.up = bve.input.Held.already(m.value(a, 1))
+    m.x = m.value(a, 4)
+    m.y = m.value(a, 5)
+    m
+}
+pub fn Menu.is_open(m: Menu) -> bool { !m.way.is_empty() }
+/// The page that is to be seen.
+pub fn Menu.page(m: Menu) -> str { if m.way.is_empty() { "" } else { m.way[m.way.len() - 1].name.clone() } }
+/// The number of the row that is meant.
+pub fn Menu.at(m: Menu) -> u64 { if m.way.is_empty() { 0 } else { m.way[m.way.len() - 1].at } }
+pub fn Menu.close(mut m: Menu) { m.way.clear() }
+
+priv fn Menu.value(m: Menu, a: bve.input.Actions, i: u64) -> f32 { if m.keys[i] < a.names.len() { a.value(m.keys[i]) } else { 0.0 } }
+priv fn Menu.is_pressed(m: Menu, a: bve.input.Actions, i: u64) -> bool { m.keys[i] < a.names.len() && a.is_pressed(m.keys[i]) }
+
+priv fn Menu.high(m: Menu, rows: u64) -> f32 { m.tall.min(m.room / rows.to_f32()) }
+/// The middle of a row.
+priv fn Menu.middle(m: Menu, i: f32, rows: u64) -> f32 { m.top + (i + 0.5) * m.high(rows) }
+/// Where the panel behind the rows ends, for what is drawn around it.
+pub fn Menu.bottom(m: Menu, rows: u64) -> f32 { m.top + rows.to_f32() * m.high(rows) + 0.013 }
+priv fn Menu.under_pointer(m: Menu, rows: u64) -> Option<u64> {
+    let i = (m.y - m.top) / m.high(rows)
+    if m.x.abs() > m.wide * 0.5 || i < 0.0 || i >= rows.to_f32() { .None } else { .Some(i.to_u64()) }
+}
+
+/// Goes one step on with the rows of [[Menu.page]], and answers what was done with them.
+pub fn Menu.step(mut m: Menu, rows: [Row], mut a: bve.input.Actions, dt: f32) -> Said {
+    if m.way.is_empty() || rows.is_empty() { return .Nothing }
+    let (deep, at) = (m.way.len(), m.at())
+    let said = m.answer(rows, mut a, dt)
+    let (is_same_page, is_same_row) = (m.way.len() == deep, m.at() == at)
+    m.time += dt
+    m.since = if is_same_page { m.since + dt } else { 0.0 }
+    m.beat = if is_same_page && is_same_row { bve.motion.ease(m.beat, 0.0, 9.0, dt) } else { 1.0 }
+    m.light = if is_same_page { bve.motion.ease(m.light, m.at().to_f32(), 24.0, dt) } else { m.at().to_f32() }
+    if !(said is .Nothing) { return said }
+    if !is_same_page { .Turned } else if !is_same_row { .Moved } else { .Nothing }
+}
+priv fn Menu.answer(mut m: Menu, rows: [Row], mut a: bve.input.Actions, dt: f32) -> Said {
+    if a.is_listening() { return .Nothing }
+    if m.is_pressed(a, 3) { return m.go_back() }
+    let page = m.way.len() - 1
+    // The page may have fewer rows than it had.
+    m.way[page].at = std.num.min(m.way[page].at, rows.len() - 1)
+    // A stick is never quite straight.
+    let (x, y) = (m.value(a, 0), m.value(a, 1))
+    let (across, up) = (m.across.step(if x.abs() > y.abs() { x } else { 0.0 }, dt), m.up.step(if y.abs() >= x.abs() { y } else { 0.0 }, dt))
+    if up > 0 { m.way[page].at = (m.way[page].at + rows.len() - 1) % rows.len() }
+    if up < 0 { m.way[page].at = (m.way[page].at + 1) % rows.len() }
+
+    let (x, y) = (m.value(a, 4), m.value(a, 5))
+    let has_moved = (x - m.x).abs() + (y - m.y).abs() > 0.0005
+    if has_moved {
+        m.x = x
+        m.y = y
+    }
+    let is_press = m.is_pressed(a, 6)
+    if m.value(a, 6) <= 0.5 { m.is_dragging = false }
+    let is_chosen = m.is_pressed(a, 2)
+    if !m.is_dragging { if m.under_pointer(rows.len()) is .Some(i) {
+        if has_moved || is_press { m.way[page].at = i }
+        if is_press { if rows[i].kind is .Slider { .. } { m.is_dragging = true } else { is_chosen = true } }
+    } }
+    let row = rows[m.way[page].at]
+    match row.kind {
+        .Slider { value, least, most, step } => {
+            let to = if m.is_dragging { least + (m.x - m.from) / m.long * (most - least) } else { value + across.to_f32() * step }
+            let to = ((to / step).round() * step).clamp(least, most)
+            if to != value && (m.is_dragging || across != 0) { return .Set(row.id.clone(), to) }
+        }
+        .Toggle { is_on } => if is_chosen || across != 0 { return .Set(row.id.clone(), if is_on { 0.0 } else { 1.0 }) },
+        .Choice { at, of } => {
+            let way = if is_chosen { 1 } else { across }
+            if way != 0 { return .Set(row.id.clone(), ((at.to_i64() + of.len().to_i64() + way.to_i64()) % of.len().to_i64()).to_f32()) }
+        }
+        .Button => if is_chosen { return .Chosen(row.id.clone()) },
+        .Back => if is_chosen { return m.go_back() },
+        .Page => if is_chosen { m.way.push(Place { name: row.id.clone() }) },
+        .Control { .. } => if is_chosen {
+            let all: Vec<str> = []
+            for r in rows { if r.kind is .Control { .. } { all.push(r.id.clone()) } }
+            a.listen(row.id, all)
+            return .Turned
+        },
+    }
+    .Nothing
+}
+priv fn Menu.go_back(mut m: Menu) -> Said {
+    let _ = m.way.pop() ?? Place { name: "" }
+    if m.way.is_empty() { .Left } else { .Nothing }
+}
+
+/// How a menu looks.
+@derive(Copy) pub struct Style {
+    pub text: math.Vec4 = math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }
+    /// The row that is meant.
+    pub lit: math.Vec4 = math.Vec4 { x: 1.0, y: 0.76, z: 0.25, w: 1.0 }
+    /// Sliders of the other rows.
+    pub bar: math.Vec4 = math.Vec4 { x: 0.45, y: 0.85, z: 0.3, w: 1.0 }
+    pub panel: math.Vec4 = math.Vec4 { x: 0.03, y: 0.03, z: 0.06, w: 0.55 }
+    /// Over the picture behind it.
+    pub shade: math.Vec4 = math.Vec4 { x: 0.02, y: 0.03, z: 0.06, w: 0.62 }
+}
+
+/// Shows the rows in a picture of this size. `k` is how many pixels a dot of small letters has.
+pub fn Menu.draw(m: Menu, mut ui: bve.render.Ui, rows: [Row], w: f32, h: f32, k: f32, style: Style = Style {}) {
+    ui.rect(0.0, 0.0, w, h, bve.render.fainter(style.shade, (m.time * 8.0).min(1.0)))
+    if m.way.is_empty() || rows.is_empty() { return }
+    let n = rows.len()
+    let high = m.high(n) * h
+    let dot = if high >= 14.0 * k { 1.5 * k } else { k }
+    ui.rect(w * 0.5 - m.wide * 0.5 * h, h * (0.5 + m.top - 0.013), m.wide * h, h * (m.bottom(n) - m.top + 0.013), style.panel, 6.0 * k)
+    ui.rect(w * 0.5 - m.wide * 0.48 * h, h * (0.5 + m.middle(m.light, n)) - high * 0.45, m.wide * 0.96 * h, high * 0.9, bve.render.fainter(style.lit, 0.16 + 0.2 * m.beat), 4.0 * k)
+    for i in 0..n {
+        let r = rows[i]
+        let (y, is_meant) = (h * (0.5 + m.middle(i.to_f32(), n)), i == m.at())
+        let c = if is_meant { style.lit } else { style.text }
+        // They come in one after the other, and the one that is meant steps forward.
+        let left = w * 0.5 - m.wide * 0.44 * h - bve.motion.settling(m.since - i.to_f32() * 0.025) * 26.0 * k + if is_meant { (6.0 + 5.0 * m.beat) * k } else { 0.0 }
+        ui.label(left, y - 4.0 * dot, dot, c, r.name)
+        let x = w * 0.5 + m.from * h
+        match r.kind {
+            .Slider { value, least, most, .. } => {
+                let much = (value - least) / (most - least)
+                ui.bar(x, y - 2.5 * k, m.long * h, k, 10, much, if is_meant { style.lit } else { style.bar }, style.panel)
+                ui.rect(x + much * m.long * h - 2.0 * k, y - 6.0 * k, 4.0 * k, 12.0 * k, style.text, 1.5 * k)
+                ui.label(x + (m.long + 0.02) * h, y - 4.0 * k, k, c, "${(value * 100.0).round().to_u64()}%")
+            }
+            .Toggle { is_on } => {
+                ui.rect(x, y - 4.5 * k, 20.0 * k, 9.0 * k, if is_on { if is_meant { style.lit } else { style.bar } } else { style.panel }, 4.5 * k)
+                ui.rect(x + if is_on { 11.0 * k } else { 0.0 }, y - 4.5 * k, 9.0 * k, 9.0 * k, style.text, 4.5 * k)
+                ui.label(x + 25.0 * k, y - 4.0 * k, k, c, if is_on { "on" } else { "off" })
+            }
+            .Choice { at, of } => ui.label(x, y - 4.0 * k, k, c, "< ${of[at]} >"),
+            .Control { button } => ui.label(w * 0.5 + m.wide * 0.44 * h - bve.render.text_width(dot, button), y - 4.0 * dot, dot, c, button),
+            _ => (),
+        }
+    }
+}
+
+/// Two pages, as a game would have them.
+priv fn some_rows(name: str, music: f32, is_full: bool, a: bve.input.Actions) -> Vec<Row> {
+    if name == "controls" { return [control("jump", "Jump", a), back("Back")] }
+    [back("Go on"), slider("music", "Music", music), toggle("full", "Fullscreen", is_full), choice("size", "Size", 2, ["small", "wide", "huge"]), page("controls", "Controls"), button("quit", "Quit")]
+}
+priv fn some_actions() -> bve.input.Actions {
+    let all = ACTIONS.to_vec()
+    all.push("jump")
+    bve.input.Actions.new(move all)
+}
+/// Does something for one step, and then nothing for another.
+priv fn does(mut m: Menu, mut a: bve.input.Actions, what: [(u64, f32)]) -> Said {
+    let values: Vec<f32> = Vec.filled(ACTIONS.len() + 1, 0.0)
+    for (i, x) in what { values[i] = x }
+    a.step_to(values)
+    let rows = some_rows(m.page(), 0.5, false, a)
+    let said = m.step(rows, mut a, 0.01)
+    // The pointer stays.
+    for i in 0..values.len() { if i != 4 && i != 5 { values[i] = 0.0 } }
+    a.step_to(values)
+    let _ = m.step(some_rows(m.page(), 0.5, false, a), mut a, 0.01)
+    said
+}
+
+test "a menu is moved through with keys" {
+    let a = some_actions()
+    let m = Menu.open(a, "main")
+    let down = [(1u64, -1.0f32)]
+    assert does(mut m, mut a, down) is .Moved && does(mut m, mut a, [(0, -1.0)]) is .Set(id, x) && id == "music" && (x - 0.45).abs() < 0.001
+    assert does(mut m, mut a, down) is .Moved && does(mut m, mut a, [(2, 1.0)]) == Said.Set("full", 1.0)
+    assert does(mut m, mut a, down) is .Moved && does(mut m, mut a, [(0, 1.0)]) == Said.Set("size", 0.0)
+    assert does(mut m, mut a, down) is .Moved && does(mut m, mut a, [(2, 1.0)]) is .Turned && m.page() == "controls" && m.at() == 0
+    assert does(mut m, mut a, [(3, 1.0)]) is .Turned && m.page() == "main" && m.at() == 4
+    assert does(mut m, mut a, down) is .Moved && does(mut m, mut a, [(2, 1.0)]) == Said.Chosen("quit")
+    assert does(mut m, mut a, down) is .Moved && m.at() == 0 && does(mut m, mut a, [(2, 1.0)]) is .Left && !m.is_open()
+}
+
+test "a menu is pointed at with a mouse, and sliders are dragged" {
+    let a = some_actions()
+    let m = Menu.open(a, "main")
+    let y = m.middle(1.0, 6)
+    assert does(mut m, mut a, [(4, 0.05), (5, y)]) is .Moved && m.at() == 1
+    assert does(mut m, mut a, [(4, m.from + m.long * 0.8), (5, y), (6, 1.0)]) is .Set(_, x) && (x - 0.8).abs() < 0.001
+    // Where nothing is, nothing happens.
+    assert does(mut m, mut a, [(4, 0.7), (5, y), (6, 1.0)]) is .Nothing
+    assert does(mut m, mut a, [(4, 0.0), (5, m.middle(5.0, 6)), (6, 1.0)]) == Said.Chosen("quit")
+}
+
+test "a menu can be drawn" {
+    let a = some_actions()
+    let (m, ui) = (Menu.open(a, "main"), bve.render.Ui.new())
+    m.draw(mut ui, some_rows("main", 0.5, true, a), 640.0, 360.0, 1.0)
+    assert ui.count() > 60
+}

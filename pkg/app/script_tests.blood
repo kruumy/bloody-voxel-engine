@@ -12,7 +12,7 @@ impl Game for Ball {
         g.speed = o.number(1)
         ""
     }
-    fn step(mut g: Ball, a: bve.input.Actions, mut m: bve.sound.Mixer) {
+    fn step(mut g: Ball, mut a: bve.input.Actions, mut m: bve.sound.Mixer) {
         if g.y <= 0.0 && a.is_pressed(0) {
             g.speed = 1.0
             g.jumps += 1
@@ -24,7 +24,7 @@ impl Game for Ball {
             g.speed = 0.0
         }
     }
-    fn draw(mut g: Ball, mut meshes: bve.render.Store, mut s: bve.render.Scene, between: f32) {}
+    fn draw(mut g: Ball, mut meshes: bve.render.Store, mut s: bve.render.Scene, a: bve.input.Actions, between: f32) {}
     fn facts(g: Ball, mut f: Facts) {
         f.number("ball.y", g.y)
         f.number("jumps", g.jumps.to_f32())
@@ -43,7 +43,7 @@ priv fn went(text: str) -> Went needs { std.sys.Stdio } fails { bve.input.Mistak
     let out = Went {}
     while !s.is_over() {
         s.act(mut a)
-        g.step(a, mut m)
+        g.step(mut a, mut m)
         while s.look(mut g, out.steps) is .Some(w) { out.wants.push("${out.steps} ${match w { .Shot(name) => name.clone(), .Sound(name) => name.clone(), .Frame(i) => "frame" }}") }
         s.go_on()
         out.steps += 1

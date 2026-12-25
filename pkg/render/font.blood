@@ -32,17 +32,20 @@ fn glyph(c: u8) -> (u32, u32) {
 }
 
 /// Flat things over the picture: text, and rectangles with round corners. Lengths are in pixels from the upper left.
-pub struct Ui { priv bytes: Vec<u8> = [], priv count: u32 = 0 }
+pub struct Ui { priv bytes: Vec<u8> = [], priv marks: u32 = 0 }
 
+pub fn Ui.new() -> Ui { Ui {} }
+/// How many letters and rectangles there are.
+pub fn Ui.count(u: Ui) -> u64 { u.marks.to_u64() }
 pub fn Ui.clear(mut u: Ui) {
     u.bytes.clear()
-    u.count = 0
+    u.marks = 0
 }
 
 priv fn Ui.push(mut u: Ui, x: f32, y: f32, w: f32, h: f32, color: math.Vec4, data: [u32; 4]) {
     for v in [x, y, w, h, color.x, color.y, color.z, color.w] { u.bytes.push_u32_le(v.to_bits()) }
     for v in data { u.bytes.push_u32_le(v) }
-    u.count += 1
+    u.marks += 1
 }
 
 pub fn Ui.rect(mut u: Ui, x: f32, y: f32, w: f32, h: f32, color: math.Vec4, radius: f32 = 0.0) { u.push(x, y, w, h, color, [0, 0, 1, radius.to_bits()]) }
@@ -62,4 +65,17 @@ pub fn Ui.label(mut u: Ui, x: f32, y: f32, dot: f32, color: math.Vec4, text: str
     for (dx, dy) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (1.0, 1.0)] { u.text(x + dx * dot * 0.8, y + dy * dot * 0.8, dot, dark, text) }
     u.text(x, y, dot, color, text)
 }
+/// The same with its middle at `x`.
+pub fn Ui.centered(mut u: Ui, x: f32, y: f32, dot: f32, color: math.Vec4, text: str) { u.label(x - text.len().to_f32() * 6.0 * dot * 0.5, y, dot, color, text) }
+/// A bar on a dark ground that shows how much there is of something, from 0 to 1. It has joints, as bamboo has.
+pub fn Ui.bar(mut u: Ui, x: f32, y: f32, long: f32, dot: f32, joints: u64, much: f32, color: math.Vec4, ground: math.Vec4) {
+    u.rect(x - 2.0 * dot, y - 2.0 * dot, long + 4.0 * dot, 9.0 * dot, ground, 4.0 * dot)
+    let joint = long / joints.to_f32()
+    for i in 0..joints {
+        let part = (much * joints.to_f32() - i.to_f32()).clamp(0.0, 1.0)
+        if part > 0.0 { u.rect(x + i.to_f32() * joint, y, (joint - dot) * part, 5.0 * dot, color, 1.5 * dot) }
+    }
+}
+/// The same color, seen through as much.
+pub fn fainter(c: math.Vec4, a: f32) -> math.Vec4 { math.Vec4 { w: c.w * a, ..c } }
 pub fn text_width(dot: f32, text: str) -> f32 { (text.len().to_f32() * 6.0 - 1.0) * dot }

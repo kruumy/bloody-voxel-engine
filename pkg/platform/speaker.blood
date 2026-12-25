@@ -1,4 +1,4 @@
-/// The speakers.
+/// The speakers: with `waveOut` on Windows, ALSA on Linux, which PipeWire and PulseAudio stand in for, and an audio queue on macOS.
 namespace bve.platform
 
 /// Frames in a block, and how many blocks go round.
@@ -8,62 +8,139 @@ priv const HEADER: u64 = 48
 
 /// The speakers, if there are any. What they are given is heard within a twentieth of a second.
 pub linear struct Speaker {
-    priv out: u64
-    /// Its headers, and then its blocks: the system reads them while they wait.
-    priv memory: u64
-    /// In blocks.
+    priv library: u64 = 0
+    priv out: u64 = 0
+    /// On Windows its headers, and then its blocks: the system reads them while they wait.
+    priv memory: u64 = 0
+    /// Those of macOS.
+    priv buffers: [u64; 32] = [0; 32]
+    /// How many frames the system takes at most, on Linux.
+    priv room: u64 = 0
+    /// In blocks, and the frame after the last one.
     priv written: u64 = 0
+    priv end: u64 = 0
 }
 
+/// macOS calls it when a block was heard. Nothing has to be done then, but it wants somebody to tell.
+@c_fn("bve_platform_played")
+pub fn was_played(_user: u64, _queue: u64, _buffer: u64) {}
+
 pub fn Speaker.open() -> Speaker needs { Native } {
-    let out = WaveOut {}
-    let memory: u64 = 0
+    let (l, out, memory, room): (u64, Address, u64, u64) = (0, Address {}, 0, 0)
+    let buffers: [u64; 32] = [0; 32]
     if std.os.target() is std.os.Os.Windows {
         // `WAVE_MAPPER`: the one that the person chose.
-        if Native.wave_open(mut out, 0xFFFF_FFFF, WaveFormat {}, 0, 0, 0) != 0 { out.handle = 0 }
-        if out.handle != 0 {
+        if Native.wave_open(mut out, 0xFFFF_FFFF, WaveFormat {}, 0, 0, 0) != 0 { out.at = 0 }
+        if out.at != 0 {
             memory = Native.zeroed(BLOCKS, HEADER + BLOCK * 4)
             for i in 0..BLOCKS {
                 let header: [u64; 6] = [memory + BLOCKS * HEADER + i * BLOCK * 4, BLOCK * 4, 0, 0, 0, 0]
                 let _ = Native.put(memory + i * HEADER, header, HEADER)
-                let _ = Native.wave_prepare(out.handle, memory + i * HEADER, HEADER.to_u32())
+                let _ = Native.wave_prepare(out.at, memory + i * HEADER, HEADER.to_u32())
             }
         }
     }
-    Speaker { out: out.handle, memory }
+    if std.os.target() is std.os.Os.Linux {
+        l = library(c"libasound.so.2")
+        // To play, without waiting.
+        if l != 0 && Native.alsa_open(symbol(l, c"snd_pcm_open"), mut out, c"default", 0, 1) >= 0 {
+            // `SND_PCM_FORMAT_S16_LE`, `SND_PCM_ACCESS_RW_INTERLEAVED`, two channels, another rate if it has to be, a tenth of a second.
+            let (size, period): ([u64; 1], [u64; 1]) = ([0], [0])
+            if Native.alsa_set(symbol(l, c"snd_pcm_set_params"), out.at, 2, 3, 2, bve.sound.RATE, 1, 100000) < 0 || Native.alsa_size(symbol(l, c"snd_pcm_get_params"), out.at, mut size, mut period) < 0 {
+                let _ = Native.call1(symbol(l, c"snd_pcm_close"), out.at)
+                out.at = 0
+            }
+            room = size[0]
+        } else { out.at = 0 }
+    }
+    if std.os.target() is std.os.Os.MacOs {
+        l = library(c"/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox")
+        if l != 0 && Native.queue_new(symbol(l, c"AudioQueueNewOutput"), QueueFormat {}, Native.played().raw(), 0, 0, 0, 0, mut out) != 0 { out.at = 0 }
+        if out.at != 0 {
+            for i in 0..BLOCKS {
+                let b = Address {}
+                if Native.queue_buffer(symbol(l, c"AudioQueueAllocateBuffer"), out.at, (BLOCK * 4).to_u32(), mut b) != 0 { out.at = 0 }
+                buffers[i] = b.at
+            }
+        }
+    }
+    Speaker { library: l, out: out.at, memory, buffers, room }
 }
 
 /// Goes on with what the mixer has, as far as it is time.
 pub fn Speaker.feed(mut s: Speaker, mut m: bve.sound.Mixer, ahead: u64 = 5) needs { Native } {
     if s.out == 0 { return }
+    let waiting = s.waiting()
+    for _ in waiting..std.num.max(ahead, waiting) {
+        let samples = m.mix(BLOCK)
+        let words: Vec<u64> = Vec.with_capacity(BLOCK / 2)
+        for i in 0..BLOCK / 2 {
+            let w: u64 = 0
+            for k in 0..4u64 { w |= bve.sound.sample16(samples[i * 4 + k]).to_u64() << (k * 16).to_u32() }
+            words.push(w)
+        }
+        s.write(words)
+        s.written += 1
+        s.end += BLOCK
+    }
+}
+
+/// How many blocks were not heard yet.
+priv fn Speaker.waiting(mut s: Speaker) -> u64 needs { Native } {
+    let heard: u64 = 0
     if std.os.target() is std.os.Os.Windows {
         let t = WaveTime {}
         let _ = Native.wave_at(s.out, mut t, 12)
-        let played = if t.kind == 4 { t.value.to_u64() / 4 } else { t.value.to_u64() }
-        let waiting = (s.written * BLOCK).saturating_sub(played) / BLOCK
-        // After a long wait it goes on from now.
-        for _ in waiting..std.num.max(ahead, waiting) {
-            let samples = m.mix(BLOCK)
-            let words: Vec<u64> = Vec.with_capacity(BLOCK / 2)
-            for i in 0..BLOCK / 2 {
-                let w: u64 = 0
-                for k in 0..4u64 { w |= bve.sound.sample16(samples[i * 4 + k]).to_u64() << (k * 16).to_u32() }
-                words.push(w)
-            }
-            let i = s.written % BLOCKS
-            let _ = Native.put(s.memory + BLOCKS * HEADER + i * BLOCK * 4, words, BLOCK * 4)
-            let _ = Native.wave_write(s.out, s.memory + i * HEADER, HEADER.to_u32())
-            s.written += 1
-        }
+        heard = if t.kind == 4 { t.value.to_u64() / 4 } else { t.value.to_u64() }
+    }
+    if std.os.target() is std.os.Os.Linux {
+        let free = Native.call1(symbol(s.library, c"snd_pcm_avail_update"), s.out).to_i64()
+        if free >= 0 { return s.room.saturating_sub(free.to_u64()) / BLOCK }
+        // It ran dry, or the computer slept.
+        let _ = Native.alsa_recover(symbol(s.library, c"snd_pcm_recover"), s.out, free.to_i32(), 1)
+        return 0
+    }
+    if std.os.target() is std.os.Os.MacOs {
+        let t: [f64; 8] = [0.0; 8]
+        // As long as it did not begin, nothing was heard.
+        if Native.queue_at(symbol(s.library, c"AudioQueueGetCurrentTime"), s.out, 0, mut t, 0) == 0 { heard = t[0].max(0.0).to_u64() }
+    }
+    // After a long wait it goes on from now.
+    s.end = std.num.max(s.end, heard)
+    (s.end - heard) / BLOCK
+}
+
+priv fn Speaker.write(s: Speaker, words: [u64]) needs { Native } {
+    let i = s.written % BLOCKS
+    if std.os.target() is std.os.Os.Windows {
+        let _ = Native.put(s.memory + BLOCKS * HEADER + i * BLOCK * 4, words, BLOCK * 4)
+        let _ = Native.wave_write(s.out, s.memory + i * HEADER, HEADER.to_u32())
+    }
+    if std.os.target() is std.os.Os.Linux {
+        let wrote = Native.alsa_write(symbol(s.library, c"snd_pcm_writei"), s.out, words, BLOCK)
+        if wrote < 0 { let _ = Native.alsa_recover(symbol(s.library, c"snd_pcm_recover"), s.out, wrote.to_i32(), 1) }
+        // Of itself it would only begin when it is full: `SND_PCM_STATE_PREPARED`.
+        if Native.call1(symbol(s.library, c"snd_pcm_state"), s.out) & 0xFFFF_FFFF == 2 { let _ = Native.call1(symbol(s.library, c"snd_pcm_start"), s.out) }
+    }
+    if std.os.target() is std.os.Os.MacOs {
+        // `AudioQueueBuffer`: how much there is room for, where, and how much is in it.
+        let b: [u64; 3] = [0; 3]
+        let _ = Native.mac_get(mut b, s.buffers[i], 24)
+        let _ = Native.mac_put(b[1], words, BLOCK * 4)
+        let _ = Native.mac_put(s.buffers[i] + 16, [BLOCK * 4], 4)
+        let _ = Native.queue_put(symbol(s.library, c"AudioQueueEnqueueBuffer"), s.out, s.buffers[i], 0, 0)
+        if s.written == 0 { let _ = Native.call2(symbol(s.library, c"AudioQueueStart"), s.out, 0) }
     }
 }
 
 /// The memory stays, for the system may still look at it.
 pub fn Speaker.close(move s: Speaker) needs { Native } {
-    let Speaker { out, .. } = move s
+    let Speaker { library: l, out, .. } = move s
     if out == 0 { return }
     if std.os.target() is std.os.Os.Windows {
         let _ = Native.wave_reset(out)
         let _ = Native.wave_close(out)
     }
+    if std.os.target() is std.os.Os.Linux { let _ = Native.call1(symbol(l, c"snd_pcm_close"), out) }
+    if std.os.target() is std.os.Os.MacOs { let _ = Native.call2(symbol(l, c"AudioQueueDispose"), out, 1) }
 }
