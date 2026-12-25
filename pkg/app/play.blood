@@ -13,10 +13,9 @@ fn read_files<G: Game>(mut g: G, s: Setup, files: Files, mut a: bve.input.Action
 }
 
 /// Plays a script to its end, and says whether all was as it expects.
-fn play_script<G: Game>(mut g: G, s: Setup, path: str, out: str, width: u32, height: u32) -> bool needs { System } fails { Trouble, bgpu.Error } {
+fn play_script<G: Game>(mut g: G, s: Setup, move script: Script, width: u32, height: u32) -> bool needs { System } fails { Trouble, bgpu.Error } {
     let a = bve.input.Actions.new(s.actions.clone())
     read_files(mut g, s, Files.find()?, mut a)?
-    let script = Script.read(.Some(path.clone()), out, a, g.orders())?
 
     let instance = bgpu.Instance.from_env()
     defer instance.close()

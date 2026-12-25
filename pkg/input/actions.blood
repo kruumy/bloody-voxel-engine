@@ -143,6 +143,9 @@ pub struct Track {
     priv next: u64 = 0
 }
 
+/// One with nothing to do.
+pub fn Track.new() -> Track { Track {} }
+
 pub fn Track.parse(text: str, a: Actions) -> Track fails { Mistake } {
     let out = Track { last: Vec.filled(a.names.len(), 0.0) }
     let step: u64 = 0

@@ -1,7 +1,7 @@
 /// Scripts: how an agent plays a game, looks at it, and checks it. They are the same for every game, with a window or without.
 ///
-/// A script is a track of `bve.input`, in a `.track` file, with cues for what to look at. `help` as the argument of a game's
-/// program lists the cues, and what that game has for them: its actions, its facts and its orders.
+/// A script is a track of `bve.input`, in a `.track` file, with cues for what to look at. `help` as the argument of a
+/// program made with [[run_dev]] lists the cues, and what that game has for them: its actions, its facts and its orders.
 ///
 /// ```text
 /// 0 !tell go 0 5 0                 // an order of the game's own
@@ -39,8 +39,8 @@ enum Want { Shot(str), Frame(u64), Sound(str) }
 
 /// A script that is being played.
 struct Script {
-    priv track: bve.input.Track
-    priv out: str
+    track: bve.input.Track
+    priv out: str = ""
     /// The step in the script. It stands still while the script waits.
     priv clock: u64 = 0
     priv next: u64 = 0
@@ -63,11 +63,9 @@ fn Script.parse(text: str, out: str, a: bve.input.Actions, orders: [str]) -> Scr
     }
     Script { track: move track, out: out.clone() }
 }
-/// The script in a file, or an empty one.
-fn Script.read(path: Option<str>, out: str, a: bve.input.Actions, orders: [str]) -> Script needs { std.sys.Fs } fails { Trouble } {
-    let name = path ?? ""
-    let text = if path is .Some(p) { read(p)? } else { "" }
-    try { Script.parse(text, out, a, orders)? } catch { e => fail Trouble { message: "$name: ${e.text()}" } }
+fn Script.read(path: str, out: str, actions: Vec<str>, orders: [str]) -> Script needs { std.sys.Fs } fails { Trouble } {
+    let text = read(path)?
+    try { Script.parse(text, out, bve.input.Actions.new(actions.clone()), orders)? } catch { e => fail Trouble { message: "$path: ${e.text()}" } }
 }
 
 priv fn mistake_in(words: [str], orders: [str]) -> str {

@@ -1,0 +1,72 @@
+/// Runs a game for whoever works on it: with scripts, and with keys to look at things.
+///
+/// In the window F5 stops the time, F6 goes one step on, and F7 makes it slow. F9 shows the facts.
+namespace bve.app
+
+/// What the program can be told to do.
+const ARGUMENTS: str = "Without arguments the game runs in a window. With them it does this:
+  play SCRIPT [OUT] [WIDTHxHEIGHT]
+      plays a script without a window; its pictures go to the folder OUT, or to one beside the script and named as it
+  watch SCRIPT [OUT]
+      plays a script in a window
+  help
+      lists this, and all that a script can use
+  pack PROGRAM FOLDER [--single]
+      puts the PROGRAM for players into a folder to give to them, with its files beside it, or with them inside
+  vox SCULPTURE OUT
+      writes a sculpture as a model for MagicaVoxel"
+
+@derive(Copy) struct AllTools {}
+impl Tools for AllTools { fn are_here(t: AllTools) -> bool { true } }
+
+/// Runs a game as the arguments of the program say, which `ARGUMENTS` lists, and gives the exit status: 1 if something went
+/// wrong or was not as a script expects.
+pub fn run_dev<G: Game>(mut g: G, s: Setup) -> u8 needs { System } {
+    let how = std.sys.Env.arg(0) ?? ""
+    let first = std.sys.Env.arg(1) ?? ""
+    let second = std.sys.Env.arg(2)
+    let trouble = try {
+        return match how {
+            "" => if run_window(mut g, s, .None, AllTools {})? { 0 } else { 1 },
+            "play" => {
+                let (width, height) = size_in(std.sys.Env.arg(3) ?? "1280x720")
+                if play_script(mut g, s, Script.read(first, second ?? beside(first), s.actions, g.orders())?, width, height)? { 0 } else { 1 }
+            }
+            "watch" => if run_window(mut g, s, .Some(Script.read(first, second ?? beside(first), s.actions, g.orders())?), AllTools {})? { 0 } else { 1 },
+            "help" => {
+                help(mut g, s)?
+                0
+            }
+            "pack" => {
+                Files.find()?.pack(s, first, second ?? "out/pack", std.sys.Env.arg(3) == .Some("--single"))?
+                0
+            }
+            "vox" => {
+                let palette = bve.voxel.Palette.new()
+                write(second ?? "out/model.vox", bve.voxel.sculpt(read(first)?, mut palette)?.to_vox(palette)?)?
+                0
+            }
+            _ => {
+                std.sys.Stdio.eprintln("there is no `$how`. $ARGUMENTS")
+                2
+            }
+        }
+    } catch {
+        Trouble { message } => message
+        bve.voxel.SculptError { line, message } => "line $line: $message"
+        bve.voxel.VoxError { message } => message
+        bgpu.Error { message, .. } => message
+        bgpu_window.Error { message } => message
+    }
+    std.sys.Stdio.eprintln(trouble)
+    1
+}
+
+priv fn size_in(text: str) -> (u32, u32) {
+    let parts = text.split("x")
+    if parts.len() != 2 { return (1280, 720) }
+    ((std.num.parse_u64(parts[0]) ?? 1280).to_u32(), (std.num.parse_u64(parts[1]) ?? 720).to_u32())
+}
+
+/// The folder for the pictures of a script: they stay with it.
+priv fn beside(script: str) -> str { if script.ends_with(".track") { script[..script.len() - 6].clone() } else { "$script.out" } }

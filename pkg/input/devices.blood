@@ -76,6 +76,13 @@ pub fn Devices.release(mut d: Devices) {
     d.buttons = [false; 3]
     d.pad = Pad { is_there: d.pad.is_there }
 }
+/// Whether a key was pressed since the last look, which only the first to ask is told: for keys that are no actions, as there can
+/// be many looks in a step.
+pub fn Devices.take_tap(mut d: Devices, k: Key) -> bool {
+    let was = d.tapped[k.index()]
+    d.tapped[k.index()] = false
+    was
+}
 /// Forgets what only happened, once it was looked at.
 pub fn Devices.settle(mut d: Devices) {
     d.tapped = [false; 128]
@@ -83,4 +90,10 @@ pub fn Devices.settle(mut d: Devices) {
     d.mouse_x = 0.0
     d.mouse_y = 0.0
     d.wheel = 0.0
+}
+
+test "a tap is taken once" {
+    let d = Devices {}
+    d.set_key(.F(5), true)
+    assert d.take_tap(.F(5)) && !d.take_tap(.F(5)) && !d.take_tap(.F(6))
 }

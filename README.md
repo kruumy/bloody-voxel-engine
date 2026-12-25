@@ -28,15 +28,19 @@ blood test pkg/voxel/grid.blood   # one file is quick: a whole folder also goes 
 
 ## Making a game
 
-A game implements `bve.app.Game`, and its `main` hands it to `bve.app.run`. Its program can then do all of this:
+A game implements `bve.app.Game`, and has two programs, each with a `main` of its own. The one for players hands the game to
+`bve.app.run`, which opens the window and nothing else. The one for working on it hands the game to `bve.app.run_dev`:
 
 ```sh
-./game                                # in a window
-./game play SCRIPT.track [OUT]        # plays a script without a window
-./game watch SCRIPT.track [OUT]       # plays a script in a window
-./game help                           # all that a script can use in this game
-./game pack FOLDER                    # a folder for players; with --single all of it is in one program
+./dev                                 # in a window, where F5, F6 and F7 stop, step and slow the time, and F9 shows the facts
+./dev play SCRIPT.track [OUT]         # plays a script without a window
+./dev watch SCRIPT.track [OUT]        # plays a script in a window
+./dev help                            # all that a script can use in this game
+./dev pack PROGRAM FOLDER             # a folder for players; with --single all of it is in one program
 ```
+
+None of that is in the program for players. A package with two programs has no `entry` in its `package.blood`, as Blood would
+only let that one draw.
 
 [rooLick, the game!](https://github.com/kruumy/panda-3d-platformer-demo) is one to look at.
 
@@ -45,11 +49,9 @@ A game reads its files beside its program, and nowhere else. It is saved in a fo
 | File | What it is | Described in |
 |---|---|---|
 | `.vox` | a model, with its parts as named groups: edit it in [MagicaVoxel](https://ephtracy.github.io) | `pkg/voxel/vox.blood` |
-| `.sculpt` | a world as text, a shape on each line; `./game vox IN.sculpt OUT.vox` makes a model of one | `pkg/voxel/sculpt.blood` |
+| `.sculpt` | a world as text, a shape on each line; `./dev vox IN.sculpt OUT.vox` makes a model of one | `pkg/voxel/sculpt.blood` |
 | `.json` | bindings, saved games, and numbers of the game | `pkg/input/actions.blood` |
 | `.track` | a script: what to press at which step, and what to look at | `pkg/app/script.blood` |
-
-In a window F5, F6 and F7 stop, step and slow the time, and F9 shows the facts.
 
 ## Checking a game
 
@@ -67,7 +69,7 @@ happen, and says what it expects:
 +0 !expect hero.y > 0
 ```
 
-- Begin with `./game help`: it lists the cues, and the game's own actions, orders and facts.
+- Begin with `./dev help`: it lists the cues, and the game's own actions, orders and facts.
 - The exit status is 1 if anything was not as expected. A script that expects nothing says that it checked nothing.
 - A wait that fails ends the script, with a picture named `failed`.
 - The same script plays the same way each time. To see what a change did, play one before and after it, with a `!trace`, and

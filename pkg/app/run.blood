@@ -1,80 +1,35 @@
 /// Runs a game in a window.
-///
-/// Whoever plays can stop the time and look at things: F5 stops it, F6 goes one step on, and F7 makes it slow. F9 shows the facts.
 namespace bve.app
 
 /// What it takes to run a game.
 pub bundle System = { bve.render.Gpu, bgpu_window.System, bve.platform.Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
 
-/// What the program of a game can be told to do.
-const ARGUMENTS: str = "Without arguments the game runs in a window. With them it does this:
-  play SCRIPT [OUT] [WIDTHxHEIGHT]
-      plays a script without a window; its pictures go to the folder OUT, or to one beside the script and named as it
-  watch SCRIPT [OUT]
-      plays a script in a window
-  help
-      lists this, and all that a script can use
-  pack FOLDER [--single]
-      puts the game into a folder to give to players: the program with its files beside it, or with them inside
-  vox SCULPTURE OUT
-      writes a sculpture as a model for MagicaVoxel"
+/// Whether the tools for working on a game are there: scripts, and keys that stop the time and show the facts. This is a type and no
+/// setting, so that the program of players does not even contain them.
+trait Tools { fn are_here(t: Self) -> bool }
+@derive(Copy) priv struct NoTools {}
+impl Tools for NoTools { fn are_here(t: NoTools) -> bool { false } }
 
-/// Runs a game as the arguments of the program say, which `ARGUMENTS` lists, and gives the exit status: 1 if something went
-/// wrong or was not as a script expects.
+/// Runs a game for players, and gives the exit status. To work on a game there is [[run_dev]].
 pub fn run<G: Game>(mut g: G, s: Setup) -> u8 needs { System } {
-    let how = std.sys.Env.arg(0) ?? ""
-    let first = std.sys.Env.arg(1) ?? ""
     let trouble = try {
-        return match how {
-            "play" => {
-                let (width, height) = size_in(std.sys.Env.arg(3) ?? "1280x720")
-                if play_script(mut g, s, first, std.sys.Env.arg(2) ?? beside(first), width, height)? { 0 } else { 1 }
-            }
-            "" => if run_window(mut g, s, .None, "")? { 0 } else { 1 },
-            "watch" => if run_window(mut g, s, .Some(first.clone()), std.sys.Env.arg(2) ?? beside(first))? { 0 } else { 1 },
-            "help" => {
-                help(mut g, s)?
-                0
-            }
-            "pack" => {
-                Files.find()?.pack(s, std.sys.Env.arg(1) ?? "out/pack", std.sys.Env.arg(2) == .Some("--single"))?
-                0
-            }
-            "vox" => {
-                let palette = bve.voxel.Palette.new()
-                write(std.sys.Env.arg(2) ?? "out/model.vox", bve.voxel.sculpt(read(first)?, mut palette)?.to_vox(palette)?)?
-                0
-            }
-            _ => {
-                std.sys.Stdio.eprintln("there is no `$how`. $ARGUMENTS")
-                2
-            }
-        }
+        let _ = run_window(mut g, s, .None, NoTools {})?
+        return 0
     } catch {
         Trouble { message } => message
-        bve.voxel.SculptError { line, message } => "line $line: $message"
-        bve.voxel.VoxError { message } => message
         bgpu.Error { message, .. } => message
         bgpu_window.Error { message } => message
     }
-    std.sys.Stdio.eprintln(trouble)
     // Whoever clicked on the game sees nothing of what it prints.
-    if how.is_empty() { bve.platform.tell(s.title, trouble) }
+    std.sys.Stdio.eprintln(trouble)
+    bve.platform.tell(s.title, trouble)
     1
 }
 
-priv fn size_in(text: str) -> (u32, u32) {
-    let parts = text.split("x")
-    if parts.len() != 2 { return (1280, 720) }
-    ((std.num.parse_u64(parts[0]) ?? 1280).to_u32(), (std.num.parse_u64(parts[1]) ?? 720).to_u32())
-}
-
-/// The folder for the pictures of a script: they stay with it.
-priv fn beside(script: str) -> str { if script.ends_with(".track") { script[..script.len() - 6].clone() } else { "$script.out" } }
-
 priv struct Watched { path: str, bytes: Vec<u8> }
 
-priv fn run_window<G: Game>(mut g: G, s: Setup, asked: Option<str>, out: str) -> bool needs { System } fails { Trouble, bgpu.Error, bgpu_window.Error } {
+/// Runs it until the window is closed, and says whether all was as the script expects, if there is one.
+fn run_window<G: Game, T: Tools>(mut g: G, s: Setup, asked: Option<Script>, tools: T) -> bool needs { System } fails { Trouble, bgpu.Error, bgpu_window.Error } {
     let a = bve.input.Actions.new(s.actions.clone())
     let files = Files.find()?
     read_files(mut g, s, files, mut a)?
@@ -82,8 +37,9 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, asked: Option<str>, out: str) ->
     let watched: Vec<Watched> = []
     for path in s.files { watched.push(Watched { path: path.clone(), bytes: files.read(path)? }) }
     let bindings = files.read(s.bindings)?
-    let is_scripted = asked is .Some(_)
-    let script = Script.read(asked, out, a, g.orders())?
+    let is_dev = tools.are_here()
+    let is_scripted = is_dev && asked is .Some(_)
+    let script = asked ?? Script { track: bve.input.Track.new() }
     if !is_scripted {
         let saved = std.sys.Fs.read_text(save) ?? ""
         if !saved.is_empty() { let _ = g.take("save", std.bytes.of_str(saved)) }
@@ -166,21 +122,19 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, asked: Option<str>, out: str) ->
             }
         }
 
-        let d = hands.devices.tapped
-        let (does_stop, does_step, does_slow, does_facts) = (d[F + 5], d[F + 6], d[F + 7], d[F + 9])
-        if does_stop { is_still = !is_still }
-        if does_slow { is_slow = !is_slow }
-        if does_facts { shows_facts = !shows_facts }
-
+        let does_step = is_dev && hands.devices.take_tap(.F(6))
+        if is_dev {
+            if hands.devices.take_tap(.F(5)) { is_still = !is_still }
+            if hands.devices.take_tap(.F(7)) { is_slow = !is_slow }
+            if hands.devices.take_tap(.F(9)) { shows_facts = !shows_facts }
+        }
         late += if is_still { 0.0 } else if is_slow { passed * 0.2 } else { passed }
         if does_step { late = length }
         while late >= length && !script.is_ended {
             late -= length
             let is_played = is_scripted && !script.is_over()
-            if is_played { script.act(mut a) } else {
-                a.step(hands.devices)
-                hands.devices.settle()
-            }
+            if is_played { script.act(mut a) } else { a.step(hands.devices) }
+            hands.devices.settle()
             advance(mut g, a, mut mixer)
             if is_played {
                 while script.look(mut g, step) is .Some(want) {
@@ -202,8 +156,8 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, asked: Option<str>, out: str) ->
         g.draw(mut meshes, mut scene, (late / length).to_f32())
         r.load(device, mut meshes)
 
-        for want in std.mem.replace(mut wants, []) { script.keep(want, snap(device, r, scene, config.width, config.height, format)?, step)? }
-        if shows_facts {
+        if is_dev { for want in std.mem.replace(mut wants, []) { script.keep(want, snap(device, r, scene, config.width, config.height, format)?, step)? } }
+        if is_dev && shows_facts {
             let y: f32 = 40.0
             scene.ui.label(12.0, 14.0, 2.0, WHITE, "${short((1.0 / pace).to_f32())} fps  ${scene.count()} things  step $step")
             for line in facts_of(g).to_text().lines() {
@@ -211,7 +165,7 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, asked: Option<str>, out: str) ->
                 y += 19.0
             }
         }
-        if is_still { scene.ui.label(12.0, config.height.to_f32() - 30.0, 2.0, WHITE, "still - F5 goes on, F6 one step") }
+        if is_dev && is_still { scene.ui.label(12.0, config.height.to_f32() - 30.0, 2.0, WHITE, "still - F5 goes on, F6 one step") }
         if now < notice_until { scene.ui.label(12.0, config.height.to_f32() - 56.0, 2.0, WHITE, notice) }
 
         let (w, h) = window.size()
@@ -235,6 +189,4 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, asked: Option<str>, out: str) ->
     !is_scripted || script.finish(step, "$step steps and $frames frames in ${short(seconds.to_f32())} s, the slowest of ${short((slowest * 1000.0).to_f32())} ms")
 }
 
-/// Where the keys from F1 on are, less one.
-priv const F: u64 = 80
 priv const WHITE: math.Vec4 = math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }

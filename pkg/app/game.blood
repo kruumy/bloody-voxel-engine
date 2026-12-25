@@ -21,7 +21,7 @@ pub trait Game {
     fn go(g: Self, e: Errand) -> Fetched
     /// Takes in what came of an errand. They come in the order they were asked for.
     fn fetch(mut g: Self, move f: Fetched)
-    /// Tells how things are, for those who cannot see it: scripts check these, and F9 shows them.
+    /// Tells how things are, for those who cannot see it: scripts check these, and F9 shows them to whoever works on it.
     fn facts(g: Self, mut f: Facts)
     fn wishes(mut g: Self) -> Wishes
 }
