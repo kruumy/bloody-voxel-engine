@@ -76,9 +76,6 @@ impl bve.app.Game for Hello {
         f.vector("hero", g.at)
         f.whether("hero.is_down", g.is_down)
     }
-    fn point(g: Hello, eye: math.Vec3, way: math.Vec3) -> str {
-        if g.grid.cast(g.palette, eye, way, 200.0) is .Some(h) { "ground at ${bve.app.short(h.at.x)} ${bve.app.short(h.at.y)} ${bve.app.short(h.at.z)}" } else { "nothing" }
-    }
     fn wishes(mut g: Hello) -> bve.app.Wishes { bve.app.Wishes { mouse: true } }
 }
 

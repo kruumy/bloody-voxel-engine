@@ -15,7 +15,7 @@
 /// `mouse.x`, `mouse.y`, `mouse.wheel`, `pad.a`, `pad.up`, `pad.lb`, `pad.l3`, `pad.start`, `pad.lt`, `pad.left.x`, `pad.right.y`
 /// and so on.
 ///
-/// A [[Track]] is what someone did, as text too. It is what a session records, and what an agent writes to play the game:
+/// A [[Track]] is what to do at which step, as text too. It is what an agent writes to play the game:
 ///
 /// ```text
 /// 0 move.y 1      // at step 0, all the way forward
@@ -104,20 +104,18 @@ priv fn read(d: Devices, c: Control) -> f32 {
     }
 }
 
-/// Goes on to the next step, with what the devices say. Values are rounded, so that a recording has exactly the same.
+/// Goes on to the next step, with what the devices say.
 pub fn Actions.step(mut a: Actions, d: Devices) {
     a.before = a.now.clone()
     a.is_pad = d.is_pad_last
     for v in mut a.now { v = 0.0 }
     for b in a.bindings { a.now[b.action] += read(d, b.control) * b.scale }
-    for v in mut a.now { v = (v * 1000.0).round() / 1000.0 }
 }
 /// Goes on to the next step, with values from elsewhere.
 pub fn Actions.step_to(mut a: Actions, values: [f32]) {
     a.before = a.now.clone()
     for i in 0..a.now.len() { a.now[i] = values[i] }
 }
-pub fn Actions.values(a: Actions) -> [f32] from { a } { a.now }
 @inline pub fn Actions.value(a: Actions, i: u64) -> f32 { a.now[i] }
 @inline pub fn Actions.is_down(a: Actions, i: u64) -> bool { a.now[i] > 0.5 }
 @inline pub fn Actions.is_pressed(a: Actions, i: u64) -> bool { a.now[i] > 0.5 && a.before[i] <= 0.5 }
@@ -135,7 +133,7 @@ priv fn words_of(line: str) -> Vec<str> {
 /// What else is to happen at a step: a word that began with `!`, and those after it.
 pub struct Cue { pub step: u64, pub line: u64, pub words: Vec<str> }
 
-/// What someone did, step by step: only the changes are kept.
+/// What to do, step by step: only the changes are kept.
 pub struct Track {
     priv changes: Vec<Change> = []
     pub cues: Vec<Cue> = []
@@ -143,25 +141,6 @@ pub struct Track {
     pub end: u64 = 0
     priv last: Vec<f32> = []
     priv next: u64 = 0
-}
-
-pub fn Track.new() -> Track { Track {} }
-
-/// Takes down the values of a step.
-pub fn Track.record(mut t: Track, step: u64, values: [f32]) {
-    while t.last.len() < values.len() { t.last.push(0.0) }
-    for i in 0..values.len() {
-        if values[i] == t.last[i] { continue }
-        t.last[i] = values[i]
-        t.changes.push(Change { step, action: i, value: values[i] })
-        t.end = step
-    }
-}
-
-pub fn Track.to_text(t: Track, names: [str]) -> str {
-    let out: str = ""
-    for c in t.changes { out.push("${c.step} ${names[c.action]} ${c.value}\n") }
-    out
 }
 
 pub fn Track.parse(text: str, a: Actions) -> Track fails { Mistake } {
@@ -226,13 +205,11 @@ test "a mistake in a binding says where it is" {
     assert r is .Err(e) && e.line == 3
 }
 
-test "a recording plays back as it was" {
+test "a track plays as it is written" {
     let a = Actions.new(["jump", "move.x"])
-    let t = Track {}
     let steps: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.125], [1.0, -0.5], [0.0, -0.5]]
-    for i in 0..4 { t.record(i, steps[i]) }
-    let again = Track.parse(t.to_text(a.names), a)?
-    for i in 0..4 { assert again.play(i).to_vec() == steps[i].to_vec() }
+    let t = Track.parse("1 jump 1\n1 move.x 0.125\n2 move.x -0.5\n+1 jump 0", a)?
+    for i in 0..4 { assert t.play(i).to_vec() == steps[i].to_vec() }
     let cued = Track.parse("3 jump 1\n+4 !shot high up", a)?
     assert cued.end == 7 && cued.cues[0].step == 7 && cued.cues[0].words == ["shot", "high", "up"]
 }

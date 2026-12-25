@@ -7,9 +7,6 @@ namespace bve.app
 /// Something that kept a game from running.
 pub struct Trouble { pub message: str }
 
-fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Trouble } {
-    try { std.sys.Fs.read(path)? } catch { _ => fail Trouble { message: "$path cannot be read" } }
-}
 fn read(path: str) -> str needs { std.sys.Fs } fails { Trouble } {
     try { std.sys.Fs.read_text(path)? } catch { _ => fail Trouble { message: "$path cannot be read" } }
 }

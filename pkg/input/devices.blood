@@ -17,9 +17,6 @@ pub struct Devices {
     pub mouse_x: f32 = 0.0
     pub mouse_y: f32 = 0.0
     pub wheel: f32 = 0.0
-    /// Where the pointer is.
-    pub pointer_x: f32 = 0.0
-    pub pointer_y: f32 = 0.0
     pub pad: Pad = Pad {}
     /// Whether the pad was the last to be touched, so that hints can show its buttons.
     pub is_pad_last: bool = false

@@ -1,6 +1,5 @@
 .blood/
 out/
-reports/
 *.exe
 *.dll
 *.pdb

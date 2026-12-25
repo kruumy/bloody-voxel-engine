@@ -20,8 +20,6 @@ pub trait Game {
     fn fetch(mut g: Self, move f: Fetched)
     /// Tells how things are, for those who cannot see it.
     fn facts(g: Self, mut f: Facts)
-    /// Tells what is there, from a point in a direction of length 1.
-    fn point(g: Self, eye: math.Vec3, way: math.Vec3) -> str
     fn wishes(mut g: Self) -> Wishes
 }
 

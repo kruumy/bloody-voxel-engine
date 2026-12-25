@@ -15,9 +15,6 @@
 /// ```
 namespace bve.app
 
-/// What a report calls the saved game that it began with.
-const SAVED: str = "save.json"
-
 priv struct Film { name: str, left: u64, every: u64, next: u64, zoom: u32, pictures: Vec<Picture> = [] }
 
 /// What a script needs besides the game.
@@ -42,9 +39,6 @@ fn play_script<G: Game>(mut g: G, s: Setup, path: str, out: str, width: u32, hei
         bve.input.Mistake { line, message } => fail Trouble { message: "$path: line $line: $message" }
         Trouble { message } => fail Trouble { message }
     }
-    // A report has the saved game that it began with.
-    let saved = std.path.join(std.path.parent(path) ?? ".", SAVED)
-    if std.sys.Fs.exists(saved) ?? false { let _ = g.take("save", read_bytes(saved)?) }
 
     let instance = bgpu.Instance.from_env()
     defer instance.close()

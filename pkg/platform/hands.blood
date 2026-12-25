@@ -22,10 +22,6 @@ pub fn see_every_pixel() needs { Native } { if std.os.target() is std.os.Os.Wind
 pub fn Hands.take(mut h: Hands, e: bgpu_window.Event) {
     match e {
         .Key { key, pressed } => { if key_of(key) is .Some(k) { h.devices.set_key(k, pressed) } }
-        .MouseMoved { x, y } => {
-            h.devices.pointer_x = x
-            h.devices.pointer_y = y
-        }
         .MouseButton { button, pressed } => h.devices.set_button(match button { .Left => 0, .Right => 1, .Middle => 2 }, pressed),
         .Scrolled(lines) => h.devices.wheel += lines,
         _ => (),
