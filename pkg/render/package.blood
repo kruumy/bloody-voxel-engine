@@ -2,6 +2,7 @@
 Package {
     name: "bve.render"
     deps: [
+        Dep { name: "bve.inspect" }
         Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
         Dep { name: "bgpu_types", caps: [.Env] }
         Dep { name: "bve.voxel" }

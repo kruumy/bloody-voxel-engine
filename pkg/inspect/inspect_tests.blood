@@ -1,0 +1,116 @@
+/// A small game, looked at from all sides.
+namespace bve.inspect
+
+@derive(Eq) priv enum Mood { Calm, Angry { at: math.Vec3, much: f32 }, Two(f32, str) }
+@derive(Copy, Eq) priv struct Drum { up: f32 = 1.0, beat: bool = false }
+@derive(Inspect) priv struct Hero {
+    /// Where it stands.
+    at: math.Vec3 = math.Vec3.ZERO
+    hearts: u32 = 3
+    mood: Mood = .Calm
+    aim: Option<Drum> = .None
+    names: Vec<str> = []
+    drums: Vec<Drum> = []
+    twins: Vec<Hero> = []
+}
+priv fn set_of(all: [str]) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for x in all { out.insert(x.clone()) }
+    out
+}
+priv struct Plain { @Inspect(skip) no: u64 = 1, yes: u64 = 2 }
+@derive(Inspect) priv struct Island {
+    plain: Plain = Plain {}
+    hero: Hero
+    scores: Map<str, f32>
+    entities: bve.ecs.Entities
+    places: bve.ecs.Pool<math.Vec3>
+    drums: bve.ecs.Pool<Drum>
+    four: [f32; 4] = [1.0, 2.0, 3.0, 4.0]
+    pair: (f32, u64)
+    @Inspect(skip) secret: u64 = 7
+}
+priv fn island() -> Island {
+    let g = Island { pair: (1.0, 2), hero: Hero { names: ["a", "b"] }, scores: Map.new(), entities: bve.ecs.Entities.new(), places: bve.ecs.Pool.new(), drums: bve.ecs.Pool.new() }
+    g.scores.insert("best", 9.5)
+    let _ = g.entities.spawn()
+    let e = g.entities.spawn()
+    g.places.set(e, math.Vec3.new(1.0, 2.0, 3.0))
+    g.drums.set(e, Drum {})
+    g
+}
+priv fn read(mut g: Island, path: str) -> str {
+    let p = Probe.read(path)
+    g.inspect(mut p)
+    if p.row() is .Some(r) { r.text } else { "?" }
+}
+priv fn write(mut g: Island, path: str, text: str) -> str {
+    let p = Probe.write(path, text)
+    g.inspect(mut p)
+    p.trouble()
+}
+
+test "values are read by their paths" {
+    let g = island()
+    for (path, is) in [("hero.hearts", "3"), ("hero.at", "0 0 0"), ("hero.mood", "Calm"), ("hero.aim", "none"), ("hero.names[1]", "b"), ("scores[\"best\"]", "9.5"), ("places[#1].y", "2"), ("four[2]", "3"), ("hero", "Hero"), ("hero.names", "2"), ("nobody", "?"), ("plain.yes", "2"), ("plain.no", "?"), ("secret", "?"), ("hero.names[2]", "?")] {
+        let got = read(mut g, path)
+        if got != is { dbg("$path: $got, not $is") }
+        assert got == is
+    }
+}
+
+test "values are written by their paths, or it is said why not" {
+    let g = island()
+    for (path, to) in [("hero.hearts", "12"), ("hero.at.y", "2.5"), ("hero.at", "1 2 3"), ("hero.mood", "Angry"), ("hero.mood.much", "0.5"), ("hero.aim", "some"), ("hero.aim.up", "4"), ("hero.names[0]", "z"), ("scores[\"best\"]", "1"), ("drums[#1].beat", "1"), ("four[3]", "-1")] {
+        assert write(mut g, path, to) == "" && read(mut g, path) == to || path == "hero.aim"
+    }
+    assert g.hero.mood == Mood.Angry { at: math.Vec3.ZERO, much: 0.5 } && g.hero.aim == .Some(Drum { up: 4.0 }) && g.hero.at.y == 2.0
+    assert write(mut g, "hero.mood", "Two") == "" && write(mut g, "hero.mood.0", "3") == "" && g.hero.mood == Mood.Two(3.0, "")
+    assert write(mut g, "hero.aim", "none") == "" && g.hero.aim is .None
+    for (path, to, why) in [("hero.hearts", "-1", "whole number"), ("hero.at", "1 2", "3 numbers"), ("hero.mood", "Glad", "none of Calm, Angry, Two"), ("hero", "1", "has parts"), ("hero.arms", "1", "there is no `hero.arms`"), ("hero.aim.up", "1", "nothing in"), ("pair", "1", "only be read")] {
+        let got = write(mut g, path, to)
+        if !got.contains(why) { dbg("$path $to: $got") }
+        assert got.contains(why)
+    }
+}
+
+test "lists get longer and shorter" {
+    let g = island()
+    let p = Probe.add("hero.drums")
+    g.inspect(mut p)
+    assert p.trouble() == "" && g.hero.drums == [Drum {}]
+    let p = Probe.remove("hero.names[0]")
+    g.inspect(mut p)
+    assert p.trouble() == "" && g.hero.names == ["b"]
+    let p = Probe.remove("hero.names[5]")
+    g.inspect(mut p)
+    assert p.trouble() != "" && g.hero.names.len() == 1
+}
+
+test "a tree has what is open, with what is written above it" {
+    let g = island()
+    let p = Probe.tree("", set_of(["hero", "hero.at", "drums"]), Map.new())
+    g.inspect(mut p)
+    let all: Vec<str> = []
+    for r in p.rows { all.push("${r.depth} ${r.name}") }
+    assert all == ["0 plain", "0 hero", "1 at", "2 x", "2 y", "2 z", "1 hearts", "1 mood", "1 aim", "1 names", "1 drums", "1 twins", "0 scores", "0 entities", "0 places", "0 drums", "1 [#1]", "0 four", "0 pair"]
+    assert p.rows[2].doc == "Where it stands." && p.rows[11].kind == .List && p.rows[8].can_grow && p.rows[7].choices.len() == 3
+    g.hero.names = Vec.filled(100, "x")
+    let p = Probe.tree("hero.names", set_of(["hero.names"]), Map.new())
+    g.inspect(mut p)
+    assert p.rows.len() == 62 && p.rows[61].kind == .More && p.rows[61].text == "40 more" && p.rows[1].depth == 1
+}
+
+test "things are found by name, by what they are, and by where they are" {
+    let g = island()
+    let p = Probe.search("BEST")
+    g.inspect(mut p)
+    assert p.rows.len() == 1 && p.rows[0].name == "scores[\"best\"]"
+    let p = Probe.census()
+    g.inspect(mut p)
+    assert p.parts.len() == 2 && p.parts[1].path == "drums[#1]" && p.parts[1].slot == 1 && p.places.len() == 2 && p.places[1].path == "places[#1]"
+}
+
+test "paths come apart" {
+    assert parts_of("a.b[2].c[\"x.y\"]") == ["a", "b", "[2]", "c", "[\"x.y\"]"] && parent_of("a.b[2]") == "a.b" && parent_of("a.b") == "a" && parent_of("a") == ""
+}

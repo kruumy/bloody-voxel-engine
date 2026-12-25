@@ -4,7 +4,7 @@ namespace bve.voxel
 @inline priv fn is_solid(g: Grid, p: Palette, x: i32, y: i32, z: i32) -> bool { p.is_solid(g.at(x, y, z)) }
 
 /// Where a ray met a voxel.
-@derive(Copy) pub struct Hit {
+@derive(Copy, bve.inspect.Inspect) pub struct Hit {
     pub at: math.Vec3
     /// How far that is from where the ray started.
     pub far: f32
@@ -46,7 +46,7 @@ pub fn Grid.cast(g: Grid, p: Palette, from: math.Vec3, way: math.Vec3, reach: f3
 }
 
 /// What is under the feet.
-@derive(Copy) pub struct Ground {
+@derive(Copy, bve.inspect.Inspect) pub struct Ground {
     pub y: f32
     /// Of the slope that the steps make, not of the voxel, which is always flat.
     pub normal: math.Vec3
@@ -108,7 +108,7 @@ pub fn Grid.slope(g: Grid, p: Palette, feet: math.Vec3, reach: i32) -> math.Vec2
 }
 
 /// An upright body. Its place is the middle of its feet.
-@derive(Copy) pub struct Body {
+@derive(Copy, bve.inspect.Inspect) pub struct Body {
     pub radius: f32
     pub height: f32
     /// How high a step it climbs without a jump.
@@ -116,7 +116,7 @@ pub fn Grid.slope(g: Grid, p: Palette, feet: math.Vec3, reach: i32) -> math.Vec2
 }
 
 /// What a body touched on its way.
-@derive(Copy) pub struct Touch {
+@derive(Copy, bve.inspect.Inspect) pub struct Touch {
     /// The way out of a wall.
     pub wall: Option<math.Vec3> = .None
     pub is_ceiling: bool = false

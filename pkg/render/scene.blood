@@ -11,11 +11,13 @@ namespace bve.render
     /// A ball around it, in its own voxels.
     middle: math.Vec3 = math.Vec3.ZERO
     radius: f32 = 0.0
+    /// And a box.
+    half: math.Vec3 = math.Vec3.ZERO
 }
 pub fn Mesh.is_empty(m: Mesh) -> bool { m.solid + m.water == 0 }
 
 /// How one thing looks.
-@derive(Copy) pub struct Paint {
+@derive(Copy, bve.inspect.Inspect) pub struct Paint {
     /// Goes over its colors, as far as `w` says.
     pub tint: math.Vec4 = math.Vec4.ZERO
     /// Light of its own.
@@ -33,7 +35,7 @@ pub fn Mesh.is_empty(m: Mesh) -> bool { m.solid + m.water == 0 }
     pub is_ground: bool = false
 }
 
-@derive(Copy) pub struct Camera {
+@derive(Copy, bve.inspect.Inspect) pub struct Camera {
     pub eye: math.Vec3
     /// Where it looks, with length 1.
     pub way: math.Vec3
@@ -58,6 +60,8 @@ pub struct Scene {
     pub width: f32 = 1280.0
     pub height: f32 = 720.0
     pub ui: Ui = Ui {}
+    /// Whether [[Scene.sees]] says yes to everything: for whoever looks at it from elsewhere than the game does.
+    pub sees_all: bool = false
     priv things: Vec<Thing> = []
     priv outlines: u32 = 0
 }
@@ -81,6 +85,32 @@ pub fn Scene.draw(mut s: Scene, mesh: Mesh, at: math.Transform, paint: Paint = P
     s.things.push(Thing { mesh, at: own, paint, middle: own.transform_point3(mesh.middle), radius: mesh.radius * size })
 }
 
+/// A thing that a ray meets: its box, with half its size along each axis of `at`.
+@derive(Copy) pub struct Met { pub at: math.Transform, pub half: math.Vec3, pub far: f32, pub faces: u32, pub paint: Paint }
+/// The nearest thing that a ray meets from outside, but for the ground. `way` has length 1.
+pub fn Scene.cast(s: Scene, from: math.Vec3, way: math.Vec3, reach: f32) -> Option<Met> {
+    let (best, near): (Option<Met>, f32) = (.None, reach)
+    for t in s.things {
+        let to = t.middle.sub(from)
+        let along = to.dot(way)
+        if t.paint.is_ground || along < 0.0 || to.length_sq() - along * along > t.radius * t.radius { continue }
+        let (low, high): (f32, f32) = (0.0, near)
+        for (axis, half) in [(t.at.x_axis, t.mesh.half.x), (t.at.y_axis, t.mesh.half.y), (t.at.z_axis, t.mesh.half.z)] {
+            // In voxels of the thing, whatever their size.
+            let k = 1.0 / axis.length_sq().max(1.0e-9)
+            let (p, v) = (to.dot(axis) * k, way.dot(axis) * k)
+            let v = if v.abs() < 1.0e-6 { 1.0e-6 } else { v }
+            let (a, b) = ((p - half) / v, (p + half) / v)
+            low = low.max(a.min(b))
+            high = high.min(a.max(b))
+        }
+        if low > high || low <= 0.0 { continue }
+        near = low
+        best = .Some(Met { at: math.Transform { translation: t.middle, ..t.at }, half: t.mesh.half, far: low, faces: t.mesh.solid + t.mesh.water, paint: t.paint })
+    }
+    best
+}
+
 /// A number for the outline of something that has several parts, or of several things that should seem one.
 pub fn Scene.outline(mut s: Scene) -> f32 {
     // The picture keeps it as a half, which has all whole numbers up to here.
@@ -90,7 +120,7 @@ pub fn Scene.outline(mut s: Scene) -> f32 {
 
 pub fn Scene.aspect(s: Scene) -> f32 { s.width / s.height.max(1.0) }
 /// Whether a ball can be in the picture: to be asked before working out much about something small. The camera has to be there.
-pub fn Scene.sees(s: Scene, middle: math.Vec3, radius: f32) -> bool { s.camera.sees(middle, radius, s.aspect()) }
+pub fn Scene.sees(s: Scene, middle: math.Vec3, radius: f32) -> bool { s.sees_all || s.camera.sees(middle, radius, s.aspect()) }
 
 /// How far the wind bends what stands there, in gusts that go through the world the way it blows. Set the look before.
 pub fn Scene.wind(s: Scene, at: math.Vec3) -> math.Vec3 {
@@ -108,6 +138,13 @@ pub fn Camera.project(c: Camera, p: math.Vec3, width: f32, height: f32) -> Optio
     if far < 0.1 { return .None }
     let k = height * 0.5 / (c.angle * 0.5).tan() / far
     .Some(math.Vec3.new(width * 0.5 + d.dot(right) * k, height * 0.5 - d.dot(up) * k, far))
+}
+
+/// The way from the eye through a point of a picture of this size.
+pub fn Camera.ray(c: Camera, x: f32, y: f32, width: f32, height: f32) -> math.Vec3 {
+    let right = c.way.cross(c.up).normalize_or_zero()
+    let k = (c.angle * 0.5).tan() / (height * 0.5)
+    c.way.add(right.scale((x - width * 0.5) * k)).add(right.cross(c.way).scale((height * 0.5 - y) * k)).normalize_or_zero()
 }
 
 /// Where to mark something in a picture of this size: at its own place, or at the edge if that is out of the picture, and then also
@@ -202,7 +239,7 @@ priv fn Order.push(mut o: Order, thing: Thing) {
 test "what the camera looks at is in the picture" {
     let c = Camera { eye: math.Vec3.new(1.0, 2.0, 3.0), way: math.Vec3.X }
     let p = c.project(math.Vec3.new(11.0, 3.0, 5.0), 800.0, 600.0)
-    assert p is .Some(q) && q.z == 10.0 && q.x > 400.0 && q.y < 300.0
+    assert p is .Some(q) && q.z == 10.0 && q.x > 400.0 && q.y < 300.0 && c.ray(q.x, q.y, 800.0, 600.0).dot(math.Vec3.new(10.0, 1.0, 2.0).normalize_or_zero()) > 0.9999
     assert c.sees(math.Vec3.new(11.0, 2.0, 3.0), 1.0, 1.6) && !c.sees(math.Vec3.new(-11.0, 2.0, 3.0), 1.0, 1.6)
 }
 
@@ -225,6 +262,14 @@ test "a wide picture has more in it, and what is out of it goes but for its shad
     assert o.count == 3 && o.seen == 2 && o.left_out == 0
     s.arrange([sun], s.aspect(), 1, mut o)
     assert o.count == 1 && o.left_out == 2
+}
+
+test "a ray meets the nearest box, and nothing it starts in" {
+    let s = Scene.new()
+    for x in [0.0f32, 10.0, 20.0] { s.cube(math.Transform.from_scale_rotation_translation(math.Vec3.splat(2.0), math.Quat.from_rotation_y(0.0), math.Vec3.new(x, 0.0, 0.0))) }
+    let hit = s.cast(math.Vec3.ZERO, math.Vec3.X, 100.0)
+    assert hit is .Some(m) && m.at.translation.x > 8.0 && m.at.translation.x < 12.0 && m.far > 7.9 && m.far < 10.0
+    assert s.cast(math.Vec3.new(0.0, 5.0, 0.0), math.Vec3.X, 100.0) is .None && s.cast(math.Vec3.ZERO, math.Vec3.X, 5.0) is .None
 }
 
 test "what is ahead is marked where it is, and all else at the edge that is nearer to it" {

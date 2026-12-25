@@ -63,7 +63,7 @@ pub fn control(action: str, name: str, a: bve.input.Actions) -> Row { Row { id: 
 
 priv struct Place { name: str, at: u64 = 0 }
 
-pub struct Menu {
+@derive(bve.inspect.Inspect) pub struct Menu {
     /// The top of the rows, how high one is if all have room, how much room there is, and how wide they are.
     pub top: f32 = -0.2025
     pub tall: f32 = 0.065

@@ -1,0 +1,550 @@
+/// What the inspector shows, and what the mouse does there. Everything is in dots, as large as those of its letters.
+namespace bve.app
+
+/// How wide it is, and where the values begin.
+const WIDE: f32 = 284.0
+priv const VALUES: f32 = 138.0
+priv const KEPT_FRAMES: u64 = 136
+/// Vectors with names like these are neither places nor ways to go to.
+priv const NO_PLACES: [str; 16] = ["before", "was", "color", "sky", "mist", "tint", "speed", "way", "sun", "wind", "up", "size", "reach", "axis", "normal", "own"]
+priv const COLORS: [str; 4] = ["color", "sky_", "mist", "tint"]
+priv const VIOLET: math.Vec4 = math.Vec4 { x: 0.80, y: 0.65, z: 1.0, w: 1.0 }
+
+priv fn last_of(path: str) -> str {
+    let parts = bve.inspect.parts_of(path)
+    // An item is what its list is.
+    while parts.len() > 1 && parts[parts.len() - 1].starts_with("[") { let _ = try parts.pop() }
+    parts.pop() ?? ""
+}
+priv fn is_like(path: str, names: [str]) -> bool {
+    let name = last_of(path)
+    names.any({ n => name == n || name.contains(n) && n.len() > 2 })
+}
+fn is_place(path: str) -> bool { !is_like(path, NO_PLACES) }
+
+fn Inspector.draw<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut s: bve.render.Scene, status: str) {
+    let k = (s.height / 450.0).round().max(1.0)
+    t.gui.dot = k
+    t.frames.push(t.passed * 1000.0)
+    if t.frames.len() > KEPT_FRAMES { t.frames.drop_front(1) }
+    t.wait -= t.passed
+    t.message_left -= t.passed
+    if t.is_open || !t.watches.is_empty() { t.learn(g) }
+    t.draw_watches(mut g, mut s)
+    if t.is_open {
+        let is_outside = t.gui.x >= WIDE * k && t.gui.y >= 0.0 && t.gui.x < s.width && t.gui.y < s.height
+        t.mark_picked(mut g, mut s, is_outside)
+        t.panel(mut g, mut s.ui, s.height, status)
+        if is_outside && !t.is_turning && t.axis is .None { t.point(mut g, mut s) }
+    }
+    if !t.gui.is_down { t.axis = .None }
+    let hint = if t.message_left > 0.0 { t.message } else if t.flight is .Some(_) { "WASD QE fly, right button turns, wheel: pace, F8 ends" } else if t.is_still { "still - F5 goes on, F6 one step" } else { "" }
+    if t.flight is .Some(f) && t.gui.wheel != 0.0 && !(t.is_open && t.gui.x < WIDE * k) { t.flight = .Some(Flight { pace: (f.pace * (1.0 + t.gui.wheel * 0.15)).clamp(0.5, 400.0), ..f }) }
+    if !hint.is_empty() { s.ui.label(if t.is_open { (WIDE + 6.0) * k } else { 6.0 * k }, s.height - 15.0 * k, k, INK, hint) }
+    t.gui.settle()
+}
+
+priv fn Inspector.panel<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut ui: bve.render.Ui, high: f32, status: str) {
+    let k = t.gui.dot
+    ui.rect(0.0, 0.0, WIDE * k, high, PAPER)
+    t.choose(mut g)
+    match t.gui.buttons(mut ui, 4.0 * k, 4.0 * k, [("still", t.is_still), ("step", false), ("slow", t.engine.speed != 1.0), ("fly", t.flight is .Some(_))]) {
+        .Some(0) => t.is_still = !t.is_still, .Some(1) => t.is_stepping = true, .Some(2) => t.engine.speed = if t.engine.speed == 1.0 { 0.2 } else { 1.0 }, .Some(3) => t.toggle_flight(), _ => (),
+    }
+    if t.gui.button(mut ui, (WIDE - 15.0) * k, 4.0 * k, "x") { t.is_open = false }
+    ui.text(4.0 * k, 18.0 * k, k, FAINT, fit(status, 46))
+    t.draw_frames(mut ui, 4.0 * k, 29.0 * k)
+
+    let tabs = [Tab.State, .World, .Edits, .Orders]
+    let edits = if t.edits.is_empty() { "edits" } else { "edits ${t.edits.len()}" }
+    if t.gui.buttons(mut ui, 4.0 * k, 46.0 * k, [("state", t.tab == .State), ("world", t.tab == .World), (edits, t.tab == .Edits), ("orders", t.tab == .Orders)]) is .Some(i) {
+        t.tab = tabs[i]
+        t.wait = 0.0
+    }
+    let (top, low) = (59.0 * k, high - 80.0 * k)
+    match t.tab {
+        .State => {
+            t.search(mut ui, top, "a name or a value to find")
+            let rows = t.rows_of_state(mut g)
+            t.list_rows(mut g, mut ui, rows, 0, top + 14.0 * k, low)
+        }
+        .World => {
+            t.search(mut ui, top, "a component or a number to find")
+            let rows = t.rows_of_world(mut g)
+            t.list_rows(mut g, mut ui, rows, 1, top + 14.0 * k, low)
+        }
+        .Edits => t.draw_edits(mut g, mut ui, top, low),
+        .Orders => t.draw_orders(mut g, mut ui, top, low),
+    }
+    t.draw_details(mut g, mut ui, low + 2.0 * k)
+    t.draw_choices(mut ui, high)
+}
+
+/// How long each of the last frames took. The line is at 60 of them in a second.
+priv fn Inspector.draw_frames(t: Inspector, mut ui: bve.render.Ui, x: f32, y: f32) {
+    let k = t.gui.dot
+    ui.rect(x, y, KEPT_FRAMES.to_f32() * 2.0 * k, 14.0 * k, RAISED.scale(0.5))
+    for i in 0..t.frames.len() {
+        let ms = t.frames[i]
+        let h = (ms / 33.3 * 14.0).clamp(0.5, 14.0)
+        ui.rect(x + i.to_f32() * 2.0 * k, y + (14.0 - h) * k, 1.5 * k, h * k, if ms < 17.5 { GREEN.scale(0.7) } else if ms < 34.0 { GOLD } else { RED })
+    }
+    ui.rect(x, y + 7.0 * k, KEPT_FRAMES.to_f32() * 2.0 * k, 1.0, FAINT)
+}
+
+priv fn Inspector.search(mut t: Inspector, mut ui: bve.render.Ui, y: f32, hint: str) {
+    let k = t.gui.dot
+    let _ = t.gui.edit(mut ui, 4.0 * k, y, (WIDE - 21.0) * k, "find", t.find, hint)
+    if t.gui.field == "find" && t.gui.text != t.find {
+        t.find = t.gui.text.clone()
+        t.wait = 0.0
+        t.scroll = [0.0; 4]
+    }
+    if t.gui.button(mut ui, (WIDE - 15.0) * k, y, "x") {
+        t.find = ""
+        t.near.clear()
+        t.gui.leave()
+    }
+}
+
+// ---- Lists of values ----
+
+priv fn Inspector.rows_of_state<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G) -> Vec<bve.inspect.Row> {
+    if t.find.is_empty() {
+        let p = bve.inspect.Probe.tree("", t.open, t.pages)
+        t.visit(mut g, mut p)
+        return p.rows.clone()
+    }
+    if t.wait <= 0.0 {
+        let p = bve.inspect.Probe.search(t.find)
+        t.visit(mut g, mut p)
+        t.found = p.rows.clone()
+        t.wait = 0.25
+    }
+    t.found.clone()
+}
+priv fn title(text: str) -> bve.inspect.Row { bve.inspect.Row { path: "", name: text.clone(), depth: 0, kind: .Sealed, type_name: "", text: "" } }
+
+priv fn Someone.key(s: Someone) -> str { "${s.world}#${s.slot}" }
+priv fn Someone.components(s: Someone) -> str {
+    let names: Vec<str> = []
+    for p in s.paths { names.push(last_of(p)) }
+    std.text.join(names, " ")
+}
+priv fn Someone.title(s: Someone) -> str { "#${s.slot} ${s.world} ${s.components()}" }
+/// Whose a value is, if it is in a component.
+fn Inspector.owner_of(t: Inspector, path: str) -> Option<u64> {
+    t.people.find_index({ s => s.paths.any({ p => path == p || path.starts_with("$p.") }) })
+}
+/// The components of an entity are what it is opened for.
+fn Inspector.open_person(mut t: Inspector, i: u64) {
+    t.open.insert(t.people[i].key())
+    for p in t.people[i].paths.clone() { t.open.insert(p.clone()) }
+}
+/// An entity, and if it is open, what it has.
+priv fn Inspector.push_person<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut out: Vec<bve.inspect.Row>, i: u64) {
+    let s = t.people[i].clone()
+    let is_open = t.open.contains(s.key())
+    out.push(bve.inspect.Row { path: s.key(), name: "#${s.slot} ${s.world}", depth: 0, kind: .Group, type_name: "", text: s.components(), has_parts: true, is_open })
+    if !is_open { return }
+    for path in s.paths {
+        let p = bve.inspect.Probe.tree(path, t.open, t.pages)
+        t.visit(mut g, mut p)
+        for r in p.rows {
+            let one = r.clone()
+            if one.path == path { one.name = last_of(path) }
+            one.depth += 1
+            out.push(one)
+        }
+    }
+}
+
+/// Who is there: what was near to the last click, and then every entity with its components.
+priv fn Inspector.rows_of_world<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G) -> Vec<bve.inspect.Row> {
+    if t.wait <= 0.0 {
+        t.count_people(mut g)
+        t.wait = 0.25
+    }
+    let out: Vec<bve.inspect.Row> = []
+    let known: Vec<u64> = []
+    if !t.near.is_empty() {
+        out.push(title("near the click"))
+        for path in t.near.clone() {
+            if t.owner_of(path) is .Some(i) {
+                if !known.contains(i) { t.push_person(mut g, mut out, i) }
+                known.push(i)
+                continue
+            }
+            let .Some(r) = t.row(mut g, path) else { continue }
+            r.name = path.clone()
+            out.push(r)
+        }
+        out.push(title("all entities"))
+    }
+    let find = bve.inspect.small(t.find)
+    for i in 0..t.people.len() { if !known.contains(i) && (find.is_empty() || bve.inspect.small(t.people[i].title()).contains(find)) { t.push_person(mut g, mut out, i) } }
+    if t.people.is_empty() { out.push(title("nothing here is in a pool of bve.ecs")) }
+    out
+}
+
+priv fn Inspector.list_rows<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut ui: bve.render.Ui, rows: [bve.inspect.Row], tab: u64, top: f32, low: f32) {
+    let k = t.gui.dot
+    let n = ((low - top) / (LINE * k)).max(1.0).to_u64()
+    if t.is_sought {
+        for i in 0..rows.len() { if rows[i].path == t.picked { t.scroll[tab] = i.to_f32() - n.to_f32() * 0.3 } }
+        t.is_sought = false
+    }
+    let from = t.scrolled(mut ui, rows.len(), n, tab, top, low)
+    let past: Map<str, Past> = Map.new()
+    for i in from..std.num.min(from + n, rows.len()) {
+        let y = top + (i - from).to_f32() * LINE * k
+        if rows[i].path.is_empty() {
+            ui.text(4.0 * k, y + 1.5 * k, k, GOLD, rows[i].name)
+            continue
+        }
+        // What never stands still does not have to say so.
+        let now = if t.past.lookup(rows[i].path) is .Some(was) {
+            if was.text == rows[i].text { Past { text: was.text, left: was.left - t.passed, calm: was.calm + t.passed } } else { Past { text: rows[i].text.clone(), left: if was.calm > 0.5 { 0.6 } else { was.left - t.passed }, calm: 0.0 } }
+        } else { Past { text: rows[i].text.clone() } }
+        let left = now.left
+        past.insert(rows[i].path.clone(), now)
+        t.draw_row(mut g, mut ui, rows[i], y, left)
+    }
+    t.past = past
+}
+/// Moves a list with the wheel, and says where it begins.
+priv fn Inspector.scrolled(mut t: Inspector, mut ui: bve.render.Ui, count: u64, n: u64, tab: u64, top: f32, low: f32) -> u64 {
+    let k = t.gui.dot
+    if t.gui.is_over(0.0, top, WIDE * k, low - top) { t.scroll[tab] -= t.gui.wheel * 3.0 }
+    t.scroll[tab] = t.scroll[tab].clamp(0.0, count.saturating_sub(n).to_f32())
+    if count > n {
+        let (long, all) = (low - top, count.to_f32())
+        ui.rect((WIDE - 2.5) * k, top + long * t.scroll[tab] / all, 2.0 * k, (long * n.to_f32() / all).max(6.0 * k), FAINT, k)
+    }
+    t.scroll[tab].to_u64()
+}
+
+priv fn Inspector.draw_row<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut ui: bve.render.Ui, r: bve.inspect.Row, y: f32, left: f32) {
+    let (k, h) = (t.gui.dot, LINE * t.gui.dot)
+    let is_there = t.gui.is_over(0.0, y, (WIDE - 3.0) * k, h)
+    if r.path == t.picked { ui.rect(0.0, y, (WIDE - 3.0) * k, h, LIT.scale(0.8)) } else if is_there { ui.rect(0.0, y, (WIDE - 3.0) * k, h, RAISED.scale(0.8)) }
+    if left > 0.0 { ui.rect((VALUES - 2.0) * k, y, (WIDE - VALUES - 1.0) * k, h, math.Vec4 { w: left.min(0.6), ..GOLD.scale(0.6) }) }
+    if t.edit_of(r.path) is .Some(i) { ui.rect(0.0, y + k, 2.0 * k, h - 2.0 * k, if t.edits[i].is_held { RED } else { GOLD }) }
+    if r.kind is .More {
+        ui.text((10.0 + r.depth.to_f32() * 6.0) * k, y + 1.5 * k, k, BLUE, "${r.text}: click for these")
+        if t.gui.takes_click(0.0, y, WIDE * k, h) { t.pages.insert(r.path.clone(), (t.pages.lookup(r.path) ?? bve.inspect.PAGE) + bve.inspect.PAGE * 4) }
+        return
+    }
+    // What was found is named by its path, which needs all the room there is.
+    let is_long = r.name == r.path && r.name.contains(".")
+    let x = 4.0 + r.depth.to_f32().min(12.0) * 6.0
+    if r.has_parts { ui.text(x * k, y + 1.5 * k, k, FAINT, if r.is_open { "v" } else { ">" }) }
+    let room = letters((VALUES - x - 4.0) * k, k)
+    ui.text((x + 8.0) * k, y + 1.5 * k, k, INK, if is_long { tail(r.name, room) } else { fit(r.name, room) })
+    t.draw_value(mut g, mut ui, r, VALUES * k, y, (WIDE - VALUES - 4.0) * k)
+    if t.gui.takes_click(0.0, y, WIDE * k, h) {
+        t.picked = r.path.clone()
+        if !r.has_parts { return }
+        if t.open.remove(r.path) { return }
+        if t.people.find_index({ s => s.key() == r.path }) is .Some(i) { t.open_person(i) } else { let _ = t.open.insert(r.path.clone()) }
+    }
+}
+
+/// A value, and what can be done with it.
+priv fn Inspector.draw_value<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut ui: bve.render.Ui, r: bve.inspect.Row, x: f32, y: f32, wide: f32) {
+    let (k, h, at, w) = (t.gui.dot, LINE * t.gui.dot, y + 1.5 * t.gui.dot, wide)
+    let field = "value ${r.path}"
+    if r.is_option && !(r.kind is .Nothing | .Entity | .Sealed) {
+        w -= 13.0 * k
+        if t.gui.button(mut ui, x + w + 2.0 * k, y, "x") { t.write_value(mut g, r.path, "none") }
+    }
+    if t.gui.field == field {
+        if t.gui.edit(mut ui, x - 3.0 * k, y, w, field, r.text) is .Some(text) { t.write_value(mut g, r.path, text) }
+        return
+    }
+    let room = letters(w, k)
+    match r.kind {
+        .Flag => {
+            ui.rect(x, y + k, 9.0 * k, 9.0 * k, RAISED.scale(1.4), 2.0 * k)
+            if r.text == "1" { ui.rect(x + 2.0 * k, y + 3.0 * k, 5.0 * k, 5.0 * k, GREEN, k) }
+            if t.gui.takes_click(x, y, w, h) { t.write_value(mut g, r.path, if r.text == "1" { "0" } else { "1" }) }
+        }
+        .Whole | .Number => {
+            let is_whole = r.kind is .Whole
+            if t.gui.is_over(x, y, w, h) || t.gui.drag == r.path { ui.rect(x - 3.0 * k, y, w, h - k, RAISED, 2.0 * k) }
+            ui.text(x, at, k, BLUE, fit(brief(r.text), room))
+            if t.gui.takes_click(x, y, w, h) {
+                t.picked = r.path.clone()
+                t.gui.drag = r.path.clone()
+                t.gui.from = t.gui.x
+                t.gui.start = (std.num.parse_f64(r.text) ?? 0.0).to_f32()
+                t.gui.is_moved = false
+            }
+            if t.gui.drag != r.path { return }
+            let far = (t.gui.x - t.gui.from) / k
+            if far.abs() > 3.0 { t.gui.is_moved = true }
+            if t.gui.is_moved && t.gui.by_x != 0.0 {
+                let to = t.gui.start + far * if is_whole { 0.2 } else if t.gui.start == 0.0 { 0.005 } else { t.gui.start.abs().max(0.001) * 0.005 }
+                t.write_value(mut g, r.path, if is_whole { "${to.round().to_i64()}" } else { rounded(to.to_f64()) })
+            }
+            if !t.gui.is_down && !t.gui.is_moved { t.gui.write_in(field, r.text) }
+        }
+        .Text | .Numbers => {
+            let left = w
+            if r.kind is .Numbers && is_like(r.path, COLORS) {
+                left -= 12.0 * k
+                let c = colors_of(r.text)
+                ui.rect(x + left, y + k, 10.0 * k, 8.5 * k, math.Vec4 { x: c.x, y: c.y, z: c.z, w: 1.0 }, 2.0 * k)
+            }
+            ui.text(x, at, k, if r.kind is .Text { GOLD } else { BLUE }, fit(if r.kind is .Text { "\"${r.text}\"" } else { brief(r.text) }, letters(left, k)))
+            if t.gui.takes_click(x, y, w, h) {
+                t.picked = r.path.clone()
+                t.gui.write_in(field, r.text)
+            }
+        }
+        .Choice => {
+            ui.text(x, at, k, VIOLET, fit(r.text, room))
+            if t.gui.takes_click(x, y, w, h) {
+                t.picked = r.path.clone()
+                t.choices = .Some(Choices { path: r.path.clone(), all: r.choices.clone(), x, y: y + h })
+            }
+        }
+        .Nothing => {
+            ui.text(x, at, k, FAINT, "none")
+            if r.can_grow && t.gui.button(mut ui, x + 30.0 * k, y, "make one") { t.write_value(mut g, r.path, "some") }
+        }
+        .List => {
+            ui.text(x, at, k, FAINT, "${r.text} in it")
+            if r.can_grow && t.gui.button(mut ui, x + w - 12.0 * k, y, "+") {
+                t.resize(mut g, r.path, true)
+                let _ = t.open.insert(r.path.clone())
+            }
+        }
+        .Entity => {
+            ui.text(x, at, k, BLUE, r.text)
+            if r.text.starts_with("#") && t.gui.takes_click(x, y, w, h) {
+                t.tab = .World
+                t.find = "${r.text} "
+                t.wait = 0.0
+            }
+        }
+        _ => ui.text(x, at, k, FAINT, fit(r.text, room)),
+    }
+}
+priv fn Inspector.write_value<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, path: str, text: str) {
+    let wrong = t.change(mut g, path, text)
+    t.say(wrong)
+}
+/// Numbers with four digits that say something.
+fn brief(text: str) -> str {
+    let out: Vec<str> = []
+    for w in text.split(" ") { out.push(if w.contains(".") || w == "-0" { rounded(std.num.parse_f64(w) ?? 0.0) } else { w.clone() }) }
+    std.text.join(out, " ")
+}
+priv fn rounded(x: f64) -> str {
+    let far = x.abs()
+    if far == 0.0 { return "0" }
+    if far >= 10000.0 { return "${x.round().to_i64()}" }
+    let k: f64 = 1.0
+    while far * k < 1000.0 && k < 10000000.0 { k *= 10.0 }
+    let text = "${((x * k).round() / k).to_f32()}"
+    if text.ends_with(".0") { text[..text.len() - 2].clone() } else { text }
+}
+/// A color as a picture has it, of numbers in linear light.
+priv fn colors_of(text: str) -> math.Vec3 {
+    let v: [f32; 3] = [0.0; 3]
+    let words = text.split(" ")
+    for i in 0..std.num.min(words.len(), 3) { v[i] = (std.num.parse_f64(words[i]) ?? 0.0).to_f32().clamp(0.0, 1.0).pow(0.4545) }
+    math.Vec3.new(v[0], v[1], v[2])
+}
+
+/// The choices are over all else, so that a click is for them first.
+priv fn Inspector.choose<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G) {
+    let .Some(c) = t.choices.clone() else { return }
+    if !t.gui.is_clicked { return }
+    t.choices = .None
+    let i = (t.gui.y - c.y) / (LINE * t.gui.dot)
+    if t.gui.x >= c.x && i >= 0.0 && i < c.all.len().to_f32() { t.write_value(mut g, c.path, c.all[i.to_u64()]) }
+    t.gui.is_clicked = false
+}
+priv fn Inspector.draw_choices(mut t: Inspector, mut ui: bve.render.Ui, high: f32) {
+    let .Some(c) = t.choices.clone() else { return }
+    let (k, h) = (t.gui.dot, LINE * t.gui.dot)
+    let w = (WIDE + 40.0) * k - c.x
+    c.y = c.y.min(high - c.all.len().to_f32() * h).max(0.0)
+    t.choices = .Some(c.clone())
+    ui.rect(c.x - 3.0 * k, c.y - k, w, c.all.len().to_f32() * h + 2.0 * k, RAISED, 2.0 * k)
+    for i in 0..c.all.len() {
+        let y = c.y + i.to_f32() * h
+        if t.gui.is_over(c.x, y, w, h) { ui.rect(c.x - 3.0 * k, y, w, h, LIT) }
+        ui.text(c.x, y + 1.5 * k, k, VIOLET, c.all[i])
+    }
+}
+
+// ---- What is picked ----
+
+priv fn Inspector.draw_details<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut ui: bve.render.Ui, y: f32) {
+    let k = t.gui.dot
+    ui.rect(4.0 * k, y, (WIDE - 8.0) * k, 1.0, FAINT)
+    let .Some(r) = t.row(mut g, t.picked) else {
+        for (i, line) in [(0u64, "F5 still, F6 step, F7 slow, F8 fly, F9 close"), (1, "Drag a number, or click to write it."), (2, "Click into the world to see what is there.")] { ui.text(4.0 * k, y + (5.0 + i.to_f32() * 11.0) * k, k, FAINT, line) }
+        return
+    }
+    ui.text(4.0 * k, y + 4.0 * k, k, GOLD, tail(r.path, 46))
+    let (edit, watch) = (t.edit_of(r.path), t.watch_of(r.path))
+    let was = if edit is .Some(i) { ", was ${fit(brief(t.edits[i].was), 20)}" } else { "" }
+    ui.text(4.0 * k, y + 15.0 * k, k, INK, fit("${r.type_name}$was", 46))
+    let (line, rest) = broken(if r.doc.is_empty() && r.text != r.type_name { r.text } else { r.doc }, 46)
+    ui.text(4.0 * k, y + 26.0 * k, k, FAINT, line)
+    ui.text(4.0 * k, y + 36.0 * k, k, FAINT, fit(rest, 46))
+
+    let is_held = edit is .Some(i) && t.edits[i].is_held
+    let can_hold = r.kind is .Flag | .Whole | .Number | .Text | .Choice | .Numbers
+    let is_item = r.path.ends_with("]") && !r.path.ends_with("\"]") && !r.path.contains("[#")
+    let all: Vec<(str, bool)> = [("watch", watch is .Some(_))]
+    if can_hold { all.push(("hold", is_held)) }
+    if edit is .Some(_) {
+        all.push(("revert", false))
+        all.push(("to file", false))
+    }
+    let more: Vec<(str, bool)> = []
+    if t.place_of(mut g, r.path) is .Some(_) { more.push(("go there", false)) }
+    if t.tab != .State || !t.find.is_empty() { more.push(("in the state", false)) }
+    if is_item { more.push(("take out", false)) }
+    let (hit, other) = (t.gui.buttons(mut ui, 4.0 * k, y + 48.0 * k, all), t.gui.buttons(mut ui, 4.0 * k, y + 61.0 * k, more))
+    let said = if hit is .Some(i) { all[i].0 } else if other is .Some(i) { more[i].0 } else { "" }
+    match said {
+        "watch" => if watch is .Some(i) { let _ = try t.watches.remove(i) } else { t.watches.push(Watch { path: r.path.clone() }) },
+        "hold" => if edit is .Some(i) { t.edits[i].is_held = !is_held } else { t.edits.push(Edit { path: r.path.clone(), was: r.text.clone(), now: r.text.clone(), is_held: true }) },
+        "revert" => if edit is .Some(i) { t.revert(mut g, i) },
+        "to file" => if edit is .Some(i) { t.asked.push(t.edits[i].clone()) },
+        "go there" => if t.place_of(mut g, r.path) is .Some(at) { t.fly_to(at) },
+        "in the state" => t.reveal(r.path),
+        "take out" => {
+            t.resize(mut g, r.path, false)
+            t.picked = bve.inspect.parent_of(r.path)
+        }
+        _ => (),
+    }
+}
+/// A text in two lines.
+priv fn broken(text: str, most: u64) -> (str, str) {
+    if text.len() <= most { return (text.clone(), "") }
+    let at = text.floor_char_boundary(most)
+    while at > most / 2 && text.byte(at) != ' ' { at -= 1 }
+    if text.byte(at) != ' ' { at = text.floor_char_boundary(most) }
+    (text[..at].clone(), text[at..].trim())
+}
+/// Where in the world a value is, if it is or has a place.
+fn Inspector.place_of<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, path: str) -> Option<math.Vec3> { if t.places_in(mut g, path).get_cloned(0) is .Some(p) { .Some(p.at) } else { .None } }
+fn Inspector.places_in<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, path: str) -> Vec<bve.inspect.Place> {
+    if path.is_empty() || path.starts_with("engine.look") { return [] }
+    let p = bve.inspect.Probe.census(path)
+    t.visit(mut g, mut p)
+    p.places.filter { x => is_place(x.path) }
+}
+
+// ---- Edits, orders and watches ----
+
+priv fn Inspector.draw_edits<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut ui: bve.render.Ui, top: f32, low: f32) {
+    let (k, h) = (t.gui.dot, LINE * t.gui.dot)
+    if t.edits.is_empty() {
+        ui.text(4.0 * k, top + 1.5 * k, k, FAINT, "What you change is listed here.")
+        return
+    }
+    match t.gui.buttons(mut ui, 4.0 * k, top, [("revert all", false), ("all to files", false)]) {
+        .Some(0) => while !t.edits.is_empty() { t.revert(mut g, t.edits.len() - 1) },
+        .Some(_) => t.asked = t.edits.clone(),
+        .None => (),
+    }
+    let from = t.scrolled(mut ui, t.edits.len(), ((low - top) / h - 1.0).max(1.0).to_u64(), 2, top + 14.0 * k, low)
+    let y = top + 14.0 * k
+    for e in t.edits.clone().slice(from, t.edits.len()) {
+        if y + h > low { break }
+        if e.path == t.picked { ui.rect(0.0, y, (WIDE - 3.0) * k, h, LIT.scale(0.8)) } else if t.gui.is_over(0.0, y, WIDE * k, h) { ui.rect(0.0, y, (WIDE - 3.0) * k, h, RAISED.scale(0.8)) }
+        ui.rect(0.0, y + k, 2.0 * k, h - 2.0 * k, if e.is_held { RED } else { GOLD })
+        ui.text(4.0 * k, y + 1.5 * k, k, INK, tail(e.path, 21))
+        ui.text(VALUES * k, y + 1.5 * k, k, BLUE, fit("${brief(e.was)} > ${brief(e.now)}", 23))
+        if t.gui.takes_click(0.0, y, WIDE * k, h) { t.picked = e.path.clone() }
+        y += h
+    }
+}
+
+/// A line for whoever would rather write: an order of the game, a path to read it, or `PATH = VALUE`.
+fn Inspector.obey<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: G, line: str) -> str {
+    let words = line.split(" ").filter { w => !w.is_empty() }
+    if words.is_empty() { return "" }
+    if words.len() > 2 && words[1] == "=" {
+        let wrong = t.change(mut g, words[0], std.text.join(words.slice(2, words.len()), " "))
+        if !wrong.is_empty() { return wrong }
+    }
+    if t.row(mut g, words[0]) is .Some(r) { return "${r.path} is ${r.text}" }
+    let wrong = try { g.tell(Order.read(words, g.orders())?) } catch { Trouble { message } => message }
+    if wrong.is_empty() { "done" } else { wrong }
+}
+priv fn Inspector.draw_orders<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut ui: bve.render.Ui, top: f32, low: f32) {
+    let (k, h) = (t.gui.dot, LINE * t.gui.dot)
+    if t.gui.edit(mut ui, 4.0 * k, top, (WIDE - 8.0) * k, "order", "", "an order, PATH, or PATH = VALUE") is .Some(line) {
+        t.learn(g)
+        let said = t.obey(mut g, line)
+        t.log.push("> $line")
+        t.log.push(said)
+        t.gui.write_in("order", "")
+    }
+    let y = top + 14.0 * k
+    for usage in g.orders() {
+        if y + h > low { return }
+        if t.gui.is_over(0.0, y, WIDE * k, h) { ui.rect(0.0, y, (WIDE - 3.0) * k, h, RAISED.scale(0.8)) }
+        ui.text(4.0 * k, y + 1.5 * k, k, VIOLET, fit(usage, 46))
+        if t.gui.takes_click(0.0, y, WIDE * k, h) { t.gui.write_in("order", "${usage.split(" ")[0]} ") }
+        y += h
+    }
+    y += 4.0 * k
+    for i in 0..t.log.len() {
+        if y + h > low { return }
+        let line = t.log[t.log.len() - 1 - i]
+        ui.text(4.0 * k, y + 1.5 * k, k, if line.starts_with(">") { INK } else { FAINT }, fit(line, 46))
+        y += h
+    }
+}
+
+priv fn Inspector.draw_watches<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut s: bve.render.Scene) {
+    let (k, w, y): (f32, f32, f32) = (t.gui.dot, 146.0 * t.gui.dot, 4.0 * t.gui.dot)
+    let x = s.width - w - 4.0 * k
+    let gone: Option<u64> = .None
+    for i in 0..t.watches.len() {
+        let path = t.watches[i].path.clone()
+        let text = if t.row(mut g, path) is .Some(r) { r.text } else { "gone" }
+        if (try std.num.parse_f64(text)).ok() is .Some(n) {
+            t.watches[i].past.push(n.to_f32())
+            if t.watches[i].past.len() > 70 { t.watches[i].past.drop_front(1) }
+        }
+        t.watches[i].text = text.clone()
+        let has_graph = !t.watches[i].past.is_empty()
+        let high = if has_graph { 40.0 * k } else { 23.0 * k }
+        s.ui.rect(x, y, w, high, PAPER, 2.0 * k)
+        s.ui.text(x + 3.0 * k, y + 2.0 * k, k, FAINT, tail(path, 21))
+        s.ui.text(x + 3.0 * k, y + 12.0 * k, k, BLUE, fit(brief(text), 23))
+        if has_graph { draw_past(mut s.ui, t.watches[i].past, x + 3.0 * k, y + 23.0 * k, k) }
+        if t.is_open && t.gui.button(mut s.ui, x + w - 13.0 * k, y + k, "x") { gone = .Some(i) }
+        if t.is_open && t.gui.takes_click(x, y, w, high) { t.reveal(path) }
+        y += high + 3.0 * k
+    }
+    if gone is .Some(i) { let _ = try t.watches.remove(i) }
+}
+/// From the lowest that it was to the highest.
+priv fn draw_past(mut ui: bve.render.Ui, past: [f32], x: f32, y: f32, k: f32) {
+    let (low, high) = (past[0], past[0])
+    for v in past {
+        low = low.min(v)
+        high = high.max(v)
+    }
+    for i in 0..past.len() {
+        let h = if high > low { (past[i] - low) / (high - low) * 13.0 } else { 6.0 }
+        ui.rect(x + i.to_f32() * 2.0 * k, y + (13.0 - h) * k, 1.6 * k, (h + 1.0) * k, BLUE.scale(0.7))
+    }
+}
+
+test "small numbers keep their digits" {
+    assert brief("0.0018123 -0 0.16666667") == "0.001812 0 0.1667" && brief("131.99998 12345.678 7") == "132 12346 7" && brief("a") == "a"
+}

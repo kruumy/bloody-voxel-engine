@@ -1,0 +1,203 @@
+/// The inspector on a small game, with a mouse and keys that are made up.
+namespace bve.app
+
+priv enum Mood { Calm, Wild { much: f32 } }
+priv struct Things { entities: bve.ecs.Entities, places: bve.ecs.Pool<math.Vec3>, drums: bve.ecs.Pool<Mood> }
+@derive(bve.inspect.Inspect) priv struct Yard {
+    /// Where the hero stands.
+    at: math.Vec3 = math.Vec3.ZERO
+    hearts: u32 = 3
+    is_up: bool = false
+    mood: Mood = .Calm
+    names: Vec<str> = []
+    things: Things
+    steps: u64 = 0
+}
+impl Game for Yard {
+    fn take(mut g: Yard, path: str, bytes: [u8]) -> str { "" }
+    fn step(mut g: Yard, mut a: bve.input.Actions, mut m: bve.sound.Mixer) {
+        g.steps += 1
+        g.hearts = 3
+    }
+    fn draw(mut g: Yard, mut meshes: bve.render.Store, mut s: bve.render.Scene, a: bve.input.Actions, between: f32) {
+        s.camera = bve.render.Camera { eye: math.Vec3.new(0.0, 0.0, 20.0), way: math.Vec3.NEG_Z }
+        s.look.air = 0.5
+        for at in g.things.places.items { s.cube(math.Transform.from_translation(at)) }
+    }
+    fn orders(g: Yard) -> Vec<str> { ["heal N"] }
+    fn tell(mut g: Yard, o: Order) -> str {
+        g.steps = 1000
+        ""
+    }
+    fn facts(g: Yard, mut f: Facts) { f.number("half", g.steps.to_f32() * 0.5) }
+}
+
+/// A window of 1600 by 900, where a dot is two pixels.
+priv struct Bench { g: Yard, t: Inspecting<Yard>, d: bve.input.Devices, s: bve.render.Scene, meshes: bve.render.Store, a: bve.input.Actions, m: bve.sound.Mixer }
+priv fn bench() -> Bench {
+    let g = Yard { things: Things { entities: bve.ecs.Entities.new(), places: bve.ecs.Pool.new(), drums: bve.ecs.Pool.new() } }
+    for x in [0.0f32, 6.0] {
+        let e = g.things.entities.spawn()
+        g.things.places.set(e, math.Vec3.new(x, 0.0, 0.0))
+        g.things.drums.set(e, .Calm)
+    }
+    let b = Bench { g, t: Inspecting<Yard> { it: Inspector.new() }, d: bve.input.Devices {}, s: bve.render.Scene.new(), meshes: bve.render.Store.new(), a: bve.input.Actions.new([]), m: bve.sound.Mixer.new() }
+    b.s.width = 1600.0
+    b.s.height = 900.0
+    let _ = b.frame()
+    b
+}
+/// One frame, and how many seconds the game went on in it.
+priv fn Bench.frame(mut b: Bench) -> f64 {
+    let goes = b.t.begin(mut b.d, 0.1, 0.1)
+    if goes > 0.05 {
+        b.a.step(b.t.left_of(b.d))
+        b.d.settle()
+        b.g.step(mut b.a, mut b.m)
+        b.t.stepped(mut b.g)
+    }
+    b.s.clear()
+    show(mut b.g, mut b.t, mut b.meshes, mut b.s, b.a, 1.0)
+    b.t.show(mut b.g, mut b.s, "")
+    goes
+}
+priv fn Bench.tap(mut b: Bench, k: bve.input.Key) {
+    b.d.set_key(k, true)
+    let _ = b.frame()
+    b.d.set_key(k, false)
+}
+/// Points at a place in the picture, in dots.
+priv fn Bench.point(mut b: Bench, x: f32, y: f32) {
+    b.d.at_x = (x * 2.0 - 800.0) / 900.0
+    b.d.at_y = (y * 2.0 - 450.0) / 900.0
+}
+priv fn Bench.click(mut b: Bench, x: f32, y: f32) {
+    b.point(x, y)
+    b.d.set_button(0, true)
+    let _ = b.frame()
+    b.d.set_button(0, false)
+    let _ = b.frame()
+}
+/// The middle of a row of the list.
+priv fn row(i: u64) -> f32 { 73.0 + i.to_f32() * 11.0 + 5.0 }
+
+test "the keys stop the time, go one step on, and make it slow" {
+    let b = bench()
+    assert b.frame() == 0.1
+    b.d.set_key(.F(5), true)
+    assert b.frame() == 0.0 && b.frame() == 0.0
+    let steps = b.g.steps
+    b.d.set_key(.F(6), true)
+    assert b.frame() == 0.1 && b.frame() == 0.0 && b.g.steps == steps + 1
+    b.d.set_key(.F(5), false)
+    b.tap(.F(5))
+    b.tap(.F(7))
+    let slow = b.frame()
+    assert slow > 0.019 && slow < 0.021
+}
+
+test "values are opened, dragged, written, switched and chosen" {
+    let b = bench()
+    b.tap(.F(9))
+    // The rows are at, hearts, is_up, mood, names, things, steps, facts and engine.
+    b.click(20.0, row(0))
+    assert b.t.it.picked == "at" && b.t.it.open.contains("at")
+    // Now x, y and z are below the first.
+    b.point(145.0, row(1))
+    b.d.set_button(0, true)
+    let _ = b.frame()
+    b.point(245.0, row(1))
+    let _ = b.frame()
+    b.d.set_button(0, false)
+    let _ = b.frame()
+    assert (b.g.at.x - 0.5).abs() < 0.001 && b.t.it.edits.len() == 1 && b.t.it.edits[0].was == "0"
+    b.click(145.0, row(2))
+    assert b.t.it.gui.field == "value at.y"
+    for k in [bve.input.Key.Backspace, .Char('-'), .Char('4'), .Enter] { b.tap(k) }
+    assert b.g.at.y == -4.0 && b.t.it.gui.field.is_empty()
+    b.click(142.0, row(5))
+    assert b.g.is_up
+    b.click(145.0, row(6))
+    b.click(145.0, row(8))
+    assert b.g.mood is .Wild { much } && much == 0.0
+    b.click(272.0, row(7))
+    assert b.g.names == [""]
+    // The buttons for the edits, and that for all of them.
+    b.click(90.0, 51.0)
+    assert b.t.it.tab == .Edits && b.t.it.edits.len() == 4
+    b.click(20.0, 64.0)
+    assert b.t.it.edits.is_empty() && b.g.at == math.Vec3.ZERO && !b.g.is_up && b.g.mood is .Calm
+}
+
+test "what is held stays, and so does what is the engine's own" {
+    let b = bench()
+    assert b.t.set(mut b.g, "hearts", "9") == ""
+    let _ = b.frame()
+    assert b.g.hearts == 3
+    b.t.it.edits[0].is_held = true
+    let _ = b.frame()
+    assert b.g.hearts == 9
+    assert b.t.set(mut b.g, "engine.look.air", "0.25") == ""
+    let _ = b.frame()
+    assert b.s.look.air == 0.25 && b.t.get(mut b.g, "engine.look.air") == .Some("0.25")
+    let i = b.t.it.edit_of("engine.look.air") ?? 9
+    b.t.it.revert(mut b.g, i)
+    let _ = b.frame()
+    assert b.s.look.air == 0.5 && b.t.set(mut b.g, "facts[\"half\"]", "1") != ""
+}
+
+test "a click into the world finds who is there" {
+    let b = bench()
+    b.tap(.F(9))
+    let .Some(p) = b.s.camera.project(math.Vec3.new(6.0, 0.0, 0.0), 1600.0, 900.0) else { assert false }
+    b.click(p.x / 2.0, p.y / 2.0)
+    assert b.t.it.tab == .World && b.t.it.picked == "things.places[#1]" && b.t.it.near == ["things.places[#1]"]
+    // Its axes are there now: along x it is moved by the end of that.
+    let at = b.g.things.places.items[1]
+    let .Some(q) = b.s.camera.project(at.add(math.Vec3.X.scale(at.distance(b.s.camera.eye) * 0.13)), 1600.0, 900.0) else { assert false }
+    b.point(q.x / 2.0, q.y / 2.0)
+    b.d.set_button(0, true)
+    let _ = b.frame()
+    b.point(q.x / 2.0 + 20.0, q.y / 2.0 + 5.0)
+    let _ = b.frame()
+    b.d.set_button(0, false)
+    let _ = b.frame()
+    let now = b.g.things.places.items[1]
+    assert now.x > 6.5 && now.y == 0.0 && now.z == 0.0
+}
+
+test "text and the camera that flies take the keys from the game" {
+    let b = bench()
+    b.tap(.F(9))
+    assert !b.t.mouse(true)
+    b.d.set_key(.Char('W'), true)
+    let _ = b.frame()
+    assert b.t.left_of(b.d).keys[bve.input.Key.Char('W').index()]
+    b.d.set_key(.Char('W'), false)
+    b.click(40.0, 64.0)
+    b.tap(.Char('H'))
+    b.tap(.Char('E'))
+    assert b.t.it.find == "he"
+    b.d.set_key(.Enter, true)
+    let _ = b.frame()
+    assert b.t.it.gui.field.is_empty() && !b.t.left_of(b.d).keys[bve.input.Key.Enter.index()]
+    b.d.set_key(.Enter, false)
+    let _ = b.frame()
+    b.tap(.F(8))
+    let _ = b.frame()
+    b.d.set_key(.Char('W'), true)
+    let _ = b.frame()
+    let _ = b.frame()
+    assert b.s.camera.eye.z < 18.0 && b.s.sees_all && !b.t.left_of(b.d).keys[bve.input.Key.Char('W').index()]
+    b.tap(.F(8))
+    let _ = b.frame()
+    assert b.s.camera.eye.z == 20.0 && !b.s.sees_all
+}
+
+test "a line is an order, a path, or a new value" {
+    let b = bench()
+    b.t.it.learn(b.g)
+    assert b.t.it.obey(mut b.g, "heal 3") == "done" && b.g.steps == 1000
+    assert b.t.it.obey(mut b.g, "hearts = 5") == "hearts is 5" && b.g.hearts == 5 && b.t.it.obey(mut b.g, "at = 1 2 3") == "at is 1 2 3"
+    assert b.t.it.obey(mut b.g, "heel").contains("no order") && b.t.it.obey(mut b.g, "hearts = x").contains("whole number")
+}

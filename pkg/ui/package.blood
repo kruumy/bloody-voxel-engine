@@ -2,6 +2,7 @@
 Package {
     name: "bve.ui"
     deps: [
+        Dep { name: "bve.inspect" }
         Dep { name: "bve.input" }
         Dep { name: "bve.motion", allow_ffi: true, caps: [.Env] }
         Dep { name: "bve.render", allow_ffi: true, caps: [.Env] }

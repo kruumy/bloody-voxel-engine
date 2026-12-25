@@ -3,7 +3,7 @@ namespace bve.motion
 
 /// Every step a game calls [[Follow.turn]] with what the player asks for, moves `far`, `angle`, `yaw` and `pitch` as it likes,
 /// and then calls [[Follow.step]]. [[Follow.camera]] is what to draw with.
-pub struct Follow {
+@derive(bve.inspect.Inspect) pub struct Follow {
     pub yaw: f32 = 0.0
     pub pitch: f32 = -0.32
     /// How far away it stands if there is room, and how much it sees, in radians.

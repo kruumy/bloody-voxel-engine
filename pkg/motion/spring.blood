@@ -1,7 +1,7 @@
 /// Springs: what makes motion lively. A value goes after another one, late, and past it.
 namespace bve.motion
 
-@derive(Copy) pub struct Spring { pub at: f32 = 0.0, pub speed: f32 = 0.0 }
+@derive(Copy, bve.inspect.Inspect) pub struct Spring { pub at: f32 = 0.0, pub speed: f32 = 0.0 }
 
 /// `pace` is how often it would swing in a second. With `calm` at 1 it does not swing at all, and at 0 it never stops.
 pub fn Spring.step(mut s: Spring, to: f32, pace: f32, calm: f32, dt: f32) {
@@ -10,7 +10,7 @@ pub fn Spring.step(mut s: Spring, to: f32, pace: f32, calm: f32, dt: f32) {
     s.at += s.speed * dt
 }
 
-@derive(Copy) pub struct Spring3 { pub at: math.Vec3 = math.Vec3.ZERO, pub speed: math.Vec3 = math.Vec3.ZERO }
+@derive(Copy, bve.inspect.Inspect) pub struct Spring3 { pub at: math.Vec3 = math.Vec3.ZERO, pub speed: math.Vec3 = math.Vec3.ZERO }
 
 pub fn Spring3.step(mut s: Spring3, to: math.Vec3, pace: f32, calm: f32, dt: f32) {
     let w = pace * 6.2831855

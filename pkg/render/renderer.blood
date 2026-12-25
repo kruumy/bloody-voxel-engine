@@ -36,7 +36,7 @@ priv fn Grown.fit(mut r: Grown, d: bgpu.Device, size: u64, keeps: bool) -> bool 
 }
 
 /// How exact the picture is, which costs time.
-@derive(Copy, Eq) pub struct Quality {
+@derive(Copy, Eq, bve.inspect.Inspect) pub struct Quality {
     /// How many pixels each of the three pictures of the sun is wide. Fewer make softer shadows.
     pub shadows: u32 = 2048
     /// How many pixels the world is drawn with for one of the picture, each way. What is flat is always as sharp as the screen.
@@ -44,7 +44,7 @@ priv fn Grown.fit(mut r: Grown, d: bgpu.Device, size: u64, keeps: bool) -> bool 
 }
 
 /// What the last frame had in it: things in the scene, those that are in the picture, and those that were too many for the GPU.
-@derive(Copy) pub struct Shown { pub things: u64 = 0, pub seen: u64 = 0, pub left_out: u64 = 0 }
+@derive(Copy, bve.inspect.Inspect) pub struct Shown { pub things: u64 = 0, pub seen: u64 = 0, pub left_out: u64 = 0 }
 
 /// What depends on the size of the picture.
 @derive(Copy) priv struct Targets {

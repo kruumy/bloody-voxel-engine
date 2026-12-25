@@ -4,16 +4,10 @@ namespace bve.app
 /// What it takes to run a game.
 pub bundle System = { bve.render.Gpu, bgpu_window.System, bve.platform.Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
 
-/// Whether the tools for working on a game are there: scripts, and keys that stop the time and show the facts. This is a type and no
-/// setting, so that the program of players does not even contain them.
-trait Tools { fn are_here(t: Self) -> bool }
-@derive(Copy) priv struct NoTools {}
-impl Tools for NoTools { fn are_here(t: NoTools) -> bool { false } }
-
 /// Runs a game for players, and gives the exit status. To work on a game there is [[run_dev]].
 pub fn run<G: Game>(mut g: G, s: Setup) -> u8 needs { System } {
     let trouble = try {
-        let _ = run_window(mut g, s, .None, NoTools {})?
+        let _ = run_window(mut g, s, .None, mut NoTools<G> {})?
         return 0
     } catch {
         Trouble { message } => message
@@ -29,7 +23,7 @@ pub fn run<G: Game>(mut g: G, s: Setup) -> u8 needs { System } {
 priv struct Watched { path: str, bytes: Vec<u8> }
 
 /// Runs it until the window is closed, and says whether all was as the script expects, if there is one.
-fn run_window<G: Game, T: Tools>(mut g: G, s: Setup, asked: Option<Script>, tools: T) -> bool needs { System } fails { Trouble, bgpu.Error, bgpu_window.Error } {
+fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, mut tools: T) -> bool needs { System } fails { Trouble, bgpu.Error, bgpu_window.Error } {
     let a = bve.input.Actions.new(s.actions.clone())
     let files = Files.find()?
     read_files(mut g, s, files, mut a)?
@@ -73,7 +67,6 @@ fn run_window<G: Game, T: Tools>(mut g: G, s: Setup, asked: Option<Script>, tool
     let step: u64 = 0
     let length = 1.0 / s.steps.to_f64()
     let (last, late): (u64, f64) = (std.sys.Clock.now(), 0.0)
-    let (is_still, is_slow, shows_facts) = (false, false, false)
     let look_again: u64 = last + 500000000
     let notice_until: u64 = if notice.is_empty() { 0 } else { last + 12000000000 }
     let pace: f64 = 0.016
@@ -115,7 +108,7 @@ fn run_window<G: Game, T: Tools>(mut g: G, s: Setup, asked: Option<Script>, tool
         }
         r.set_quality(device, wishes.quality)
         screen.fill(window, wishes.is_full)
-        hands.look(window, wishes.mouse)
+        hands.look(window, tools.mouse(wishes.mouse))
         let now = std.sys.Clock.now()
         let passed = ((now - last).to_f64() / 1000000000.0).min(0.1)
         last = now
@@ -143,30 +136,24 @@ fn run_window<G: Game, T: Tools>(mut g: G, s: Setup, asked: Option<Script>, tool
             }
         }
 
-        let does_step = is_dev && hands.devices.take_tap(.F(6))
-        if is_dev {
-            if hands.devices.take_tap(.F(5)) { is_still = !is_still }
-            if hands.devices.take_tap(.F(7)) { is_slow = !is_slow }
-            if hands.devices.take_tap(.F(9)) { shows_facts = !shows_facts }
-        }
-        late += if is_still { 0.0 } else if is_slow { passed * 0.2 } else { passed }
-        if does_step { late = length }
+        let goes = tools.begin(mut hands.devices, passed, length)
+        late += goes
         while late >= length && !script.is_ended {
             late -= length
             let is_played = is_scripted && !script.is_over()
-            if is_played { script.act(mut a) } else { a.step(hands.devices) }
+            if is_played { script.act(mut a) } else if is_dev { a.step(tools.left_of(hands.devices)) } else { a.step(hands.devices) }
             hands.devices.settle()
             advance(mut g, mut a, mut mixer)
+            tools.stepped(mut g)
             if is_played {
-                while script.look(mut g, step) is .Some(want) {
+                while script.look(mut g, mut tools, step) is .Some(want) {
                     if want is .Sound(_) { script.fail_at(step, "a sound is only kept without a window") } else { wants.push(move want) }
                 }
                 script.go_on()
             }
             step += 1
         }
-        if is_still { hands.devices.settle() }
-        let (slow, quick) = if is_still { (0.0f32, 0.0f32) } else { (wishes.shake_slow, wishes.shake_quick) }
+        let (slow, quick) = if goes == 0.0 { (0.0f32, 0.0f32) } else { (wishes.shake_slow, wishes.shake_quick) }
         hands.shake(slow, quick)
         speaker.feed(mut mixer, 5)
 
@@ -174,19 +161,14 @@ fn run_window<G: Game, T: Tools>(mut g: G, s: Setup, asked: Option<Script>, tool
         scene.time = (step.to_f64() * length + late).to_f32()
         scene.width = config.width.to_f32()
         scene.height = config.height.to_f32()
-        show(mut g, mut meshes, mut scene, a, (late / length).to_f32())
+        show(mut g, mut tools, mut meshes, mut scene, a, (late / length).to_f32())
         r.load(device, mut meshes)
 
-        if is_dev { for want in std.mem.replace(mut wants, []) { script.keep(want, snap(device, mut r, scene, config.width, config.height, format)?, step)? } }
-        if is_dev && shows_facts {
-            let y: f32 = 40.0
-            scene.ui.label(12.0, 14.0, 2.0, WHITE, "${short((1.0 / pace).to_f32())} fps  ${r.shown.seen} of ${r.shown.things} things seen  step $step${left_out(r, meshes, mixer)}")
-            for line in facts_of(g).to_text().lines() {
-                scene.ui.label(12.0, y, 2.0, WHITE, line)
-                y += 19.0
-            }
+        if is_dev {
+            tools.show(mut g, mut scene, "${(1.0 / pace).round().to_u64()} fps  ${r.shown.seen}/${r.shown.things} things  step $step${left_out(r, meshes, mixer)}")
+            for e in tools.asked() { tools.answered(e, files.put_back(s.files, e)) }
         }
-        if is_dev && is_still { scene.ui.label(12.0, config.height.to_f32() - 30.0, 2.0, WHITE, "still - F5 goes on, F6 one step") }
+        if is_dev { for want in std.mem.replace(mut wants, []) { script.keep(want, snap(device, mut r, scene, config.width, config.height, format)?, step)? } }
         if now < notice_until { scene.ui.label(12.0, config.height.to_f32() - 56.0, 2.0, WHITE, notice) }
 
         let (w, h) = window.size()

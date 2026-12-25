@@ -1,0 +1,401 @@
+/// What goes through the state of a game, and what it brings back.
+namespace bve.inspect
+
+/// What a value is to whoever wants to change it.
+@derive(Copy, Eq) pub enum Kind {
+    Flag, Whole, Number, Text,
+    /// One of `Row.choices`.
+    Choice,
+    /// Numbers that belong together, with a space between them.
+    Numbers,
+    /// Something in the world: see `bve.ecs`.
+    Entity,
+    /// It has parts, or items.
+    Group, List,
+    /// An option without anything in it.
+    Nothing,
+    /// The rest of a long list.
+    More,
+    /// Nothing is known but its type.
+    Sealed,
+}
+
+/// A value, as it is to be seen.
+pub struct Row {
+    pub path: str
+    /// The last part of the path.
+    pub name: str
+    /// How far below the first row it is.
+    pub depth: u64
+    pub kind: Kind
+    pub type_name: str
+    /// What it is now: of a group its type, and of a list how many there are.
+    pub text: str
+    /// What is written above it in the code.
+    pub doc: str = ""
+    pub choices: Vec<str> = []
+    pub is_option: bool = false
+    /// Whether it can be opened, and whether what follows is in it.
+    pub has_parts: bool = false
+    pub is_open: bool = false
+    /// Whether one more can be put into the list, or something into the option.
+    pub can_grow: bool = false
+}
+
+/// A place in the world that something in the game has.
+pub struct Place { pub path: str, pub at: math.Vec3 }
+/// What an entity has: one component.
+pub struct Part {
+    /// Where the pools are that it is in, so that entities of two worlds are not taken for one.
+    pub world: str
+    pub slot: u32
+    pub path: str
+}
+
+/// What a probe is sent for.
+@derive(Copy, Eq) priv enum Job {
+    /// All rows that are open below a place.
+    Tree,
+    Read, Write, Add, Remove,
+    /// All rows with a text in their name or in what they are.
+    Search,
+    Census,
+}
+
+/// Lists longer than this are only looked through when somebody opens them.
+priv const LONG: u64 = 4096
+/// How many items of a list are to be seen at first.
+pub const PAGE: u64 = 60
+priv const DEEPEST: u64 = 24
+
+/// Goes through a game once. Make one with what it is sent for, give it to [[Inspect.inspect]], and see what it has.
+pub struct Probe {
+    priv job: Job
+    /// Where it is sent, and how far it is on the way.
+    priv way: Vec<str> = []
+    priv depth: u64 = 0
+    priv path: str = ""
+    /// How long the path was before each part, and what the parts are called.
+    priv marks: Vec<u64> = []
+    priv names: Vec<str> = []
+    priv doc: str = ""
+    /// The lists that it is in: which item comes next, how many there are to see, and what they are called, if not by number.
+    priv items: Vec<Items> = []
+    /// Names that wait for the list they belong to.
+    priv called: Vec<str> = []
+    priv open: Set<str> = Set.new()
+    priv pages: Map<str, u64> = Map.new()
+    /// What to write, or to look for.
+    priv text: str = ""
+    priv most: u64 = 0
+    priv changes: u64 = 0
+    priv is_option: bool = false
+    priv is_growing: bool = false
+    priv is_inside: bool = false
+    priv less: Option<u64> = .None
+    /// Whether the place it was sent to was there.
+    pub is_found: bool = false
+    /// What is wrong with what it should write, or nothing.
+    pub wrong: str = ""
+    pub rows: Vec<Row> = []
+    pub places: Vec<Place> = []
+    pub parts: Vec<Part> = []
+}
+priv struct Items { next: u64 = 0, most: u64, names: Vec<str> }
+
+/// For all that is open below a place, which is the whole game if it is empty. `pages` says of which lists more than [[PAGE]] are
+/// to be seen.
+pub fn Probe.tree(root: str, open: Set<str>, pages: Map<str, u64>) -> Probe { Probe { job: .Tree, way: parts_of(root), open: open.clone(), pages: pages.clone() } }
+/// For one value.
+pub fn Probe.read(path: str) -> Probe { Probe { job: .Read, way: parts_of(path) } }
+/// To change one value. A group of numbers is written with spaces between them, and an option as `none` or `some`.
+pub fn Probe.write(path: str, text: str) -> Probe { Probe { job: .Write, way: parts_of(path), text: text.clone() } }
+/// To put one more into a list, and to take out the item at a path.
+pub fn Probe.add(path: str) -> Probe { Probe { job: .Add, way: parts_of(path) } }
+pub fn Probe.remove(path: str) -> Probe { Probe { job: .Remove, way: parts_of(path) } }
+/// For all rows below a path that have a text in their name or in what they are, whatever the case, up to `most`.
+pub fn Probe.search(text: str, root: str = "", most: u64 = 200) -> Probe { Probe { job: .Search, way: parts_of(root), text: small(text), most } }
+/// For all places in the world that are below a path, and for what each entity has.
+pub fn Probe.census(root: str = "") -> Probe { Probe { job: .Census, way: parts_of(root) } }
+
+/// The value that it was sent to read.
+pub fn Probe.row(p: Probe) -> Option<Row> { p.rows.get_cloned(0) }
+/// What went wrong, or nothing.
+pub fn Probe.trouble(p: Probe) -> str {
+    if !p.is_found { return "there is no `${std.text.join(p.way, ".").replace(".[", "[")}`" }
+    p.wrong.clone()
+}
+
+/// Takes a path apart: `a.b[2].c` is `a`, `b`, `[2]` and `c`.
+pub fn parts_of(path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let (from, is_quoted) = (0u64, false)
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if c == '"' { is_quoted = !is_quoted }
+        if is_quoted || (c != '.' && c != '[') { continue }
+        if i > from { out.push(path[from..i].clone()) }
+        from = if c == '.' { i + 1 } else { i }
+    }
+    if from < path.len() { out.push(path[from..].clone()) }
+    out
+}
+/// A text without capitals.
+pub fn small(text: str) -> str {
+    let out = std.bytes.of_str(text)
+    for c in mut out { if c >= 'A' && c <= 'Z' { c += 32 } }
+    std.text.from_utf8_lossy(out)
+}
+/// The path of what something is a part of.
+pub fn parent_of(path: str) -> str {
+    let parts = parts_of(path)
+    if parts.is_empty() { return "" }
+    let last = parts[parts.len() - 1].len()
+    let end = path.len() - last
+    if end > 0 && path.byte(end - 1) == '.' { end -= 1 }
+    path[..end].clone()
+}
+
+// ---- What the values call ----
+
+priv fn Probe.is_there(p: Probe) -> bool { p.depth >= p.way.len() }
+/// Whether it is just where it was sent.
+priv fn Probe.is_at(p: Probe) -> bool { p.depth == p.way.len() }
+
+/// Whether to go into a part. If so, [[Probe.leave]] ends it.
+pub fn Probe.enter(mut p: Probe, name: str, doc: str) -> bool {
+    if !p.is_there() { if p.is_found || p.way[p.depth] != name { return false } } else if p.depth >= DEEPEST { return false }
+    p.depth += 1
+    p.marks.push(p.path.len())
+    p.names.push(name.clone())
+    if !p.path.is_empty() && !name.starts_with("[") { p.path.push(".") }
+    p.path.push(name)
+    p.doc = doc.clone()
+    if p.is_at() { p.is_found = true }
+    true
+}
+pub fn Probe.leave(mut p: Probe) {
+    p.depth -= 1
+    let _ = try p.names.pop()
+    p.path = p.path[..p.marks.pop() ?? 0].clone()
+    p.is_option = false
+}
+
+priv fn Probe.row_of(p: Probe, kind: Kind, called: str, text: str) -> Row {
+    Row {
+        path: p.path.clone(), name: if p.names.is_empty() { "" } else { p.names[p.names.len() - 1].clone() }, depth: p.depth.saturating_sub(std.num.max(p.way.len(), 1)), kind,
+        type_name: if p.is_option { "$called?" } else { called.clone() }, text: text.clone(), doc: p.doc.clone(), is_option: p.is_option,
+    }
+}
+/// Takes note of a value, and says whether to go into it.
+priv fn Probe.see(mut p: Probe, move r: Row) -> bool {
+    r.has_parts = r.kind is .Group | .List | .Numbers || !r.choices.is_empty() && r.has_parts
+    p.is_option = false
+    match p.job {
+        .Tree => {
+            if r.path.is_empty() { return true }
+            r.is_open = r.has_parts && p.open.contains(r.path)
+            let is_open = r.is_open
+            p.rows.push(move r)
+            is_open
+        }
+        .Read => {
+            if p.is_at() { p.rows.push(move r) }
+            false
+        }
+        .Search => {
+            if p.rows.len() < p.most && !r.path.is_empty() {
+                let has_it = small(r.name).contains(p.text) || (!(r.kind is .Group | .List) && small(r.text).contains(p.text))
+                if has_it {
+                    r.depth = 0
+                    r.name = r.path.clone()
+                    p.rows.push(move r)
+                }
+            }
+            true
+        }
+        .Census => true,
+        .Write | .Add | .Remove => false,
+    }
+}
+
+/// A value without parts. Gives what it should be from now on, if it was sent for that.
+pub fn Probe.leaf(mut p: Probe, kind: Kind, called: str, text: str) -> Option<str> {
+    if !p.is_there() { return .None }
+    if p.job is .Write {
+        p.changes += 1
+        return .Some(p.text.clone())
+    }
+    let _ = p.see(p.row_of(kind, called, text))
+    .None
+}
+/// Something that can only be looked at.
+pub fn Probe.note(mut p: Probe, kind: Kind, called: str, text: str) {
+    if !p.is_there() { return }
+    if p.job is .Write { p.refuse("`${p.path}` can only be read") } else { let _ = p.see(p.row_of(kind, called, text)) }
+}
+/// A value of which only the type is known.
+pub fn Probe.sealed(mut p: Probe, called: str) { p.note(.Sealed, called, called) }
+/// What was to be written does not fit.
+pub fn Probe.refuse(mut p: Probe, why: str) { p.wrong = why.clone() }
+
+/// A value with parts. Says whether to go into them.
+pub fn Probe.group(mut p: Probe, called: str) -> bool {
+    if !p.is_there() { return true }
+    if p.job is .Write { p.refuse("`${p.path}` has parts: write one of these") }
+    p.see(p.row_of(.Group, called, called))
+}
+
+/// Numbers that belong together. Answers whether they are others now.
+pub fn Probe.numbers(mut p: Probe, called: str, mut v: [f32]) -> bool {
+    let was = p.changes
+    if p.is_there() {
+        if p.job is .Write {
+            let words = p.text.replace(",", " ").split(" ").filter { w => !w.is_empty() }
+            let to: Vec<f32> = []
+            for w in words { if (try std.num.parse_f64(w)).ok() is .Some(n) { to.push(n.to_f32()) } }
+            if to.len() != v.len() || words.len() != v.len() {
+                p.refuse("`${p.text}` should be ${v.len()} numbers")
+                return false
+            }
+            for i in 0..v.len() { v[i] = to[i] }
+            p.changes += 1
+            return true
+        }
+        let all: str = ""
+        for i in 0..v.len() { all.push("${if i == 0 { "" } else { " " }}${plain("${v[i]}")}") }
+        if !p.see(p.row_of(.Numbers, called, all)) || p.job is .Search { return false }
+    }
+    for i in 0..v.len() {
+        if !p.enter(["x", "y", "z", "w"][i], "") { continue }
+        Inspect.inspect(mut v[i], mut p)
+        p.leave()
+    }
+    p.changes != was
+}
+/// The value that comes next is a place, or a way.
+fn Probe.see_place(mut p: Probe, at: math.Vec3) { if p.job is .Census && p.is_there() { p.places.push(Place { path: p.path.clone(), at }) } }
+
+/// A list. If it says to go through it, each item is asked for with [[Probe.item]], and [[Probe.end_list]] comes after the last.
+pub fn Probe.list(mut p: Probe, called: str, count: u64, can_grow: bool) -> bool {
+    // To take an item out, it is the list that has to be asked.
+    if p.job is .Remove && p.depth + 1 == p.way.len() {
+        let last = p.way[p.depth]
+        p.less = (try std.num.parse_u64(last[1..last.len() - 1])).ok()
+        p.is_found = p.less is .Some(i) && i < count
+        if p.is_found { p.changes += 1 }
+        return p.is_found
+    }
+    let most = count
+    if p.is_there() {
+        if p.job is .Add {
+            p.is_growing = can_grow
+            if can_grow { p.changes += 1 } else { p.refuse("nothing to put into `${p.path}` is known") }
+            return can_grow
+        }
+        let r = p.row_of(.List, called, "$count")
+        r.can_grow = can_grow
+        if !p.see(move r) || (count > LONG && !(p.job is .Tree)) { return false }
+        if p.job is .Tree { most = std.num.min(count, p.pages.lookup_str(p.path) ?? PAGE) }
+    }
+    p.items.push(Items { most, names: [] })
+    true
+}
+/// How many items need a name.
+fn Probe.named(p: Probe) -> u64 { if p.items.is_empty() { 0 } else { p.items[p.items.len() - 1].most } }
+fn Probe.name_item(mut p: Probe, name: str) { if !p.items.is_empty() { p.items[p.items.len() - 1].names.push(name.clone()) } }
+/// Whether to go into the next item. If so, [[Probe.leave]] ends it.
+pub fn Probe.item(mut p: Probe) -> bool {
+    if p.is_growing || p.less is .Some(_) { return false }
+    let k = p.items.len() - 1
+    let i = p.items[k].next
+    p.items[k].next += 1
+    if i >= p.items[k].most { return false }
+    let is_named = i < p.items[k].names.len()
+    // Nobody wants to have a name made for each item but one.
+    if !is_named && !p.is_there() && !p.is_wanted(i) { return false }
+    let name = if is_named { p.items[k].names[i].clone() } else { "[$i]" }
+    if p.job is .Census && name.starts_with("[#") {
+        let slot = std.num.parse_u64(name[2..name.len() - 1]) ?? 0
+        p.parts.push(Part { world: parent_of(p.path), slot: slot.to_u32(), path: "${p.path}$name" })
+    }
+    p.enter(name, "")
+}
+priv fn Probe.is_wanted(p: Probe, i: u64) -> bool {
+    let want = p.way[p.depth]
+    want.len() > 2 && (try std.num.parse_u64(want[1..want.len() - 1])).ok() == .Some(i)
+}
+pub fn Probe.end_list(mut p: Probe) {
+    if p.is_growing || p.less is .Some(_) { return }
+    let .Some(i) = (try p.items.pop()).ok() else { return }
+    if p.job is .Tree && p.is_there() && i.next > i.most {
+        let r = p.row_of(.More, "", "${i.next - i.most} more")
+        r.depth += 1
+        p.rows.push(move r)
+    }
+}
+/// Whether to put one more into the list it was just in. To be asked once.
+pub fn Probe.more(mut p: Probe) -> bool { std.mem.replace(mut p.is_growing, false) }
+/// Which item to take out of that list, if any.
+fn Probe.less(mut p: Probe) -> Option<u64> { std.mem.replace(mut p.less, .None) }
+
+/// One of several, whose names have `|` between them. Answers which it should be from now on, or a number that none has.
+/// [[Probe.is_inside]] then says whether to go into what comes with it, if anything does.
+pub fn Probe.choice(mut p: Probe, called: str, names: str, at: u64, has_parts: bool) -> u64 {
+    p.is_inside = false
+    if !p.is_there() {
+        p.is_inside = true
+        return std.u64.MAX
+    }
+    let all = names.split("|")
+    if p.job is .Write {
+        for i in 0..all.len() {
+            if all[i] == p.text {
+                p.changes += 1
+                return i
+            }
+        }
+        p.refuse("`${p.text}` is none of ${std.text.join(all, ", ")}")
+        return std.u64.MAX
+    }
+    let r = p.row_of(.Choice, called, all[at])
+    r.choices = move all
+    r.has_parts = has_parts
+    p.is_inside = p.see(move r)
+    std.u64.MAX
+}
+pub fn Probe.is_inside(mut p: Probe) -> bool { p.is_inside }
+/// So many values were changed until now.
+pub fn Probe.changes_so_far(mut p: Probe) -> u64 { p.changes }
+
+/// An option comes before what is in it, which has the same path. Answers 1 if something should be put in, and 2 if it should be
+/// empty.
+pub fn Probe.option(mut p: Probe, called: str, is_some: bool, can_grow: bool) -> u64 {
+    if !p.is_there() {
+        if !is_some {
+            p.is_found = true
+            p.refuse("there is nothing in `${p.path}`")
+        }
+        return 0
+    }
+    if p.job is .Write {
+        if is_some && p.text == "none" {
+            p.changes += 1
+            return 2
+        }
+        if is_some { return 0 }
+        if p.text != "some" || !can_grow {
+            p.refuse(if can_grow { "there is nothing in `${p.path}`: write `some` first" } else { "there is nothing in `${p.path}`, and nothing to put in is known" })
+            return 0
+        }
+        p.changes += 1
+        return 1
+    }
+    p.is_option = true
+    if !is_some {
+        let r = p.row_of(.Nothing, called, "none")
+        r.can_grow = can_grow
+        let _ = p.see(move r)
+    }
+    0
+}

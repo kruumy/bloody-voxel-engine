@@ -5,12 +5,12 @@ namespace bve.sound
 pub const RATE: u32 = 48000
 
 /// A sound that the mixer has.
-@derive(Copy, Eq) pub struct Sound { priv index: u64 }
+@derive(Copy, Eq, bve.inspect.Inspect) pub struct Sound { priv index: u64 }
 /// A sound that is being played, as long as it is.
-@derive(Copy, Eq) pub struct Voice { priv number: u64 = 0 }
+@derive(Copy, Eq, bve.inspect.Inspect) pub struct Voice { priv number: u64 = 0 }
 
 /// How to play a sound.
-@derive(Copy) pub struct How {
+@derive(Copy, bve.inspect.Inspect) pub struct How {
     pub gain: f32 = 1.0
     /// From -1, on the left, to 1.
     pub pan: f32 = 0.0

@@ -27,7 +27,7 @@ pub trait Game {
     /// Does an order of a script, such as to go somewhere, so that it can begin where it has something to check. Answers what is
     /// wrong with it, or nothing.
     fn tell(mut g: Self, o: Order) -> str { "" }
-    /// Tells how things are, for those who cannot see it: scripts check these, and F9 shows them to whoever works on it.
+    /// Tells how things are, beyond what [[Inspector]] sees by itself: what is worked out, such as how far it is to something. Scripts check these.
     fn facts(g: Self, mut f: Facts) {}
     fn wishes(mut g: Self) -> Wishes { Wishes {} }
 }
@@ -49,8 +49,9 @@ fn advance<G: Game>(mut g: G, mut a: bve.input.Actions, mut m: bve.sound.Mixer) 
 }
 
 /// All that there is to see.
-fn show<G: Game>(mut g: G, mut meshes: bve.render.Store, mut s: bve.render.Scene, a: bve.input.Actions, between: f32) {
+fn show<G: Game, T: Tools<G>>(mut g: G, mut tools: T, mut meshes: bve.render.Store, mut s: bve.render.Scene, a: bve.input.Actions, between: f32) {
     g.draw(mut meshes, mut s, a, between)
+    tools.seen(mut g, mut s)
     let t = bve.terrain.Terrain.new()
     g.swap_terrain(mut t)
     t.draw(mut meshes, mut s)
@@ -93,7 +94,7 @@ pub struct Setup {
 }
 
 /// How things are, as names and what goes with them.
-pub struct Facts { priv names: Vec<str> = [], priv texts: Vec<str> = [] }
+pub struct Facts { names: Vec<str> = [], texts: Vec<str> = [] }
 
 pub fn Facts.word(mut f: Facts, name: str, text: str) {
     f.names.push(name.clone())

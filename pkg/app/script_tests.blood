@@ -1,7 +1,7 @@
 namespace bve.app
 
 /// A ball that jumps, which is all that a script needs of a game.
-@derive(Copy) priv struct Ball { y: f32 = 0.0, speed: f32 = 0.0, jumps: u64 = 0 }
+@derive(Copy, bve.inspect.Inspect) priv struct Ball { y: f32 = 0.0, speed: f32 = 0.0, jumps: u64 = 0 }
 
 impl Game for Ball {
     fn take(mut g: Ball, path: str, bytes: [u8]) -> str { "" }
@@ -40,11 +40,12 @@ priv fn went(text: str) -> Went needs { std.sys.Stdio } fails { bve.input.Mistak
     let a = bve.input.Actions.new(["jump"])
     let s = Script.parse(text, "", a, g.orders())?
     let m = bve.sound.Mixer.new()
+    let tools = Inspecting<Ball> { it: Inspector.new() }
     let out = Went {}
     while !s.is_over() {
         s.act(mut a)
         g.step(mut a, mut m)
-        while s.look(mut g, out.steps) is .Some(w) { out.wants.push("${out.steps} ${match w { .Shot(name) => name.clone(), .Sound(name) => name.clone(), .Frame(i) => "frame" }}") }
+        while s.look(mut g, mut tools, out.steps) is .Some(w) { out.wants.push("${out.steps} ${match w { .Shot(name) => name.clone(), .Sound(name) => name.clone(), .Frame(i) => "frame" }}") }
         s.go_on()
         out.steps += 1
     }
@@ -93,5 +94,13 @@ test "mistakes are found before anything is played" {
             let r = try went("0 jump 1\n${w.0}")
             assert r is .Err(e) && e.line == 2 && e.message.contains(w.1)
         }
+    }
+}
+
+test "a script reads and writes the state by its paths" {
+    provide { std.sys.Host } {
+        let w = went("1 !expect jumps = 0\n+0 !set y 20\n+0 !expect y = 20\n+0 !until speed < -1\n+0 !state engine.camera\n+0 !state\n+0 !trace 1 y engine.speed\n+2 !trace 0\n+0 !inspect speed")?
+        assert w.is_well && w.checks == 3
+        assert !went("1 !set y high")?.is_well && !went("1 !set height 3")?.is_well && !went("1 !expect height = 3")?.is_well
     }
 }

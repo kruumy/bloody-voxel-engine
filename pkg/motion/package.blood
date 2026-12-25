@@ -2,6 +2,7 @@
 Package {
     name: "bve.motion"
     deps: [
+        Dep { name: "bve.inspect" }
         Dep { name: "bve.voxel" }
         Dep { name: "bve.terrain", allow_ffi: true, caps: [.Env] }
         Dep { name: "bve.render", allow_ffi: true, caps: [.Env] }

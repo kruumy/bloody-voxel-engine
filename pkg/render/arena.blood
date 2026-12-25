@@ -48,7 +48,7 @@ pub fn Store.add(mut s: Store, m: bve.voxel.Mesh, pivot: math.Vec3 = math.Vec3.Z
     }
     s.loads.push(Load { first, bytes })
     // Leaves sway a little beyond.
-    Mesh { first, solid: m.solid.len().to_u32(), water: m.water.len().to_u32(), pivot, middle: low.lerp(high, 0.5), radius: low.distance(high) * 0.5 + 0.12 }
+    Mesh { first, solid: m.solid.len().to_u32(), water: m.water.len().to_u32(), pivot, middle: low.lerp(high, 0.5), radius: low.distance(high) * 0.5 + 0.12, half: high.sub(low).scale(0.5) }
 }
 
 /// Lets go of a mesh.

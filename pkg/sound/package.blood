@@ -2,6 +2,7 @@
 Package {
     name: "bve.sound"
     deps: [
+        Dep { name: "bve.inspect" }
         Dep { name: "math", source: .Blood }
     ]
     caps: []

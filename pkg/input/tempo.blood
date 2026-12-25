@@ -8,7 +8,7 @@
 /// What waits is drawn at [[Tempo.between]].
 namespace bve.input
 
-pub struct Tempo {
+@derive(bve.inspect.Inspect) pub struct Tempo {
     /// For how long it still stands, and for how long it is slow after that.
     pub stop: f32 = 0.0
     pub slow: f32 = 0.0

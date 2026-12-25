@@ -24,7 +24,8 @@ and looks at what came out. The person plays, and says what is wrong.
 - `bve.sound`: makes sounds or reads WAV files, and mixes them, on buses and from places in the world.
 - `bve.ui`: menus for pads, keys and the mouse: pages, sliders, switches, and rows to bind buttons with.
 - `bve.platform`: what the system has to give: the window, the whole screen, the mouse, pads, and speakers.
-- `bve.app`: runs a game, in a window or from a script, and keeps what is saved.
+- `bve.app`: runs a game, in a window or from a script, keeps what is saved, and has the inspector.
+- `bve.inspect`: goes through all that a game is, by name: what the inspector and scripts see it with.
 
 ## Systems
 
@@ -56,7 +57,7 @@ A game implements `bve.app.Game`, and has two programs, each with a `main` of it
 `bve.app.run`, which opens the window and nothing else. The one for working on it hands the game to `bve.app.run_dev`:
 
 ```sh
-./dev                                 # in a window, where F5, F6 and F7 stop, step and slow the time, and F9 shows the facts
+./dev                                 # in a window, with the inspector on F9
 ./dev play SCRIPT.track [OUT]         # plays a script without a window
 ./dev watch SCRIPT.track [OUT]        # plays a script in a window
 ./dev help                            # all that a script can use in this game
@@ -67,6 +68,27 @@ None of that is in the program for players. A package with two programs has no `
 only let that one draw.
 
 [rooLick, the game!](https://github.com/kruumy/rooLick-the-game) is one to look at.
+
+### The inspector
+
+F9 opens it. It shows all that the game is while it runs, and changes it. A game has it for one line, on the struct that holds
+everything:
+
+```blood
+@derive(bve.inspect.Inspect) pub struct Island { panda: Panda, things: Things, tuning: Tuning }
+```
+
+- **state** is that struct as a tree, down to every list, map, option, enum and pool, with a field to find names and values. Drag a
+  number, or click it to write it. `engine` in it has the light, the camera and the speed of the time.
+- **world** has every entity with its components. Click into the picture to see who is there.
+- **edits** has what was changed, to be reverted, held against whatever the game does, or put back into the JSON file that it came
+  from.
+- **orders** has those of `Game.orders`, and a line for them, for `PATH`, and for `PATH = VALUE`.
+- A place that is picked is marked in the picture, with three axes to drag it by. **go there** flies to it, and **watch** keeps a value
+  and its graph in the corner, with the inspector closed too.
+- F5 stops the time, F6 goes one step on, F7 makes it slow, and F8 lets the camera fly.
+
+What a game does not want in there has `@bve.inspect.Inspect(skip)` before it.
 
 What a game can leave to the engine:
 
@@ -102,14 +124,17 @@ happen, and says what it expects:
 +0 !until hero.is_down = 0       // waits, however long the numbers of the game make it
 +0 jump 0
 +0 !until hero.is_down = 1 240   // but no longer than this
-+0 !expect hero.y > 0
++0 !expect hero.at.y > 0
 ```
 
-- Begin with `./dev help`: it lists the cues, and the game's own actions, orders and facts.
+- Begin with `./dev help`: it lists the cues, and the game's own actions, orders, facts and state.
+- `!expect`, `!until` and `!trace` know the whole state by the paths that the inspector shows, such as `hero.at.y` or
+  `things.drums[#7].beat`. `!state PATH` prints what is there, `!set PATH VALUE` changes it, and `!inspect PATH` opens the inspector for
+  the pictures.
 - The exit status is 1 if anything was not as expected. A script that expects nothing says that it checked nothing.
 - A wait that fails ends the script, with a picture named `failed`.
 - The same script plays the same way each time. To see what a change did, play one before and after it, with a `!trace`, and
   compare what they print.
 
-A game does two things for this. `Game.facts` tells how things are, by name: what is not in there cannot be checked.
-`Game.orders` and `Game.tell` let a script begin anywhere. And it may only change by steps, never by the clock.
+A game does two things for this. `Game.facts` tells what no field has, such as how far it is to something. `Game.orders` and
+`Game.tell` let a script begin anywhere. And it may only change by steps, never by the clock.

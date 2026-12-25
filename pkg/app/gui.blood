@@ -1,0 +1,165 @@
+/// Buttons and fields for tools. Each is drawn and asked at the same time, so that nothing has to be kept in step.
+namespace bve.app
+
+const PAPER: math.Vec4 = math.Vec4 { x: 0.035, y: 0.04, z: 0.06, w: 0.96 }
+const RAISED: math.Vec4 = math.Vec4 { x: 0.12, y: 0.14, z: 0.19, w: 1.0 }
+const LIT: math.Vec4 = math.Vec4 { x: 0.16, y: 0.32, z: 0.55, w: 1.0 }
+const INK: math.Vec4 = math.Vec4 { x: 0.86, y: 0.89, z: 0.94, w: 1.0 }
+const FAINT: math.Vec4 = math.Vec4 { x: 0.50, y: 0.55, z: 0.64, w: 1.0 }
+const GOLD: math.Vec4 = math.Vec4 { x: 1.0, y: 0.78, z: 0.30, w: 1.0 }
+const GREEN: math.Vec4 = math.Vec4 { x: 0.45, y: 0.88, z: 0.50, w: 1.0 }
+const RED: math.Vec4 = math.Vec4 { x: 1.0, y: 0.42, z: 0.38, w: 1.0 }
+const BLUE: math.Vec4 = math.Vec4 { x: 0.48, y: 0.76, z: 1.0, w: 1.0 }
+
+/// How high a line is, in dots.
+const LINE: f32 = 11.0
+
+struct Gui {
+    /// How many pixels a dot of a letter is wide.
+    dot: f32 = 2.0
+    /// Where the mouse is, in pixels, how far it went, and the wheel.
+    x: f32 = -1000.0
+    y: f32 = -1000.0
+    by_x: f32 = 0.0
+    by_y: f32 = 0.0
+    wheel: f32 = 0.0
+    is_down: bool = false
+    /// Only the first to ask is told of a click.
+    is_clicked: bool = false
+    typed: str = ""
+    is_enter: bool = false
+    is_escape: bool = false
+    erases: bool = false
+    priv wait: f32 = 0.0
+    /// The field that is being written in, and what is in it.
+    field: str = ""
+    text: str = ""
+    /// What is held with the mouse, since where, and what it was then.
+    drag: str = ""
+    from: f32 = 0.0
+    start: f32 = 0.0
+    is_moved: bool = false
+}
+
+/// Sees what the devices say, for a picture of this size.
+fn Gui.take(mut c: Gui, mut d: bve.input.Devices, width: f32, height: f32, passed: f32) {
+    let (x, y) = (width * 0.5 + d.at_x * height, height * 0.5 + d.at_y * height)
+    c.dot = (height / 450.0).round().max(1.0)
+    c.by_x = x - c.x
+    c.by_y = y - c.y
+    c.x = x
+    c.y = y
+    c.wheel = d.wheel
+    c.is_down = d.buttons[0]
+    c.is_clicked = d.clicked[0]
+    if c.field.is_empty() { return }
+    c.typed = d.typed()
+    c.is_enter = d.take_tap(.Enter)
+    c.is_escape = d.take_tap(.Escape)
+    // Held for a while, it goes on by itself.
+    let is_held = d.keys[bve.input.Key.Backspace.index()]
+    c.wait = if is_held { c.wait - passed } else { 0.4 }
+    c.erases = d.take_tap(.Backspace) || is_held && c.wait < 0.0
+    if c.wait < 0.0 { c.wait = 0.035 }
+}
+/// Ends a frame: what nobody asked for is gone.
+fn Gui.settle(mut c: Gui) {
+    if c.is_clicked && !c.field.is_empty() { c.leave() }
+    c.is_clicked = false
+    c.typed = ""
+    c.is_enter = false
+    c.is_escape = false
+    c.erases = false
+    c.wheel = 0.0
+    if !c.is_down { c.drag = "" }
+}
+
+fn Gui.is_over(c: Gui, x: f32, y: f32, w: f32, h: f32) -> bool { c.x >= x && c.x < x + w && c.y >= y && c.y < y + h }
+fn Gui.takes_click(mut c: Gui, x: f32, y: f32, w: f32, h: f32) -> bool {
+    let is_so = c.is_clicked && c.is_over(x, y, w, h)
+    if is_so { c.is_clicked = false }
+    is_so
+}
+/// How wide a button with this text is.
+fn Gui.width(c: Gui, text: str) -> f32 { (text.len().to_f32() * 6.0 + 5.0) * c.dot }
+fn Gui.button(mut c: Gui, mut ui: bve.render.Ui, x: f32, y: f32, text: str, is_on: bool = false) -> bool {
+    let (w, h) = (c.width(text), LINE * c.dot)
+    let color = if is_on { LIT } else if c.is_over(x, y, w, h) { RAISED.scale(1.5) } else { RAISED }
+    ui.rect(x, y, w, h - c.dot, math.Vec4 { w: 1.0, ..color }, 2.0 * c.dot)
+    ui.text(x + 3.0 * c.dot, y + 1.5 * c.dot, c.dot, INK, text)
+    c.takes_click(x, y, w, h)
+}
+/// Buttons in a row, some of which are on. Answers which one was clicked.
+fn Gui.buttons(mut c: Gui, mut ui: bve.render.Ui, x: f32, y: f32, all: [(str, bool)]) -> Option<u64> {
+    let (at, hit): (f32, Option<u64>) = (x, .None)
+    for i in 0..all.len() {
+        if c.button(mut ui, at, y, all[i].0, all[i].1) { hit = .Some(i) }
+        at += c.width(all[i].0) + 2.0 * c.dot
+    }
+    hit
+}
+
+fn Gui.write_in(mut c: Gui, field: str, text: str) {
+    c.field = field.clone()
+    c.text = text.clone()
+    c.is_clicked = false
+}
+fn Gui.leave(mut c: Gui) {
+    c.field = ""
+    c.text = ""
+}
+/// A field with what is in it, or in faint letters what it is for. Answers its text on Enter, and then also leaves it.
+fn Gui.edit(mut c: Gui, mut ui: bve.render.Ui, x: f32, y: f32, w: f32, field: str, now: str, hint: str = "") -> Option<str> {
+    let (h, is_in, k) = (LINE * c.dot, c.field == field, c.dot)
+    ui.rect(x, y, w, h - k, if is_in { LIT.scale(0.7) } else { RAISED.scale(0.8) }, 2.0 * k)
+    if !is_in {
+        ui.text(x + 3.0 * k, y + 1.5 * k, k, if now.is_empty() { FAINT } else { INK }, fit(if now.is_empty() { hint } else { now }, letters(w, k)))
+        if c.takes_click(x, y, w, h) { c.write_in(field, now) }
+        return .None
+    }
+    let _ = c.takes_click(x, y, w, h)
+    c.text.push(c.typed)
+    if c.erases && !c.text.is_empty() { c.text = c.text[..c.text.floor_char_boundary(c.text.len() - 1)].clone() }
+    let shown = tail(c.text, letters(w, k) - 1)
+    ui.text(x + 3.0 * k, y + 1.5 * k, k, INK, shown)
+    ui.rect(x + (3.0 + shown.len().to_f32() * 6.0) * k, y + k, k, 8.0 * k, GOLD)
+    if c.is_escape {
+        c.leave()
+        return .None
+    }
+    if !c.is_enter { return .None }
+    let out = c.text.clone()
+    c.leave()
+    .Some(out)
+}
+/// How many letters fit.
+fn letters(w: f32, dot: f32) -> u64 { ((w / dot - 5.0) / 6.0).max(1.0).to_u64() }
+/// As much of a text as there is room for: its beginning, or its end.
+fn fit(text: str, most: u64) -> str { if text.len() <= most { text.clone() } else { "${text[..text.floor_char_boundary(most.saturating_sub(2))]}.." } }
+fn tail(text: str, most: u64) -> str {
+    if text.len() <= most { return text.clone() }
+    let at = text.len() - most.saturating_sub(2)
+    while !text.is_char_boundary(at) { at += 1 }
+    "..${text[at..]}"
+}
+
+test "a field takes what is typed, and says it once" {
+    let (c, ui, d) = (Gui {}, bve.render.Ui.new(), bve.input.Devices {})
+    d.at_x = -0.7
+    d.at_y = -0.45
+    d.set_button(0, true)
+    c.take(mut d, 1600.0, 900.0, 0.01)
+    assert c.edit(mut ui, 100.0, 40.0, 200.0, "a", "1") is .None && c.field == "a" && !c.is_clicked
+    c.settle()
+    d.settle()
+    d.set_key(.Backspace, true)
+    d.set_key(.Char('5'), true)
+    c.take(mut d, 1600.0, 900.0, 0.01)
+    assert c.edit(mut ui, 100.0, 40.0, 200.0, "a", "1") is .None && c.text == "1"
+    c.settle()
+    d.settle()
+    d.set_key(.Enter, true)
+    c.take(mut d, 1600.0, 900.0, 0.01)
+    assert c.edit(mut ui, 100.0, 40.0, 200.0, "a", "1") == .Some("1") && c.field.is_empty()
+    assert fit("abcdef", 4) == "ab.." && tail("abcdef", 4) == "..ef"
+}

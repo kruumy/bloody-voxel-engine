@@ -1,0 +1,9 @@
+/// `bve.inspect`: what a game is made of, to look at and to change while it runs.
+Package {
+    name: "bve.inspect"
+    deps: [
+        Dep { name: "bve.ecs" }
+        Dep { name: "math", source: .Blood }
+    ]
+    caps: []
+}

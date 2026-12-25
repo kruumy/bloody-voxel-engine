@@ -42,6 +42,11 @@ pub fn Palette.define(mut p: Palette, name: str, m: Material) -> u16 {
     n
 }
 
+/// What a voxel is called, or nothing if it is of no such name.
+pub fn Palette.name_of(p: Palette, voxel: u16) -> str {
+    for i in 0..p.numbers.len() { if p.numbers.values_view()[i] == voxel { return p.numbers.keys_view()[i].clone() } }
+    ""
+}
 /// The number of a name.
 pub fn Palette.find(p: Palette, name: str) -> Option<u16> { p.numbers.lookup_str(name) }
 @inline pub fn Palette.material(p: Palette, voxel: u16) -> Material { p.materials[voxel.to_u64()] }

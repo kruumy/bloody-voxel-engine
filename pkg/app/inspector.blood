@@ -1,0 +1,320 @@
+/// The inspector: all that a game is, to see and to change while it runs. F9 opens it.
+///
+/// It needs nothing of a game but `@derive(bve.inspect.Inspect)` on the struct that holds everything: see `bve.inspect`. To the
+/// state of the game it adds `facts`, which are those of [[Game.facts]], and `engine`, which is what the engine has. Scripts reach
+/// all of it by the same paths.
+namespace bve.app
+
+/// What the engine has.
+@derive(bve.inspect.Inspect) struct Engine {
+    /// How fast the time goes. F7 makes it slow.
+    speed: f32 = 1.0
+    /// As the game sets it for each frame. What is changed here stays so until it is reverted.
+    look: bve.render.Look = bve.render.Look {}
+    /// From where the picture is seen. What is changed here stays so too.
+    camera: bve.render.Camera = bve.render.Camera { eye: math.Vec3.ZERO, way: math.Vec3.NEG_Z }
+    /// Seconds since the start, as shaders know them.
+    time: f32 = 0.0
+    /// Of the picture, in pixels.
+    size: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
+}
+/// A fact of the game: it is worked out, so that it cannot be changed.
+priv struct Fact { text: str }
+impl bve.inspect.Inspect for Fact {
+    fn inspect(mut x: Fact, mut p: bve.inspect.Probe) { p.note(.Sealed, "fact", x.text) }
+}
+@derive(bve.inspect.Inspect) priv struct Known { facts: Map<str, Fact> }
+
+@derive(Copy, Eq) enum Tab { State, World, Edits, Orders }
+/// A value that was changed. One that is held is written again after each step, whatever the game does.
+struct Edit { path: str, was: str, now: str, is_held: bool = false }
+/// A value to keep an eye on, and what it was in the last frames.
+struct Watch { path: str, text: str = "", past: Vec<f32> = [] }
+/// A camera that flies on its own.
+@derive(Copy) struct Flight { eye: math.Vec3, yaw: f32, pitch: f32, pace: f32 = 12.0 }
+/// A text that was shown, for how long it is still told that it was another one, and for how long it was the same.
+struct Past { text: str, left: f32 = 0.0, calm: f32 = 1.0 }
+/// The choices of a value, while they are open.
+struct Choices { path: str, all: Vec<str>, x: f32, y: f32 }
+/// Who has which components.
+struct Someone { world: str, slot: u32, paths: Vec<str> }
+
+struct Inspector {
+    engine: Engine = Engine {}
+    known: Known
+    is_open: bool = false
+    is_still: bool = false
+    /// Goes one step on, though it is still.
+    is_stepping: bool = false
+    flight: Option<Flight> = .None
+    /// Turning the camera takes the mouse.
+    is_turning: bool = false
+    is_typing: bool = false
+    gui: Gui = Gui {}
+    tab: Tab = .State
+    /// The value that is looked at, and whether to go to where it is in the list.
+    picked: str = ""
+    is_sought: bool = false
+    find: str = ""
+    /// How far each tab was moved, in lines.
+    scroll: [f32; 4] = [0.0; 4]
+    open: Set<str>
+    pages: Map<str, u64>
+    past: Map<str, Past>
+    choices: Option<Choices> = .None
+    edits: Vec<Edit> = []
+    /// Those that are to go into files.
+    asked: Vec<Edit> = []
+    watches: Vec<Watch> = []
+    /// Found by a long walk, which is not made for each frame.
+    found: Vec<bve.inspect.Row> = []
+    people: Vec<Someone> = []
+    places: Vec<bve.inspect.Place> = []
+    wait: f32 = 0.0
+    /// What is near to where the world was clicked.
+    near: Vec<str> = []
+    /// The axis of a place that is being moved.
+    axis: Option<u64> = .None
+    frames: Vec<f32> = []
+    passed: f32 = 0.0
+    log: Vec<str> = []
+    message: str = ""
+    message_left: f32 = 0.0
+}
+
+fn Inspector.new() -> Inspector { Inspector { known: Known { facts: Map.new() }, open: Set.new(), pages: Map.new(), past: Map.new() } }
+
+fn Inspector.say(mut t: Inspector, text: str) {
+    if text.is_empty() { return }
+    t.message = text.clone()
+    t.message_left = 6.0
+}
+
+// ---- The state of the game ----
+
+/// Takes a probe through all there is.
+fn Inspector.visit<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut p: bve.inspect.Probe) {
+    g.inspect(mut p)
+    t.known.inspect(mut p)
+    if p.enter("engine", "What the engine has.") {
+        t.engine.inspect(mut p)
+        p.leave()
+    }
+}
+fn Inspector.learn<G: Game>(mut t: Inspector, g: G) {
+    let f = facts_of(g)
+    t.known.facts.clear()
+    for i in 0..f.names.len() { t.known.facts.insert(f.names[i].clone(), Fact { text: f.texts[i].clone() }) }
+}
+fn Inspector.row<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, path: str) -> Option<bve.inspect.Row> {
+    if path.is_empty() { return .None }
+    let p = bve.inspect.Probe.read(path)
+    t.visit(mut g, mut p)
+    p.row()
+}
+/// Changes a value, and keeps in mind what it was. Answers what is wrong, or nothing.
+fn Inspector.change<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, path: str, text: str) -> str {
+    let was = t.row(mut g, path)
+    let p = bve.inspect.Probe.write(path, text)
+    t.visit(mut g, mut p)
+    let wrong = p.trouble()
+    if !wrong.is_empty() { return wrong }
+    t.wait = 0.0
+    let now = if t.row(mut g, path) is .Some(r) { r.text } else { text.clone() }
+    if t.edit_of(path) is .Some(i) { t.edits[i].now = now } else if was is .Some(r) && r.text != now {
+        t.edits.push(Edit { path: path.clone(), was: r.text, now, is_held: is_fleeting(path) })
+    }
+    ""
+}
+/// What the game sets anew for each frame can only be changed by holding it.
+priv fn is_fleeting(path: str) -> bool { path.starts_with("engine.look") || path.starts_with("engine.camera") }
+fn Inspector.edit_of(t: Inspector, path: str) -> Option<u64> { t.edits.find_index({ e => e.path == path }) }
+fn Inspector.watch_of(t: Inspector, path: str) -> Option<u64> { t.watches.find_index({ w => w.path == path }) }
+fn Inspector.revert<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, i: u64) {
+    let e = t.edits.remove(i) ?? return
+    let p = bve.inspect.Probe.write(e.path, e.was)
+    t.visit(mut g, mut p)
+    t.say(p.trouble())
+    t.wait = 0.0
+}
+/// Writes what is held once more: what is the engine's own, or all the rest.
+fn Inspector.hold<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, is_engine: bool) {
+    for i in 0..t.edits.len() {
+        if !t.edits[i].is_held || is_fleeting(t.edits[i].path) != is_engine { continue }
+        let p = bve.inspect.Probe.write(t.edits[i].path, t.edits[i].now)
+        t.visit(mut g, mut p)
+    }
+}
+/// One more in a list, or one less.
+fn Inspector.resize<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, path: str, is_more: bool) {
+    let p = if is_more { bve.inspect.Probe.add(path) } else { bve.inspect.Probe.remove(path) }
+    t.visit(mut g, mut p)
+    t.say(p.trouble())
+    t.wait = 0.0
+}
+
+/// Who is there, and all places in the world.
+fn Inspector.count_people<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G) {
+    let p = bve.inspect.Probe.census()
+    t.visit(mut g, mut p)
+    let at: Map<str, u64> = Map.new()
+    let all: Vec<Someone> = []
+    for x in p.parts {
+        let key = "${x.world}#${x.slot}"
+        if at.lookup(key) is .Some(i) { all[i].paths.push(x.path.clone()) } else {
+            at.insert(key, all.len())
+            all.push(Someone { world: x.world.clone(), slot: x.slot, paths: [x.path.clone()] })
+        }
+    }
+    all.sort_by_key({ s => s.slot })
+    t.people = all
+    t.places = p.places.clone()
+}
+
+/// Goes to a value in the tree.
+fn Inspector.reveal(mut t: Inspector, path: str) {
+    let above = bve.inspect.parent_of(path)
+    while !above.is_empty() {
+        t.open.insert(above.clone())
+        above = bve.inspect.parent_of(above)
+    }
+    t.picked = path.clone()
+    t.is_open = true
+    t.is_sought = true
+    t.tab = .State
+    t.find = ""
+}
+
+// ---- The camera ----
+
+fn Flight.way(f: Flight) -> math.Vec3 { math.Vec3.new(f.yaw.sin() * f.pitch.cos(), f.pitch.sin(), f.yaw.cos() * f.pitch.cos()) }
+fn Flight.from(c: bve.render.Camera) -> Flight { Flight { eye: c.eye, yaw: c.way.x.atan2(c.way.z), pitch: c.way.y.clamp(-1.0, 1.0).asin() } }
+fn Inspector.fly_to(mut t: Inspector, at: math.Vec3) {
+    let f = t.flight ?? Flight.from(t.engine.camera)
+    let far = at.distance(f.eye).clamp(4.0, 14.0)
+    let way = if at.distance(f.eye) > 0.5 { at.sub(f.eye).normalize_or_zero() } else { f.way() }
+    let to = Flight.from(bve.render.Camera { eye: at.sub(way.scale(far)), way })
+    // Beside the panel, there is less of the picture to be in the middle of.
+    let aside = if t.is_open { (WIDE * t.gui.dot / t.engine.size.y.max(1.0) * (0.5f32).tan()).atan() } else { 0.0 }
+    t.flight = .Some(Flight { pace: f.pace, yaw: to.yaw + aside, ..to })
+}
+priv fn Inspector.steer(mut t: Inspector, d: bve.input.Devices, passed: f32) {
+    let .Some(f) = t.flight else { return }
+    t.is_turning = d.buttons[1]
+    if t.is_turning {
+        f.yaw -= d.mouse_x * 0.004
+        f.pitch = (f.pitch - d.mouse_y * 0.004).clamp(-1.55, 1.55)
+    }
+    if !t.is_typing {
+        let (way, side, by) = (f.way(), f.way().cross(math.Vec3.Y).normalize_or_zero(), math.Vec3.ZERO)
+        for (key, to) in [(bve.input.Key.Char('W'), way), (.Char('S'), way.neg()), (.Char('D'), side), (.Char('A'), side.neg()), (.Char('E'), math.Vec3.Y), (.Char('Q'), math.Vec3.NEG_Y)] { if d.keys[key.index()] { by = by.add(to) } }
+        f.eye = f.eye.add(by.scale(f.pace * passed * if d.keys[bve.input.Key.Shift.index()] { 4.0 } else { 1.0 }))
+    }
+    t.flight = .Some(f)
+}
+
+// ---- What the window and scripts ask of it ----
+
+/// An inspector for one kind of game.
+struct Inspecting<G> { it: Inspector }
+impl<G: Game + bve.inspect.Inspect> Tools<G> for Inspecting<G> {
+    fn are_here(t: Inspecting<G>) -> bool { true }
+
+    fn begin(mut t: Inspecting<G>, mut d: bve.input.Devices, passed: f64, step: f64) -> f64 {
+        t.it.passed = passed.to_f32()
+        if d.take_tap(.F(5)) { t.it.is_still = !t.it.is_still }
+        if d.take_tap(.F(6)) { t.it.is_stepping = true }
+        if d.take_tap(.F(7)) { t.it.engine.speed = if t.it.engine.speed == 1.0 { 0.2 } else { 1.0 } }
+        if d.take_tap(.F(8)) { t.it.toggle_flight() }
+        if d.take_tap(.F(9)) {
+            t.it.is_open = !t.it.is_open
+            t.it.choices = .None
+            t.it.gui.leave()
+        }
+        // A key that ended a field is not for the game either, for as long as it is held.
+        t.it.is_typing = !t.it.gui.field.is_empty() || t.it.is_typing && d.keys.any({ k => k })
+        if t.it.is_open || t.it.flight is .Some(_) { t.it.gui.take(mut d, t.it.engine.size.x, t.it.engine.size.y, t.it.passed) }
+        t.it.steer(d, t.it.passed)
+        if t.it.is_open || t.it.flight is .Some(_) {
+            d.clicked = [false; 3]
+            d.mouse_x = 0.0
+            d.mouse_y = 0.0
+            d.wheel = 0.0
+        }
+        if t.it.is_typing || t.it.flight is .Some(_) { d.tapped = [false; 128] }
+        if std.mem.replace(mut t.it.is_stepping, false) {
+            t.it.is_still = true
+            return step
+        }
+        if t.it.is_still {
+            d.settle()
+            return 0.0
+        }
+        passed * t.it.engine.speed.max(0.0).to_f64()
+    }
+    fn left_of(t: Inspecting<G>, d: bve.input.Devices) -> bve.input.Devices {
+        let out = d.clone()
+        if t.it.is_open || t.it.flight is .Some(_) { out.buttons = [false; 3] }
+        if t.it.is_typing || t.it.flight is .Some(_) { out.keys = [false; 128] }
+        out
+    }
+    fn mouse(t: Inspecting<G>, is_wanted: bool) -> bool { if t.it.flight is .Some(_) { t.it.is_turning } else { is_wanted && !t.it.is_open } }
+
+    fn stepped(mut t: Inspecting<G>, mut g: G) { t.it.hold(mut g, false) }
+    fn seen(mut t: Inspecting<G>, mut g: G, mut s: bve.render.Scene) {
+        t.it.engine.look = s.look
+        t.it.engine.camera = s.camera
+        t.it.engine.time = s.time
+        t.it.engine.size = math.Vec2 { x: s.width, y: s.height }
+        t.it.hold(mut g, true)
+        if t.it.flight is .Some(f) {
+            t.it.engine.camera = bve.render.Camera { eye: f.eye, way: f.way(), angle: 1.0 }
+            // What the game has over the picture belongs to its own camera.
+            s.ui.clear()
+        }
+        s.look = t.it.engine.look
+        s.camera = t.it.engine.camera
+        s.sees_all = t.it.flight is .Some(_)
+    }
+    fn show(mut t: Inspecting<G>, mut g: G, mut s: bve.render.Scene, status: str) { t.it.draw(mut g, mut s, status) }
+
+    fn asked(mut t: Inspecting<G>) -> Vec<Edit> { std.mem.replace(mut t.it.asked, []) }
+    fn answered(mut t: Inspecting<G>, e: Edit, wrong: str) {
+        t.it.say(if wrong.is_empty() { "${e.path} is ${e.now} in its file" } else { wrong })
+        if wrong.is_empty() && t.it.edit_of(e.path) is .Some(i) { let _ = try t.it.edits.remove(i) }
+    }
+
+    fn get(mut t: Inspecting<G>, mut g: G, path: str) -> Option<str> { if t.it.row(mut g, path) is .Some(r) { .Some(r.text) } else { .None } }
+    fn set(mut t: Inspecting<G>, mut g: G, path: str, text: str) -> str { t.it.change(mut g, path, text) }
+    fn list(mut t: Inspecting<G>, mut g: G, path: str) -> Vec<str> {
+        let out: Vec<str> = []
+        t.it.learn(g)
+        if path.is_empty() {
+            let p = bve.inspect.Probe.tree("", Set.new(), Map.new())
+            t.it.visit(mut g, mut p)
+            for r in p.rows { out.push("${r.name}: ${r.type_name}${if r.kind is .Group || r.type_name == r.text { "" } else { " = ${r.text}" }}${if r.doc.is_empty() { "" } else { "  // ${r.doc}" }}") }
+            return out
+        }
+        let p = bve.inspect.Probe.search("", path, 1000)
+        t.it.visit(mut g, mut p)
+        for r in p.rows { if !(r.kind is .Group) { out.push("${r.path} ${r.text}") } }
+        if out.is_empty() { out.push("there is no `$path`") }
+        out
+    }
+    fn open(mut t: Inspecting<G>, path: str) {
+        t.it.is_open = path != "-"
+        for (name, tab) in [("@world", Tab.World), ("@edits", .Edits), ("@orders", .Orders)] {
+            if path == name {
+                t.it.tab = tab
+                return
+            }
+        }
+        if !t.it.is_open || path.is_empty() { return }
+        t.it.reveal(path)
+        let _ = t.it.open.insert(path.clone())
+    }
+}
+fn Inspector.toggle_flight(mut t: Inspector) {
+    t.is_turning = false
+    t.flight = if t.flight is .Some(_) { .None } else { .Some(Flight.from(t.engine.camera)) }
+}

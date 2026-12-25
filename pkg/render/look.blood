@@ -12,7 +12,7 @@
 namespace bve.render
 
 /// How the world is seen. All colors are linear.
-@derive(Copy, Eq) pub struct Look {
+@derive(Copy, Eq, bve.inspect.Inspect) pub struct Look {
     /// The way to the sun, with length 1.
     pub sun: math.Vec3 = math.Vec3 { x: 0.48, y: 0.72, z: 0.5 }
     pub sun_color: math.Vec3 = math.Vec3 { x: 1.12, y: 1.0, z: 0.82 }

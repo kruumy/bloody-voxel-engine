@@ -240,7 +240,7 @@ pub fn Actions.step_to(mut a: Actions, values: [f32]) {
 @inline pub fn Actions.is_released(a: Actions, i: u64) -> bool { a.now[i] <= 0.5 && a.before[i] > 0.5 }
 
 /// A direction that is held: it counts at once, and after a while again and again, as in a menu.
-@derive(Copy, Eq) pub struct Held {
+@derive(Copy, Eq, bve.inspect.Inspect) pub struct Held {
     pub way: i32 = 0
     pub left: f32 = 0.0
     /// Seconds until it counts again: the first time, and from then on.

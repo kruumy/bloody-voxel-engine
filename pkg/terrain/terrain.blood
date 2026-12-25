@@ -6,7 +6,7 @@
 namespace bve.terrain
 
 /// How much of an endless world there is at once.
-@derive(Copy) pub struct Reach {
+@derive(Copy, bve.inspect.Inspect) pub struct Reach {
     /// So many chunks to each side are made. With 0 there is only what the game puts there.
     pub chunks: i32 = 0
     /// The lowest and the highest layer of chunks that can have anything in them.
@@ -24,18 +24,18 @@ namespace bve.terrain
 
 @derive(Copy) priv struct Piece { mesh: bve.render.Mesh, since: f32 }
 
-pub struct Terrain {
+@derive(bve.inspect.Inspect) pub struct Terrain {
     pub grid: bve.voxel.Grid
     pub palette: bve.voxel.Palette
     pub reach: Reach = Reach {}
-    priv pieces: Map<bve.voxel.ChunkAt, Piece> = Map.new()
-    priv meshed: Vec<(bve.voxel.ChunkAt, bve.voxel.Mesh)> = []
-    priv gone: Vec<bve.render.Mesh> = []
-    priv dirty: Vec<bve.voxel.ChunkAt> = []
+    @bve.inspect.Inspect(skip) priv pieces: Map<bve.voxel.ChunkAt, Piece> = Map.new()
+    @bve.inspect.Inspect(skip) priv meshed: Vec<(bve.voxel.ChunkAt, bve.voxel.Mesh)> = []
+    @bve.inspect.Inspect(skip) priv gone: Vec<bve.render.Mesh> = []
+    @bve.inspect.Inspect(skip) priv dirty: Vec<bve.voxel.ChunkAt> = []
     /// Chunks that were made, even if there is nothing in them.
     priv made: Set<bve.voxel.ChunkAt> = Set.new()
     /// Those to make, the nearest last.
-    priv due: Vec<bve.voxel.ChunkAt> = []
+    @bve.inspect.Inspect(skip) priv due: Vec<bve.voxel.ChunkAt> = []
     priv here: Option<bve.voxel.ChunkAt> = .None
 }
 

@@ -1,16 +1,16 @@
 /// Models of several parts, from a sculpture.
 namespace bve.motion
 
-pub struct Bone {
+@derive(bve.inspect.Inspect) pub struct Bone {
     pub name: str
     pub parent: Option<u64>
     pub joint: math.Vec3
     /// Its voxels, in pieces if it is large.
-    priv meshes: Vec<bve.render.Mesh>
+    @bve.inspect.Inspect(skip) priv meshes: Vec<bve.render.Mesh>
 }
 
 /// The parts of a model, parents first.
-pub struct Rig { pub bones: Vec<Bone> = [] }
+@derive(bve.inspect.Inspect) pub struct Rig { pub bones: Vec<Bone> = [] }
 
 /// Takes the parts of a sculpture.
 pub fn Rig.new(s: bve.voxel.Sculpture, p: bve.voxel.Palette, mut meshes: bve.render.Store) -> Rig {
@@ -43,7 +43,7 @@ pub fn Rig.find(r: Rig, name: str) -> Option<u64> {
 }
 
 /// How a part is moved from where it was sculpted.
-@derive(Copy) pub struct Bend { pub turn: math.Quat = math.Quat.IDENTITY, pub by: math.Vec3 = math.Vec3.ZERO, pub size: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 } }
+@derive(Copy, bve.inspect.Inspect) pub struct Bend { pub turn: math.Quat = math.Quat.IDENTITY, pub by: math.Vec3 = math.Vec3.ZERO, pub size: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 } }
 
 /// Where each part is, for a model at `root`, which also says how large a voxel is.
 pub fn Rig.pose(r: Rig, root: math.Transform, bends: [Bend]) -> Vec<math.Transform> {

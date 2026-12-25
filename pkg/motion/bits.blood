@@ -2,7 +2,7 @@
 /// depend on them.
 namespace bve.motion
 
-@derive(Copy) pub struct Bit {
+@derive(Copy, bve.inspect.Inspect) pub struct Bit {
     pub at: math.Vec3 = math.Vec3.ZERO
     pub speed: math.Vec3 = math.Vec3.ZERO
     pub color: math.Vec3 = math.Vec3.ONE
@@ -22,10 +22,10 @@ namespace bve.motion
     pub long: f32 = 0.0
 }
 /// A ring that runs along the ground. Without a size nobody sees it, but a game can have it bend the grass.
-@derive(Copy) pub struct Ripple { pub at: math.Vec3, pub far: f32 = 0.3, pub most: f32, pub pace: f32, pub size: f32, pub color: math.Vec3, pub glow: f32 = 0.0 }
+@derive(Copy, bve.inspect.Inspect) pub struct Ripple { pub at: math.Vec3, pub far: f32 = 0.3, pub most: f32, pub pace: f32, pub size: f32, pub color: math.Vec3, pub glow: f32 = 0.0 }
 @derive(Copy) priv struct Trace { at: math.Vec3, half: f32, color: math.Vec3, left: f32, life: f32 }
 
-pub struct Bits {
+@derive(bve.inspect.Inspect) pub struct Bits {
     pub all: Vec<Bit> = []
     pub ripples: Vec<Ripple> = []
     /// No more than so many at once.

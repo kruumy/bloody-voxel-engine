@@ -1,7 +1,7 @@
 /// Ways through points: rails, flights of a camera, rounds of a guard.
 namespace bve.motion
 
-pub struct Path { pub points: Vec<math.Vec3> }
+@derive(bve.inspect.Inspect) pub struct Path { pub points: Vec<math.Vec3> }
 
 /// A smooth way through all of these points, with so many pieces between two of them.
 pub fn Path.through(p: [math.Vec3], pieces: u64 = 6) -> Path {

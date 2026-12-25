@@ -1,0 +1,137 @@
+/// A way into all that a game is, by name: for the inspector, and for scripts.
+///
+/// A game says it once, on the struct that holds everything:
+///
+/// ```blood
+/// @derive(bve.inspect.Inspect) struct Island { panda: Panda, things: Things, clock: f32 = 0.0 }
+/// ```
+///
+/// That goes into every struct and enum of the game's own that it can reach, and into lists, maps, pools and options. The path of a
+/// value is written as in code: `panda.speed.x`, `races[2].best`, `looks["day"].air`, and `things.drums[#7]` is what entity 7 has in
+/// a pool. Types of other packages say it for themselves, or are only named, and so is a type that has itself in it, unless it has
+/// its own `@derive`. What is written above a field comes along only from a struct that has the `@derive` itself.
+/// `@bve.inspect.Inspect(skip)` before a field leaves it out.
+namespace bve.inspect
+
+/// What can be written before a field.
+@derive(Copy) pub struct Attrs { pub skip: bool = false }
+
+@deriver(bve.inspect.derive_inspect, attrs: bve.inspect.Attrs, uses: [
+    bve.inspect.Probe.enter, bve.inspect.Probe.leave, bve.inspect.Probe.group, bve.inspect.Probe.sealed, bve.inspect.Probe.list, bve.inspect.Probe.item,
+    bve.inspect.Probe.end_list, bve.inspect.Probe.more, bve.inspect.Probe.choice, bve.inspect.Probe.is_inside, bve.inspect.Probe.changes_so_far, bve.inspect.Probe.option,
+    bve.inspect.Probe.refuse, bve.inspect.take_out, bve.inspect.name_keys, std.Map.values_view, bve.inspect.put_back, bve.inspect.name_owners,
+    std.mem.replace, std.Vec.push, std.Vec.len, std.Map.len, std.Vec.new, std.Map.new, std.Option.is_some, std.Vec, std.Map, std.Option,
+])
+pub trait Inspect {
+    /// Shows `x` to a probe, which may change it.
+    fn inspect(mut x: Self, mut p: Probe)
+}
+
+// ---- What the engine knows by itself ----
+
+impl Inspect for bool {
+    fn inspect(mut x: bool, mut p: Probe) {
+        let .Some(to) = p.leaf(.Flag, "bool", if x { "1" } else { "0" }) else { return }
+        match to { "1" | "true" | "yes" => x = true, "0" | "false" | "no" => x = false, _ => p.refuse("`$to` is neither 1 nor 0") }
+    }
+}
+impl Inspect for str {
+    fn inspect(mut x: str, mut p: Probe) { if p.leaf(.Text, "str", x) is .Some(to) { x = to } }
+}
+/// A number without places that say nothing.
+fn plain(x: str) -> str { if x.ends_with(".0") { x[..x.len() - 2].clone() } else { x.clone() } }
+impl Inspect for f32 {
+    fn inspect(mut x: f32, mut p: Probe) {
+        let .Some(to) = p.leaf(.Number, "f32", plain("$x")) else { return }
+        if (try std.num.parse_f64(to)).ok() is .Some(n) { x = n.to_f32() } else { p.refuse("`$to` is not a number") }
+    }
+}
+impl Inspect for f64 {
+    fn inspect(mut x: f64, mut p: Probe) {
+        let .Some(to) = p.leaf(.Number, "f64", plain("$x")) else { return }
+        if (try std.num.parse_f64(to)).ok() is .Some(n) { x = n } else { p.refuse("`$to` is not a number") }
+    }
+}
+/// A whole number, no smaller than `least` and no larger than `most`.
+priv fn Probe.whole(mut p: Probe, called: str, x: i64, least: i64, most: i64) -> i64 {
+    let .Some(to) = p.leaf(.Whole, called, "$x") else { return x }
+    let n = (try std.num.parse_i64(to)).ok()
+    if n is .Some(n) && n >= least && n <= most { return n }
+    p.refuse("`$to` is not a whole number from $least to $most")
+    x
+}
+impl Inspect for u8 { fn inspect(mut x: u8, mut p: Probe) { x = p.whole("u8", x.to_i64(), 0, 255).to_u8() } }
+impl Inspect for u16 { fn inspect(mut x: u16, mut p: Probe) { x = p.whole("u16", x.to_i64(), 0, 65535).to_u16() } }
+impl Inspect for u32 { fn inspect(mut x: u32, mut p: Probe) { x = p.whole("u32", x.to_i64(), 0, 4294967295).to_u32() } }
+impl Inspect for u64 {
+    fn inspect(mut x: u64, mut p: Probe) {
+        let .Some(to) = p.leaf(.Whole, "u64", "$x") else { return }
+        if (try std.num.parse_u64(to)).ok() is .Some(n) { x = n } else { p.refuse("`$to` is not a whole number from 0 on") }
+    }
+}
+impl Inspect for i8 { fn inspect(mut x: i8, mut p: Probe) { x = p.whole("i8", x.to_i64(), -128, 127).to_i8() } }
+impl Inspect for i16 { fn inspect(mut x: i16, mut p: Probe) { x = p.whole("i16", x.to_i64(), -32768, 32767).to_i16() } }
+impl Inspect for i32 { fn inspect(mut x: i32, mut p: Probe) { x = p.whole("i32", x.to_i64(), -2147483648, 2147483647).to_i32() } }
+impl Inspect for i64 { fn inspect(mut x: i64, mut p: Probe) { x = p.whole("i64", x, std.i64.MIN, std.i64.MAX) } }
+
+impl Inspect for math.Vec2 {
+    fn inspect(mut x: math.Vec2, mut p: Probe) {
+        let v: [f32; 2] = [x.x, x.y]
+        if p.numbers("Vec2", mut v) { x = math.Vec2 { x: v[0], y: v[1] } }
+    }
+}
+impl Inspect for math.Vec3 {
+    fn inspect(mut x: math.Vec3, mut p: Probe) {
+        let v: [f32; 3] = [x.x, x.y, x.z]
+        p.see_place(x)
+        if p.numbers("Vec3", mut v) { x = math.Vec3 { x: v[0], y: v[1], z: v[2] } }
+    }
+}
+impl Inspect for math.Vec4 {
+    fn inspect(mut x: math.Vec4, mut p: Probe) {
+        let v: [f32; 4] = [x.x, x.y, x.z, x.w]
+        if p.numbers("Vec4", mut v) { x = math.Vec4 { x: v[0], y: v[1], z: v[2], w: v[3] } }
+    }
+}
+impl Inspect for math.Quat {
+    fn inspect(mut x: math.Quat, mut p: Probe) {
+        let v: [f32; 4] = [x.x, x.y, x.z, x.w]
+        if p.numbers("Quat", mut v) { x = math.Quat { x: v[0], y: v[1], z: v[2], w: v[3] } }
+    }
+}
+impl Inspect for math.Transform {
+    fn inspect(mut x: math.Transform, mut p: Probe) {
+        if !p.group("Transform") { return }
+        for (name, i) in [("translation", 0u64), ("x_axis", 1), ("y_axis", 2), ("z_axis", 3)] {
+            if !p.enter(name, "") { continue }
+            match i { 0 => Inspect.inspect(mut x.translation, mut p), 1 => Inspect.inspect(mut x.x_axis, mut p), 2 => Inspect.inspect(mut x.y_axis, mut p), _ => Inspect.inspect(mut x.z_axis, mut p) }
+            p.leave()
+        }
+    }
+}
+
+impl Inspect for bve.ecs.Entity {
+    fn inspect(mut x: bve.ecs.Entity, mut p: Probe) { p.note(.Entity, "Entity", if x.is_none() { "none" } else { "#${x.slot}" }) }
+}
+impl Inspect for bve.ecs.Entities {
+    fn inspect(mut x: bve.ecs.Entities, mut p: Probe) { p.note(.Sealed, "Entities", "${x.len()} alive") }
+}
+
+// ---- What the code from `@derive` calls ----
+
+/// Takes away the item of a list that somebody wants gone.
+pub fn take_out<T>(mut p: Probe, mut v: Vec<T>) {
+    if p.less() is .Some(i) && i < v.len() { let _ = try v.remove(i) }
+}
+/// The items of a map are called by their keys.
+pub fn name_keys<K: Show, V>(mut p: Probe, m: Map<K, V>) {
+    for i in 0..std.num.min(m.len(), p.named()) { p.name_item("[\"${m.keys_view()[i]}\"]") }
+}
+pub fn put_back<K, V: std.Storable>(mut m: Map<K, V>, i: u64, move x: V) {
+    let all = m.values_view_mut()
+    all[i] = move x
+}
+/// The items of a pool are called by whose they are.
+pub fn name_owners<T>(mut p: Probe, pool: bve.ecs.Pool<T>) {
+    for i in 0..std.num.min(pool.len(), p.named()) { p.name_item("[#${pool.entity_at(i).slot}]") }
+}

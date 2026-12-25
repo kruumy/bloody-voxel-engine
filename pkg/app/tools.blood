@@ -1,0 +1,45 @@
+/// What whoever works on a game has beyond the game: see [[Inspector]]. These are types and no setting, so that the program of
+/// players does not even contain them.
+namespace bve.app
+
+trait Tools<G> {
+    fn are_here(t: Self) -> bool
+    /// Begins a frame: takes its part of what the devices say, and answers how many seconds the game goes on.
+    fn begin(mut t: Self, mut d: bve.input.Devices, passed: f64, step: f64) -> f64
+    /// What the devices say to the game, and whether the mouse steers it if it wants that.
+    fn left_of(t: Self, d: bve.input.Devices) -> bve.input.Devices
+    fn mouse(t: Self, is_wanted: bool) -> bool
+    /// After a step of the game.
+    fn stepped(mut t: Self, mut g: G)
+    /// Once the game has set up a scene, before the ground is put into it.
+    fn seen(mut t: Self, mut g: G, mut s: bve.render.Scene)
+    /// Draws its own over a scene that has all in it. `status` is how the frame went.
+    fn show(mut t: Self, mut g: G, mut s: bve.render.Scene, status: str)
+    /// Changes that are to be put into the files of the game, and what came of one: what is wrong, or nothing.
+    fn asked(mut t: Self) -> Vec<Edit>
+    fn answered(mut t: Self, e: Edit, wrong: str)
+    /// Reads and writes the state of the game by its paths, for scripts.
+    fn get(mut t: Self, mut g: G, path: str) -> Option<str>
+    fn set(mut t: Self, mut g: G, path: str, text: str) -> str
+    /// The state below a path, a line for each value, or what the whole game is made of.
+    fn list(mut t: Self, mut g: G, path: str) -> Vec<str>
+    /// Opens the inspector at a path, or closes it if that is `-`.
+    fn open(mut t: Self, path: str)
+}
+
+@derive(Copy) struct NoTools<G> {}
+impl<G> Tools<G> for NoTools<G> {
+    fn are_here(t: NoTools<G>) -> bool { false }
+    fn begin(mut t: NoTools<G>, mut d: bve.input.Devices, passed: f64, step: f64) -> f64 { passed }
+    fn left_of(t: NoTools<G>, d: bve.input.Devices) -> bve.input.Devices { d.clone() }
+    fn mouse(t: NoTools<G>, is_wanted: bool) -> bool { is_wanted }
+    fn stepped(mut t: NoTools<G>, mut g: G) {}
+    fn seen(mut t: NoTools<G>, mut g: G, mut s: bve.render.Scene) {}
+    fn show(mut t: NoTools<G>, mut g: G, mut s: bve.render.Scene, status: str) {}
+    fn asked(mut t: NoTools<G>) -> Vec<Edit> { [] }
+    fn answered(mut t: NoTools<G>, e: Edit, wrong: str) {}
+    fn get(mut t: NoTools<G>, mut g: G, path: str) -> Option<str> { .None }
+    fn set(mut t: NoTools<G>, mut g: G, path: str, text: str) -> str { "" }
+    fn list(mut t: NoTools<G>, mut g: G, path: str) -> Vec<str> { [] }
+    fn open(mut t: NoTools<G>, path: str) {}
+}

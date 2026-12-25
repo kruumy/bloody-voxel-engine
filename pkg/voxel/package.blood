@@ -2,6 +2,7 @@
 Package {
     name: "bve.voxel"
     deps: [
+        Dep { name: "bve.inspect" }
         Dep { name: "math", source: .Blood }
         Dep { name: "noise", source: .Blood }
     ]

@@ -17,13 +17,16 @@
 namespace bve.app
 
 /// How each cue is written, and what it does. What is in brackets can be left out.
-const CUES: [(str, str); 10] = [
+const CUES: [(str, str); 13] = [
     ("shot NAME", "a picture"),
     ("film NAME COUNT EVERY [ZOOM]", "COUNT pictures on one sheet, EVERY steps apart, of the middle if ZOOM is more than 1"),
     ("sound NAME", "all that was heard up to here, as a WAV file; not in a window"),
     ("facts [START]", "all facts whose names begin so"),
+    ("state [PATH]", "all values below a path, or what the whole game is made of"),
+    ("set PATH VALUE [...]", "gives a value of the state another one; a place is X Y Z, and an option `none` or `some`"),
+    ("inspect [PATH]", "opens the inspector at a path, or at `@world`, `@edits` or `@orders`, to be seen in pictures; `!inspect -` closes it"),
     ("trace EVERY [FACT ...]", "a row of these facts every so many steps, until `!trace 0`"),
-    ("expect FACT OP VALUE", "the run fails if it is not so; OP is one of = != < > <= >="),
+    ("expect FACT OP VALUE", "the run fails if it is not so; FACT is a fact or a path of the state, and OP one of = != < > <= >="),
     ("until FACT OP VALUE [MOST]", "waits until it is so, with all actions held; after MOST steps, or 1200, the run fails and ends with a picture named `failed`"),
     ("tell ORDER [...]", "an order for the game"),
     ("say [WORDS ...]", "a line in what is printed"),
@@ -107,6 +110,11 @@ fn facts_of<G: Game>(g: G) -> Facts {
     g.facts(mut f)
     f
 }
+/// A fact, or else a value of the state.
+fn find<G: Game, T: Tools<G>>(mut g: G, mut tools: T, name: str) -> Option<str> {
+    if facts_of(g).find(name) is .Some(x) { return .Some(x) }
+    tools.get(mut g, name)
+}
 
 /// Gives the actions what the script has for the next step.
 fn Script.act(mut s: Script, mut a: bve.input.Actions) {
@@ -122,11 +130,11 @@ fn Script.act(mut s: Script, mut a: bve.input.Actions) {
 }
 
 /// Does what is due after a step of the game. To be asked until it wants nothing more.
-fn Script.look<G: Game>(mut s: Script, mut g: G, step: u64) -> Option<Want> needs { std.sys.Stdio } {
+fn Script.look<G: Game, T: Tools<G>>(mut s: Script, mut g: G, mut tools: T, step: u64) -> Option<Want> needs { std.sys.Stdio } {
     while !s.is_ended && s.is_due() {
         let words = s.track.cues[s.next].words.clone()
         if words[0] == "until" {
-            let is = facts_of(g).find(words[1])
+            let is = find(mut g, mut tools, words[1])
             let is_so = holds(is, words[2], words[3])
             if !is_so && s.waited < whole(words, 4, MOST) { break }
             s.check(step, words, is, is_so)
@@ -152,8 +160,14 @@ fn Script.look<G: Game>(mut s: Script, mut g: G, step: u64) -> Option<Want> need
                 s.trace = words.slice(2, words.len())
                 if s.every > 0 { print("step\t${std.text.join(s.trace, "\t")}") }
             }
+            "state" => for line in tools.list(mut g, if words.len() > 1 { words[1] } else { "" }) { print("$step $line") },
+            "set" => {
+                let wrong = tools.set(mut g, words[1], std.text.join(words.slice(2, words.len()), " "))
+                if !wrong.is_empty() { s.fail_at(step, wrong) }
+            }
+            "inspect" => tools.open(if words.len() > 1 { words[1] } else { "" }),
             "expect" => {
-                let is = facts_of(g).find(words[1])
+                let is = find(mut g, mut tools, words[1])
                 s.check(step, words, is, holds(is, words[2], words[3]))
             }
             "tell" => {
@@ -167,9 +181,8 @@ fn Script.look<G: Game>(mut s: Script, mut g: G, step: u64) -> Option<Want> need
     }
     if s.every > 0 && step >= s.trace_next {
         s.trace_next = step + s.every
-        let f = facts_of(g)
         let row = "$step"
-        for name in s.trace { row.push("\t${f.find(name) ?? "?"}") }
+        for name in s.trace { row.push("\t${find(mut g, mut tools, name) ?? "?"}") }
         print(row)
     }
     for i in 0..s.films.len() {
@@ -232,7 +245,7 @@ priv fn Script.is_due(s: Script) -> bool { s.next < s.track.cues.len() && s.trac
 priv fn Script.check(mut s: Script, step: u64, words: [str], is: Option<str>, is_so: bool) needs { std.sys.Stdio } {
     s.checks += 1
     let after = if words[0] == "until" { ", after ${s.waited} steps" } else { "" }
-    let said = "${words[1]} ${words[2]} ${words[3]} (${if is is .Some(x) { "is $x" } else { "there is no such fact" }}$after)"
+    let said = "${words[1]} ${words[2]} ${words[3]} (${if is is .Some(x) { "is $x" } else { "there is no such fact or value" }}$after)"
     if is_so { print("$step ok: $said") } else { s.fail_at(step, said) }
 }
 
@@ -246,7 +259,7 @@ priv fn holds(is: Option<str>, op: str, value: str) -> bool {
 priv fn whole(words: [str], i: u64, or: u64) -> u64 { if i < words.len() { std.num.parse_u64(words[i]) ?? or } else { or } }
 
 /// Lists all that a script can use in this game.
-fn help<G: Game>(mut g: G, s: Setup) needs { System } fails { Trouble } {
+fn help<G: Game, T: Tools<G>>(mut g: G, s: Setup, mut tools: T) needs { System } fails { Trouble } {
     let a = bve.input.Actions.new(s.actions.clone())
     read_files(mut g, s, Files.find()?, mut a)?
     print(ARGUMENTS)
@@ -255,4 +268,6 @@ fn help<G: Game>(mut g: G, s: Setup) needs { System } fails { Trouble } {
     print("\nActions, which are 0 until they are changed:\n  ${std.text.join(s.actions, "\n  ")}\n\nOrders, for `!tell`:\n  ${std.text.join(g.orders(), "\n  ")}\n\nFacts, and what they are after the first step:")
     advance(mut g, mut a, mut bve.sound.Mixer.new())
     for line in facts_of(g).to_text().lines() { print("  $line") }
+    print("\nState, which `!state PATH` shows all of, such as `!state engine.look`:")
+    for line in tools.list(mut g, "") { print("  $line") }
 }

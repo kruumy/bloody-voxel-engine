@@ -127,6 +127,22 @@ pub fn Devices.take_tap(mut d: Devices, k: Key) -> bool {
     d.tapped[k.index()] = false
     was
 }
+/// What was typed since the last look, on a keyboard as they have it in the United States.
+pub fn Devices.typed(d: Devices) -> str {
+    let pairs = "`~1!2@3#4$5%6^7&8*9(0)-_=+[{]}\\|;:'\",<.>/?"
+    let (out, is_shifted) = ("", d.keys[Key.index(.Shift)])
+    if d.keys[Key.index(.Control)] || d.keys[Key.index(.Alt)] { return out }
+    for i in 0..65u64 {
+        if !d.tapped[i] { continue }
+        let name = if i == 64 { " " } else { name_of_key(i) }
+        if !is_shifted || i == 64 {
+            out.push(name)
+            continue
+        }
+        if i <= 26 { out.push(std.text.from_utf8_lossy([name.byte(0) - 32])) } else if (try pairs.find(name)).ok() is .Some(at) { out.push(pairs[at + 1..at + 2]) }
+    }
+    out
+}
 /// Forgets what only happened, once it was looked at.
 pub fn Devices.settle(mut d: Devices) {
     d.tapped = [false; 128]
@@ -134,6 +150,14 @@ pub fn Devices.settle(mut d: Devices) {
     d.mouse_x = 0.0
     d.mouse_y = 0.0
     d.wheel = 0.0
+}
+
+test "keys are typed as they are written" {
+    let d = Devices {}
+    for k in [Key.Char('B'), .Char('7'), .Char('-'), .Space] { d.set_key(k, true) }
+    assert d.typed() == "b-7 "
+    d.set_key(.Shift, true)
+    assert d.typed() == "B_& "
 }
 
 test "a tap is taken once" {

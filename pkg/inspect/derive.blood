@@ -1,0 +1,362 @@
+/// Writes the code that takes a probe through a type: what `@derive(bve.inspect.Inspect)` calls while a game is compiled.
+///
+/// One type stands for all that it reaches in its own package, so all of that goes into one function.
+namespace bve.inspect
+
+/// What the code is being written with.
+priv struct Writer {
+    b: std.meta.Builder
+    s: std.meta.Schema
+    /// The namespace of the game, with a dot.
+    home: str
+    /// The types that it is in the midst of.
+    within: Vec<u64> = []
+    /// So that no two variables have the same name.
+    count: u64 = 0
+}
+
+@budget(max_steps: 200000000)
+pub fn derive_inspect(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        std.meta.check_target_non_linear(s)?
+        let info = std.meta.def_info(s, s.target)
+        let w = Writer { b: std.meta.builder(s), s: s.clone(), home: info.path[..info.path.len() - info.name.len()].clone() }
+        let x = std.meta.param(mut w.b, 0)
+        let body = w.parts(s.target, [], x, info.name)?
+        std.meta.emit_one(w.b, "inspect", .Default, body)
+    } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+}
+
+priv fn Writer.probe(mut w: Writer) -> std.meta.Expr { std.meta.param(mut w.b, 1) }
+/// A call of something that the trait says is used.
+priv fn Writer.call(mut w: Writer, name: str, move args: Vec<std.meta.CallArg>) -> std.meta.Expr fails { std.meta.Refused } {
+    let f = std.meta.declared_use(w.s, name)?
+    std.meta.fn_call(mut w.b, f, args)
+}
+/// A call of a function of the probe.
+priv fn Writer.ask(mut w: Writer, name: str, args: Vec<std.meta.Expr>) -> std.meta.Expr fails { std.meta.Refused } {
+    let all: Vec<std.meta.CallArg> = [std.meta.inout_arg(w.probe())]
+    for a in args { all.push(std.meta.read_arg(a)) }
+    w.call("bve.inspect.Probe.$name", move all)?
+}
+priv fn Writer.text(mut w: Writer, s: str) -> std.meta.Expr { std.meta.str_lit(mut w.b, s) }
+priv fn Writer.fresh(mut w: Writer) -> str {
+    w.count += 1
+    "at_${w.count}"
+}
+priv fn Writer.unit(mut w: Writer) -> std.meta.Expr { std.meta.unit(mut w.b) }
+priv fn Writer.when(mut w: Writer, cond: std.meta.Expr, then: std.meta.Expr) -> std.meta.Expr {
+    let nothing = w.unit()
+    std.meta.if_expr(mut w.b, cond, then, nothing)
+}
+priv fn Writer.equals(mut w: Writer, x: std.meta.Expr, n: u64) -> std.meta.Expr {
+    let y = std.meta.u64_lit(mut w.b, n)
+    std.meta.bin(mut w.b, .Eq, x, y)
+}
+priv fn Writer.assign(mut w: Writer, place: std.meta.Expr, value: std.meta.Expr) -> std.meta.Expr { std.meta.push_expr(mut w.b, .Assign { place, value }) }
+priv fn Writer.taken(mut w: Writer, name: str) -> std.meta.Expr {
+    let value = std.meta.local(mut w.b, name)
+    std.meta.push_expr(mut w.b, .Move { value })
+}
+
+/// The type of a value, as it is written.
+priv fn Writer.name(w: Writer, t: std.meta.Ty) -> str {
+    match std.meta.ty_node(w.s, t) {
+        .Str => "str", .Bool => "bool",
+        .Scalar { kind } => match kind { .U8 => "u8", .U16 => "u16", .U32 => "u32", .U64 => "u64", .I8 => "i8", .I16 => "i16", .I32 => "i32", .I64 => "i64", .F32 => "f32", .F64 => "f64", _ => "scalar" },
+        .Named { def, args } => {
+            let info = std.meta.def_info(w.s, def)
+            if args.is_empty() { return info.name }
+            let all: Vec<str> = []
+            for a in args { all.push(w.name(a)) }
+            "${info.name}<${std.text.join(all, ", ")}>"
+        }
+        .Array { len, elem } => "[${w.name(elem)}; $len]",
+        .Tuple { items } => {
+            let all: Vec<str> = []
+            for a in items { all.push(w.name(a)) }
+            "(${std.text.join(all, ", ")})"
+        }
+        _ => "?",
+    }
+}
+
+/// Shows the value at a place, whatever it is.
+priv fn Writer.value(mut w: Writer, t: std.meta.Ty, x: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
+    match std.meta.ty_node(w.s, t) {
+        .Array { elem, len } => {
+            let many = std.meta.u64_lit(mut w.b, len.to_u64())
+            return w.items(t, elem, many, x, .None, .None)?
+        }
+        .Named { def, args } => match std.meta.def_info(w.s, def).path {
+            "std.Vec" => {
+                let many = w.call("std.Vec.len", [std.meta.read_arg(x)])?
+                return w.items(t, args[0], many, x, .None, .Some(x))?
+            }
+            "std.Map" => return w.map(t, args[1], x)?,
+            "bve.ecs.Pool" => {
+                let items = std.meta.field_expr(mut w.b, x, "items")
+                let (p, many) = (w.probe(), w.call("std.Vec.len", [std.meta.read_arg(items)])?)
+                let names = w.call("bve.inspect.name_owners", [std.meta.inout_arg(p), std.meta.read_arg(x)])?
+                return w.items(t, args[0], many, items, .Some(names), .None)?
+            }
+            "std.Option" => return w.option(t, args[0], x)?,
+            _ => (),
+        }
+        _ => (),
+    }
+    if std.meta.has_impl(w.s, t) {
+        let p = w.probe()
+        return std.meta.trait_call(mut w.b, w.s.trait_def, "inspect", [std.meta.inout_arg(x), std.meta.inout_arg(p)])
+    }
+    if std.meta.ty_node(w.s, t) is .Named { def, args } {
+        let info = std.meta.def_info(w.s, def)
+        if info.path.starts_with(w.home) && !w.within.contains(def.id) && info.shape is .Struct { linear: false, .. } | .Enum { linear: false, .. } { return w.parts(def, args, x, w.name(t))? }
+    }
+    let name = w.name(t)
+    let said = w.text(name)
+    w.ask("sealed", [said])?
+}
+
+/// Goes through what can be walked with `for`.
+priv fn Writer.items(mut w: Writer, t: std.meta.Ty, elem: std.meta.Ty, many: std.meta.Expr, seq: std.meta.Expr, names: Option<std.meta.Expr>, grows: Option<std.meta.Expr>) -> std.meta.Expr fails { std.meta.Refused } {
+    let new: Option<std.meta.Expr> = if grows is .Some(_) { w.blank(elem)? } else { .None }
+    let called = w.name(t)
+    let (name, can_grow) = (w.text(called), std.meta.bool_lit(mut w.b, new is .Some(_)))
+    let is_open = w.ask("list", [name, many, can_grow])?
+    let at = w.fresh()
+    let one = std.meta.local(mut w.b, at)
+    let (shown, leave, goes_in) = (w.value(elem, one)?, w.ask("leave", [])?, w.ask("item", [])?)
+    let inside = std.meta.block_stmts(mut w.b, [shown, leave])
+    let body = w.when(goes_in, inside)
+    let binder = std.meta.bind_pat(mut w.b, at)
+    let steps: Vec<std.meta.Expr> = []
+    if names is .Some(n) { steps.push(n) }
+    steps.push(std.meta.push_expr(mut w.b, .For { each: std.meta.ForExpr { ty: elem, source: .Seq { access: .Inout, seq }, else_body: .None, binder, body } }))
+    steps.push(w.ask("end_list", [])?)
+    if grows is .Some(v) {
+        let p = w.probe()
+        if new is .Some(n) {
+            let (more, push) = (w.ask("more", [])?, w.call("std.Vec.push", [std.meta.inout_arg(v), std.meta.CallArg { convention: .Move, value: n }])?)
+            steps.push(w.when(more, push))
+        }
+        steps.push(w.call("bve.inspect.take_out", [std.meta.inout_arg(p), std.meta.inout_arg(v)])?)
+    }
+    let all = std.meta.block_stmts(mut w.b, steps)
+    w.when(is_open, all)
+}
+
+/// The values of a map cannot be changed where they are: the one that is looked at is copied, and put back if it is another one.
+priv fn Writer.map(mut w: Writer, t: std.meta.Ty, elem: std.meta.Ty, x: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
+    let (called, u64_ty) = (w.name(t), std.meta.u64_ty(mut w.b))
+    let (name, many, can_grow) = (w.text(called), w.call("std.Map.len", [std.meta.read_arg(x)])?, std.meta.bool_lit(mut w.b, false))
+    let is_open = w.ask("list", [name, many, can_grow])?
+    let p = w.probe()
+    let names = w.call("bve.inspect.name_keys", [std.meta.inout_arg(p), std.meta.read_arg(x)])?
+    let (at, one, was) = (w.fresh(), w.fresh(), w.fresh())
+    let (i, value, before) = (std.meta.local(mut w.b, at), std.meta.local(mut w.b, one), std.meta.local(mut w.b, was))
+    let values = w.call("std.Map.values_view", [std.meta.read_arg(x)])?
+    let there = std.meta.push_expr(mut w.b, .Index { base: values, index: i })
+    let (copy, now, shown) = (std.meta.copy_expr(mut w.b, there), w.ask("changes_so_far", [])?, w.value(elem, value)?)
+    let back = w.call("bve.inspect.put_back", [std.meta.inout_arg(x), std.meta.read_arg(i), std.meta.CallArg { convention: .Move, value }])?
+    let is_other = std.meta.bin(mut w.b, .Ne, now, before)
+    let (put, leave) = (w.when(is_other, back), w.ask("leave", [])?)
+    let inside = std.meta.block_stmts(mut w.b, [shown, put, leave])
+    let inner = std.meta.let_expr(mut w.b, was, u64_ty, now, inside)
+    let look = std.meta.let_expr(mut w.b, one, elem, copy, inner)
+    let goes_in = w.ask("item", [])?
+    let (body, binder, start, end_list) = (w.when(goes_in, look), std.meta.bind_pat(mut w.b, at), std.meta.u64_lit(mut w.b, 0), w.ask("end_list", [])?)
+    let walk = std.meta.push_expr(mut w.b, .For { each: std.meta.ForExpr { ty: u64_ty, source: .Range { start, end: many }, else_body: .None, binder, body } })
+    let all = std.meta.block_stmts(mut w.b, [names, walk, end_list])
+    w.when(is_open, all)
+}
+
+/// What is in an option is taken out for as long as it is looked at.
+priv fn Writer.option(mut w: Writer, t: std.meta.Ty, inner: std.meta.Ty, x: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
+    let new = w.blank(inner)?
+    let called = w.name(inner)
+    let (name, can_grow, is_some) = (w.text(called), std.meta.bool_lit(mut w.b, new is .Some(_)), w.call("std.Option.is_some", [std.meta.read_arg(x)])?)
+    let asked = w.ask("option", [name, is_some, can_grow])?
+    let to = w.fresh()
+    let answer = std.meta.local(mut w.b, to)
+    let option = std.meta.declared_use(w.s, "std.Option")?
+    let none = std.meta.push_expr(mut w.b, .EnumInit { ty: option, type_args: [inner], variant: "None", fields: [] })
+    let steps: Vec<std.meta.Expr> = []
+    if new is .Some(n) {
+        let some = std.meta.push_expr(mut w.b, .EnumInit { ty: option, type_args: [inner], variant: "Some", fields: [std.meta.FieldInit { name: "value", value: n }] })
+        let set = w.assign(x, some)
+        let is_so = w.equals(answer, 1)
+        steps.push(w.when(is_so, set))
+    }
+    let clear = w.assign(x, none)
+    let is_empty = w.equals(answer, 2)
+    steps.push(w.when(is_empty, clear))
+    let (was, one) = (w.fresh(), w.fresh())
+    let taken = w.call("std.mem.replace", [std.meta.inout_arg(x), std.meta.CallArg { convention: .Move, value: none }])?
+    let place = std.meta.local(mut w.b, one)
+    let shown = w.value(inner, place)?
+    let back = w.taken(one)
+    let some = std.meta.push_expr(mut w.b, .EnumInit { ty: option, type_args: [inner], variant: "Some", fields: [std.meta.FieldInit { name: "value", value: back }] })
+    let put = w.assign(x, some)
+    let inside = std.meta.block_stmts(mut w.b, [shown, put])
+    let bound = "${one}_in"
+    let out = w.taken(bound)
+    let body = std.meta.let_expr(mut w.b, one, inner, out, inside)
+    let field = std.meta.bind_pat(mut w.b, bound)
+    let some_pat = std.meta.push_pat(mut w.b, .Variant { ty: option, variant: "Some", fields: [std.meta.PatField { name: "value", pat: field }] })
+    let (wild, nothing, scrutinee) = (std.meta.wild_pat(mut w.b), w.unit(), w.taken(was))
+    let arms: Vec<std.meta.MatchArm> = [std.meta.arm(mut w.b, some_pat, body), std.meta.arm(mut w.b, wild, nothing)]
+    let matched = std.meta.match_expr(mut w.b, scrutinee, arms)
+    steps.push(std.meta.let_expr(mut w.b, was, t, taken, matched))
+    let all = std.meta.block_stmts(mut w.b, steps)
+    let u64_ty = std.meta.u64_ty(mut w.b)
+    std.meta.let_expr(mut w.b, to, u64_ty, asked, all)
+}
+
+/// Goes into a struct or an enum of the game.
+priv fn Writer.parts(mut w: Writer, def: std.meta.Def, args: Vec<std.meta.Ty>, x: std.meta.Expr, called: str) -> std.meta.Expr fails { std.meta.Refused } {
+    w.within.push(def.id)
+    let shape = std.meta.instantiated_shape(mut w.b, w.s, def, args)
+    let out = match shape {
+        .Struct { fields, .. } => {
+            let steps: Vec<std.meta.Expr> = []
+            for f in fields {
+                let place = std.meta.field_expr(mut w.b, x, f.name)
+                if w.field(f, place)? is .Some(step) { steps.push(step) }
+            }
+            let name = w.text(called)
+            let (goes_in, all) = (w.ask("group", [name])?, std.meta.block_stmts(mut w.b, steps))
+            w.when(goes_in, all)
+        }
+        .Enum { variants, .. } => w.variants(called, def, args, variants, x)?,
+        _ => fail std.meta.Refused { field: "", reason: "only a struct or an enum can be looked into" },
+    }
+    let _ = try w.within.pop()
+    out
+}
+/// Nothing, if the field is to be left out.
+priv fn Writer.field(mut w: Writer, f: std.meta.Field, place: std.meta.Expr) -> Option<std.meta.Expr> fails { std.meta.Refused } {
+    if std.meta.attr_bool(f.attrs, "skip")? { return .None }
+    let (name, doc) = (w.text(f.name), w.text(f.doc))
+    let (goes_in, shown, leave) = (w.ask("enter", [name, doc])?, w.value(f.ty, place)?, w.ask("leave", [])?)
+    let inside = std.meta.block_stmts(mut w.b, [shown, leave])
+    .Some(w.when(goes_in, inside))
+}
+
+priv fn Writer.variants(mut w: Writer, called: str, def: std.meta.Def, args: Vec<std.meta.Ty>, variants: Vec<std.meta.Variant>, x: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
+    let names: Vec<str> = []
+    let (numbers, insides): (Vec<std.meta.MatchArm>, Vec<std.meta.MatchArm>) = ([], [])
+    let has_parts = false
+    let (to, was) = (w.fresh(), w.fresh())
+    let sent = std.meta.local(mut w.b, to)
+    let steps: Vec<std.meta.Expr> = []
+    for i in 0..variants.len() {
+        let v = variants[i]
+        names.push(v.name.clone())
+        let any: Vec<std.meta.PatField> = []
+        for f in v.fields { any.push(std.meta.PatField { name: f.name.clone(), pat: std.meta.wild_pat(mut w.b) }) }
+        let (pat, number) = (std.meta.push_pat(mut w.b, .Variant { ty: def, variant: v.name.clone(), fields: any }), std.meta.u64_lit(mut w.b, i))
+        numbers.push(std.meta.arm(mut w.b, pat, number))
+
+        // Becomes this one, if all that comes with it can be made up.
+        let news: Vec<std.meta.FieldInit> = []
+        for f in v.fields { if w.blank(f.ty)? is .Some(n) { news.push(std.meta.FieldInit { name: f.name.clone(), value: n }) } }
+        let change = if news.len() == v.fields.len() {
+            let new = w.variant(def, args, v, news)
+            w.assign(x, new)
+        } else {
+            let why = w.text("nothing is known that `${v.name}` could begin with")
+            w.ask("refuse", [why])?
+        }
+        let is_so = w.equals(sent, i)
+        steps.push(w.when(is_so, change))
+
+        if v.fields.is_empty() { continue }
+        has_parts = true
+        // What comes with a variant cannot be changed where it is: it is copied, and put back if it is another one.
+        let (binds, shown, back): (Vec<std.meta.PatField>, Vec<std.meta.Expr>, Vec<std.meta.FieldInit>) = ([], [], [])
+        let copies: Vec<(str, std.meta.Ty, str)> = []
+        for f in v.fields {
+            let one = w.fresh()
+            binds.push(std.meta.PatField { name: f.name.clone(), pat: std.meta.bind_pat(mut w.b, "${one}_in") })
+            let place = std.meta.local(mut w.b, one)
+            if w.field(f, place)? is .Some(step) { shown.push(step) }
+            back.push(std.meta.FieldInit { name: f.name.clone(), value: w.taken(one) })
+            copies.push((one, f.ty, "${one}_in"))
+        }
+        let whole = w.variant(def, args, v, back)
+        let (put, now, before) = (w.assign(x, whole), w.ask("changes_so_far", [])?, std.meta.local(mut w.b, was))
+        let is_other = std.meta.bin(mut w.b, .Ne, now, before)
+        shown.push(w.when(is_other, put))
+        let body = std.meta.block_stmts(mut w.b, shown)
+        for (one, ty, from) in copies {
+            let source = std.meta.local(mut w.b, from)
+            let copy = std.meta.copy_expr(mut w.b, source)
+            body = std.meta.let_expr(mut w.b, one, ty, copy, body)
+        }
+        let pat = std.meta.push_pat(mut w.b, .Variant { ty: def, variant: v.name.clone(), fields: binds })
+        insides.push(std.meta.arm(mut w.b, pat, body))
+    }
+    if has_parts {
+        if insides.len() < variants.len() {
+            let (wild, nothing) = (std.meta.wild_pat(mut w.b), w.unit())
+            insides.push(std.meta.arm(mut w.b, wild, nothing))
+        }
+        let (goes_in, matched) = (w.ask("is_inside", [])?, std.meta.match_expr(mut w.b, x, insides))
+        let now = w.ask("changes_so_far", [])?
+        let u64_ty = std.meta.u64_ty(mut w.b)
+        let body = std.meta.let_expr(mut w.b, was, u64_ty, now, matched)
+        steps.push(w.when(goes_in, body))
+    }
+    let (name, all, at, parts) = (w.text(called), w.text(std.text.join(names, "|")), std.meta.match_expr(mut w.b, x, numbers), std.meta.bool_lit(mut w.b, has_parts))
+    let asked = w.ask("choice", [name, all, at, parts])?
+    let (body, u64_ty) = (std.meta.block_stmts(mut w.b, steps), std.meta.u64_ty(mut w.b))
+    std.meta.let_expr(mut w.b, to, u64_ty, asked, body)
+}
+priv fn Writer.variant(mut w: Writer, def: std.meta.Def, args: Vec<std.meta.Ty>, v: std.meta.Variant, fields: Vec<std.meta.FieldInit>) -> std.meta.Expr {
+    if v.positional { return std.meta.positional_variant(mut w.b, def, v.name, fields) }
+    std.meta.push_expr(mut w.b, .EnumInit { ty: def, type_args: args.clone(), variant: v.name.clone(), fields: fields.clone() })
+}
+
+/// A value to begin with, if one can be made up: nothing, zero, or what the fields of a struct are if nobody says otherwise.
+priv fn Writer.blank(mut w: Writer, t: std.meta.Ty, depth: u64 = 0) -> Option<std.meta.Expr> fails { std.meta.Refused } {
+    if depth > 6 { return .None }
+    match std.meta.ty_node(w.s, t) {
+        .Bool => .Some(std.meta.bool_lit(mut w.b, false)),
+        .Str => .Some(w.text("")),
+        .Scalar { kind } => {
+            let lit: std.meta.Literal = match kind {
+                .U8 => .U8 { value: 0 }, .U16 => .U16 { value: 0 }, .U32 => .U32 { value: 0 }, .U64 => .U64 { value: 0 }, .I8 => .I8 { value: 0 }, .I16 => .I16 { value: 0 },
+                .I32 => .I32 { value: 0 }, .I64 => .I64 { value: 0 }, .F32 => .F32 { bits: 0 }, .F64 => .F64 { bits: 0 }, _ => return .None,
+            }
+            .Some(std.meta.push_expr(mut w.b, .Lit { lit }))
+        }
+        .Named { def, args } => {
+            let info = std.meta.def_info(w.s, def)
+            match info.path {
+                "std.Vec" | "std.Map" => return .Some(std.meta.push_expr(mut w.b, .Call { callee: std.meta.declared_use(w.s, "${info.path}.new")?, type_args: args, has_member: false, member: "", args: [] })),
+                "std.Option" => return .Some(std.meta.push_expr(mut w.b, .EnumInit { ty: def, type_args: args, variant: "None", fields: [] })),
+                _ => (),
+            }
+            let is_own = info.path.starts_with(w.home)
+            match std.meta.instantiated_shape(mut w.b, w.s, def, args) {
+                .Struct { linear: false, fields } => {
+                    let news: Vec<std.meta.FieldInit> = []
+                    for f in fields {
+                        if f.private && !is_own { return .None }
+                        if !(f.default is .Required) { continue }
+                        let .Some(n) = w.blank(f.ty, depth + 1)? else { return .None }
+                        news.push(std.meta.FieldInit { name: f.name.clone(), value: n })
+                    }
+                    .Some(std.meta.push_expr(mut w.b, .StructInit { ty: def, type_args: args, fields: news }))
+                }
+                .Enum { linear: false, variants } => {
+                    for v in variants { if v.fields.is_empty() { return .Some(w.variant(def, args, v, [])) } }
+                    .None
+                }
+                _ => .None,
+            }
+        }
+        _ => .None,
+    }
+}
