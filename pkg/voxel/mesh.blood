@@ -63,6 +63,8 @@ priv fn corner(a: bool, b: bool, c: bool) -> u32 {
 pub fn mesh(cells: [u16], palette: Palette) -> Mesh {
     let out = Mesh {}
     let is_opaque: Vec<bool> = [i > 0 && !(palette.material(i.to_u16()).kind is .Water) for i in 0..palette.len()]
+    // Leaves sway, and what they grow on has to be there behind them.
+    let is_leaf: Vec<bool> = [palette.material(i.to_u16()).kind is .Leaf for i in 0..palette.len()]
     // What each cell of a slice shows: its place bits above its look, or 0 for nothing.
     let mask: [u64; 1024] = [0; 1024]
     for d in 0..6 {
@@ -78,7 +80,7 @@ pub fn mesh(cells: [u16], palette: Palette) -> Mesh {
                     let voxel = cells[at.to_u64()]
                     if voxel == AIR { continue }
                     let ahead = cells[(at + to_n).to_u64()]
-                    if is_opaque[ahead.to_u64()] || ahead == voxel { continue }
+                    if ahead == voxel || (is_opaque[ahead.to_u64()] && (is_leaf[voxel.to_u64()] || !is_leaf[ahead.to_u64()])) { continue }
                     let m = palette.material(voxel)
                     let light: u32 = 0xFF
                     if is_opaque[voxel.to_u64()] {
@@ -174,4 +176,15 @@ test "faces between chunks are not made, and corners there are dark" {
     let m = mesh(g.padded(ChunkAt { x: 0, y: 0, z: 0 }), one_material(.Solid))
     assert m.solid.len() == 5
     for f in m.solid { if (f.place >> 15 & 7) == 3 { assert f.look != 0x123456FF } }
+}
+
+test "the ground goes on under leaves, which sway" {
+    let p = Palette.new()
+    let _ = p.define("rock", Material { color: 0x808080 })
+    let _ = p.define("leaf", Material { color: 0x00FF00, kind: .Leaf })
+    let g = Grid.new()
+    g.set(1, 0, 1, 1)
+    g.set(1, 1, 1, 2)
+    // Six of the rock, and five of the leaf.
+    assert mesh(g.padded(ChunkAt { x: 0, y: 0, z: 0 }), p).solid.len() == 11
 }

@@ -36,6 +36,8 @@ pub struct Actions {
     priv bindings: Vec<Binding> = []
     priv now: Vec<f32>
     priv before: Vec<f32>
+    /// Whether a pad was touched last: for hints that name buttons.
+    pub is_pad: bool = false
 }
 
 pub fn Actions.new(move names: Vec<str>) -> Actions {
@@ -100,6 +102,7 @@ priv fn read(d: Devices, c: Control) -> f32 {
 /// Goes on to the next step, with what the devices say. Values are rounded, so that a recording has exactly the same.
 pub fn Actions.step(mut a: Actions, d: Devices) {
     a.before = a.now.clone()
+    a.is_pad = d.is_pad_last
     for v in mut a.now { v = 0.0 }
     for b in a.bindings { a.now[b.action] += read(d, b.control) * b.scale }
     for v in mut a.now { v = (v * 1000.0).round() / 1000.0 }

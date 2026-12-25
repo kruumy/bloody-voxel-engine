@@ -10,6 +10,12 @@ and looks at what came out. The person plays, points at what is wrong, and leave
 
 - `bve.ecs`: entities, and columns of components.
 - `bve.voxel`: chunks, materials, greedy meshing, sculpting worlds and characters from text, rays and collision.
+- `bve.render`: a voxel renderer with shadows, soft light, outlines, bloom, text, and a world that can come apart.
+- `bve.input`: actions that a text file binds to pads, keys and the mouse alike, and tracks that record and play them.
+- `bve.motion`: springs, easing, and rigs of voxel parts.
+- `bve.sound`: a mixer for sounds that games make in code.
+- `bve.platform`: what the system has to give: pads, the mouse, and speakers.
+- `bve.app`: runs a game, in a window or from a script.
 
 ## Working on it
 

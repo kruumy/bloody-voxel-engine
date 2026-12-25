@@ -52,3 +52,23 @@ test "a mistake says its line" {
     let r = try { sculpt("color a FFFFFF\nbox 0 0 zero 1 1 1 a", mut p)? }
     assert r is .Err(e) && e.text() == "line 2: z should be a number, not `zero`"
 }
+
+test "ways lead from one end to the other" {
+    let p = Palette.new()
+    let s = sculpt("
+        color a FFFFFF
+        color b 000000
+        ramp 0 0 0  12 6 0  3 a
+        box 0 0 20  12 1 5 a
+        trail 1 22  11 22  1 b", mut p)?
+    // No step of a ramp is higher than one.
+    let was: i32 = -1
+    for x in 1i32..12 {
+        let top: i32 = -9
+        for y in -4i32..10 { if s.grid.at(x, y, 0) != AIR { top = y } }
+        assert top > -9 && (was == -1 || (top - was).abs() <= 1)
+        was = top
+    }
+    // A trail only paints.
+    assert s.grid.at(6, 0, 22) == 2 && s.grid.at(6, 1, 22) == AIR && s.grid.at(6, 0, 24) == 1
+}

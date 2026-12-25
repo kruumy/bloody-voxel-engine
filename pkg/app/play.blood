@@ -134,6 +134,8 @@ priv fn whole(words: [str], i: u64, or: u64) -> u64 { if i < words.len() { std.n
 priv fn shoot<G: Game>(mut g: G, d: bgpu.Device, r: bve.render.Renderer, mut meshes: bve.render.Store, mut scene: bve.render.Scene, s: Setup, desk: Desk, step: u64) -> Picture needs { System } fails { bgpu.Error } {
     scene.clear()
     scene.time = step.to_f32() / s.steps.to_f32()
+    scene.width = desk.width.to_f32()
+    scene.height = desk.height.to_f32()
     g.draw(mut meshes, mut scene, 1.0)
     r.load(d, mut meshes)
     snap(d, r, scene, desk.width, desk.height, .Rgba8Unorm)?

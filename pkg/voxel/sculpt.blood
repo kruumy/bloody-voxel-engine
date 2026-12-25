@@ -12,6 +12,9 @@
 /// - Shapes: `box X Y Z W H D MAT`, `ball X Y Z RX RY RZ MAT`, `cone X Y Z R0 R1 H MAT` (from the middle of the bottom, with the
 ///   radius at each end), `line X Y Z X Y Z R MAT`, `island X Y Z RX RZ DEPTH TOP SOIL ROCK` (flat above, ragged below) and
 ///   `hill X Y Z RX RZ H TOP SOIL ROCK` (terraces, each one voxel high).
+/// - `bridge X Y Z X Y Z SAG W DECK ROPE` hangs planks between two places, with ropes at both sides.
+/// - `ramp X Y Z X Y Z W MAT` is an even slope between two places, with the way above it cleared: to slide down on.
+/// - `trail X Z X Z R MAT` changes what lies on top of the ground along a line: a path, or a stream if it is water.
 /// - A shape after `carve` takes voxels away and names no material. After `fill` it only goes where there is air, and after
 ///   `paint` only where there is not.
 /// - `MAT` can be several with `|` between, as in `stone|moss`: they lie in patches.
@@ -295,6 +298,70 @@ priv fn Sculptor.shape(mut s: Sculptor, name: str, how: How, frame: Frame, mut w
                         let t = (p.sub(a).dot(way) / long).clamp(0.0, 1.0)
                         if p.distance_sq(a.add(way.scale(t))) <= r * r { s.put(frame, how, i, j, k, of) }
                     }
+                }
+            }
+        }
+        "bridge" => {
+            let (a, b) = (w.point()?, w.point()?)
+            let (sag, wide) = (w.number("a sag")?, w.number("a width")?)
+            let (deck, rope) = (w.materials(palette)?, w.materials(palette)?)
+            let way = math.Vec3.new(b.x - a.x, 0.0, b.z - a.z)
+            let long = way.length()
+            let (ahead, side) = (way.normalize_or_zero(), math.Vec3.new(-way.z / long, 0.0, way.x / long))
+            let half = wide * 0.5
+            for i in 0i32..(long * 2.0).to_i32() + 1 {
+                let u = i.to_f32() * 0.5 / long
+                let low = 4.0 * u * (1.0 - u) * sag
+                let c = a.add(ahead.scale(u * long))
+                let y = (a.y + (b.y - a.y) * u - low).round().to_i32()
+                for j in 0i32..(wide * 2.0).to_i32() + 1 {
+                    let p = c.add(side.scale(j.to_f32() * 0.5 - half))
+                    s.put(frame, how, floor_of(p.x), y, floor_of(p.z), deck)
+                }
+                for out in [-half - 0.6, half + 0.6] {
+                    let p = c.add(side.scale(out))
+                    // Ropes hang between posts, a little lower in the middle.
+                    let is_post = i % 12 == 0
+                    let up = if i % 12 > 3 && i % 12 < 9 { 1 } else { 2 }
+                    if is_post { for h in 0i32..3 { s.put(frame, how, floor_of(p.x), y + h, floor_of(p.z), rope) } } else { s.put(frame, how, floor_of(p.x), y + up, floor_of(p.z), rope) }
+                }
+            }
+        }
+        "ramp" => {
+            let (a, b) = (w.point()?, w.point()?)
+            let half = w.number("a width")? * 0.5
+            let of = w.materials(palette)?
+            let (dx, dz) = (b.x - a.x, b.z - a.z)
+            let long = (dx * dx + dz * dz).max(0.0001)
+            for k in floor_of(a.z.min(b.z) - half)..floor_of(a.z.max(b.z) + half) + 1 {
+                for i in floor_of(a.x.min(b.x) - half)..floor_of(a.x.max(b.x) + half) + 1 {
+                    let (px, pz) = (i.to_f32() + 0.5, k.to_f32() + 0.5)
+                    let t = (((px - a.x) * dx + (pz - a.z) * dz) / long).clamp(0.0, 1.0)
+                    let (ex, ez) = (px - a.x - dx * t, pz - a.z - dz * t)
+                    let off = (ex * ex + ez * ez).sqrt()
+                    if off > half { continue }
+                    // Its sides rise a little, to keep in who slides.
+                    let y = (a.y + (b.y - a.y) * t).round().to_i32() + if off > half - 1.0 { 1 } else { 0 }
+                    for j in y - 2..y + 1 { s.put(frame, how, i, j, k, of) }
+                    for j in y + 1..y + 8 { s.put(frame, .Carve, i, j, k, [AIR]) }
+                }
+            }
+        }
+        "trail" => {
+            let (ax, az, bx, bz) = (w.number("x")?, w.number("z")?, w.number("x")?, w.number("z")?)
+            let r = w.number("a radius")?
+            let of = w.materials(palette)?
+            let (dx, dz) = (bx - ax, bz - az)
+            let long = (dx * dx + dz * dz).max(0.0001)
+            for k in floor_of(az.min(bz) - r - 1.0)..floor_of(az.max(bz) + r + 1.0) + 1 {
+                for i in floor_of(ax.min(bx) - r - 1.0)..floor_of(ax.max(bx) + r + 1.0) + 1 {
+                    let (px, pz) = (i.to_f32() + 0.5, k.to_f32() + 0.5)
+                    let t = (((px - ax) * dx + (pz - az) * dz) / long).clamp(0.0, 1.0)
+                    let (ex, ez) = (px - ax - dx * t, pz - az - dz * t)
+                    if (ex * ex + ez * ez).sqrt() > r + s.noise.simplex2(px * 0.3, pz * 0.3).value * 0.6 { continue }
+                    let (gx, _, gz) = frame.of(i, 0, k)
+                    let .Some(y) = s.top(gx, gz, []) else { continue }
+                    s.put(Frame {}, how, gx, y, gz, of)
                 }
             }
         }

@@ -180,6 +180,8 @@ priv fn run_window<G: Game>(mut g: G, s: Setup, script: Option<str>) needs { Sys
 
         scene.clear()
         scene.time = (step.to_f64() * length + late).to_f32()
+        scene.width = config.width.to_f32()
+        scene.height = config.height.to_f32()
         g.draw(mut meshes, mut scene, (late / length).to_f32())
         r.load(device, mut meshes)
 
