@@ -82,10 +82,12 @@ pub fn Grid.ground(g: Grid, p: Palette, feet: math.Vec3, up: f32, down: f32) -> 
     }
     let near = h[0].lerp(h[1], tx)
     let far = h[2].lerp(h[3], tx)
+    let y = near.lerp(far, tz)
+    if y < feet.y - down { return .None }
     let slope_x = (h[1] - h[0]).lerp(h[3] - h[2], tz)
     let slope_z = far - near
     let normal = math.Vec3.new(-slope_x, 1.0, -slope_z).normalize_or_zero()
-    .Some(Ground { y: near.lerp(far, tz), normal, voxel: g.at(cx, own - 1, cz) })
+    .Some(Ground { y, normal, voxel: g.at(cx, own - 1, cz) })
 }
 
 /// The way that the land falls around a place, looked at from farther than one step: x and z are how much it rises for each
