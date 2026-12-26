@@ -13,7 +13,7 @@ It is designed for games that an AI agent develops together with a person, provi
 
 ## Packages
 
-- `bve.ecs`: entities, and columns of components, which go through together with `Pool.join` and are tidied up by one `@derive`.
+- `bve.ecs`: entities, and a pool for each kind of them, which are all tidied up by one `@derive`.
 - `bve.voxel`: chunks, materials, greedy meshing, sculpting worlds from text, models from and for MagicaVoxel, rays and collision.
 - `bve.terrain`: ground to walk on, which can go on without an end: pieces of it are made and meshed on other threads.
   Liquids flow over it: they fall, run on, and find a new way when it changes, with currents, and waves of whatever moves in them.

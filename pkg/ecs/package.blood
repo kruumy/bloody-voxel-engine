@@ -1,4 +1,4 @@
-/// `bve.ecs`: entities, and columns of components that are fast to walk.
+/// `bve.ecs`: entities, and pools of what they are, which are fast to walk.
 Package {
     name: "bve.ecs"
     caps: []

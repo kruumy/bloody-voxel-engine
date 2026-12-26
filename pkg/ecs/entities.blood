@@ -1,16 +1,14 @@
-/// Entities and their components.
+/// Entities, and what they are.
 ///
-/// A world is a plain struct that the game writes: one [[Entities]], and one [[Pool]] for each kind of component. So every
-/// component has its own type, a system is a function that takes the pools it needs, and the compiler checks who writes what.
+/// A world is a plain struct that the game writes: one [[Entities]], and one [[Pool]] for each kind of thing. A thing has all that is
+/// its own, also where it is, so a system is a plain loop, and the compiler checks who writes what.
 ///
 /// ```blood
-/// struct World { entities: bve.ecs.Entities, places: bve.ecs.Pool<Place>, speeds: bve.ecs.Pool<Speed> }
+/// @derive(bve.ecs.World) struct World { entities: bve.ecs.Entities, birds: bve.ecs.Pool<Bird>, stones: bve.ecs.Pool<Stone> }
 ///
-/// fn drift(mut places: bve.ecs.Pool<Place>, speeds: bve.ecs.Pool<Speed>, dt: f32) {
-///     for i in 0..speeds.len() {
-///         let e = speeds.entity_at(i)
-///         if places.slot(e) is .Some(p) { places.items[p].x += speeds.items[i].x * dt }
-///     }
+/// fn World.step(mut w: World, dt: f32) {
+///     for b in mut w.birds.items { b.at = b.at.add(b.speed.scale(dt)) }
+///     w.tidy()
 /// }
 /// ```
 namespace bve.ecs

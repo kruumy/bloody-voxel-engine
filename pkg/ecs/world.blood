@@ -1,4 +1,4 @@
-/// A struct that has the entities of a world and all of their components.
+/// A struct that has the entities of a world and all that they are.
 namespace bve.ecs
 
 @deriver(bve.ecs.derive_world, uses: [bve.ecs.Entities.take_doomed, bve.ecs.Pool.remove_all, bve.ecs.Entity, std.Vec])
