@@ -41,6 +41,8 @@ jobs:
           submodules: true
       - name: Install Blood
         run: sh vendor/bgpu/tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      # `math` and `noise` come from the repository of Blood.
+      - run: blood pkg fetch
       - run: blood check
       # bgpu has its own tests.
       - run: blood test pkg
