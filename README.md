@@ -44,29 +44,20 @@ A game implements `bve.app.Game`, and has two programs, each with a `main` of it
 
 ### The inspector
 
-F9 opens it. It shows all that the game is while it runs, and changes it. A game has it for one line, on the struct that holds
-everything:
+F9 shows all that the game is while it runs, and changes it. It takes one line, on the struct that holds everything:
 
 ```blood
 @derive(bve.inspect.Inspect) pub struct Island { panda: Panda, things: Things, tuning: Tuning }
 ```
 
-- **state** is that struct as a tree, down to every list, map, option, enum and pool, with a field to find names and values. Drag a
-  number, or click it to write it. `engine` in it has the light, the camera and the speed of the time.
-- **world** has every entity with its components. Click into the picture to see who is there.
-- **edits** has what was changed, to be reverted, held against whatever the game does, or put back into the JSON file that it came
-  from.
-- **orders** has those of `Game.orders`, and a line for them, for `PATH`, and for `PATH = VALUE`.
-- A place that is picked is marked in the picture, with three axes to drag it by. **go there** flies to it, and **watch** keeps a value
-  and its graph in the corner, with the inspector closed too.
-  
-What a game does not want in there has `@bve.inspect.Inspect(skip)` before it, and so should what steps do not change, such as a
-`bve.motion.Rig` that drawing makes, or whether there is something to save.
+- **state**: every value of the game and the engine, to find, watch and change.
+- **world**: every entity with its components. Click one in the picture to pick it.
+- **edits**: what was changed, to revert, hold, or put back into its JSON file.
+- **orders**: runs those of `Game.orders`.
 
-Below the frames is how long their parts take: the steps of the game, the ground, the scene, sending it, and the GPU. `engine.cost` has
-them one by one. Which of the game's own functions take long, `blood profile` tells.
+Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as a `bve.motion.Rig` that only drawing changes.
 
-What a game can leave to the engine:
+### What the engine does for a game
 
 - **Forgetting who is gone**: `@derive(bve.ecs.World)` on the struct with its `Entities` and pools writes `tidy`, which takes those
   that are doomed out of every pool, also out of one that is added later. Pools inside of other structs it does not see.
