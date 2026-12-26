@@ -32,9 +32,11 @@ pub trait Game {
     fn wishes(mut g: Self) -> Wishes { Wishes {} }
 }
 
-/// One step, and the work on the ground that came of it.
-fn advance<G: Game>(mut g: G, mut a: bve.input.Actions, mut m: bve.sound.Mixer) needs { std.tasks.Tasks } {
+/// One step, and the work on the ground that came of it. Adds up what both cost.
+fn advance<G: Game>(mut g: G, mut a: bve.input.Actions, mut m: bve.sound.Mixer, mut c: Cost) needs { std.tasks.Tasks, std.sys.Clock } {
+    let since = std.sys.Clock.now()
     g.step(mut a, mut m)
+    c.step += lap(mut since)
     let t = bve.terrain.Terrain.new()
     g.swap_terrain(mut t)
     let errands = t.errands()
@@ -46,6 +48,7 @@ fn advance<G: Game>(mut g: G, mut a: bve.input.Actions, mut m: bve.sound.Mixer) 
         for f in all { t.fetch(f.clone()) }
     }
     g.swap_terrain(mut t)
+    c.ground += lap(mut since)
 }
 
 /// All that there is to see.

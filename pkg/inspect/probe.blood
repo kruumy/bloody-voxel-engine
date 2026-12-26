@@ -60,6 +60,8 @@ pub struct Part {
     /// All rows with a text in their name or in what they are.
     Search,
     Census,
+    /// Makes one number of all values below a place.
+    Digest,
 }
 
 /// Lists longer than this are only looked through when somebody opens them.
@@ -93,6 +95,7 @@ pub struct Probe {
     priv is_growing: bool = false
     priv is_inside: bool = false
     priv less: Option<u64> = .None
+    priv sum: u64 = 0xCBF2_9CE4_8422_2325
     /// Whether the place it was sent to was there.
     pub is_found: bool = false
     /// What is wrong with what it should write, or nothing.
@@ -117,6 +120,25 @@ pub fn Probe.remove(path: str) -> Probe { Probe { job: .Remove, way: parts_of(pa
 pub fn Probe.search(text: str, root: str = "", most: u64 = 200) -> Probe { Probe { job: .Search, way: parts_of(root), text: small(text), most } }
 /// For all places in the world that are below a path, and for what each entity has.
 pub fn Probe.census(root: str = "") -> Probe { Probe { job: .Census, way: parts_of(root) } }
+
+/// For a checksum of all values below a path.
+pub fn Probe.digest(root: str = "") -> Probe { Probe { job: .Digest, way: parts_of(root) } }
+
+/// The checksum: the same for the same rows, and almost surely another one if the text of any of them differs. So it does not see what
+/// is skipped, and of what is sealed only what its row says: of a `bve.voxel.Grid` how many voxels it has, but not which ones.
+pub fn Probe.sum(p: Probe) -> str {
+    let out: str = "#"
+    for i in 0..16u64 {
+        let k = p.sum >> (60 - i * 4).to_u32() & 15
+        out.push("0123456789abcdef"[k..k + 1])
+    }
+    out
+}
+@overflow(wrap) priv fn Probe.add_up(mut p: Probe, text: str) {
+    for i in 0..text.len() { p.sum = (p.sum ^ text.byte(i).to_u64()) * 0x100_0000_01B3 }
+    // So that `ab` and `c` are not `a` and `bc`.
+    p.sum = (p.sum ^ 0xFF) * 0x100_0000_01B3
+}
 
 /// The value that it was sent to read.
 pub fn Probe.row(p: Probe) -> Option<Row> { p.rows.get_cloned(0) }
@@ -215,6 +237,11 @@ priv fn Probe.see(mut p: Probe, move r: Row) -> bool {
             true
         }
         .Census => true,
+        .Digest => {
+            p.add_up(r.path)
+            p.add_up(r.text)
+            true
+        }
         .Write | .Add | .Remove => false,
     }
 }
@@ -264,7 +291,7 @@ pub fn Probe.numbers(mut p: Probe, called: str, mut v: [f32]) -> bool {
         }
         let all: str = ""
         for i in 0..v.len() { all.push("${if i == 0 { "" } else { " " }}${plain("${v[i]}")}") }
-        if !p.see(p.row_of(.Numbers, called, all)) || p.job is .Search { return false }
+        if !p.see(p.row_of(.Numbers, called, all)) || p.job is .Search | .Digest { return false }
     }
     for i in 0..v.len() {
         if !p.enter(["x", "y", "z", "w"][i], "") { continue }
@@ -295,7 +322,7 @@ pub fn Probe.list(mut p: Probe, called: str, count: u64, can_grow: bool) -> bool
         }
         let r = p.row_of(.List, called, "$count")
         r.can_grow = can_grow
-        if !p.see(move r) || (count > LONG && !(p.job is .Tree)) { return false }
+        if !p.see(move r) || (count > LONG && !(p.job is .Tree | .Digest)) { return false }
         if p.job is .Tree { most = std.num.min(count, p.pages.lookup_str(p.path) ?? PAGE) }
     }
     p.items.push(Items { most, names: [] })

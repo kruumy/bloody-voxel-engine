@@ -111,6 +111,24 @@ test "things are found by name, by what they are, and by where they are" {
     assert p.parts.len() == 2 && p.parts[1].path == "drums[#1]" && p.parts[1].slot == 1 && p.places.len() == 2 && p.places[1].path == "places[#1]"
 }
 
+priv fn sum_of(mut g: Island, path: str) -> str {
+    let p = Probe.digest(path)
+    g.inspect(mut p)
+    p.sum()
+}
+test "a checksum tells whether any value differs" {
+    let (g, h) = (island(), island())
+    let was = sum_of(mut g, "")
+    assert was.len() == 17 && was == sum_of(mut h, "")
+    h.hero.at.z = 0.001
+    assert was != sum_of(mut h, "") && sum_of(mut g, "hero") != sum_of(mut h, "hero") && sum_of(mut g, "drums") == sum_of(mut h, "drums")
+    // What is skipped does not count, and what is in a list does.
+    g.secret = 8
+    assert sum_of(mut g, "") == was
+    g.hero.names[1] = "c"
+    assert sum_of(mut g, "") != was
+}
+
 test "paths come apart" {
     assert parts_of("a.b[2].c[\"x.y\"]") == ["a", "b", "[2]", "c", "[\"x.y\"]"] && parent_of("a.b[2]") == "a.b" && parent_of("a.b") == "a" && parent_of("a") == ""
 }

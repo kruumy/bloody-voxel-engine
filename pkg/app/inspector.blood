@@ -17,6 +17,8 @@ namespace bve.app
     time: f32 = 0.0
     /// Of the picture, in pixels.
     size: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
+    /// How long the parts of a frame take, in milliseconds.
+    cost: Cost = Cost {}
 }
 /// A fact of the game: it is worked out, so that it cannot be changed.
 priv struct Fact { text: str }
@@ -276,6 +278,7 @@ impl<G: Game + bve.inspect.Inspect> Tools<G> for Inspecting<G> {
         s.camera = t.it.engine.camera
         s.sees_all = t.it.flight is .Some(_)
     }
+    fn took(mut t: Inspecting<G>, c: Cost) { t.it.engine.cost.follow(c) }
     fn show(mut t: Inspecting<G>, mut g: G, mut s: bve.render.Scene, status: str) { t.it.draw(mut g, mut s, status) }
 
     fn asked(mut t: Inspecting<G>) -> Vec<Edit> { std.mem.replace(mut t.it.asked, []) }
@@ -284,7 +287,7 @@ impl<G: Game + bve.inspect.Inspect> Tools<G> for Inspecting<G> {
         if wrong.is_empty() && t.it.edit_of(e.path) is .Some(i) { let _ = try t.it.edits.remove(i) }
     }
 
-    fn get(mut t: Inspecting<G>, mut g: G, path: str) -> Option<str> { if t.it.row(mut g, path) is .Some(r) { .Some(r.text) } else { .None } }
+    fn get(mut t: Inspecting<G>, mut g: G, path: str) -> Option<str> { if t.it.row(mut g, path) is .Some(r) { .Some(r.text) } else if path == "sum" { .Some(sum_of(mut g)) } else { .None } }
     fn set(mut t: Inspecting<G>, mut g: G, path: str, text: str) -> str { t.it.change(mut g, path, text) }
     fn list(mut t: Inspecting<G>, mut g: G, path: str) -> Vec<str> {
         let out: Vec<str> = []
@@ -301,6 +304,19 @@ impl<G: Game + bve.inspect.Inspect> Tools<G> for Inspecting<G> {
         if out.is_empty() { out.push("there is no `$path`") }
         out
     }
+    fn sums(mut t: Inspecting<G>, mut g: G, path: str) -> Vec<str> {
+        let (open, pages): (Set<str>, Map<str, u64>) = (Set.new(), Map.new())
+        open.insert(path.clone())
+        pages.insert(path.clone(), std.u64.MAX)
+        let p = bve.inspect.Probe.tree(path, open, pages)
+        t.it.learn(g)
+        // What the engine has changes with the picture, so that it only counts if it is asked for.
+        if path.is_empty() { g.inspect(mut p) } else { t.it.visit(mut g, mut p) }
+        let out: Vec<str> = []
+        for r in p.rows { if r.path != path { out.push("${r.path} ${t.it.sum(mut g, r.path)}") } }
+        out.push(if p.is_found || path.is_empty() { "${if path.is_empty() { "" } else { "$path " }}${if path.is_empty() { sum_of(mut g) } else { t.it.sum(mut g, path) }}" } else { "there is no `$path`" })
+        out
+    }
     fn open(mut t: Inspecting<G>, path: str) {
         t.it.is_open = path != "-"
         for (name, tab) in [("@world", Tab.World), ("@edits", .Edits), ("@orders", .Orders)] {
@@ -313,6 +329,18 @@ impl<G: Game + bve.inspect.Inspect> Tools<G> for Inspecting<G> {
         t.it.reveal(path)
         let _ = t.it.open.insert(path.clone())
     }
+}
+/// The checksum of all that a game is.
+fn sum_of<G: bve.inspect.Inspect>(mut g: G) -> str {
+    let p = bve.inspect.Probe.digest()
+    g.inspect(mut p)
+    p.sum()
+}
+/// That of what is at a path.
+priv fn Inspector.sum<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, path: str) -> str {
+    let p = bve.inspect.Probe.digest(path)
+    t.visit(mut g, mut p)
+    p.sum()
 }
 fn Inspector.toggle_flight(mut t: Inspector) {
     t.is_turning = false

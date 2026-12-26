@@ -13,10 +13,11 @@ It is designed for games that an AI agent develops together with a person, provi
 
 ## Packages
 
-- `bve.ecs`: entities, and columns of components.
+- `bve.ecs`: entities, and columns of components, which go through together with `Pool.join` and are tidied up by one `@derive`.
 - `bve.voxel`: chunks, materials, greedy meshing, sculpting worlds from text, models from and for MagicaVoxel, rays and collision.
 - `bve.terrain`: ground to walk on, which can go on without an end: pieces of it are made and meshed on other threads.
-- `bve.render`: a voxel renderer with shadows, soft light, outlines, bloom, wind and water, text, and hooks for shaders of the game.
+- `bve.render`: a voxel renderer with shadows, soft light, lamps, outlines, bloom, wind and water, text, and hooks for shaders of the
+  game.
 - `bve.input`: actions that a JSON file binds to pads, keys and the mouse alike, that players can bind anew, and tracks that play
   them.
 - `bve.motion`: springs, paths, rigs of voxel parts, bits that fly about, and a camera that follows and never goes into a wall.
@@ -59,10 +60,17 @@ everything:
 - A place that is picked is marked in the picture, with three axes to drag it by. **go there** flies to it, and **watch** keeps a value
   and its graph in the corner, with the inspector closed too.
   
-What a game does not want in there has `@bve.inspect.Inspect(skip)` before it.
+What a game does not want in there has `@bve.inspect.Inspect(skip)` before it, and so should what steps do not change, such as a
+`bve.motion.Rig` that drawing makes, or whether there is something to save.
+
+Below the frames is how long their parts take: the steps of the game, the ground, the scene, sending it, and the GPU. `engine.cost` has
+them one by one. Which of the game's own functions take long, `blood profile` tells.
 
 What a game can leave to the engine:
 
+- **Forgetting who is gone**: `@derive(bve.ecs.World)` on the struct with its `Entities` and pools writes `tidy`, which takes those
+  that are doomed out of every pool, also out of one that is added later. Pools inside of other structs it does not see.
+- **Lamps**: `Scene.light` puts a `bve.render.Light` into a frame. There can be 128 near the camera, and they throw no shadows.
 - **How the world looks** is a `bve.render.Look`: light, sky, mist, bloom, wind, grain, outlines, water. A game can keep its looks
   in a JSON file (`read_looks`), and blend them (`Look.lerp`). What a look cannot do, a shader of its own can: `Setup.shader` names a
   `.wgsl` file with any of the functions `own_place`, `own_color`, `own_sky`, `own_uv` and `own_picture`.
@@ -103,6 +111,8 @@ happen, and says what it expects:
 ./dev                                 # in a window, with the inspector on F9
 ./dev play SCRIPT.track [OUT]         # plays a script without a window
 ./dev watch SCRIPT.track [OUT]        # plays a script in a window
+./dev record SCRIPT.track             # begins a new game in a window, and writes what is done in it as a new script
+./dev check                           # reads all files of the game, and lists all that is wrong with them
 ./dev help                            # all that a script can use in this game
 ./dev pack PROGRAM FOLDER             # a folder for players; with --single all of it is in one program
 ```
@@ -125,7 +135,9 @@ happen, and says what it expects:
 - The exit status is 1 if anything was not as expected. A script that expects nothing says that it checked nothing.
 - A wait that fails ends the script, with a picture named `failed`.
 - The same script plays the same way each time. To see what a change did, play one before and after it, with a `!trace`, and
-  compare what they print.
+  compare what they print. `!sum` prints a checksum of each part of the state, and `!expect sum = ...` checks that of all of it.
+  Of the ground it knows how many voxels there are, but not which ones.
+- A script from `./dev record` ends with such an `!expect`. That makes a fault that a person ran into one that an agent can play again.
 
 A game does two things for this. `Game.facts` tells what no field has, such as how far it is to something. `Game.orders` and
 `Game.tell` let a script begin anywhere. And it may only change by steps, never by the clock.

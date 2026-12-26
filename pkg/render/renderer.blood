@@ -7,9 +7,11 @@ pub bundle Gpu = { bgpu.Gpu, std.Log }
 const DEPTH: bgpu_types.TextureFormat = .Depth32Float
 const LIGHT: bgpu_types.TextureFormat = .Rgba16Float
 const TONED: bgpu_types.TextureFormat = .Rgba8Unorm
-priv const WORLD_SIZE: u64 = 576
+/// Up to the lights, which follow with a place, a reach and a color each.
+priv const PLAIN_SIZE: u64 = 576
+priv const WORLD_SIZE: u64 = PLAIN_SIZE + LIGHTS * 32
 priv const BLOOMS: u64 = 7
-/// What a GPU binds at most if it is not asked for more, which is 1677721 things or 2796202 marks.
+/// What a GPU binds at most if it is not asked for more, which is 1398101 things or 2796202 marks.
 priv const MOST: u64 = 1 << 27
 priv const MARK_SIZE: u64 = 48
 
@@ -43,8 +45,9 @@ priv fn Grown.fit(mut r: Grown, d: bgpu.Device, size: u64, keeps: bool) -> bool 
     pub scale: f32 = 1.0
 }
 
-/// What the last frame had in it: things in the scene, those that are in the picture, and those that were too many for the GPU.
-@derive(Copy, bve.inspect.Inspect) pub struct Shown { pub things: u64 = 0, pub seen: u64 = 0, pub left_out: u64 = 0 }
+/// What the last frame had in it: things in the scene, those that are in the picture, lights, and what was too much for the GPU:
+/// things and marks, and lights.
+@derive(Copy, bve.inspect.Inspect) pub struct Shown { pub things: u64 = 0, pub seen: u64 = 0, pub lights: u64 = 0, pub left_out: u64 = 0, pub unlit: u64 = 0 }
 
 /// What depends on the size of the picture.
 @derive(Copy) priv struct Targets {
@@ -94,7 +97,14 @@ pub struct Renderer {
     priv quality: Quality = Quality {}
     priv order: Order = Order {}
     pub shown: Shown = Shown {}
+    priv watch: Option<Watch> = .None
+    /// How long the GPU took for one of the last frames, if the device can tell: see [[time_features]].
+    pub took: Took = Took {}
 }
+
+/// Brings `took` up to the last frame if its times are back, and says whether they were. [[Renderer.draw]] does so by itself, one or
+/// more frames later.
+pub fn Renderer.read_times(mut r: Renderer, d: bgpu.Device) -> bool needs { Gpu } { if r.watch is .Some(w) { w.read(d, mut r.took) } else { false } }
 
 priv fn uniform(size: u64) -> bgpu_types.BindingType { .Buffer { ty: .Uniform, has_dynamic_offset: false, min_binding_size: .Some(size) } }
 priv fn storage() -> bgpu_types.BindingType { .Buffer { ty: .Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: .None } }
@@ -171,7 +181,7 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
         down_pipeline: cover(d, "down", bloom_code, "fs_down", [.Some(picture_layout)], LIGHT, .None),
         up_pipeline: cover(d, "up", bloom_code, "fs_up", [.Some(picture_layout)], LIGHT, .Some(.{ color: share, alpha: share })),
         smooth_pipeline: cover(d, "smooth", "$COVER$SMOOTH", "fs", [.Some(picture_layout)], format, .None),
-        targets: make_targets(d, scaled(width, quality), scaled(height, quality), picture_layout, tone_layout, smooth_sampler), width, height, quality,
+        targets: make_targets(d, scaled(width, quality), scaled(height, quality), picture_layout, tone_layout, smooth_sampler), width, height, quality, watch: Watch.new(d),
     }
 }
 
@@ -405,14 +415,18 @@ priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec
     push_vec(mut out, l.water_dense, l.water_mirror, l.water_foam, 0.0)
     push_vec(mut out, l.bloom_from, l.bloom_full, 0.0, 0.0)
     push_vec(mut out, l.own.x, l.own.y, l.own.z, l.own.w)
+    for x in r.order.lights {
+        push_vec(mut out, x.at.x, x.at.y, x.at.z, x.reach)
+        push_vec(mut out, x.color.x, x.color.y, x.color.z, 0.0)
+    }
     out
 }
 
 priv const CLEAR: bgpu_types.LoadOp<bgpu_types.Color> = .Clear(bgpu_types.Color {})
 
 /// One pass that covers `to`, or is mixed into it by `share`.
-priv fn cover_pass(mut e: bgpu.CommandEncoder, to: bgpu.TextureView, load: bgpu_types.LoadOp<bgpu_types.Color>, pipeline: bgpu.RenderPipeline, groups: [bgpu.BindGroup], share: f32 = 1.0) needs { Gpu } {
-    let pass = e.begin_render_pass(label: "bloom", color_attachments: [.Some(.{ view: to, ops: .{ load: load } })])
+priv fn cover_pass(mut e: bgpu.CommandEncoder, to: bgpu.TextureView, load: bgpu_types.LoadOp<bgpu_types.Color>, pipeline: bgpu.RenderPipeline, groups: [bgpu.BindGroup], times: Option<bgpu.PassTimestampWrites>, share: f32 = 1.0) needs { Gpu } {
+    let pass = e.begin_render_pass(label: "bloom", timestamp_writes: times, color_attachments: [.Some(.{ view: to, ops: .{ load: load } })])
     pass.set_pipeline(pipeline)
     pass.set_blend_constant(.{ r: share.to_f64(), g: share.to_f64(), b: share.to_f64(), a: share.to_f64() })
     for i in 0..groups.len() { pass.set_bind_group(i.to_u32(), groups[i]) }
@@ -438,7 +452,7 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
     let suns = r.suns(s)
     s.arrange(suns, r.aspect(), MOST / OBJECT_SIZE, mut r.order)
     let marks = std.num.min(s.ui.count(), MOST / MARK_SIZE)
-    r.shown = Shown { things: s.count(), seen: r.order.seen, left_out: r.order.left_out + (s.ui.count() - marks) }
+    r.shown = Shown { things: s.count(), seen: r.order.seen, lights: r.order.lights.len(), left_out: r.order.left_out + (s.ui.count() - marks), unlit: r.order.unlit }
     d.write_buffer(r.world, 0, r.world_bytes(s, suns))
     if r.objects.fit(d, r.order.objects.len(), false) { r.regroup(d) }
     if r.order.count > 0 { d.write_buffer(r.objects.buffer, 0, r.order.objects) }
@@ -450,10 +464,11 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
         d.write_buffer(r.marks.buffer, 0, s.ui.bytes.view_of()[0..marks * MARK_SIZE])
         d.write_buffer(r.marks_size, 0, bgpu.bytes_of([r.width.to_f32(), r.height.to_f32(), 0.0, 0.0]))
     }
+    let watch = begin_watch(r.watch, d, mut r.took)
     let t = r.targets
     let e = d.create_command_encoder("frame")
     for i in 0..3 {
-        let pass = e.begin_render_pass(label: "shadow", color_attachments: [], depth_stencil_attachment: .Some(.{ view: r.shadows.views[i], depth_ops: .Some(.{ load: .Clear(1.0) }) }))
+        let pass = e.begin_render_pass(label: "shadow", timestamp_writes: stamps(watch, 0, i == 0, i == 2), color_attachments: [], depth_stencil_attachment: .Some(.{ view: r.shadows.views[i], depth_ops: .Some(.{ load: .Clear(1.0) }) }))
         pass.set_pipeline(r.worldly.shadow)
         pass.set_bind_group(0, r.world_group)
         pass.set_bind_group(1, r.which[i])
@@ -461,7 +476,7 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
         pass.end(mut e)
     }
     let pass = e.begin_render_pass(
-        label: "world", color_attachments: [.Some(.{ view: t.light, ops: .{ load: CLEAR } })],
+        label: "world", timestamp_writes: stamps(watch, 1, true, true), color_attachments: [.Some(.{ view: t.light, ops: .{ load: CLEAR } })],
         depth_stencil_attachment: .Some(.{ view: t.depth, depth_ops: .Some(.{ load: .Clear(0.0) }) }),
     )
     pass.set_bind_group(0, r.world_group)
@@ -476,18 +491,18 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
     for b in r.order.batches { if b.is_seen && b.mesh.soft > 0 { draw_faces(mut pass, b, b.mesh.first, b.mesh.soft) } }
     pass.end(mut e)
 
-    cover_pass(mut e, t.blooms[0], CLEAR, r.bright_pipeline, [r.world_group, t.of_light])
-    for i in 1..BLOOMS { cover_pass(mut e, t.blooms[i], CLEAR, r.down_pipeline, [t.of_blooms[i - 1]]) }
+    cover_pass(mut e, t.blooms[0], CLEAR, r.bright_pipeline, [r.world_group, t.of_light], stamps(watch, 2, true, false))
+    for i in 1..BLOOMS { cover_pass(mut e, t.blooms[i], CLEAR, r.down_pipeline, [t.of_blooms[i - 1]], .None) }
     // Each one is mixed into the larger one before it.
-    for k in 1..BLOOMS { cover_pass(mut e, t.blooms[BLOOMS - k - 1], .Load, r.up_pipeline, [t.of_blooms[BLOOMS - k]], s.look.bloom_width) }
-    let tone = e.begin_render_pass(label: "tone", color_attachments: [.Some(.{ view: t.toned, ops: .{ load: CLEAR } })])
+    for k in 1..BLOOMS { cover_pass(mut e, t.blooms[BLOOMS - k - 1], .Load, r.up_pipeline, [t.of_blooms[BLOOMS - k]], stamps(watch, 2, false, k == BLOOMS - 1), s.look.bloom_width) }
+    let tone = e.begin_render_pass(label: "tone", timestamp_writes: stamps(watch, 3, true, false), color_attachments: [.Some(.{ view: t.toned, ops: .{ load: CLEAR } })])
     tone.set_pipeline(r.worldly.tone)
     tone.set_bind_group(0, r.world_group)
     tone.set_bind_group(1, t.tone)
     tone.draw(0..3)
     tone.end(mut e)
 
-    let last = e.begin_render_pass(label: "screen", color_attachments: [.Some(.{ view: to, ops: .{ load: CLEAR } })])
+    let last = e.begin_render_pass(label: "screen", timestamp_writes: stamps(watch, 3, false, true), color_attachments: [.Some(.{ view: to, ops: .{ load: CLEAR } })])
     last.set_pipeline(r.smooth_pipeline)
     last.set_bind_group(0, t.smooth)
     last.draw(0..3)
@@ -497,6 +512,7 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
         last.draw(0..4, 0..marks)
     }
     last.end(mut e)
+    if watch is .Some(w) { w.end(mut e) }
     let _ = d.submit([e.finish()])
 }
 

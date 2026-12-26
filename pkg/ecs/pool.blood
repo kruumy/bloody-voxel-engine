@@ -60,6 +60,18 @@ pub fn Pool.remove<T>(mut p: Pool<T>, e: Entity) {
 
 pub fn Pool.remove_all<T>(mut p: Pool<T>, gone: [Entity]) { for e in gone { p.remove(e) } }
 
+/// Goes through every entity that has a component in both pools, in the order of the first one. Name the smaller pool first.
+///
+/// ```blood
+/// w.speeds.join(mut w.places) { _, speed, place => place.at = place.at.add(speed.scale(DT)) }
+/// ```
+pub fn Pool.join<T: std.Storable, U: std.Storable>(mut p: Pool<T>, mut other: Pool<U>, f: (Entity, mut T, mut U) -> ()) {
+    for i in 0..p.len() {
+        let e = p.owners[i]
+        if other.slot(e) is .Some(k) { f(e, mut p.items[i], mut other.items[k]) }
+    }
+}
+
 test "items stay packed and belong to who they were given" {
     let w = Entities.new()
     let p: Pool<str> = Pool.new()
@@ -85,4 +97,22 @@ test "an entity that is gone does not find what its slot has now" {
     let b = w.spawn()
     p.set(b, 2)
     assert a.slot == b.slot && !p.has(a) && p.has(b)
+}
+
+test "a join meets those that have both, and may change them" {
+    let w = Entities.new()
+    let (speeds, places): (Pool<f32>, Pool<f32>) = (Pool.new(), Pool.new())
+    let (a, b, c) = (w.spawn(), w.spawn(), w.spawn())
+    places.set(c, 30.0)
+    places.set(a, 10.0)
+    speeds.set(a, 1.0)
+    speeds.set(b, 2.0)
+    speeds.set(c, 3.0)
+    let met: Vec<Entity> = []
+    speeds.join(mut places) { e, speed, place =>
+        met.push(e)
+        place += speed
+        speed = 0.0
+    }
+    assert met == [a, c] && places.items == [33.0, 11.0] && speeds.items == [0.0, 2.0, 0.0]
 }

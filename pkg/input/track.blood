@@ -71,6 +71,42 @@ pub fn Track.play(mut t: Track, step: u64, line: u64) -> [f32] from { t } {
     t.last
 }
 
+/// Writes down what an actions are at each step, as a [[Track]] that does the same.
+pub struct Tape { priv names: Vec<str>, priv last: Vec<f32>, priv lines: str, pub steps: u64 = 0 }
+
+pub fn Tape.new(names: [str], steps_in_a_second: u32) -> Tape { Tape { names: names.to_vec(), last: Vec.filled(names.len(), 0.0), lines: "// There are $steps_in_a_second steps in a second.\n" } }
+/// To be called for each step, once the actions are what they are in it.
+pub fn Tape.take(mut t: Tape, a: Actions) {
+    for i in 0..t.names.len() {
+        let x = a.value(i)
+        if x == t.last[i] { continue }
+        t.last[i] = x
+        t.lines.push("${t.steps} ${t.names[i]} $x\n")
+    }
+    t.steps += 1
+}
+/// The text of the track up to its last step, or only what comes after so many bytes of it.
+pub fn Tape.text(t: Tape, from: u64 = 0) -> str { "${t.lines[from..]}${t.steps.saturating_sub(1)} !say the end of what was recorded\n" }
+/// How many bytes of the text stay as they are, whatever comes. Only its last line is written anew by each step.
+pub fn Tape.kept(t: Tape) -> u64 { t.lines.len() }
+
+test "what is on a tape plays the same" {
+    let a = Actions.new(["jump", "look.x"])
+    let t = Tape.new(a.names, 120)
+    let file = t.text()
+    let steps: [[f32; 2]; 5] = [[0.0, 0.0], [1.0, 0.1], [1.0, -0.000012345], [0.0, 1.0 / 3.0], [0.0, 1.0 / 3.0]]
+    for x in steps {
+        a.step_to(x)
+        let from = t.kept()
+        t.take(a)
+        file = "${file[..from]}${t.text(from)}"
+        assert file == t.text()
+    }
+    let track = Track.parse(file, a)?
+    assert track.end == 4 && t.steps == 5
+    for i in 0..5 { assert track.play(i, std.u64.MAX).to_vec() == steps[i].to_vec() }
+}
+
 test "a track plays as it is written" {
     let a = Actions.new(["jump", "move.x"])
     let steps: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.125], [1.0, -0.5], [0.0, -0.5]]

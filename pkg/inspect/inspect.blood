@@ -10,7 +10,8 @@
 /// value is written as in code: `panda.speed.x`, `races[2].best`, `looks["day"].air`, and `things.drums[#7]` is what entity 7 has in
 /// a pool. Types of other packages say it for themselves, or are only named, and so is a type that has itself in it, unless it has
 /// its own `@derive`. What is written above a field comes along only from a struct that has the `@derive` itself.
-/// `@bve.inspect.Inspect(skip)` before a field leaves it out.
+/// `@bve.inspect.Inspect(skip)` before a field leaves it out. That is right for what is not changed by steps, such as a [[bve.motion.Rig]]
+/// that drawing makes, or whether there is something to save, or a checksum of the game depends on how it was played.
 namespace bve.inspect
 
 /// What can be written before a field.

@@ -1,0 +1,61 @@
+/// A struct that has the entities of a world and all of their components.
+namespace bve.ecs
+
+@deriver(bve.ecs.derive_world, uses: [bve.ecs.Entities.take_doomed, bve.ecs.Pool.remove_all, bve.ecs.Entity, std.Vec])
+pub trait World {
+    /// Ends the entities that were despawned, and takes them out of every pool: call it at the end of a step.
+    fn tidy(mut w: Self)
+}
+
+/// Writes [[World.tidy]] for a struct with one [[Entities]] and any number of [[Pool]]s, so that none of them can be forgotten. They have
+/// to be its own fields: it does not look for pools inside of other structs, options or lists.
+@budget(max_steps: 1000000)
+pub fn derive_world(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        std.meta.check_target_non_linear(s)?
+        let .Struct { fields, .. } = std.meta.def_info(s, s.target).shape else { fail std.meta.Refused { field: "", reason: "only a struct can be a world" } }
+        let b = std.meta.builder(s)
+        let w = std.meta.param(mut b, 0)
+        let (all, steps): (Option<str>, Vec<std.meta.Expr>) = (.None, [])
+        for f in fields {
+            let .Named { def, args } = std.meta.ty_node(s, f.ty) else { continue }
+            match std.meta.def_info(s, def).path {
+                "bve.ecs.Entities" => {
+                    if all is .Some(_) { fail std.meta.Refused { field: f.name, reason: "a world has only one `Entities`" } }
+                    all = .Some(f.name.clone())
+                }
+                "bve.ecs.Pool" => {
+                    let (pool, gone) = (std.meta.field_expr(mut b, w, f.name), std.meta.local(mut b, "gone"))
+                    let remove = std.meta.declared_use(s, "bve.ecs.Pool.remove_all")?
+                    steps.push(std.meta.fn_call(mut b, remove, [std.meta.inout_arg(pool), std.meta.read_arg(gone)]))
+                }
+                _ => (),
+            }
+        }
+        let .Some(name) = all else { fail std.meta.Refused { field: "", reason: "a world needs a field of `bve.ecs.Entities`" } }
+        let entities = std.meta.field_expr(mut b, w, name)
+        let take = std.meta.declared_use(s, "bve.ecs.Entities.take_doomed")?
+        let gone = std.meta.fn_call(mut b, take, [std.meta.inout_arg(entities)])
+        let entity = std.meta.declared_use(s, "bve.ecs.Entity")?
+        let vec = std.meta.declared_use(s, "std.Vec")?
+        let one = std.meta.push_ty(mut b, .Named { def: entity, args: [] })
+        let many = std.meta.push_ty(mut b, .Named { def: vec, args: [one] })
+        let inside = std.meta.block_stmts(mut b, steps)
+        let body = std.meta.let_expr(mut b, "gone", many, gone, inside)
+        std.meta.emit_one(b, "tidy", .Default, body)
+    } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+}
+
+@derive(World) priv struct Small { all: Entities = Entities.new(), names: Pool<str> = Pool.new<str>(), count: u64 = 0, ages: Pool<u32> = Pool.new<u32>() }
+
+test "whoever is gone is gone from all pools" {
+    let w = Small {}
+    let (a, b) = (w.all.spawn(), w.all.spawn())
+    for e in [a, b] {
+        w.names.set(e, "x")
+        w.ages.set(e, e.slot)
+    }
+    w.all.despawn(a)
+    w.tidy()
+    assert w.names.len() == 1 && w.ages.items == [1] && !w.all.is_alive(a) && w.ages.has(b)
+}

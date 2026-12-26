@@ -20,6 +20,13 @@ fn write(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Trouble } {
     } catch { _ => fail Trouble { message: "$path cannot be written" } }
 }
 
+/// Whoever needs to know whether it went well writes the whole file again.
+fn Note.write(n: Note) needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(n.path, .ReadWrite) ?? return
+    defer std.sys.Fs.close_quiet(move fd)
+    let _ = std.sys.write_at_non_append_fd(fd, n.from, std.bytes.of_str(n.text)) ?? 0
+}
+
 /// The last bytes of a program with files inside. Before them is how long the files are together, in eight bytes. Of each file
 /// there is the length of its path, the path, the length of the file, and the file.
 priv const INSIDE: str = "BVEFILES"

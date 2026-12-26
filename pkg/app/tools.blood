@@ -2,44 +2,53 @@
 /// players does not even contain them.
 namespace bve.app
 
+/// A text to put over the end of a file, from a place in it on.
+struct Note { path: str, from: u64, text: str }
+
+/// Without anything of its own, it leaves the game alone.
 trait Tools<G> {
-    fn are_here(t: Self) -> bool
+    fn are_here(t: Self) -> bool { false }
+    /// Whether the game begins anew, whatever was saved, and keeps its files as they are until the end.
+    fn is_fresh(t: Self) -> bool { false }
     /// Begins a frame: takes its part of what the devices say, and answers how many seconds the game goes on.
-    fn begin(mut t: Self, mut d: bve.input.Devices, passed: f64, step: f64) -> f64
+    fn begin(mut t: Self, mut d: bve.input.Devices, passed: f64, step: f64) -> f64 { passed }
     /// What the devices say to the game, and whether the mouse steers it if it wants that.
-    fn left_of(t: Self, d: bve.input.Devices) -> bve.input.Devices
-    fn mouse(t: Self, is_wanted: bool) -> bool
-    /// After a step of the game.
-    fn stepped(mut t: Self, mut g: G)
+    fn left_of(t: Self, d: bve.input.Devices) -> bve.input.Devices { d.clone() }
+    fn mouse(t: Self, is_wanted: bool) -> bool { is_wanted }
+    /// Before a step of the game, with what is to be written down before it, and after it.
+    fn acted(mut t: Self, a: bve.input.Actions) -> Option<Note> { .None }
+    fn stepped(mut t: Self, mut g: G) {}
     /// Once the game has set up a scene, before the ground is put into it.
-    fn seen(mut t: Self, mut g: G, mut s: bve.render.Scene)
+    fn seen(mut t: Self, mut g: G, mut s: bve.render.Scene) {}
+    /// How long the parts of a frame took.
+    fn took(mut t: Self, c: Cost) {}
     /// Draws its own over a scene that has all in it. `status` is how the frame went.
-    fn show(mut t: Self, mut g: G, mut s: bve.render.Scene, status: str)
+    fn show(mut t: Self, mut g: G, mut s: bve.render.Scene, status: str) {}
     /// Changes that are to be put into the files of the game, and what came of one: what is wrong, or nothing.
-    fn asked(mut t: Self) -> Vec<Edit>
-    fn answered(mut t: Self, e: Edit, wrong: str)
+    fn asked(mut t: Self) -> Vec<Edit> { [] }
+    fn answered(mut t: Self, e: Edit, wrong: str) {}
     /// Reads and writes the state of the game by its paths, for scripts.
-    fn get(mut t: Self, mut g: G, path: str) -> Option<str>
-    fn set(mut t: Self, mut g: G, path: str, text: str) -> str
+    fn get(mut t: Self, mut g: G, path: str) -> Option<str> { .None }
+    fn set(mut t: Self, mut g: G, path: str, text: str) -> str { "" }
     /// The state below a path, a line for each value, or what the whole game is made of.
-    fn list(mut t: Self, mut g: G, path: str) -> Vec<str>
+    fn list(mut t: Self, mut g: G, path: str) -> Vec<str> { [] }
+    /// A checksum for each part of what is at a path, and for all of it.
+    fn sums(mut t: Self, mut g: G, path: str) -> Vec<str> { [] }
     /// Opens the inspector at a path, or closes it if that is `-`.
-    fn open(mut t: Self, path: str)
+    fn open(mut t: Self, path: str) {}
 }
 
 @derive(Copy) struct NoTools<G> {}
-impl<G> Tools<G> for NoTools<G> {
-    fn are_here(t: NoTools<G>) -> bool { false }
-    fn begin(mut t: NoTools<G>, mut d: bve.input.Devices, passed: f64, step: f64) -> f64 { passed }
-    fn left_of(t: NoTools<G>, d: bve.input.Devices) -> bve.input.Devices { d.clone() }
-    fn mouse(t: NoTools<G>, is_wanted: bool) -> bool { is_wanted }
-    fn stepped(mut t: NoTools<G>, mut g: G) {}
-    fn seen(mut t: NoTools<G>, mut g: G, mut s: bve.render.Scene) {}
-    fn show(mut t: NoTools<G>, mut g: G, mut s: bve.render.Scene, status: str) {}
-    fn asked(mut t: NoTools<G>) -> Vec<Edit> { [] }
-    fn answered(mut t: NoTools<G>, e: Edit, wrong: str) {}
-    fn get(mut t: NoTools<G>, mut g: G, path: str) -> Option<str> { .None }
-    fn set(mut t: NoTools<G>, mut g: G, path: str, text: str) -> str { "" }
-    fn list(mut t: NoTools<G>, mut g: G, path: str) -> Vec<str> { [] }
-    fn open(mut t: NoTools<G>, path: str) {}
+impl<G> Tools<G> for NoTools<G> {}
+
+/// Writes down what is done in each step, as a script that does the same: see `bve.input.Tape`. It is in the file before the step is
+/// made, so that a step that ends the program is in there too.
+struct Taping<G> { tape: bve.input.Tape, path: str }
+impl<G> Tools<G> for Taping<G> {
+    fn is_fresh(t: Taping<G>) -> bool { true }
+    fn acted(mut t: Taping<G>, a: bve.input.Actions) -> Option<Note> {
+        let from = t.tape.kept()
+        t.tape.take(a)
+        .Some(Note { path: t.path.clone(), from, text: t.tape.text(from) })
+    }
 }

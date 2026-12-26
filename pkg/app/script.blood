@@ -17,12 +17,13 @@
 namespace bve.app
 
 /// How each cue is written, and what it does. What is in brackets can be left out.
-const CUES: [(str, str); 13] = [
+const CUES: [(str, str); 14] = [
     ("shot NAME", "a picture"),
     ("film NAME COUNT EVERY [ZOOM]", "COUNT pictures on one sheet, EVERY steps apart, of the middle if ZOOM is more than 1"),
     ("sound NAME", "all that was heard up to here, as a WAV file; not in a window"),
     ("facts [START]", "all facts whose names begin so"),
     ("state [PATH]", "all values below a path, or what the whole game is made of"),
+    ("sum [PATH]", "a checksum of each part of the state or of what is at a path, and one of all of it, to see what a change did; `!expect sum = ...` checks that of the whole game, which another system may work out differently"),
     ("set PATH VALUE [...]", "gives a value of the state another one; a place is X Y Z, and an option `none` or `some`"),
     ("inspect [PATH]", "opens the inspector at a path, or at `@world`, `@edits` or `@orders`, to be seen in pictures; `!inspect -` closes it"),
     ("trace EVERY [FACT ...]", "a row of these facts every so many steps, until `!trace 0`"),
@@ -161,6 +162,7 @@ fn Script.look<G: Game, T: Tools<G>>(mut s: Script, mut g: G, mut tools: T, step
                 if s.every > 0 { print("step\t${std.text.join(s.trace, "\t")}") }
             }
             "state" => for line in tools.list(mut g, if words.len() > 1 { words[1] } else { "" }) { print("$step $line") },
+            "sum" => for line in tools.sums(mut g, if words.len() > 1 { words[1] } else { "" }) { print("$step sum $line") },
             "set" => {
                 let wrong = tools.set(mut g, words[1], std.text.join(words.slice(2, words.len()), " "))
                 if !wrong.is_empty() { s.fail_at(step, wrong) }
@@ -266,7 +268,7 @@ fn help<G: Game, T: Tools<G>>(mut g: G, s: Setup, mut tools: T) needs { System }
     print("\nEach line of a script is `STEP ACTION VALUE` or `STEP !CUE ...`. There are ${s.steps} steps in a second, and `+STEP` counts from the line above.\n\nCues:")
     for c in CUES { print("  !${c.0}\n      ${c.1}") }
     print("\nActions, which are 0 until they are changed:\n  ${std.text.join(s.actions, "\n  ")}\n\nOrders, for `!tell`:\n  ${std.text.join(g.orders(), "\n  ")}\n\nFacts, and what they are after the first step:")
-    advance(mut g, mut a, mut bve.sound.Mixer.new())
+    advance(mut g, mut a, mut bve.sound.Mixer.new(), mut Cost {})
     for line in facts_of(g).to_text().lines() { print("  $line") }
     print("\nState, which `!state PATH` shows all of, such as `!state engine.look`:")
     for line in tools.list(mut g, "") { print("  $line") }

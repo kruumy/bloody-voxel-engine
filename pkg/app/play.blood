@@ -32,7 +32,7 @@ fn play_script<G: Game, T: Tools<G>>(mut g: G, s: Setup, mut tools: T, move scri
     defer instance.close()
     let adapter = instance.request_adapter(power_preference: .HighPerformance)?
     defer adapter.close()
-    let device = adapter.request_device()?
+    let device = adapter.request_device(required_features: bve.render.time_features(adapter))?
     defer device.close()
     let r = renderer_for(s, files, device, width, height, .Rgba8Unorm)?
     let meshes = bve.render.Store.new()
@@ -41,10 +41,14 @@ fn play_script<G: Game, T: Tools<G>>(mut g: G, s: Setup, mut tools: T, move scri
     let heard: Vec<f32> = []
     let frames = (bve.sound.RATE / s.steps).to_u64()
     let step: u64 = 0
+    let (all, drawn, timed, gpu): (Cost, u64, u64, f32) = (Cost {}, 0, 0, 0.0)
     let began = std.sys.Clock.now()
     while !script.is_over() {
         script.act(mut a)
-        advance(mut g, mut a, mut mixer)
+        let cost = Cost {}
+        advance(mut g, mut a, mut mixer, mut cost)
+        all.step += cost.step
+        all.ground += cost.ground
         tools.stepped(mut g)
         for x in mixer.mix(frames) { heard.push(x) }
         while script.look(mut g, mut tools, step) is .Some(want) {
@@ -52,17 +56,38 @@ fn play_script<G: Game, T: Tools<G>>(mut g: G, s: Setup, mut tools: T, move scri
                 script.keep_sound(name, heard, step)?
                 continue
             }
+            let since = std.sys.Clock.now()
             scene.clear()
             scene.time = step.to_f32() / s.steps.to_f32()
             scene.width = width.to_f32()
             scene.height = height.to_f32()
             show(mut g, mut tools, mut meshes, mut scene, a, 1.0)
             tools.show(mut g, mut scene, "step $step")
+            all.scene += lap(mut since)
             r.load(device, mut meshes)
+            drawn += 1
             script.keep(want, snap(device, mut r, scene, width, height, .Rgba8Unorm)?, step)?
+            if r.read_times(device) {
+                timed += 1
+                gpu += r.took.all()
+            }
         }
         script.go_on()
         step += 1
     }
+    let (n, seen) = (std.num.max(step, 1).to_f32(), std.num.max(drawn, 1).to_f32())
+    print("a step took ${short(all.step / n)} ms, with ${short(all.ground / n)} ms more for the ground, and a picture ${short(all.scene / seen)} ms to set up${if timed > 0 { " and ${short(gpu / timed.to_f32())} ms on the GPU" } else { "" }}")
     script.finish(step, "$step steps in ${(std.sys.Clock.now() - began) / 1000000} ms")
+}
+
+/// Plays a track to its end for nothing but what the game is then.
+fn play_through<G: Game>(mut g: G, s: Setup, move track: bve.input.Track) needs { System } fails { Trouble } {
+    let a = bve.input.Actions.new(s.actions.clone())
+    read_files(mut g, s, Files.find()?, mut a)?
+    let mixer = bve.sound.Mixer.new()
+    let cost = Cost {}
+    for step in 0..=track.end {
+        a.step_to(track.play(step, std.u64.MAX))
+        advance(mut g, mut a, mut mixer, mut cost)
+    }
 }

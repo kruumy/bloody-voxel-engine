@@ -36,7 +36,8 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
     let is_scripted = is_dev && asked is .Some(_)
     let script = asked ?? Script { track: bve.input.Track.new() }
     // A script always begins with a new game, and leaves that of the player alone.
-    let (saves, notice) = if is_scripted { (Saves {}, "") } else { Saves.open(s, mut g, mut a) }
+    let is_fresh = is_scripted || tools.is_fresh()
+    let (saves, notice) = if is_fresh { (Saves {}, "") } else { Saves.open(s, mut g, mut a) }
     let changes = a.changes
 
     let window = bve.platform.open_window(s.title, s.width, s.height)?
@@ -47,7 +48,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
     defer surface.close()
     let adapter = instance.request_adapter(power_preference: .HighPerformance, compatible_surface: .Some(surface))?
     defer adapter.close()
-    let device = adapter.request_device()?
+    let device = adapter.request_device(required_features: if is_dev { bve.render.time_features(adapter) } else { bgpu_types.Features {} })?
     defer device.close()
     let (width, height) = window.size()
     let .Some(config) = surface.get_default_config(adapter, width, height) else { fail Trouble { message: "nothing can be drawn in this window" } }
@@ -116,7 +117,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
         // The first ones make the world.
         if frames > 30 { slowest = slowest.max(passed) }
 
-        if now > look_again {
+        if now > look_again && !tools.is_fresh() {
             // Files that changed are taken in while the game goes on.
             look_again = now + 500000000
             let text = files.read(s.bindings) ?? bindings.clone()
@@ -136,6 +137,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
             }
         }
 
+        let cost = Cost {}
         let goes = tools.begin(mut hands.devices, passed, length)
         late += goes
         while late >= length && !script.is_ended {
@@ -143,7 +145,8 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
             let is_played = is_scripted && !script.is_over()
             if is_played { script.act(mut a) } else if is_dev { a.step(tools.left_of(hands.devices)) } else { a.step(hands.devices) }
             hands.devices.settle()
-            advance(mut g, mut a, mut mixer)
+            if tools.acted(a) is .Some(n) { n.write() }
+            advance(mut g, mut a, mut mixer, mut cost)
             tools.stepped(mut g)
             if is_played {
                 while script.look(mut g, mut tools, step) is .Some(want) {
@@ -157,11 +160,13 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
         hands.shake(slow, quick)
         speaker.feed(mut mixer, 5)
 
+        let since = std.sys.Clock.now()
         scene.clear()
         scene.time = (step.to_f64() * length + late).to_f32()
         scene.width = config.width.to_f32()
         scene.height = config.height.to_f32()
         show(mut g, mut tools, mut meshes, mut scene, a, (late / length).to_f32())
+        cost.scene = lap(mut since)
         r.load(device, mut meshes)
 
         if is_dev {
@@ -182,7 +187,11 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
             continue
         } }
         let on = device.create_view(frame.texture(), .{ format: .Some(format) })
+        let _ = lap(mut since)
         r.draw(device, scene, on)
+        cost.send = lap(mut since)
+        cost.gpu = r.took
+        tools.took(cost)
         frame.present(surface, device)
         frames += 1
     }
@@ -198,7 +207,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
 /// What there was no room for, if anything.
 priv fn left_out(r: bve.render.Renderer, meshes: bve.render.Store, m: bve.sound.Mixer) -> str {
     let all: Vec<str> = []
-    for (n, what) in [(r.shown.left_out, "things"), (meshes.left_out(), "meshes"), (m.left_out, "voices")] { if n > 0 { all.push("$n $what") } }
+    for (n, what) in [(r.shown.left_out, "things"), (r.shown.unlit, "lights"), (meshes.left_out(), "meshes"), (m.left_out, "voices")] { if n > 0 { all.push("$n $what") } }
     if all.is_empty() { "" } else { "  LEFT OUT: ${std.text.join(all, ", ")}" }
 }
 

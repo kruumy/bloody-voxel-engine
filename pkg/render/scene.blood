@@ -46,6 +46,15 @@ pub fn Mesh.is_empty(m: Mesh) -> bool { m.solid + m.water + m.soft == 0 }
     pub angle: f32 = 1.0
 }
 
+/// The light of a lamp, a fire or whatever glows. It throws no shadows, and goes through walls: keep its reach small indoors.
+@derive(Copy, bve.inspect.Inspect) pub struct Light {
+    pub at: math.Vec3
+    /// Linear, and as strong as the light is: that of the sun is about 1.
+    pub color: math.Vec3 = math.Vec3.ONE
+    /// How far it shines. It gets weaker all the way, and is gone there.
+    pub reach: f32 = 8.0
+}
+
 /// A camera that looks at a place.
 pub fn Camera.looking_at(eye: math.Vec3, at: math.Vec3, angle: f32 = 0.9) -> Camera { Camera { eye, way: at.sub(eye).normalize_or_zero(), angle } }
 
@@ -65,6 +74,7 @@ pub struct Scene {
     /// Whether [[Scene.sees]] says yes to everything: for whoever looks at it from elsewhere than the game does.
     pub sees_all: bool = false
     priv things: Vec<Thing> = []
+    priv lights: Vec<Light> = []
     priv outlines: u32 = 0
 }
 
@@ -73,6 +83,7 @@ pub fn Scene.new() -> Scene { Scene {} }
 /// Takes everything out but the camera and the look.
 pub fn Scene.clear(mut s: Scene) {
     s.things.clear()
+    s.lights.clear()
     s.outlines = 0
     s.ui.clear()
 }
@@ -86,6 +97,9 @@ pub fn Scene.draw(mut s: Scene, mesh: Mesh, at: math.Transform, paint: Paint = P
     let size = at.x_axis.length_sq().max(at.y_axis.length_sq()).max(at.z_axis.length_sq()).sqrt()
     s.things.push(Thing { mesh, at: own, paint, middle: own.transform_point3(mesh.middle), radius: mesh.radius * size })
 }
+
+/// Puts a light somewhere. Of those that can be seen, the nearest [[LIGHTS]] shine.
+pub fn Scene.light(mut s: Scene, l: Light) { if l.reach > 0.0 { s.lights.push(l) } }
 
 /// A thing that a ray meets: its box, with half its size along each axis of `at`.
 @derive(Copy) pub struct Met { pub at: math.Transform, pub half: math.Vec3, pub far: f32, pub faces: u32, pub paint: Paint }
@@ -180,10 +194,12 @@ pub fn Camera.sees(c: Camera, middle: math.Vec3, radius: f32, aspect: f32) -> bo
 
 /// Things of the same mesh in a row on the GPU.
 @derive(Copy) struct Batch { mesh: Mesh, first: u32, count: u32, is_shadow: bool, is_seen: bool }
-const OBJECT_SIZE: u64 = 80
+const OBJECT_SIZE: u64 = 96
+/// How many lights shine at once. Each thing has a bit for each of them.
+pub const LIGHTS: u64 = 128
 
 /// What of a scene the GPU gets to know.
-struct Order { objects: Vec<u8> = [], batches: Vec<Batch> = [], count: u64 = 0, seen: u64 = 0, left_out: u64 = 0 }
+struct Order { objects: Vec<u8> = [], batches: Vec<Batch> = [], lights: Vec<Light> = [], count: u64 = 0, seen: u64 = 0, left_out: u64 = 0, unlit: u64 = 0 }
 
 /// Leaves out what cannot be seen and throws no shadow into the picture. `suns` are the pictures that the sun has,
 /// and `most` is how many things there is room for.
@@ -193,10 +209,14 @@ fn Scene.arrange(s: Scene, suns: [math.Mat4], aspect: f32, most: u64, mut o: Ord
     o.count = 0
     o.seen = 0
     o.left_out = 0
+    o.lights = s.lights.filter { l => s.camera.sees(l.at, l.reach, aspect) }
+    if o.lights.len() > LIGHTS { o.lights.sort_by_key({ l => (l.at.distance(s.camera.eye) / l.reach * 1000.0).to_u64() }) }
+    o.unlit = o.lights.len().saturating_sub(LIGHTS)
+    o.lights.truncate(LIGHTS)
     let ways: Vec<u8> = Vec.with_capacity(s.things.len())
     for t in s.things {
         let is_near = t.paint.far <= 0.0 || t.middle.distance_sq(s.camera.eye) <= t.paint.far * t.paint.far
-        let radius = t.radius + if t.paint.is_ground { s.look.loose } else { 0.0 }
+        let radius = s.radius_of(t)
         let is_seen = is_near && s.camera.sees(t.middle, radius, aspect)
         let is_shadow = is_near && t.paint.casts && t.mesh.solid > 0 && suns.any({ m => is_lit(m, t.middle, radius) })
         ways.push((if is_seen { 1u8 } else { 0 }) | (if is_shadow { 2u8 } else { 0 }))
@@ -209,7 +229,7 @@ fn Scene.arrange(s: Scene, suns: [math.Mat4], aspect: f32, most: u64, mut o: Ord
             let first = o.count
             for i in from..end {
                 if ways[i] != way { continue }
-                if o.count < most { o.push(s.things[i]) } else { o.left_out += 1 }
+                if o.count < most { o.push(s.things[i], s.radius_of(s.things[i])) } else { o.left_out += 1 }
             }
             if o.count == first { continue }
             if way & 1 != 0 { o.seen += o.count - first }
@@ -219,6 +239,9 @@ fn Scene.arrange(s: Scene, suns: [math.Mat4], aspect: f32, most: u64, mut o: Ord
     }
 }
 
+/// How far from its middle a thing can be, wherever the shader of the game moves it.
+priv fn Scene.radius_of(s: Scene, t: Thing) -> f32 { t.radius + if t.paint.is_ground { s.look.loose } else { 0.0 } }
+
 /// Whether a ball is in a picture of the sun, or between it and the sun.
 priv fn is_lit(m: math.Mat4, middle: math.Vec3, radius: f32) -> bool {
     let p = m.transform_point3(middle)
@@ -227,7 +250,7 @@ priv fn is_lit(m: math.Mat4, middle: math.Vec3, radius: f32) -> bool {
     p.x.abs() <= 1.0 + k && p.y.abs() <= 1.0 + k && p.z >= -deep && p.z <= 1.0 + deep
 }
 
-priv fn Order.push(mut o: Order, thing: Thing) {
+priv fn Order.push(mut o: Order, thing: Thing, radius: f32) {
     let (t, p) = (thing.at, thing.paint)
     let ground: f32 = if p.is_ground { 1.0 } else { 0.0 }
     let numbers: [f32; 20] = [
@@ -235,7 +258,39 @@ priv fn Order.push(mut o: Order, thing: Thing) {
         p.tint.x, p.tint.y, p.tint.z, p.tint.w, p.glow, p.outline, ground, p.seed,
     ]
     for x in numbers { o.objects.push_u32_le(x.to_bits()) }
+    let lit: [u32; 4] = [0; 4]
+    for i in 0..o.lights.len() {
+        let near = o.lights[i].reach + radius
+        if o.lights[i].at.distance_sq(thing.middle) < near * near { lit[i / 32] |= 1u32 << (i % 32).to_u32() }
+    }
+    for x in lit { o.objects.push_u32_le(x) }
     o.count += 1
+}
+
+test "a thing knows the lights that reach it, and the nearest shine if there are too many" {
+    let s = Scene {}
+    let o = Order {}
+    s.cube(math.Transform.from_translation(math.Vec3.new(0.0, 0.0, -10.0)))
+    s.light(Light { at: math.Vec3.new(0.0, 0.0, -40.0) })
+    s.light(Light { at: math.Vec3.new(0.0, 3.0, -10.0) })
+    // Behind the camera it lights nothing that can be seen.
+    s.light(Light { at: math.Vec3.new(0.0, 0.0, 30.0) })
+    s.arrange([], s.aspect(), 100, mut o)
+    assert o.lights.len() == 2 && o.unlit == 0 && o.objects.len() == OBJECT_SIZE && std.bytes.load_u32_le(o.objects, 80) == 2
+    for i in 0..LIGHTS { s.light(Light { at: math.Vec3.new(0.0, 0.0, -11.0 - i.to_f32() * 0.01) }) }
+    s.arrange([], s.aspect(), 100, mut o)
+    assert o.lights.len() == LIGHTS && o.unlit == 2 && o.left_out == 0 && !o.lights.any({ l => l.at.z == -40.0 })
+    s.clear()
+    s.arrange([], s.aspect(), 100, mut o)
+    assert o.lights.is_empty()
+    // The shader of the game can move the ground into a light.
+    s.draw(CUBE, math.Transform.from_translation(math.Vec3.new(0.0, 0.0, -10.0)), Paint { is_ground: true })
+    s.light(Light { at: math.Vec3.new(0.0, 12.0, -10.0) })
+    s.arrange([], s.aspect(), 100, mut o)
+    assert std.bytes.load_u32_le(o.objects, 80) == 0
+    s.look.loose = 6.0
+    s.arrange([], s.aspect(), 100, mut o)
+    assert std.bytes.load_u32_le(o.objects, 80) == 1
 }
 
 test "what the camera looks at is in the picture" {

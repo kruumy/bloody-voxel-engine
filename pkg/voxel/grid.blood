@@ -37,6 +37,15 @@ pub struct Grid {
     priv dirty: Vec<ChunkAt>
 }
 
+/// It is too much to look at voxel by voxel, but one that was dug out or built is seen in how many there are.
+impl bve.inspect.Inspect for Grid {
+    fn inspect(mut x: Grid, mut p: bve.inspect.Probe) {
+        let n: u64 = 0
+        for c in x.chunks { n += c.filled.to_u64() }
+        p.note(.Sealed, "Grid", "$n voxels in ${x.chunk_count()} chunks")
+    }
+}
+
 pub fn Grid.new() -> Grid { Grid { chunks: [], spots: Map.new(), free: [], dirty: [] } }
 
 /// The voxel at a place.

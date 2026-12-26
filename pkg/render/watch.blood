@@ -1,0 +1,63 @@
+/// How long the GPU works on the parts of a frame.
+namespace bve.render
+
+/// In milliseconds.
+@derive(Copy, Eq, bve.inspect.Inspect) pub struct Took {
+    pub shadows: f32 = 0.0
+    pub world: f32 = 0.0
+    /// The glow around what is bright.
+    pub glow: f32 = 0.0
+    /// Colors, smooth edges, and what is flat.
+    pub screen: f32 = 0.0
+}
+pub fn Took.all(t: Took) -> f32 { t.shadows + t.world + t.glow + t.screen }
+
+/// Two for each part: when it began, and when it ended.
+priv const STAMPS: u32 = 8
+
+/// One frame at a time is measured, and those that come before its times are back are not.
+@derive(Copy) struct Watch { set: bgpu.QuerySet, found: bgpu.Buffer, back: bgpu.Buffer }
+
+/// What a device has to have to be asked for the times, if the adapter can tell them.
+pub fn time_features(a: bgpu.Adapter) -> bgpu_types.Features { if a.features().contains(bgpu_types.Features.TIMESTAMP_QUERY) { bgpu_types.Features.TIMESTAMP_QUERY } else { bgpu_types.Features {} } }
+
+/// `.None` if the device was made without [[time_features]].
+fn Watch.new(d: bgpu.Device) -> Option<Watch> needs { Gpu } {
+    if !d.features().contains(bgpu_types.Features.TIMESTAMP_QUERY) { return .None }
+    let size = STAMPS.to_u64() * 8
+    .Some(Watch {
+        set: d.create_query_set(label: "times", count: STAMPS, ty: .Timestamp),
+        found: d.create_buffer(label: "times", size: size, usage: bgpu_types.BufferUsages.QUERY_RESOLVE | bgpu_types.BufferUsages.COPY_SRC),
+        back: d.create_buffer(label: "times to read", size: size, usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.MAP_READ),
+    })
+}
+/// Begins a frame. Takes in the times of an earlier one if they are back, and answers whether this one is to be measured.
+fn begin_watch(watch: Option<Watch>, d: bgpu.Device, mut took: Took) -> Option<Watch> needs { Gpu } {
+    let .Some(w) = watch else { return .None }
+    if d.map_status(w.back) is .Pending { return .None }
+    let _ = w.read(d, mut took)
+    watch
+}
+/// Takes in the times of the last frame that was measured, if they are back and new.
+fn Watch.read(w: Watch, d: bgpu.Device, mut took: Took) -> bool needs { Gpu } {
+    if !(d.map_status(w.back) is .Mapped(_)) { return false }
+    let times = bgpu.to_u64s(d.read_mapped(w.back) ?? [])
+    d.unmap(w.back)
+    if times.len() < STAMPS.to_u64() { return false }
+    let out: [f32; 4] = [0.0; 4]
+    // Some clocks begin again now and then.
+    for i in 0..4 { out[i] = times[i * 2 + 1].saturating_sub(times[i * 2]).to_f32() * d.get_timestamp_period() / 1000000.0 }
+    took = Took { shadows: out[0], world: out[1], glow: out[2], screen: out[3] }
+    true
+}
+/// For the first and the last pass of a part.
+fn stamps(watch: Option<Watch>, part: u32, is_first: bool, is_last: bool) -> Option<bgpu.PassTimestampWrites> {
+    let .Some(w) = watch else { return .None }
+    if !(is_first || is_last) { return .None }
+    .Some(bgpu.PassTimestampWrites { query_set: w.set, beginning_of_pass_write_index: if is_first { .Some(part * 2) } else { .None }, end_of_pass_write_index: if is_last { .Some(part * 2 + 1) } else { .None } })
+}
+fn Watch.end(w: Watch, mut e: bgpu.CommandEncoder) {
+    e.resolve_query_set(w.set, 0..STAMPS.to_u64(), w.found, 0)
+    e.copy_buffer_to_buffer(w.found, 0, w.back, 0, .Some(STAMPS.to_u64() * 8))
+    e.map_buffer_on_submit(w.back, .Read)
+}

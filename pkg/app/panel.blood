@@ -52,8 +52,9 @@ priv fn Inspector.panel<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: 
         .Some(0) => t.is_still = !t.is_still, .Some(1) => t.is_stepping = true, .Some(2) => t.engine.speed = if t.engine.speed == 1.0 { 0.2 } else { 1.0 }, .Some(3) => t.toggle_flight(), _ => (),
     }
     if t.gui.button(mut ui, (WIDE - 15.0) * k, 4.0 * k, "x") { t.is_open = false }
-    ui.text(4.0 * k, 18.0 * k, k, FAINT, fit(status, 46))
-    t.draw_frames(mut ui, 4.0 * k, 29.0 * k)
+    ui.text(4.0 * k, 17.0 * k, k, FAINT, fit(status, 46))
+    t.draw_frames(mut ui, 4.0 * k, 27.0 * k)
+    if t.engine.cost.step > 0.0 { ui.text(4.0 * k, 37.0 * k, k, INK, fit(t.engine.cost.text(), 46)) }
 
     let tabs = [Tab.State, .World, .Edits, .Orders]
     let edits = if t.edits.is_empty() { "edits" } else { "edits ${t.edits.len()}" }
@@ -83,13 +84,13 @@ priv fn Inspector.panel<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: 
 /// How long each of the last frames took. The line is at 60 of them in a second.
 priv fn Inspector.draw_frames(t: Inspector, mut ui: bve.render.Ui, x: f32, y: f32) {
     let k = t.gui.dot
-    ui.rect(x, y, KEPT_FRAMES.to_f32() * 2.0 * k, 14.0 * k, RAISED.scale(0.5))
+    ui.rect(x, y, KEPT_FRAMES.to_f32() * 2.0 * k, 9.0 * k, RAISED.scale(0.5))
     for i in 0..t.frames.len() {
         let ms = t.frames[i]
-        let h = (ms / 33.3 * 14.0).clamp(0.5, 14.0)
-        ui.rect(x + i.to_f32() * 2.0 * k, y + (14.0 - h) * k, 1.5 * k, h * k, if ms < 17.5 { GREEN.scale(0.7) } else if ms < 34.0 { GOLD } else { RED })
+        let h = (ms / 33.3 * 9.0).clamp(0.5, 9.0)
+        ui.rect(x + i.to_f32() * 2.0 * k, y + (9.0 - h) * k, 1.5 * k, h * k, if ms < 17.5 { GREEN.scale(0.7) } else if ms < 34.0 { GOLD } else { RED })
     }
-    ui.rect(x, y + 7.0 * k, KEPT_FRAMES.to_f32() * 2.0 * k, 1.0, FAINT)
+    ui.rect(x, y + 4.5 * k, KEPT_FRAMES.to_f32() * 2.0 * k, 1.0, FAINT)
 }
 
 priv fn Inspector.search(mut t: Inspector, mut ui: bve.render.Ui, y: f32, hint: str) {
