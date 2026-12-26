@@ -6,7 +6,8 @@ namespace bve.app
 /// What the program can be told to do.
 const ARGUMENTS: str = "Without arguments the game runs in a window. With them it does this:
   play SCRIPT [OUT] [WIDTHxHEIGHT]
-      plays a script without a window; its pictures go to the folder OUT, or to one beside the script and named as it
+      plays a script without a window; its pictures go to the folder OUT, or to one beside the script and named as it;
+      the exit status is 1 if anything was not as the script expects
   watch SCRIPT [OUT]
       plays a script in a window
   record SCRIPT

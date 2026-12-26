@@ -104,43 +104,25 @@ models to `bve.voxel.sculpt` and to `Terrain.set_ground`.
 
 ## Checking a game
 
-An agent checks its work with scripts, which are the same for every game. A script presses actions, waits for things to
-happen, and says what it expects:
+`./dev` runs the game in a window, `./dev check` finds what is wrong with its files, and `./dev help` lists everything else, with all that a
+script can use in this game. Tell your agent to begin there.
 
-```sh
-./dev                                 # in a window, with the inspector on F9
-./dev play SCRIPT.track [OUT]         # plays a script without a window
-./dev watch SCRIPT.track [OUT]        # plays a script in a window
-./dev record SCRIPT.track             # begins a new game in a window, and writes what is done in it as a new script
-./dev check                           # reads all files of the game, and lists all that is wrong with them
-./dev help                            # all that a script can use in this game
-./dev pack PROGRAM FOLDER             # a folder for players; with --single all of it is in one program
-```
+An agent checks its work by playing the game with a script, without a window. The script presses actions, waits for things to happen, takes
+pictures, and fails if something is not as expected:
 
 ```text
 0 !tell go 0 5 0                 // begins where there is something to check
-0 !until hero.is_down = 1
 +0 jump 1
 +0 !film jump 8 6                // eight pictures on one sheet
-+0 !until hero.is_down = 0       // waits, however long the numbers of the game make it
-+0 jump 0
-+0 !until hero.is_down = 1 240   // but no longer than this
++0 !until hero.is_down = 0       // waits for it, and fails if it takes too long
 +0 !expect hero.at.y > 0
 ```
 
-- Begin with `./dev help`: it lists the cues, and the game's own actions, orders, facts and state.
-- `!expect`, `!until` and `!trace` know the whole state by the paths that the inspector shows, such as `hero.at.y` or
-  `things.drums[#7].beat`. `!state PATH` prints what is there, `!set PATH VALUE` changes it, and `!inspect PATH` opens the inspector for
-  the pictures.
-- The exit status is 1 if anything was not as expected. A script that expects nothing says that it checked nothing.
-- A wait that fails ends the script, with a picture named `failed`.
-- The same script plays the same way each time. To see what a change did, play one before and after it, with a `!trace`, and
-  compare what they print. `!sum` prints a checksum of each part of the state, and `!expect sum = ...` checks that of all of it.
-  Of the ground it knows how many voxels there are, but not which ones.
-- A script from `./dev record` ends with such an `!expect`. That makes a fault that a person ran into one that an agent can play again.
+`./dev play SCRIPT.track` plays it, the same way each time, and `./dev watch SCRIPT.track` shows it to you in a window. If you run into a
+fault, play it with `./dev record SCRIPT.track`, and the agent can play the same again.
 
-A game does two things for this. `Game.facts` tells what no field has, such as how far it is to something. `Game.orders` and
-`Game.tell` let a script begin anywhere. And it may only change by steps, never by the clock.
+For this, a game changes only by steps, never by the clock. `Game.facts` tells scripts what no field has, such as how far it is to something,
+and `Game.orders` and `Game.tell` let them begin anywhere.
 
 ## Giving a game to players
 
