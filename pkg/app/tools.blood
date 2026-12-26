@@ -8,7 +8,7 @@ struct Note { path: str, from: u64, text: str }
 /// Without anything of its own, it leaves the game alone.
 trait Tools<G> {
     fn are_here(t: Self) -> bool { false }
-    /// Whether the game begins anew, whatever was saved, and keeps its files as they are until the end.
+    /// Whether the game begins anew, whatever was saved.
     fn is_fresh(t: Self) -> bool { false }
     /// Begins a frame: takes its part of what the devices say, and answers how many seconds the game goes on.
     fn begin(mut t: Self, mut d: bve.input.Devices, passed: f64, step: f64) -> f64 { passed }
@@ -24,9 +24,9 @@ trait Tools<G> {
     fn took(mut t: Self, c: Cost) {}
     /// Draws its own over a scene that has all in it. `status` is how the frame went.
     fn show(mut t: Self, mut g: G, mut s: bve.render.Scene, status: str) {}
-    /// Changes that are to be put into the files of the game, and what came of one: what is wrong, or nothing.
-    fn asked(mut t: Self) -> Vec<Edit> { [] }
-    fn answered(mut t: Self, e: Edit, wrong: str) {}
+    /// Whether the files of the game that changed are to be read again now, and what came of it.
+    fn is_reloading(mut t: Self) -> bool { false }
+    fn reloaded(mut t: Self, said: str) {}
     /// Reads and writes the state of the game by its paths, for scripts.
     fn get(mut t: Self, mut g: G, path: str) -> Option<str> { .None }
     fn set(mut t: Self, mut g: G, path: str, text: str) -> str { "" }

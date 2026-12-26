@@ -1,13 +1,13 @@
 /// Actions: what a game asks for, instead of keys.
 ///
-/// A JSON file binds them, so that any device can do anything:
+/// The game names each of them with the controls that do it, so that any device can do anything:
 ///
-/// ```json
-/// {
-///   "jump": ["pad.a", "key.space"],
-///   "move.x": ["pad.left.x", "+key.d", "-key.a"],
-///   "look.x": ["pad.right.x*3", "mouse.x*0.1"]
-/// }
+/// ```blood
+/// const ACTIONS: [(str, str); 3] = [
+///     ("jump", "pad.a key.space"),
+///     ("move.x", "pad.left.x +key.d -key.a"),
+///     ("look.x", "pad.right.x*3 mouse.x*0.1"),
+/// ]
 /// ```
 ///
 /// The value of an action is the sum of its controls, each times the number after `*`, or the other way round after `-`. It
@@ -21,9 +21,8 @@
 /// Whoever plays can bind the buttons of an action anew: see [[Actions.listen]].
 namespace bve.input
 
-/// Which line is wrong, and why.
-@derive(Eq) pub struct Mistake { pub line: u64, pub message: str }
-pub fn Mistake.text(e: Mistake) -> str { "line ${e.line}: ${e.message}" }
+/// Why an action cannot be bound so.
+@derive(Eq) pub struct Unbound { pub message: str }
 
 @derive(Copy) priv struct Binding { action: u64, control: Control, scale: f32 }
 priv fn Binding.word(b: Binding) -> str { if b.scale == 1.0 { b.control.name() } else if b.scale == -1.0 { "-${b.control.name()}" } else { "${b.control.name()}*${b.scale}" } }
@@ -55,26 +54,33 @@ pub struct Actions {
     priv pad_was: Pad = Pad {}
 }
 
+/// Actions that nothing is bound to.
 pub fn Actions.new(move names: Vec<str>) -> Actions {
     let n = names.len()
     Actions { names: move names, now: Vec.filled(n, 0.0), before: Vec.filled(n, 0.0) }
+}
+/// Actions by name, each with the controls that do it.
+pub fn Actions.bound(all: [(str, str)]) -> Actions fails { Unbound } {
+    let names: Vec<str> = []
+    for x in all { names.push(x.0.clone()) }
+    let a = Actions.new(move names)
+    for i in 0..all.len() { for word in words_of(all[i].1) { a.given.push(binding_of(i, word)?) } }
+    a.bindings = a.given.clone()
+    a
 }
 pub fn Actions.find(a: Actions, name: str) -> Option<u64> {
     for i in 0..a.names.len() { if a.names[i] == name { return .Some(i) } }
     .None
 }
 
-/// Binds the actions as a JSON text says, in place of how they were bound. What the player has bound stays.
-pub fn Actions.bind(mut a: Actions, text: str) fails { Mistake } {
-    let given = a.read(text)?
-    let kept = a.bindings.filter { b => a.own.contains(b.action) }
-    for b in given { if !a.own.contains(b.action) { kept.push(b) } }
-    a.given = move given
-    a.bindings = move kept
-}
 /// Binds some of the actions in place of how the game has them: what [[Actions.own_text]] once said.
-pub fn Actions.bind_own(mut a: Actions, text: str) fails { Mistake } {
-    let read = a.read(text)?
+pub fn Actions.bind_own(mut a: Actions, text: str) fails { Unbound } {
+    let read: Vec<Binding> = []
+    let said = try { std.json.decode<Map<str, Vec<str>>>(text)? } catch { e => fail Unbound { message: e.format() } }
+    for name in said.keys_view() {
+        let .Some(action) = a.find(name) else { fail Unbound { message: "the game has no action `$name`" } }
+        for word in said.get_cloned_str(name) ?? [] { read.push(binding_of(action, word)?) }
+    }
     for b in read { if !a.own.contains(b.action) { a.own.push(b.action) } }
     a.bindings = a.bindings.filter { b => !a.own.contains(b.action) }
     for b in read { a.bindings.push(b) }
@@ -96,31 +102,15 @@ pub fn Actions.forget_own(mut a: Actions) {
     a.changes += 1
 }
 
-priv fn Actions.read(a: Actions, text: str) -> Vec<Binding> fails { Mistake } {
-    let all: Vec<Binding> = []
-    let said = try { std.json.decode<Map<str, Vec<str>>>(text)? } catch { e => fail Mistake { line: e.location(std.bytes.of_str(text)).line, message: e.format() } }
-    for name in said.keys_view() {
-        let .Some(action) = a.find(name) else { fail Mistake { line: line_of(text, name), message: "the game has no action `$name`" } }
-        for word in said.get_cloned_str(name) ?? [] {
-            let w = word.clone()
-            let scale: f32 = 1.0
-            if w.starts_with("-") { scale = -1.0 }
-            if w.starts_with("-") || w.starts_with("+") { w = w[1..].clone() }
-            if (try w.find("*")).ok() is .Some(at) {
-                scale *= (try { std.num.parse_f64(w[at + 1..])? } catch { std.Malformed => fail Mistake { line: line_of(text, word), message: "`$word` has no number after `*`" } }).to_f32()
-                w = w[..at].clone()
-            }
-            let .Some(control) = control_named(w) else { fail Mistake { line: line_of(text, word), message: "there is no control `$w`" } }
-            all.push(Binding { action, control, scale })
-        }
+priv fn binding_of(action: u64, word: str) -> Binding fails { Unbound } {
+    let (w, scale): (str, f32) = (word.clone(), if word.starts_with("-") { -1.0 } else { 1.0 })
+    if w.starts_with("-") || w.starts_with("+") { w = w[1..].clone() }
+    if (try w.find("*")).ok() is .Some(at) {
+        scale *= (try { std.num.parse_f64(w[at + 1..])? } catch { std.Malformed => fail Unbound { message: "`$word` has no number after `*`" } }).to_f32()
+        w = w[..at].clone()
     }
-    all
-}
-/// The first line that has this in quotes.
-priv fn line_of(text: str, word: str) -> u64 {
-    let lines = text.lines()
-    for i in 0..lines.len() { if lines[i].contains("\"$word\"") { return i + 1 } }
-    1
+    let .Some(control) = control_named(w) else { fail Unbound { message: "there is no control `$w`" } }
+    Binding { action, control, scale }
 }
 
 priv fn Actions.way(a: Actions, name: str) -> Option<Way> {
@@ -265,8 +255,7 @@ pub fn Held.step(mut h: Held, x: f32, dt: f32) -> i32 {
 }
 
 test "any device can do an action" {
-    let a = Actions.new(["jump", "move.x"])
-    a.bind(r#"{ "jump": ["pad.a", "key.space"], "move.x": ["pad.left.x*0.5", "+key.d", "-key.a"] }"#)?
+    let a = Actions.bound([("jump", "pad.a key.space"), ("move.x", "pad.left.x*0.5 +key.d -key.a")])?
     let d = Devices {}
     d.set_key(.Char('A'), true)
     a.step(d)
@@ -280,19 +269,20 @@ test "any device can do an action" {
     assert a.is_down(0) && !a.is_pressed(0)
 }
 
-test "a mistake in a binding says where it is" {
+test "a mistake in a binding is told" {
+    let r = try { Actions.bound([("jump", "key.space pad.q")])? }
+    assert r is .Err(e) && e.message == "there is no control `pad.q`"
+    let r = try { Actions.bound([("look.x", "mouse.x*fast")])? }
+    assert r is .Err(e) && e.message.contains("no number")
     let a = Actions.new(["jump"])
-    let r = try { a.bind("{\n\"jump\": [\"pad.q\"] }")? }
-    assert r is .Err(e) && e.text() == "line 2: there is no control `pad.q`"
-    let r = try { a.bind("{\n\n\"jump\" [] }")? }
-    assert r is .Err(e) && e.line == 3
+    let r = try { a.bind_own(r#"{ "jumps": ["pad.a"] }"#)? }
+    assert r is .Err(e) && e.message == "the game has no action `jumps`"
+    let r = try { a.bind_own(r#"{ "jump" [] }"#)? }
+    assert r is .Err(_)
 }
 
-priv const SOME: str = r#"{ "jump": ["pad.a", "key.space"], "stick": ["pad.x", "mouse.left", "key.j"], "move.x": ["pad.left.x", "+key.d", "-key.a"], "move.y": ["pad.left.y", "+key.w", "-key.s"], "look.x": ["mouse.x*0.055"], "look.y": ["mouse.y*-0.055"] }"#
-priv fn some() -> Actions fails { Mistake } {
-    let a = Actions.new(["jump", "stick", "move.x", "move.y", "look.x", "look.y"])
-    a.bind(SOME)?
-    a
+priv fn some() -> Actions fails { Unbound } {
+    Actions.bound([("jump", "pad.a key.space"), ("stick", "pad.x mouse.left key.j"), ("move.x", "pad.left.x +key.d -key.a"), ("move.y", "pad.left.y +key.w -key.s"), ("look.x", "mouse.x*0.055"), ("look.y", "mouse.y*-0.055")])?
 }
 
 test "hints name the button that an action has" {
@@ -329,7 +319,6 @@ test "the next button is bound, and whoever had it gets the old one" {
     // The pad still has its own, and all of it can be kept.
     let b = some()?
     b.bind_own(a.own_text())?
-    b.bind(SOME)?
     assert b.button("jump") == "A" && b.button("-move.x") == "SPACE" && b.button("stick") == "LEFT CLICK"
     b.is_pad = true
     assert b.button("jump") == "A" && b.button("move") == "LEFT STICK"

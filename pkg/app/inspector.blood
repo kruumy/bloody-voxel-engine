@@ -1,4 +1,4 @@
-/// The inspector: all that a game is, to see and to change while it runs. F9 opens it.
+/// The inspector: all that a game is, to see and to change while it runs. F9 opens it. It never writes to a file.
 ///
 /// It needs nothing of a game but `@derive(bve.inspect.Inspect)` on the struct that holds everything: see `bve.inspect`. To the
 /// state of the game it adds `facts`, which are those of [[Game.facts]], and `engine`, which is what the engine has. Scripts reach
@@ -65,8 +65,8 @@ struct Inspector {
     past: Map<str, Past>
     choices: Option<Choices> = .None
     edits: Vec<Edit> = []
-    /// Those that are to go into files.
-    asked: Vec<Edit> = []
+    /// Whether the files of the game are to be read again.
+    is_reloading: bool = false
     watches: Vec<Watch> = []
     /// Found by a long walk, which is not made for each frame.
     found: Vec<bve.inspect.Row> = []
@@ -281,11 +281,8 @@ impl<G: Game + bve.inspect.Inspect> Tools<G> for Inspecting<G> {
     fn took(mut t: Inspecting<G>, c: Cost) { t.it.engine.cost.follow(c) }
     fn show(mut t: Inspecting<G>, mut g: G, mut s: bve.render.Scene, status: str) { t.it.draw(mut g, mut s, status) }
 
-    fn asked(mut t: Inspecting<G>) -> Vec<Edit> { std.mem.replace(mut t.it.asked, []) }
-    fn answered(mut t: Inspecting<G>, e: Edit, wrong: str) {
-        t.it.say(if wrong.is_empty() { "${e.path} is ${e.now} in its file" } else { wrong })
-        if wrong.is_empty() && t.it.edit_of(e.path) is .Some(i) { let _ = try t.it.edits.remove(i) }
-    }
+    fn is_reloading(mut t: Inspecting<G>) -> bool { std.mem.replace(mut t.it.is_reloading, false) }
+    fn reloaded(mut t: Inspecting<G>, said: str) { t.it.say(said) }
 
     fn get(mut t: Inspecting<G>, mut g: G, path: str) -> Option<str> { if t.it.row(mut g, path) is .Some(r) { .Some(r.text) } else if path == "sum" { .Some(sum_of(mut g)) } else { .None } }
     fn set(mut t: Inspecting<G>, mut g: G, path: str, text: str) -> str { t.it.change(mut g, path, text) }

@@ -5,7 +5,7 @@ namespace bve.app
 /// changed by [[Game.step]], [[Game.take]], [[Game.load]] and [[Game.tell]]; [[Game.draw]] shows it. Only `take`, `step` and
 /// `draw` have to be there: the others are for what not every game has.
 pub trait Game {
-    /// Takes in a file of `Setup.files`: at the start, and again whenever it changes. Answers what is wrong with it, or nothing.
+    /// Takes in a file of `Setup.files`: at the start, and again if the inspector reloads it. Answers what is wrong with it, or nothing.
     fn take(mut g: Self, path: str, bytes: [u8]) -> str
     /// Goes one step on.
     fn step(mut g: Self, mut a: bve.input.Actions, mut m: bve.sound.Mixer)
@@ -82,19 +82,25 @@ pub struct Setup {
     pub title: str
     pub width: u32 = 1600
     pub height: u32 = 900
-    /// The names of the actions, in an order of the game's own.
-    pub actions: Vec<str>
-    /// The file that binds them: see `bve.input`. It is read again when it changes, as all others. Paths are from where the
-    /// program is.
-    pub bindings: str
-    /// Files of the game's own.
+    /// The names of the actions, in an order of the game's own, each with the controls that do it: see `bve.input`.
+    pub actions: Vec<(str, str)>
+    /// Files of the game's own. Paths are from where the program is.
     pub files: Vec<str> = []
-    /// A shader of the game's own, if it has one: see `bve.render.Renderer.take_shader`. It is read again when it changes too.
+    /// A shader of the game's own, if it has one: see `bve.render.Renderer.take_shader`.
     pub shader: Option<str> = .None
     /// What the file is called that the game is saved in, if it is. It is in a folder of the player's own.
     pub save: Option<str> = .None
     /// Steps in a second.
     pub steps: u32 = 120
+}
+fn Setup.bound(s: Setup) -> bve.input.Actions fails { Trouble } {
+    try { bve.input.Actions.bound(s.actions)? } catch { e => fail Trouble { message: e.message } }
+}
+/// All that is read.
+fn Setup.paths(s: Setup) -> Vec<str> {
+    let all = s.files.clone()
+    if s.shader is .Some(path) { all.push(path.clone()) }
+    all
 }
 
 /// How things are, as names and what goes with them.

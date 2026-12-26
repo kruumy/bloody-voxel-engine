@@ -81,10 +81,7 @@ fn Files.pack(f: Files, s: Setup, from: str, to: str, is_single: bool) needs { s
     let program = "$to/$name"
     copy(from, program)?
     let all = std.bytes.Bytes.new()
-    let paths = s.files.clone()
-    paths.push(s.bindings.clone())
-    if s.shader is .Some(path) { paths.push(path.clone()) }
-    for path in paths {
+    for path in s.paths() {
         let bytes = f.read(path)?
         if is_single {
             all.push_u64_le(path.len())
@@ -129,7 +126,7 @@ fn Saves.open<G: Game>(s: Setup, mut g: G, mut a: bve.input.Actions) -> (Saves, 
         if std.sys.Fs.exists(buttons)? { a.bind_own(std.sys.Fs.read_text(buttons)?)? }
         ""
     } catch {
-        bve.input.Mistake { message, .. } => "The buttons that you chose could not be loaded: $message"
+        bve.input.Unbound { message } => "The buttons that you chose could not be loaded: $message"
         _ => "The buttons that you chose could not be loaded: $buttons cannot be read"
     }
     if !(std.sys.Fs.exists(path) ?? false) { return (Saves { path, buttons }, notice) }

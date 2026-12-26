@@ -19,8 +19,7 @@ It is designed for games that an AI agent develops together with a person, provi
   Liquids flow over it: they fall, run on, and find a new way when it changes, with currents, and waves of whatever moves in them.
 - `bve.render`: a voxel renderer with shadows, soft light, lamps, outlines, bloom, wind and water, text, and hooks for shaders of the
   game.
-- `bve.input`: actions that a JSON file binds to pads, keys and the mouse alike, that players can bind anew, and tracks that play
-  them.
+- `bve.input`: actions that are bound to pads, keys and the mouse alike, that players can bind anew, and tracks that play them.
 - `bve.motion`: springs, paths, rigs of voxel parts, bits that fly about, and a camera that follows and never goes into a wall.
 - `bve.sound`: makes sounds or reads WAV files, and mixes them, on buses and from places in the world.
 - `bve.ui`: menus for pads, keys and the mouse: pages, sliders, switches, and rows to bind buttons with.
@@ -45,7 +44,7 @@ A game implements `bve.app.Game`, and has two programs, each with a `main` of it
 
 ### The inspector
 
-F9 shows all that the game is while it runs, and changes it. It takes one line, on the struct that holds everything:
+F9 shows all that the game is while it runs, and changes it, but never its files. It takes one line, on the struct that holds everything:
 
 ```blood
 @derive(bve.inspect.Inspect) pub struct Island { panda: Panda, things: Things, tuning: Tuning }
@@ -53,8 +52,10 @@ F9 shows all that the game is while it runs, and changes it. It takes one line, 
 
 - **state**: every value of the game and the engine, to find, watch and change.
 - **world**: every entity with its components. Click one in the picture to pick it.
-- **edits**: what was changed, to revert, hold, or put back into its JSON file.
+- **edits**: what was changed, to revert or hold.
 - **orders**: runs those of `Game.orders`.
+
+`reload` at the top reads the files of the game again that have changed since.
 
 Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as a `bve.motion.Rig` that only drawing changes.
 
@@ -77,7 +78,7 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as a `bv
 |---|---|---|
 | `.vox` | a model, with its parts as named groups`./dev sculpt IN.vox OUT.sculpt` makes text of one | `pkg/voxel/vox.blood` |
 | `.sculpt` | a world as text, a shape on each line; `./dev vox IN.sculpt OUT.vox` makes a model of one | `pkg/voxel/sculpt.blood` |
-| `.json` | bindings, saved games, and numbers of the game | `pkg/input/actions.blood` |
+| `.json` | numbers of the game, saved games, and the buttons that a player has bound | `pkg/app/game.blood` |
 | `.json` | looks | `pkg/render/look.blood` |
 | `.wgsl` | what the game adds to the shaders | `Renderer.take_shader` in `pkg/render/renderer.blood` |
 | `.wav` | a sound | `pkg/sound/wave.blood` |

@@ -20,19 +20,36 @@ pub fn run<G: Game>(mut g: G, s: Setup) -> u8 needs { System } {
     1
 }
 
-priv struct Watched { path: str, bytes: Vec<u8> }
+/// Reads the files again that are no longer as in `taken`, and says how that went: first what is wrong. That is tried again the
+/// next time.
+priv fn reload<G: Game>(mut g: G, s: Setup, files: Files, mut taken: Map<str, Vec<u8>>, mut r: bve.render.Renderer, d: bgpu.Device) -> str needs { System } {
+    let (all, fresh): (Vec<str>, Vec<str>) = ([], [])
+    for path in s.paths() {
+        let bytes = try { files.read(path)? } catch { Trouble { message } => {
+            all.push(message)
+            continue
+        } }
+        if taken.get_cloned_str(path) is .Some(was) && was == bytes { continue }
+        let wrong = if s.shader is .Some(own) && own == path { r.take_shader(d, std.text.from_utf8_lossy(bytes)) } else { g.take(path, bytes) }
+        if !wrong.is_empty() {
+            all.push("$path: $wrong")
+            continue
+        }
+        fresh.push("$path was read again")
+        taken.insert(path.clone(), move bytes)
+    }
+    for x in fresh { all.push(x.clone()) }
+    if all.is_empty() { "no file has changed" } else { std.text.join(all, ", ") }
+}
 
 /// Runs it until the window is closed, and says whether all was as the script expects, if there is one.
 fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, mut tools: T) -> bool needs { System } fails { Trouble, bgpu.Error, bgpu_window.Error } {
-    let a = bve.input.Actions.new(s.actions.clone())
+    let a = s.bound()?
     let files = Files.find()?
-    read_files(mut g, s, files, mut a)?
-    let watched: Vec<Watched> = []
-    let paths = s.files.clone()
-    if s.shader is .Some(path) { paths.push(path.clone()) }
-    for path in paths { watched.push(Watched { path: path.clone(), bytes: files.read(path)? }) }
-    let bindings = files.read(s.bindings)?
+    read_files(mut g, s, files)?
     let is_dev = tools.are_here()
+    let taken: Map<str, Vec<u8>> = Map.new()
+    if is_dev { for path in s.paths() { taken.insert(path.clone(), files.read(path)?) } }
     let is_scripted = is_dev && asked is .Some(_)
     let script = asked ?? Script { track: bve.input.Track.new() }
     // A script always begins with a new game, and leaves that of the player alone.
@@ -68,7 +85,6 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
     let step: u64 = 0
     let length = 1.0 / s.steps.to_f64()
     let (last, late): (u64, f64) = (std.sys.Clock.now(), 0.0)
-    let look_again: u64 = last + 500000000
     let notice_until: u64 = if notice.is_empty() { 0 } else { last + 12000000000 }
     let pace: f64 = 0.016
     let is_synced = true
@@ -117,26 +133,6 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
         // The first ones make the world.
         if frames > 30 { slowest = slowest.max(passed) }
 
-        if now > look_again && !tools.is_fresh() {
-            // Files that changed are taken in while the game goes on.
-            look_again = now + 500000000
-            let text = files.read(s.bindings) ?? bindings.clone()
-            if text != bindings {
-                notice = "${s.bindings} was read again"
-                try { a.bind(std.text.from_utf8_lossy(text))? } catch { e => { notice = "${s.bindings}: ${e.text()}" } }
-                notice_until = now + 4000000000
-                bindings = move text
-            }
-            for w in mut watched {
-                let bytes = files.read(w.path) ?? w.bytes.clone()
-                if bytes == w.bytes { continue }
-                let wrong = if s.shader is .Some(path) && path == w.path { r.take_shader(device, std.text.from_utf8_lossy(bytes)) } else { g.take(w.path, bytes) }
-                notice = if wrong.is_empty() { "${w.path} was read again" } else { "${w.path}: $wrong" }
-                notice_until = now + 4000000000
-                w.bytes = move bytes
-            }
-        }
-
         let cost = Cost {}
         let goes = tools.begin(mut hands.devices, passed, length)
         late += goes
@@ -171,7 +167,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
 
         if is_dev {
             tools.show(mut g, mut scene, "${(1.0 / pace).round().to_u64()} fps  ${r.shown.seen}/${r.shown.things} things  step $step${left_out(r, meshes, mixer)}")
-            for e in tools.asked() { tools.answered(e, files.put_back(s.files, e)) }
+            if tools.is_reloading() { tools.reloaded(reload(mut g, s, files, mut taken, mut r, device)) }
         }
         if is_dev { for want in std.mem.replace(mut wants, []) { script.keep(want, snap(device, mut r, scene, config.width, config.height, format)?, step)? } }
         if now < notice_until { scene.ui.label(12.0, config.height.to_f32() - 56.0, 2.0, WHITE, notice) }

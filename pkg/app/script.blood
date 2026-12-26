@@ -67,9 +67,9 @@ fn Script.parse(text: str, out: str, a: bve.input.Actions, orders: [str]) -> Scr
     }
     Script { track: move track, out: out.clone() }
 }
-fn Script.read(path: str, out: str, actions: Vec<str>, orders: [str]) -> Script needs { std.sys.Fs } fails { Trouble } {
+fn Script.read(path: str, out: str, a: bve.input.Actions, orders: [str]) -> Script needs { std.sys.Fs } fails { Trouble } {
     let text = read(path)?
-    try { Script.parse(text, out, bve.input.Actions.new(actions.clone()), orders)? } catch { e => fail Trouble { message: "$path: ${e.text()}" } }
+    try { Script.parse(text, out, a, orders)? } catch { e => fail Trouble { message: "$path: ${e.text()}" } }
 }
 
 priv fn mistake_in(words: [str], orders: [str]) -> str {
@@ -262,12 +262,12 @@ priv fn whole(words: [str], i: u64, or: u64) -> u64 { if i < words.len() { std.n
 
 /// Lists all that a script can use in this game.
 fn help<G: Game, T: Tools<G>>(mut g: G, s: Setup, mut tools: T) needs { System } fails { Trouble } {
-    let a = bve.input.Actions.new(s.actions.clone())
-    read_files(mut g, s, Files.find()?, mut a)?
+    let a = s.bound()?
+    read_files(mut g, s, Files.find()?)?
     print(ARGUMENTS)
     print("\nEach line of a script is `STEP ACTION VALUE` or `STEP !CUE ...`. There are ${s.steps} steps in a second, and `+STEP` counts from the line above.\n\nCues:")
     for c in CUES { print("  !${c.0}\n      ${c.1}") }
-    print("\nActions, which are 0 until they are changed:\n  ${std.text.join(s.actions, "\n  ")}\n\nOrders, for `!tell`:\n  ${std.text.join(g.orders(), "\n  ")}\n\nFacts, and what they are after the first step:")
+    print("\nActions, which are 0 until they are changed:\n  ${std.text.join(a.names, "\n  ")}\n\nOrders, for `!tell`:\n  ${std.text.join(g.orders(), "\n  ")}\n\nFacts, and what they are after the first step:")
     advance(mut g, mut a, mut bve.sound.Mixer.new(), mut Cost {}, 1.0 / s.steps.to_f32())
     for line in facts_of(g).to_text().lines() { print("  $line") }
     print("\nState, which `!state PATH` shows all of, such as `!state engine.look`:")

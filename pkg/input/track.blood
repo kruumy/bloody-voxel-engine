@@ -8,8 +8,12 @@
 /// ```
 namespace bve.input
 
+/// Which line is wrong, and why.
+@derive(Eq) pub struct Mistake { pub line: u64, pub message: str }
+pub fn Mistake.text(e: Mistake) -> str { "line ${e.line}: ${e.message}" }
+
 /// The words of a line, without its comment.
-priv fn words_of(line: str) -> Vec<str> {
+fn words_of(line: str) -> Vec<str> {
     let end = line.find("//") ?? line.len()
     let text = line[..end].clone().replace("\t", " ").trim()
     text.split(" ").filter { w => !w.is_empty() }

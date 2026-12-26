@@ -48,8 +48,8 @@ priv fn Inspector.panel<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: 
     let k = t.gui.dot
     ui.rect(0.0, 0.0, WIDE * k, high, PAPER)
     t.choose(mut g)
-    match t.gui.buttons(mut ui, 4.0 * k, 4.0 * k, [("still", t.is_still), ("step", false), ("slow", t.engine.speed != 1.0), ("fly", t.flight is .Some(_))]) {
-        .Some(0) => t.is_still = !t.is_still, .Some(1) => t.is_stepping = true, .Some(2) => t.engine.speed = if t.engine.speed == 1.0 { 0.2 } else { 1.0 }, .Some(3) => t.toggle_flight(), _ => (),
+    match t.gui.buttons(mut ui, 4.0 * k, 4.0 * k, [("still", t.is_still), ("step", false), ("slow", t.engine.speed != 1.0), ("fly", t.flight is .Some(_)), ("reload", false)]) {
+        .Some(0) => t.is_still = !t.is_still, .Some(1) => t.is_stepping = true, .Some(2) => t.engine.speed = if t.engine.speed == 1.0 { 0.2 } else { 1.0 }, .Some(3) => t.toggle_flight(), .Some(4) => t.is_reloading = true, _ => (),
     }
     if t.gui.button(mut ui, (WIDE - 15.0) * k, 4.0 * k, "x") { t.is_open = false }
     ui.text(4.0 * k, 17.0 * k, k, FAINT, fit(status, 46))
@@ -404,10 +404,7 @@ priv fn Inspector.draw_details<G: Game + bve.inspect.Inspect>(mut t: Inspector, 
     let is_item = r.path.ends_with("]") && !r.path.ends_with("\"]") && !r.path.contains("[#")
     let all: Vec<(str, bool)> = [("watch", watch is .Some(_))]
     if can_hold { all.push(("hold", is_held)) }
-    if edit is .Some(_) {
-        all.push(("revert", false))
-        all.push(("to file", false))
-    }
+    if edit is .Some(_) { all.push(("revert", false)) }
     let more: Vec<(str, bool)> = []
     if t.place_of(mut g, r.path) is .Some(_) { more.push(("go there", false)) }
     if t.tab != .State || !t.find.is_empty() { more.push(("in the state", false)) }
@@ -418,7 +415,6 @@ priv fn Inspector.draw_details<G: Game + bve.inspect.Inspect>(mut t: Inspector, 
         "watch" => if watch is .Some(i) { let _ = try t.watches.remove(i) } else { t.watches.push(Watch { path: r.path.clone() }) },
         "hold" => if edit is .Some(i) { t.edits[i].is_held = !is_held } else { t.edits.push(Edit { path: r.path.clone(), was: r.text.clone(), now: r.text.clone(), is_held: true }) },
         "revert" => if edit is .Some(i) { t.revert(mut g, i) },
-        "to file" => if edit is .Some(i) { t.asked.push(t.edits[i].clone()) },
         "go there" => if t.place_of(mut g, r.path) is .Some(at) { t.fly_to(at) },
         "in the state" => t.reveal(r.path),
         "take out" => {
@@ -453,11 +449,7 @@ priv fn Inspector.draw_edits<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G,
         ui.text(4.0 * k, top + 1.5 * k, k, FAINT, "What you change is listed here.")
         return
     }
-    match t.gui.buttons(mut ui, 4.0 * k, top, [("revert all", false), ("all to files", false)]) {
-        .Some(0) => while !t.edits.is_empty() { t.revert(mut g, t.edits.len() - 1) },
-        .Some(_) => t.asked = t.edits.clone(),
-        .None => (),
-    }
+    if t.gui.button(mut ui, 4.0 * k, top, "revert all") { while !t.edits.is_empty() { t.revert(mut g, t.edits.len() - 1) } }
     let from = t.scrolled(mut ui, t.edits.len(), ((low - top) / h - 1.0).max(1.0).to_u64(), 2, top + 14.0 * k, low)
     let y = top + 14.0 * k
     for e in t.edits.clone().slice(from, t.edits.len()) {

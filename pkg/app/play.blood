@@ -3,9 +3,7 @@ namespace bve.app
 
 fn print(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? () }
 
-fn read_files<G: Game>(mut g: G, s: Setup, files: Files, mut a: bve.input.Actions) needs { std.sys.Fs } fails { Trouble } {
-    let bindings = std.text.from_utf8_lossy(files.read(s.bindings)?)
-    try { a.bind(bindings)? } catch { e => fail Trouble { message: "${s.bindings}: ${e.text()}" } }
+fn read_files<G: Game>(mut g: G, s: Setup, files: Files) needs { std.sys.Fs } fails { Trouble } {
     for path in s.files {
         let wrong = g.take(path, files.read(path)?)
         if !wrong.is_empty() { fail Trouble { message: "$path: $wrong" } }
@@ -24,9 +22,9 @@ fn renderer_for(s: Setup, files: Files, d: bgpu.Device, width: u32, height: u32,
 
 /// Plays a script to its end, and says whether all was as it expects.
 fn play_script<G: Game, T: Tools<G>>(mut g: G, s: Setup, mut tools: T, move script: Script, width: u32, height: u32) -> bool needs { System } fails { Trouble, bgpu.Error } {
-    let a = bve.input.Actions.new(s.actions.clone())
+    let a = s.bound()?
     let files = Files.find()?
-    read_files(mut g, s, files, mut a)?
+    read_files(mut g, s, files)?
 
     let instance = bgpu.Instance.from_env()
     defer instance.close()
@@ -82,8 +80,8 @@ fn play_script<G: Game, T: Tools<G>>(mut g: G, s: Setup, mut tools: T, move scri
 
 /// Plays a track to its end for nothing but what the game is then.
 fn play_through<G: Game>(mut g: G, s: Setup, move track: bve.input.Track) needs { System } fails { Trouble } {
-    let a = bve.input.Actions.new(s.actions.clone())
-    read_files(mut g, s, Files.find()?, mut a)?
+    let a = s.bound()?
+    read_files(mut g, s, Files.find()?)?
     let mixer = bve.sound.Mixer.new()
     let cost = Cost {}
     for step in 0..=track.end {
