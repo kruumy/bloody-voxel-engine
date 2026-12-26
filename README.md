@@ -9,7 +9,7 @@
 An experimental, data-driven voxel game engine in [Blood](https://github.com/anomalyco/blood), drawing with
 [bgpu](https://github.com/Joseluk/bgpu).
 
-It is designed for games that an AI agent develops together with a person, providing methods for agents to check their work.
+It is designed for games that an AI agent develops together with a person, providing methods for agents to check its work.
 
 ## Packages
 
