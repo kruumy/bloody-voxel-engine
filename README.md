@@ -151,17 +151,7 @@ blood build island.main -o island.exe             # the program for players; onl
 blood build island.dev.main -o dev.exe --dev
 ./dev check                                       # is anything wrong with the files of the game?
 ./dev pack island.exe out/island                  # or with --single at the end, to have the files inside the program
-
-mkdir out/island/licenses                         # `pack` does not add these
-cp LICENSE out/island/licenses/island.txt
-cp engine/LICENSE out/island/licenses/engine.txt
-cp engine/vendor/bgpu/LICENSE out/island/licenses/bgpu.txt
-cp engine/vendor/bgpu/THIRD-PARTY-NOTICES.md out/island/licenses/bgpu-notices.md
-cp engine/vendor/bgpu/pkg/bgpu-gl/gen/LICENSE-APACHE out/island/licenses/bgpu-apache.txt
 ```
-
-[Blood](https://github.com/anomalyco/blood) has a `LICENSE`, a `THIRD-PARTY-NOTICES.md` and a `UNICODE-LICENSE.txt` of its own, which belong in
-there too. Then start the game from that folder once, zip the folder, and give that to players, such as with a release on GitHub.
 
 ## Games using Bloody Voxel Engine
 
