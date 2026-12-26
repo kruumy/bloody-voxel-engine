@@ -1,45 +1,57 @@
 /// What a game is to the engine.
 namespace bve.app
 
-/// A game goes on by steps of one fixed length, so that the same actions always lead to the same game. What it is, is only
-/// changed by [[Game.step]], [[Game.take]], [[Game.load]] and [[Game.tell]]; [[Game.draw]] shows it. Only `take`, `step` and
-/// `draw` have to be there: the others are for what not every game has.
+/// A game goes on by steps of one length, so that the same actions always lead to the same game. What it is, is only changed by
+/// [[Game.step]], [[Game.take]], [[Game.load]] and [[Game.tell]]; [[Game.draw]] shows it. `e` is all that the engine has for it.
+/// Only `take`, `step` and `draw` have to be there: the others are for what not every game has.
 pub trait Game {
     /// Takes in a file of `Setup.files`: at the start, and again if the inspector reloads it. Answers what is wrong with it, or nothing.
-    fn take(mut g: Self, path: str, bytes: [u8]) -> str
-    /// Goes one step on.
-    fn step(mut g: Self, mut a: bve.input.Actions, mut m: bve.sound.Mixer)
-    /// Puts what there is to see into an empty scene. `a` is for hints that name buttons, and `between` is how far it is from
-    /// the step before to the last one.
-    fn draw(mut g: Self, mut meshes: bve.render.Store, mut s: bve.render.Scene, a: bve.input.Actions, between: f32)
+    fn take(mut g: Self, mut e: Engine, path: str, bytes: [u8]) -> str
+    /// Goes one step on, which is [[DT]] long.
+    fn step(mut g: Self, mut e: Engine)
+    /// Puts what there is to see into an empty scene; the ground comes by itself. `between` is how far it is from the step before
+    /// to the last one.
+    fn draw(g: Self, e: Engine, mut s: bve.render.Scene, between: f32)
 
-    /// Changes places with the ground of the game: `std.mem.swap(mut g.ground, mut t)`. The engine borrows it so after each
-    /// step and for each picture, to make, mesh and draw it, and gives it back at once.
-    fn swap_terrain(mut g: Self, mut t: bve.terrain.Terrain) {}
     /// Fills a column of chunks of a world without an end, from `c.from` to before `c.end`, always the same for the same place: what
     /// is at its edge is made again for the next one. Many are made at once, on all cores. `t` is the ground as it is.
     fn fill(g: Self, t: bve.terrain.Terrain, mut c: bve.voxel.Column) {}
 
-    /// Goes on from what [[Wishes]] once asked to save. Answers what is wrong with it, or nothing.
-    fn load(mut g: Self, saved: str) -> str { "" }
+    /// Goes on from what [[Engine.save]] was given. Answers what is wrong with it, or nothing.
+    fn load(mut g: Self, mut e: Engine, saved: str) -> str { "" }
     /// The orders that [[Game.tell]] knows: see [[Order]].
     fn orders(g: Self) -> Vec<str> { [] }
     /// Does an order of a script, such as to go somewhere, so that it can begin where it has something to check. Answers what is
     /// wrong with it, or nothing.
-    fn tell(mut g: Self, o: Order) -> str { "" }
+    fn tell(mut g: Self, mut e: Engine, o: Order) -> str { "" }
     /// Tells how things are, beyond what [[Inspector]] sees by itself: what is worked out, such as how far it is to something. Scripts check these.
-    fn facts(g: Self, mut f: Facts) {}
-    fn wishes(mut g: Self) -> Wishes { Wishes {} }
+    fn facts(g: Self, e: Engine, mut f: Facts) {}
+    fn wishes(g: Self) -> Wishes { Wishes {} }
+}
+
+/// A game that runs, and all that it takes for that.
+struct Running<G> { game: G, engine: Engine, setup: Setup, files: Files }
+
+/// Begins a game: it has read its files then.
+fn begin<G: Game>(move g: G, s: Setup) -> Running<G> needs { System } fails { Trouble } {
+    let out = Running<G> { game: move g, engine: Engine.new(s)?, setup: s.clone(), files: Files.find()? }
+    for path in s.files {
+        let wrong = out.game.take(mut out.engine, path, out.files.read(path)?)
+        if !wrong.is_empty() { fail Trouble { message: "$path: $wrong" } }
+    }
+    out
 }
 
 /// One step, and the work on the ground that came of it. Adds up what both cost.
-fn advance<G: Game>(mut g: G, mut a: bve.input.Actions, mut m: bve.sound.Mixer, mut c: Cost, dt: f32) needs { std.tasks.Tasks, std.sys.Clock } {
+fn advance<G: Game>(mut g: Running<G>, mut c: Cost) needs { std.tasks.Tasks, std.sys.Clock } {
     let since = std.sys.Clock.now()
-    g.step(mut a, mut m)
+    g.game.step(mut g.engine)
     c.step += lap(mut since)
-    let t = bve.terrain.Terrain.new()
-    g.swap_terrain(mut t)
-    t.flow(dt)
+    tend(g.game, mut g.engine.terrain)
+    c.ground += lap(mut since)
+}
+priv fn tend<G: Game>(g: G, mut t: bve.terrain.Terrain) needs { std.tasks.Tasks } {
+    t.flow(DT)
     let due = t.due()
     let columns = std.tasks.par_map_dynamic(due, 1, |at: bve.voxel.ColumnAt| -> bve.voxel.Column {
         let column = t.column(at)
@@ -47,29 +59,22 @@ fn advance<G: Game>(mut g: G, mut a: bve.input.Actions, mut m: bve.sound.Mixer, 
         column
     })
     t.tend(due, move columns)
-    g.swap_terrain(mut t)
-    c.ground += lap(mut since)
 }
 
 /// All that there is to see.
-fn show<G: Game, T: Tools<G>>(mut g: G, mut tools: T, mut meshes: bve.render.Store, mut s: bve.render.Scene, a: bve.input.Actions, between: f32) {
-    g.draw(mut meshes, mut s, a, between)
+fn show<G: Game, T: Tools<G>>(mut g: Running<G>, mut tools: T, mut s: bve.render.Scene, between: f32) {
+    g.game.draw(g.engine, mut s, between)
     tools.seen(mut g, mut s)
-    let t = bve.terrain.Terrain.new()
-    g.swap_terrain(mut t)
-    t.draw(mut meshes, mut s)
-    g.swap_terrain(mut t)
+    g.engine.terrain.draw(mut g.engine.meshes, mut s)
 }
 
 /// What a game wants of whoever runs it.
-pub struct Wishes {
+@derive(Copy) pub struct Wishes {
     /// Whether the mouse steers the game, and is hidden.
     pub mouse: bool = false
     /// How much the heavy motor of the pad shakes, and the light one.
     pub shake_slow: f32 = 0.0
     pub shake_quick: f32 = 0.0
-    /// What to write into the file of `Setup.save`, if that has changed.
-    pub save: Option<str> = .None
     /// Whether the picture fills the screen, and whether it waits for the screen, so that nothing is torn.
     pub is_full: bool = false
     pub is_synced: bool = true
@@ -81,19 +86,16 @@ pub struct Setup {
     pub title: str
     pub width: u32 = 1600
     pub height: u32 = 900
-    /// The names of the actions, in an order of the game's own, each with the controls that do it: see `bve.input`.
-    pub actions: Vec<(str, str)>
+    /// All actions of the game: see `bve.input`. Whoever has a menu of `bve.ui` adds its `ACTIONS`.
+    pub actions: Vec<bve.input.Action>
     /// Files of the game's own. Paths are from where the program is.
     pub files: Vec<str> = []
     /// A shader of the game's own, if it has one: see `bve.render.Renderer.take_shader`.
     pub shader: Option<str> = .None
     /// What the file is called that the game is saved in, if it is. It is in a folder of the player's own.
     pub save: Option<str> = .None
-    /// Steps in a second.
-    pub steps: u32 = 120
-}
-fn Setup.bound(s: Setup) -> bve.input.Actions fails { Trouble } {
-    try { bve.input.Actions.bound(s.actions)? } catch { e => fail Trouble { message: e.message } }
+    /// How much of the world there is at once, if it has no end.
+    pub reach: bve.terrain.Reach = bve.terrain.Reach {}
 }
 /// All that is read.
 fn Setup.paths(s: Setup) -> Vec<str> {

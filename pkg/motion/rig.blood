@@ -1,38 +1,39 @@
 /// Models of several parts, from a sculpture.
 namespace bve.motion
 
-@derive(bve.inspect.Inspect) pub struct Bone {
-    pub name: str
-    pub parent: Option<u64>
-    pub joint: math.Vec3
+/// A part of a model, which can be drawn by itself.
+@derive(bve.inspect.Inspect) pub struct Part {
+    pub name: str = ""
+    pub parent: Option<u64> = .None
+    pub joint: math.Vec3 = math.Vec3.ZERO
     /// Its voxels, in pieces if it is large.
-    @bve.inspect.Inspect(skip) priv meshes: Vec<bve.render.Mesh>
+    @bve.inspect.Inspect(skip) pub meshes: Vec<bve.render.Mesh> = []
 }
 
 /// The parts of a model, parents first.
 @derive(bve.inspect.Inspect) pub struct Rig {
-    pub bones: Vec<Bone> = []
+    pub parts: Vec<Part> = []
     /// What is in none of the parts.
     @bve.inspect.Inspect(skip) pub still: Vec<bve.render.Mesh> = []
 }
 
 /// Takes a sculpture and its parts.
 pub fn Rig.new(s: bve.voxel.Sculpture, p: bve.voxel.Palette, mut meshes: bve.render.Store) -> Rig {
-    let bones: Vec<Bone> = []
-    for part in s.parts {
-        bones.push(Bone { name: part.name.clone(), parent: part.parent, joint: part.joint, meshes: meshes.add_all(part.grid.pieces(p)) })
-    }
-    Rig { bones: move bones, still: meshes.add_all(s.grid.pieces(p)) }
+    let parts: Vec<Part> = []
+    for x in s.parts { parts.push(Part { name: x.name.clone(), parent: x.parent, joint: x.joint, meshes: meshes.add_all(x.grid.pieces(p)) }) }
+    Rig { parts: move parts, still: meshes.add_all(s.grid.pieces(p)) }
 }
 
 /// Lets go of its meshes.
 pub fn Rig.free(r: Rig, mut meshes: bve.render.Store) {
     for m in r.still { meshes.free(m) }
-    for b in r.bones { for m in b.meshes { meshes.free(m) } }
+    for x in r.parts { for m in x.meshes { meshes.free(m) } }
 }
-pub fn Rig.find(r: Rig, name: str) -> Option<u64> {
-    for i in 0..r.bones.len() { if r.bones[i].name == name { return .Some(i) } }
-    .None
+/// A part by its name. A game takes those that it draws by themselves when it loads the model, so that it is told at once if one
+/// is missing.
+pub fn Rig.part(r: Rig, name: str) -> Part fails { bve.voxel.VoxError } {
+    for x in r.parts { if x.name == name { return x.clone() } }
+    fail bve.voxel.VoxError { message: "it has no group `$name`" }
 }
 
 /// How a part is moved from where it was sculpted.
@@ -40,22 +41,22 @@ pub fn Rig.find(r: Rig, name: str) -> Option<u64> {
 
 /// Where each part is, for a model at `root`, which also says how large a voxel is.
 pub fn Rig.pose(r: Rig, root: math.Transform, bends: [Bend]) -> Vec<math.Transform> {
-    let out: Vec<math.Transform> = Vec.with_capacity(r.bones.len())
-    for i in 0..r.bones.len() {
-        let (b, how) = (r.bones[i].joint, bends[i])
+    let out: Vec<math.Transform> = Vec.with_capacity(r.parts.len())
+    for i in 0..r.parts.len() {
+        let (b, how) = (r.parts[i].joint, bends[i])
         let own = math.Transform.from_scale_rotation_translation(how.size, how.turn, b.add(how.by))
-        out.push(if r.bones[i].parent is .Some(p) { math.Transform.mul(out[p], own) } else { math.Transform.mul(root, own) })
+        out.push(if r.parts[i].parent is .Some(p) { math.Transform.mul(out[p], own) } else { math.Transform.mul(root, own) })
     }
     out
 }
 
 /// Draws all of it, with the parts where [[Rig.pose]] says.
 pub fn Rig.draw(r: Rig, mut s: bve.render.Scene, places: [math.Transform], paint: bve.render.Paint = bve.render.Paint {}) {
-    for i in 0..r.bones.len() { r.draw_part(mut s, i, places[i], paint) }
+    for i in 0..r.parts.len() { r.parts[i].draw(mut s, places[i], paint) }
 }
-/// Draws one part, with its joint at a place.
-pub fn Rig.draw_part(r: Rig, mut s: bve.render.Scene, part: u64, at: math.Transform, paint: bve.render.Paint = bve.render.Paint {}) {
-    for m in r.bones[part].meshes { s.draw(m, at, paint) }
+/// Draws only this part, with its joint at a place.
+pub fn Part.draw(x: Part, mut s: bve.render.Scene, at: math.Transform, paint: bve.render.Paint = bve.render.Paint {}) {
+    for m in x.meshes { s.draw(m, at, paint) }
 }
 /// Draws what is in none of the parts, with the origin of the model at a place.
 pub fn Rig.draw_still(r: Rig, mut s: bve.render.Scene, at: math.Transform, paint: bve.render.Paint = bve.render.Paint {}) {
@@ -70,6 +71,6 @@ test "a part may be larger than a chunk, and a name that is not there is not fou
         box 0 0 0  49 1 1  a", mut p)?
     let store = bve.render.Store.new()
     let r = Rig.new(s, p, mut store)
-    assert r.bones[0].meshes.len() == 3
-    assert r.find("long") == .Some(0) && r.find("short") is .None
+    assert r.part("long")?.meshes.len() == 3
+    assert (try r.part("short")) is .Err(e) && e.message == "it has no group `short`"
 }

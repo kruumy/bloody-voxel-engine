@@ -18,12 +18,8 @@ priv const ANY_FACES: u32 = 1 << 24
 /// 512 MB.
 priv const MAX_FACES: u32 = 1 << 26
 
-/// For a device made with [[needs_of]].
-pub fn Store.new_for(d: bgpu.Device) -> Store {
-    let s = Store.new()
-    while s.most.to_u64() * 16 <= d.limits().max_storage_buffer_binding_size && s.most < MAX_FACES { s.most *= 2 }
-    s
-}
+/// Lets it grow as far as a device made with [[needs_of]] can take it.
+pub fn Store.fit(mut s: Store, d: bgpu.Device) { while s.most.to_u64() * 16 <= d.limits().max_storage_buffer_binding_size && s.most < MAX_FACES { s.most *= 2 } }
 pub fn Store.new() -> Store {
     let s = Store { arena: Arena.new(FIRST_FACES), room: FIRST_FACES }
     let _ = s.add(cube_faces(), math.Vec3.splat(16.0))

@@ -1,9 +1,8 @@
 /// The ground of a world: its voxels, what they are made of, the finer models that stand on it, and all that it takes to have them
 /// drawn.
 ///
-/// A game keeps one, and gives it to the engine with `Game.swap_terrain`. From then on the engine meshes what changes and draws
-/// it. For a world without an end the game says how to [[Reach]], calls [[Terrain.follow]], and fills a column of chunks whenever
-/// `Game.fill` asks for one.
+/// The engine has one, which meshes what changes and draws it. For a world without an end the game says in `Setup.reach` how much
+/// of it there is, calls [[Terrain.follow]], and fills a column of chunks whenever `Game.fill` asks for one.
 namespace bve.terrain
 
 /// How much of an endless world there is at once.
@@ -312,7 +311,7 @@ priv fn Terrain.draw_props(mut t: Terrain, mut meshes: bve.render.Store, mut s: 
             f.meshes = meshes.add_all(f.pieces)
             f.pieces.clear()
         }
-        let stands: Vec<(math.Transform, bve.render.Paint)> = [(p.place(), bve.render.Paint { outline: s.outline() }) for p in t.props if p.model == f.model]
+        let stands: Vec<(math.Transform, bve.render.Paint)> = [(p.place(), bve.render.Paint { outline: s.new_outline() }) for p in t.props if p.model == f.model]
         for m in f.meshes { for (at, paint) in stands { s.draw(m, at, paint) } }
     }
 }

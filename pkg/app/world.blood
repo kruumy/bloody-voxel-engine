@@ -28,9 +28,9 @@ priv fn box(mut ui: bve.render.Ui, c: bve.render.Camera, m: bve.render.Met, w: f
 }
 
 /// Marks where the picked value is. A place itself has three axes to move it by.
-fn Inspector.mark_picked<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut s: bve.render.Scene, is_outside: bool) {
+fn Inspector.mark_picked<G: bve.inspect.Inspect>(mut t: Inspector, mut g: Running<G>, mut s: bve.render.Scene, is_outside: bool) {
     let (k, c, w, h, path) = (t.gui.dot, s.camera, s.width, s.height, t.picked.clone())
-    if path.starts_with("engine.") { return }
+    if is_fleeting(path) { return }
     let all = t.places_in(mut g, path)
     for i in 0..std.num.min(all.len(), 40) {
         let .Some(p) = c.project(all[i].at, w, h) else { continue }
@@ -64,14 +64,11 @@ fn Inspector.mark_picked<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut
 }
 
 /// Tells what the mouse points at. A click asks for all that has its place there.
-fn Inspector.point<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut s: bve.render.Scene) {
+fn Inspector.point<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: Running<G>, mut s: bve.render.Scene) {
     let (k, c, w, h) = (t.gui.dot, s.camera, s.width, s.height)
     let way = c.ray(t.gui.x, t.gui.y, w, h)
-    let land = bve.terrain.Terrain.new()
-    g.swap_terrain(mut land)
-    let ground = land.cast(c.eye, way, 600.0)
-    let called = if ground is .Some(hit) { land.palette.name_of(hit.voxel) } else { "" }
-    g.swap_terrain(mut land)
+    let ground = g.engine.terrain.cast(c.eye, way, 600.0)
+    let called = if ground is .Some(hit) { g.engine.terrain.palette.name_of(hit.voxel) } else { "" }
     let thing = s.cast(c.eye, way, if ground is .Some(hit) { hit.far } else { 600.0 })
     let (at, size, said): (math.Vec3, f32, str) = if thing is .Some(m) {
         box(mut s.ui, c, m, w, h, k, INK)

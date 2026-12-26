@@ -28,9 +28,9 @@ pub fn Mesh.is_empty(m: Mesh) -> bool { m.count() == 0 }
     pub tint: math.Vec4 = math.Vec4.ZERO
     /// Light of its own.
     pub glow: f32 = 0.0
-    /// Things with an outline have a number here, and there is a line where the number changes. 0 is none, and [[Scene.outline]]
+    /// Things with an outline have a number here, and there is a line where the number changes. 0 is none, and [[Scene.new_outline]]
     /// gives one that nothing else has.
-    pub outline: f32 = 0.0
+    pub outline: u32 = 0
     /// Makes its voxels differ from those of its twins.
     pub seed: f32 = 0.0
     /// Whether it throws a shadow.
@@ -150,10 +150,10 @@ pub fn Scene.cast(s: Scene, from: math.Vec3, way: math.Vec3, reach: f32) -> Opti
 }
 
 /// A number for the outline of something that has several parts, or of several things that should seem one.
-pub fn Scene.outline(mut s: Scene) -> f32 {
+pub fn Scene.new_outline(mut s: Scene) -> u32 {
     // The picture keeps it as a half, which has all whole numbers up to here.
     s.outlines = s.outlines % 2000 + 1
-    s.outlines.to_f32()
+    s.outlines
 }
 
 pub fn Scene.aspect(s: Scene) -> f32 { s.width / s.height.max(1.0) }
@@ -399,7 +399,7 @@ priv fn Order.push(mut o: Order, thing: Thing, radius: f32) {
     }
     let numbers: [f32; 24] = [
         t.x_axis.x, t.y_axis.x, t.z_axis.x, t.translation.x, t.x_axis.y, t.y_axis.y, t.z_axis.y, t.translation.y, t.x_axis.z, t.y_axis.z, t.z_axis.z, t.translation.z,
-        p.tint.x, p.tint.y, p.tint.z, p.tint.w, p.glow, p.outline, ground, p.seed,
+        p.tint.x, p.tint.y, p.tint.z, p.tint.w, p.glow, p.outline.to_f32(), ground, p.seed,
         f32.from_bits(lit[0]), f32.from_bits(lit[1]), f32.from_bits(lit[2]), f32.from_bits(lit[3]),
     ]
     let at = o.count * OBJECT_SIZE

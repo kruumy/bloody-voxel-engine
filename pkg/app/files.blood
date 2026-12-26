@@ -114,16 +114,26 @@ priv fn copy(from: str, to: str) needs { std.sys.Fs } fails { Trouble } {
     } catch { _ => fail Trouble { message: "$from cannot be copied to $to" } }
 }
 
-/// Where a game is kept from one time to the next. Whatever goes wrong with that is said, but does not end the game.
-struct Saves { priv path: str = "", priv buttons: str = "" }
+/// Where a game is kept from one time to the next, and the buttons that the player has bound, in a file of their own beside it.
+/// Whatever goes wrong with that is said, but does not end the game.
+struct Saves {
+    priv path: str = ""
+    priv buttons: str = ""
+    /// What `Actions.changes` was when the buttons were written.
+    priv changes: u64 = 0
+    /// Not before then is anything written.
+    priv next: u64 = 0
+}
+/// How long it waits after something could not be written.
+priv const PAUSE: u64 = 10000000000
 
 /// Loads what was saved, if anything was, and says what went wrong. What the game cannot read is set aside: the next save
-/// must not be the end of it. The buttons that the player has bound are in a file of their own beside it.
-fn Saves.open<G: Game>(s: Setup, mut g: G, mut a: bve.input.Actions) -> (Saves, str) needs { std.sys.Fs, std.sys.Env } {
-    let .Some(name) = s.save else { return (Saves {}, "") }
-    let (path, buttons) = (save_path(s.title, name), save_path(s.title, "bindings.json"))
+/// must not be the end of it.
+fn Saves.open<G: Game>(mut g: Running<G>) -> (Saves, str) needs { std.sys.Fs, std.sys.Env } {
+    let .Some(name) = g.setup.save else { return (Saves {}, "") }
+    let (path, buttons) = (save_path(g.setup.title, name), save_path(g.setup.title, "bindings.json"))
     let notice = try {
-        if std.sys.Fs.exists(buttons)? { a.bind_own(std.sys.Fs.read_text(buttons)?)? }
+        if std.sys.Fs.exists(buttons)? { g.engine.actions.bind_own(std.sys.Fs.read_text(buttons)?)? }
         ""
     } catch {
         bve.input.Unbound { message } => "The buttons that you chose could not be loaded: $message"
@@ -132,7 +142,7 @@ fn Saves.open<G: Game>(s: Setup, mut g: G, mut a: bve.input.Actions) -> (Saves, 
     if !(std.sys.Fs.exists(path) ?? false) { return (Saves { path, buttons }, notice) }
     let wrong = try {
         let text = std.sys.Fs.read_text(path)?
-        if text.is_empty() { "it is empty" } else { g.load(text) }
+        if text.is_empty() { "it is empty" } else { g.game.load(mut g.engine, text) }
     } catch { _ => "it cannot be read" }
     if wrong.is_empty() { return (Saves { path, buttons }, notice) }
     let aside = "$path.broken"
@@ -142,11 +152,23 @@ fn Saves.open<G: Game>(s: Setup, mut g: G, mut a: bve.input.Actions) -> (Saves, 
     } catch { _ => (Saves { buttons }, "What was saved could not be loaded, so nothing is saved now: $wrong. It is in $path") }
 }
 
-/// Saves the game, and says what went wrong. Either all of it is written, or the last save stays.
-fn Saves.keep(s: Saves, text: str) -> str needs { std.sys.Fs } { keep_at(s.path, text) }
-/// Saves what buttons the player chose.
-fn Saves.keep_buttons(s: Saves, a: bve.input.Actions) -> str needs { std.sys.Fs } { keep_at(s.buttons, a.own_text()) }
-priv fn keep_at(path: str, text: str) -> str needs { std.sys.Fs } {
+/// Writes what is not saved yet, and says what went wrong. Either all of a file is written, or it stays as it was, and is tried
+/// again after a while.
+fn Saves.keep(mut s: Saves, mut e: Engine, now: u64) -> str needs { std.sys.Fs } {
+    if now < s.next { return "" }
+    let wrong = ""
+    if e.unsaved is .Some(text) {
+        wrong = write_whole(s.path, text)
+        if wrong.is_empty() { e.unsaved = .None }
+    }
+    if e.actions.changes != s.changes {
+        let also = write_whole(s.buttons, e.actions.own_text())
+        if also.is_empty() { s.changes = e.actions.changes } else { wrong = also }
+    }
+    if !wrong.is_empty() { s.next = now.saturating_add(PAUSE) }
+    wrong
+}
+priv fn write_whole(path: str, text: str) -> str needs { std.sys.Fs } {
     if path.is_empty() { return "" }
     try {
         std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
@@ -167,4 +189,22 @@ fn save_path(title: str, name: str) -> str needs { std.sys.Env } {
 
 test "a save has a folder named as the game, without what folders cannot have" {
     provide { std.sys.Host } { assert save_path("Hello, island!", "save.json").ends_with("/Hello island/save.json") }
+}
+
+test "what cannot be saved is kept, and tried again" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bve")?
+        defer dir.close_quiet()
+        let (e, folder) = (Engine.new(Setup { title: "save", actions: [] })?, dir.join("saves")?)
+        let s = Saves { path: "$folder/save.json" }
+        // A file is where the folder should be.
+        std.sys.write_text(folder, "")?
+        e.save("first")
+        assert s.keep(mut e, 0).contains("could not be saved") && e.unsaved == .Some("first")
+        e.save("second")
+        std.sys.Fs.remove(folder)?
+        // Not at once, but then the last of what was to be saved.
+        assert s.keep(mut e, 1) == "" && e.unsaved is .Some(_)
+        assert s.keep(mut e, PAUSE) == "" && e.unsaved is .None && std.sys.Fs.read_text(s.path)? == "second"
+    }
 }

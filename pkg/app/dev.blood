@@ -25,42 +25,51 @@ const ARGUMENTS: str = "Without arguments the game runs in a window. With them i
 
 /// Runs a game as the arguments of the program say, which `ARGUMENTS` lists, and gives the exit status: 1 if something went
 /// wrong or was not as a script expects. The game needs `@derive(bve.inspect.Inspect)` for the inspector to look into it.
-pub fn run_dev<G: Game + bve.inspect.Inspect + std.Clone>(mut g: G, s: Setup) -> u8 needs { System } {
+pub fn run_dev<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setup) -> u8 needs { System } {
     let how = std.sys.Env.arg(0) ?? ""
     let first = std.sys.Env.arg(1) ?? ""
     let second = std.sys.Env.arg(2)
     let tools = Inspecting<G> { it: Inspector.new() }
     let trouble = try {
-        let a = s.bound()?
         return match how {
-            "" => if run_window(mut g, s, .None, mut tools)? { 0 } else { 1 },
+            "" => {
+                let r = begin(move g, s)?
+                if run_window(mut r, .None, mut tools)? { 0 } else { 1 }
+            }
             "play" => {
                 let (width, height) = size_in(std.sys.Env.arg(3) ?? "1280x720")
-                if play_script(mut g, s, mut tools, Script.read(first, second ?? beside(first), a, g.orders())?, width, height)? { 0 } else { 1 }
+                let r = begin(move g, s)?
+                let script = Script.read(first, second ?? beside(first), r.engine.actions, r.game.orders())?
+                if play_script(mut r, mut tools, move script, width, height)? { 0 } else { 1 }
             }
-            "watch" => if run_window(mut g, s, .Some(Script.read(first, second ?? beside(first), a, g.orders())?), mut tools)? { 0 } else { 1 },
+            "watch" => {
+                let r = begin(move g, s)?
+                let script = Script.read(first, second ?? beside(first), r.engine.actions, r.game.orders())?
+                if run_window(mut r, .Some(move script), mut tools)? { 0 } else { 1 }
+            }
             "record" => {
                 if first.is_empty() { fail Trouble { message: "`record` needs the name of a script to write" } }
                 if std.sys.Fs.exists(first) ?? true { fail Trouble { message: "$first is there already: take it away first" } }
                 // What it was before anything was done.
-                let fresh = g.clone()
-                let taping = Taping<G> { tape: bve.input.Tape.new(a.names, s.steps), path: first.clone() }
+                let (r, fresh) = (begin(g.clone(), s)?, begin(move g, s)?)
+                let taping = Taping<G> { tape: bve.input.Tape.new(r.engine.actions.names, STEPS), path: first.clone() }
                 // Better to know now that it cannot be written than when all is done.
                 write(first, std.bytes.of_str(taping.tape.text()))?
                 errdefer { if taping.tape.steps == 0 { std.sys.Fs.remove(first) ?? () } }
-                let _ = run_window(mut g, s, .None, mut taping)?
+                let _ = run_window(mut r, .None, mut taping)?
                 let text = taping.tape.text()
-                let track = try { bve.input.Track.parse(text, a)? } catch { e => fail Trouble { message: e.text() } }
-                play_through(mut fresh, s, move track)?
+                let track = try { bve.input.Track.parse(text, r.engine.actions)? } catch { e => fail Trouble { message: e.text() } }
+                play_through(mut fresh, move track)
                 let sum = sum_of(mut fresh)
                 write(first, std.bytes.of_str("$text+0 !expect sum = $sum\n"))?
-                if sum != sum_of(mut g) { print("WARNING: the script does not end as the game did. Was a file of the game changed meanwhile?") }
+                if sum != sum_of(mut r) { print("WARNING: the script does not end as the game did. Was a file of the game changed meanwhile?") }
                 print("$first has ${taping.tape.steps} steps")
                 0
             }
             "check" => if check(mut g, s)? { 0 } else { 1 },
             "help" => {
-                help(mut g, s, mut tools)?
+                let r = begin(move g, s)?
+                help(mut r, mut tools)
                 0
             }
             "pack" => {
@@ -95,9 +104,9 @@ pub fn run_dev<G: Game + bve.inspect.Inspect + std.Clone>(mut g: G, s: Setup) ->
 
 /// Reads all that a game reads, and says whether all of it is well.
 priv fn check<G: Game>(mut g: G, s: Setup) -> bool needs { System } fails { Trouble } {
-    let files = Files.find()?
+    let (files, e) = (Files.find()?, Engine.new(s)?)
     let all: Vec<(str, str)> = []
-    for path in s.files { all.push((path.clone(), try { g.take(path, files.read(path)?) } catch { Trouble { message } => message })) }
+    for path in s.files { all.push((path.clone(), try { g.take(mut e, path, files.read(path)?) } catch { Trouble { message } => message })) }
     if s.shader is .Some(path) { all.push((path.clone(), try { check_shader(files.read(path)?)? } catch {
         Trouble { message } => message
         bgpu.Error { message, .. } => "it takes a GPU to check it: $message"

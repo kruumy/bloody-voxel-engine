@@ -38,7 +38,8 @@ It is designed for games that an AI agent develops together with a person, provi
 
 ## Making a game
 
-A game implements `bve.app.Game`, and has two programs, each with a `main` of its own. The one for players hands the game to
+A game implements `bve.app.Game`. It holds only what is its own: the ground, the meshes, the sound and the actions are in the
+`bve.app.Engine` that it is given to work with. It has two programs, each with a `main` of its own. The one for players hands the game to
 `bve.app.run`, which opens the window and nothing else. The one for developers hands the game to `bve.app.run_dev`:
 
 
@@ -57,7 +58,7 @@ F9 shows all that the game is while it runs, and changes it, but never its files
 
 `reload` at the top reads the files of the game again that have changed since.
 
-Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as a `bve.motion.Rig` that only drawing changes.
+Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the models, which never change.
 
 ### What the engine does for a game
 
@@ -70,7 +71,11 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as a `bv
 - **How the world looks** is a `bve.render.Look`: light, sky, mist, bloom, wind, grain, outlines, water. A game can keep its looks
   in a JSON file (`read_looks`), and blend them (`Look.lerp`). What a look cannot do, a shader of its own can: `Setup.shader` names a
   `.wgsl` file with any of the functions `own_place`, `own_color`, `own_sky`, `own_uv` and `own_picture`.
-- **What it wishes for** it says each frame with `bve.app.Wishes`: the mouse, fullscreen, v-sync, quality, shaking, and saving.
+- **What it wishes for** it says each frame with `bve.app.Wishes`: the mouse, fullscreen, v-sync, quality, and shaking.
+- **Saving**: a game gives its text to `Engine.save` once. If the file cannot be written, the engine tells the player, keeps the text,
+  and tries again until it can. `Game.load` gets it back the next time.
+- **Actions**: a `bve.input.Action` is a constant with a name and its controls. `Setup.actions` lists them all, and the game asks for one
+  with that constant: `e.actions.is_pressed(JUMP)`.
 - **Its menu** is a `bve.ui.Menu`, which it gives rows, and which says what was chosen. `Actions.button` has the name of whatever an
   action is bound to, for hints.
 
@@ -95,7 +100,8 @@ strew lamp 8 0 0 40 40 3 grass
 ```
 
 The engine draws it and has bodies stop at the blocks that it fills. Named groups of the model are left to the game, which moves and
-draws them with a `bve.motion.Rig`: the flame of a lantern, for one. The file has to be in `Setup.files`, and the game hands its
+draws them with a `bve.motion.Rig`: the flame of a lantern, for one. It takes them by name with `Rig.part` when it loads the model, so
+that `./dev check` finds one that is missing. The file has to be in `Setup.files`, and the game hands its
 models to `bve.voxel.sculpt` and to `Terrain.set_ground`.
 
 ## Checking a game

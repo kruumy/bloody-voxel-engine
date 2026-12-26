@@ -16,16 +16,16 @@ namespace bve.input
     pub times: u64 = 3
     priv passed: u64 = 0
     priv is_still: bool = false
-    priv held: Vec<bool> = []
-    priv pressed: Vec<bool> = []
+    /// The names of actions that went down.
+    priv held: Vec<str> = []
+    priv pressed: Vec<str> = []
 }
 
 pub fn Tempo.new() -> Tempo { Tempo {} }
 
 /// Whether what waits goes one step on. After standing still it goes on at once.
 pub fn Tempo.step(mut t: Tempo, a: Actions, dt: f32) -> bool {
-    if t.held.len() != a.names.len() { t.held = Vec.filled(a.names.len(), false) }
-    for i in 0..t.held.len() { if a.is_pressed(i) { t.held[i] = true } }
+    for name in a.fresh() { t.held.push(name.clone()) }
     t.is_still = t.stop > 0.0
     if t.is_still {
         t.stop -= dt
@@ -38,26 +38,26 @@ pub fn Tempo.step(mut t: Tempo, a: Actions, dt: f32) -> bool {
         return false
     }
     t.passed = 0
-    t.pressed = std.mem.replace(mut t.held, Vec.filled(a.names.len(), false))
+    t.pressed = std.mem.replace(mut t.held, [])
     true
 }
 
 /// Whether an action went down since the last whole step.
-pub fn Tempo.is_pressed(t: Tempo, action: u64) -> bool { action < t.pressed.len() && t.pressed[action] }
+pub fn Tempo.is_pressed(t: Tempo, x: Action) -> bool { t.pressed.contains(x.name) }
 
 /// How far it is from the last whole step to the one before, for drawing: `between` is that of the engine. A slow step takes
 /// longer, and is seen all the way.
 pub fn Tempo.between(t: Tempo, between: f32) -> f32 { if t.is_still { 1.0 } else if t.slow > 0.0 { (t.passed.to_f32() + between) / t.times.to_f32() } else { between } }
 
 test "time stands still, goes slowly, and forgets no button" {
-    let a = Actions.new(["jump"])
+    let a = Actions.new([JUMP])?
     let t = Tempo { stop: 0.25, slow: 0.625 }
     let steps: Vec<bool> = []
     a.step_to([1.0])
     for i in 0..9 {
         steps.push(t.step(a, 0.125))
         // Pressed while it stood, and told until the whole step after.
-        assert t.is_pressed(0) == (i > 1 && i < 5)
+        assert t.is_pressed(JUMP) == (i > 1 && i < 5)
         a.step_to([0.0])
     }
     assert steps == [false, false, true, false, false, true, true, true, true]
@@ -65,7 +65,7 @@ test "time stands still, goes slowly, and forgets no button" {
 }
 
 test "a slow step is seen all the way, and nothing goes back while it stands still" {
-    let (a, t) = (Actions.new([]), Tempo { slow: 9.0 })
+    let (a, t) = (Actions.new([])?, Tempo { slow: 9.0 })
     let was: f32 = -1.0
     assert !t.step(a, 0.125) && !t.step(a, 0.125) && t.step(a, 0.125)
     for _ in 0..3 {

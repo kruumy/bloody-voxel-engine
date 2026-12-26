@@ -5,9 +5,10 @@ namespace bve.app
 pub bundle System = { bve.render.Gpu, bgpu_window.System, bve.platform.Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
 
 /// Runs a game for players, and gives the exit status. To work on a game there is [[run_dev]].
-pub fn run<G: Game>(mut g: G, s: Setup) -> u8 needs { System } {
+pub fn run<G: Game>(move g: G, s: Setup) -> u8 needs { System } {
     let trouble = try {
-        let _ = run_window(mut g, s, .None, mut NoTools<G> {})?
+        let r = begin(move g, s)?
+        let _ = run_window(mut r, .None, mut NoTools<G> {})?
         return 0
     } catch {
         Trouble { message } => message
@@ -22,15 +23,15 @@ pub fn run<G: Game>(mut g: G, s: Setup) -> u8 needs { System } {
 
 /// Reads the files again that are no longer as in `taken`, and says how that went: first what is wrong. That is tried again the
 /// next time.
-priv fn reload<G: Game>(mut g: G, s: Setup, files: Files, mut taken: Map<str, Vec<u8>>, mut r: bve.render.Renderer, d: bgpu.Device) -> str needs { System } {
+priv fn reload<G: Game>(mut g: Running<G>, mut taken: Map<str, Vec<u8>>, mut r: bve.render.Renderer, d: bgpu.Device) -> str needs { System } {
     let (all, fresh): (Vec<str>, Vec<str>) = ([], [])
-    for path in s.paths() {
-        let bytes = try { files.read(path)? } catch { Trouble { message } => {
+    for path in g.setup.paths() {
+        let bytes = try { g.files.read(path)? } catch { Trouble { message } => {
             all.push(message)
             continue
         } }
         if taken.get_cloned_str(path) is .Some(was) && was == bytes { continue }
-        let wrong = if s.shader is .Some(own) && own == path { r.take_shader(d, std.text.from_utf8_lossy(bytes)) } else { g.take(path, bytes) }
+        let wrong = if g.setup.shader is .Some(own) && own == path { r.take_shader(d, std.text.from_utf8_lossy(bytes)) } else { g.game.take(mut g.engine, path, bytes) }
         if !wrong.is_empty() {
             all.push("$path: $wrong")
             continue
@@ -43,19 +44,16 @@ priv fn reload<G: Game>(mut g: G, s: Setup, files: Files, mut taken: Map<str, Ve
 }
 
 /// Runs it until the window is closed, and says whether all was as the script expects, if there is one.
-fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, mut tools: T) -> bool needs { System } fails { Trouble, bgpu.Error, bgpu_window.Error } {
-    let a = s.bound()?
-    let files = Files.find()?
-    read_files(mut g, s, files)?
+fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mut tools: T) -> bool needs { System } fails { Trouble, bgpu.Error, bgpu_window.Error } {
+    let s = g.setup.clone()
     let is_dev = tools.are_here()
     let taken: Map<str, Vec<u8>> = Map.new()
-    if is_dev { for path in s.paths() { taken.insert(path.clone(), files.read(path)?) } }
+    if is_dev { for path in s.paths() { taken.insert(path.clone(), g.files.read(path)?) } }
     let is_scripted = is_dev && asked is .Some(_)
     let script = asked ?? Script { track: bve.input.Track.new() }
     // A script always begins with a new game, and leaves that of the player alone.
     let is_fresh = is_scripted || tools.is_fresh()
-    let (saves, notice) = if is_fresh { (Saves {}, "") } else { Saves.open(s, mut g, mut a) }
-    let changes = a.changes
+    let (saves, notice) = if is_fresh { (Saves {}, "") } else { Saves.open(mut g) }
 
     let window = bve.platform.open_window(s.title, s.width, s.height)?
     defer window.close()
@@ -73,17 +71,16 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
     config.view_formats = [format]
     config.desired_maximum_frame_latency = 1
     surface.configure(device, config)
-    let r = renderer_for(s, files, device, config.width, config.height, format)?
-    let meshes = bve.render.Store.new_for(device)
+    let r = renderer_for(s, g.files, device, config.width, config.height, format)?
+    g.engine.meshes.fit(device)
     let scene = bve.render.Scene.new()
-    let mixer = bve.sound.Mixer.new()
     let speaker = bve.platform.Speaker.open()
     defer speaker.close()
     let hands = bve.platform.Hands.new(window)
     let screen = bve.platform.Screen.new()
 
     let step: u64 = 0
-    let length = 1.0 / s.steps.to_f64()
+    let length = 1.0 / STEPS.to_f64()
     let (last, late): (u64, f64) = (std.sys.Clock.now(), 0.0)
     let notice_until: u64 = if notice.is_empty() { 0 } else { last + 12000000000 }
     let pace: f64 = 0.016
@@ -101,23 +98,8 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
                 r.resize(device, width, height)
             }
         }
-        let wishes = g.wishes()
+        let wishes = g.game.wishes()
         if wishes.is_over { break }
-        if wishes.save is .Some(text) {
-            let wrong = saves.keep(text)
-            if !wrong.is_empty() {
-                notice = wrong
-                notice_until = last + 8000000000
-            }
-        }
-        if a.changes != changes {
-            changes = a.changes
-            let wrong = saves.keep_buttons(a)
-            if !wrong.is_empty() {
-                notice = wrong
-                notice_until = last + 8000000000
-            }
-        }
         if wishes.is_synced != is_synced {
             is_synced = wishes.is_synced
             config.present_mode = if is_synced { .AutoVsync } else { .AutoNoVsync }
@@ -138,10 +120,10 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
         while late >= length && !script.is_ended {
             late -= length
             let is_played = is_scripted && !script.is_over()
-            if is_played { script.act(mut a) } else if is_dev { a.step(tools.left_of(hands.devices)) } else { a.step(hands.devices) }
+            if is_played { script.act(mut g.engine.actions) } else { g.engine.actions.step(if is_dev { tools.left_of(hands.devices) } else { hands.devices }) }
             hands.devices.settle()
-            if tools.acted(a) is .Some(n) { n.write() }
-            advance(mut g, mut a, mut mixer, mut cost, 1.0 / s.steps.to_f32())
+            if tools.acted(g.engine.actions) is .Some(n) { n.write() }
+            advance(mut g, mut cost)
             tools.stepped(mut g)
             if is_played {
                 while script.look(mut g, mut tools, step) is .Some(want) {
@@ -151,22 +133,27 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
             }
             step += 1
         }
+        let wrong = saves.keep(mut g.engine, last)
+        if !wrong.is_empty() {
+            notice = wrong
+            notice_until = last + 8000000000
+        }
         let (slow, quick) = if goes == 0.0 { (0.0f32, 0.0f32) } else { (wishes.shake_slow, wishes.shake_quick) }
         hands.shake(slow, quick)
-        speaker.feed(mut mixer, 5)
+        speaker.feed(mut g.engine.sound, 5)
 
         let since = std.sys.Clock.now()
         scene.clear()
         scene.time = (step.to_f64() * length + late).to_f32()
         scene.width = config.width.to_f32()
         scene.height = config.height.to_f32()
-        show(mut g, mut tools, mut meshes, mut scene, a, (late / length).to_f32())
+        show(mut g, mut tools, mut scene, (late / length).to_f32())
         cost.scene = lap(mut since)
-        r.load(device, mut meshes)
+        r.load(device, mut g.engine.meshes)
 
         if is_dev {
-            tools.show(mut g, mut scene, "${(1.0 / pace).round().to_u64()} fps  ${r.shown.seen}/${r.shown.things} things  step $step${left_out(r, meshes, mixer)}")
-            if tools.is_reloading() { tools.reloaded(reload(mut g, s, files, mut taken, mut r, device)) }
+            tools.show(mut g, mut scene, "${(1.0 / pace).round().to_u64()} fps  ${r.shown.seen}/${r.shown.things} things  step $step${left_out(r, g.engine)}")
+            if tools.is_reloading() { tools.reloaded(reload(mut g, mut taken, mut r, device)) }
         }
         if is_dev { for want in std.mem.replace(mut wants, []) { script.keep(want, snap(device, mut r, scene, config.width, config.height, format)?, step)? } }
         if now < notice_until { scene.ui.label(12.0, config.height.to_f32() - 56.0, 2.0, WHITE, notice) }
@@ -192,18 +179,16 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
         frames += 1
     }
     let seconds = (std.sys.Clock.now() - began).to_f64() / 1000000000.0
-    if g.wishes().save is .Some(text) {
-        let wrong = saves.keep(text)
-        if !wrong.is_empty() { bve.platform.tell(s.title, wrong) }
-    }
+    let wrong = saves.keep(mut g.engine, std.u64.MAX)
+    if !wrong.is_empty() { bve.platform.tell(s.title, wrong) }
     hands.close(window)
     !is_scripted || script.finish(step, "$step steps and $frames frames in ${short(seconds.to_f32())} s, the slowest of ${short((slowest * 1000.0).to_f32())} ms; on average one took, in ms: ${all.over(frames.saturating_sub(FIRST_FRAMES + 1)).to_text()}")
 }
 
 /// What there was no room for, if anything.
-priv fn left_out(r: bve.render.Renderer, meshes: bve.render.Store, m: bve.sound.Mixer) -> str {
+priv fn left_out(r: bve.render.Renderer, e: Engine) -> str {
     let all: Vec<str> = []
-    for (n, what) in [(r.shown.left_out, "things"), (r.shown.unlit, "lights"), (meshes.left_out(), "meshes"), (m.left_out, "voices")] { if n > 0 { all.push("$n $what") } }
+    for (n, what) in [(r.shown.left_out, "things"), (r.shown.unlit, "lights"), (e.meshes.left_out(), "meshes"), (e.sound.left_out, "voices")] { if n > 0 { all.push("$n $what") } }
     if all.is_empty() { "" } else { "  LEFT OUT: ${std.text.join(all, ", ")}" }
 }
 

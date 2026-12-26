@@ -3,13 +3,6 @@ namespace bve.app
 
 fn print(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? () }
 
-fn read_files<G: Game>(mut g: G, s: Setup, files: Files) needs { std.sys.Fs } fails { Trouble } {
-    for path in s.files {
-        let wrong = g.take(path, files.read(path)?)
-        if !wrong.is_empty() { fail Trouble { message: "$path: $wrong" } }
-    }
-}
-
 /// A renderer with the shader of the game.
 fn renderer_for(s: Setup, files: Files, d: bgpu.Device, width: u32, height: u32, format: bgpu_types.TextureFormat) -> bve.render.Renderer needs { System } fails { Trouble } {
     let r = bve.render.Renderer.new(d, width, height, format)
@@ -21,32 +14,27 @@ fn renderer_for(s: Setup, files: Files, d: bgpu.Device, width: u32, height: u32,
 }
 
 /// Plays a script to its end, and says whether all was as it expects.
-fn play_script<G: Game, T: Tools<G>>(mut g: G, s: Setup, mut tools: T, move script: Script, width: u32, height: u32) -> bool needs { System } fails { Trouble, bgpu.Error } {
-    let a = s.bound()?
-    let files = Files.find()?
-    read_files(mut g, s, files)?
-
+fn play_script<G: Game, T: Tools<G>>(mut g: Running<G>, mut tools: T, move script: Script, width: u32, height: u32) -> bool needs { System } fails { Trouble, bgpu.Error } {
     let instance = bve.render.instance_for()
     defer instance.close()
     let adapter = instance.request_adapter(power_preference: .HighPerformance)?
     defer adapter.close()
     let device = adapter.request_device(bve.render.needs_of(adapter))?
     defer device.close()
-    let r = renderer_for(s, files, device, width, height, .Rgba8Unorm)?
-    let meshes = bve.render.Store.new_for(device)
+    let r = renderer_for(g.setup, g.files, device, width, height, .Rgba8Unorm)?
+    g.engine.meshes.fit(device)
     let scene = bve.render.Scene.new()
-    let mixer = bve.sound.Mixer.new()
     let heard: Vec<f32> = []
-    let frames = (bve.sound.RATE / s.steps).to_u64()
+    let frames = (bve.sound.RATE / STEPS).to_u64()
     let step: u64 = 0
     let (all, drawn, timed, gpu): (Cost, u64, u64, f32) = (Cost {}, 0, 0, 0.0)
     // The first step makes the world, so the slowest is that of the others.
     let (first, slowest, slowest_at): (f32, f32, u64) = (0.0, 0.0, 0)
     let began = std.sys.Clock.now()
     while !script.is_over() {
-        script.act(mut a)
+        script.act(mut g.engine.actions)
         let cost = Cost {}
-        advance(mut g, mut a, mut mixer, mut cost, 1.0 / s.steps.to_f32())
+        advance(mut g, mut cost)
         all.step += cost.step
         all.ground += cost.ground
         let took = cost.step + cost.ground
@@ -55,7 +43,7 @@ fn play_script<G: Game, T: Tools<G>>(mut g: G, s: Setup, mut tools: T, move scri
             slowest_at = step
         }
         tools.stepped(mut g)
-        for x in mixer.mix(frames) { heard.push(x) }
+        for x in g.engine.sound.mix(frames) { heard.push(x) }
         while script.look(mut g, mut tools, step) is .Some(want) {
             if want is .Sound(name) {
                 script.keep_sound(name, heard, step)?
@@ -63,13 +51,13 @@ fn play_script<G: Game, T: Tools<G>>(mut g: G, s: Setup, mut tools: T, move scri
             }
             let since = std.sys.Clock.now()
             scene.clear()
-            scene.time = step.to_f32() / s.steps.to_f32()
+            scene.time = step.to_f32() / STEPS.to_f32()
             scene.width = width.to_f32()
             scene.height = height.to_f32()
-            show(mut g, mut tools, mut meshes, mut scene, a, 1.0)
+            show(mut g, mut tools, mut scene, 1.0)
             tools.show(mut g, mut scene, "step $step")
             all.scene += lap(mut since)
-            r.load(device, mut meshes)
+            r.load(device, mut g.engine.meshes)
             drawn += 1
             script.keep(want, snap(device, mut r, scene, width, height, .Rgba8Unorm)?, step)?
             if r.read_times(device) {
@@ -86,13 +74,10 @@ fn play_script<G: Game, T: Tools<G>>(mut g: G, s: Setup, mut tools: T, move scri
 }
 
 /// Plays a track to its end for nothing but what the game is then.
-fn play_through<G: Game>(mut g: G, s: Setup, move track: bve.input.Track) needs { System } fails { Trouble } {
-    let a = s.bound()?
-    read_files(mut g, s, Files.find()?)?
-    let mixer = bve.sound.Mixer.new()
+fn play_through<G: Game>(mut g: Running<G>, move track: bve.input.Track) needs { System } {
     let cost = Cost {}
     for step in 0..=track.end {
-        a.step_to(track.play(step, std.u64.MAX))
-        advance(mut g, mut a, mut mixer, mut cost, 1.0 / s.steps.to_f32())
+        g.engine.actions.step_to(track.play(step, std.u64.MAX))
+        advance(mut g, mut cost)
     }
 }

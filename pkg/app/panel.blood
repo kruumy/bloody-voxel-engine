@@ -22,7 +22,7 @@ priv fn is_like(path: str, names: [str]) -> bool {
 }
 fn is_place(path: str) -> bool { !is_like(path, NO_PLACES) }
 
-fn Inspector.draw<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut s: bve.render.Scene, status: str) {
+fn Inspector.draw<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: Running<G>, mut s: bve.render.Scene, status: str) {
     let k = (s.height / 450.0).round().max(1.0)
     t.gui.dot = k
     t.frames.push(t.passed * 1000.0)
@@ -44,17 +44,17 @@ fn Inspector.draw<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut
     t.gui.settle()
 }
 
-priv fn Inspector.panel<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut ui: bve.render.Ui, high: f32, status: str) {
+priv fn Inspector.panel<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: Running<G>, mut ui: bve.render.Ui, high: f32, status: str) {
     let k = t.gui.dot
     ui.rect(0.0, 0.0, WIDE * k, high, PAPER)
     t.choose(mut g)
-    match t.gui.buttons(mut ui, 4.0 * k, 4.0 * k, [("still", t.is_still), ("step", false), ("slow", t.engine.speed != 1.0), ("fly", t.flight is .Some(_)), ("reload", false)]) {
-        .Some(0) => t.is_still = !t.is_still, .Some(1) => t.is_stepping = true, .Some(2) => t.engine.speed = if t.engine.speed == 1.0 { 0.2 } else { 1.0 }, .Some(3) => t.toggle_flight(), .Some(4) => t.is_reloading = true, _ => (),
+    match t.gui.buttons(mut ui, 4.0 * k, 4.0 * k, [("still", t.is_still), ("step", false), ("slow", t.frame.speed != 1.0), ("fly", t.flight is .Some(_)), ("reload", false)]) {
+        .Some(0) => t.is_still = !t.is_still, .Some(1) => t.is_stepping = true, .Some(2) => t.frame.speed = if t.frame.speed == 1.0 { 0.2 } else { 1.0 }, .Some(3) => t.toggle_flight(), .Some(4) => t.is_reloading = true, _ => (),
     }
     if t.gui.button(mut ui, (WIDE - 15.0) * k, 4.0 * k, "x") { t.is_open = false }
     ui.text(4.0 * k, 17.0 * k, k, FAINT, fit(status, 46))
     t.draw_frames(mut ui, 4.0 * k, 27.0 * k)
-    if t.engine.cost.step > 0.0 { ui.text(4.0 * k, 37.0 * k, k, INK, fit(t.engine.cost.text(), 46)) }
+    if t.frame.cost.step > 0.0 { ui.text(4.0 * k, 37.0 * k, k, INK, fit(t.frame.cost.text(), 46)) }
 
     let tabs = [Tab.State, .World, .Edits, .Orders]
     let edits = if t.edits.is_empty() { "edits" } else { "edits ${t.edits.len()}" }
@@ -110,7 +110,7 @@ priv fn Inspector.search(mut t: Inspector, mut ui: bve.render.Ui, y: f32, hint: 
 
 // ---- Lists of values ----
 
-priv fn Inspector.rows_of_state<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G) -> Vec<bve.inspect.Row> {
+priv fn Inspector.rows_of_state<G: bve.inspect.Inspect>(mut t: Inspector, mut g: Running<G>) -> Vec<bve.inspect.Row> {
     if t.find.is_empty() {
         let p = bve.inspect.Probe.tree("", t.open, t.pages)
         t.visit(mut g, mut p)
@@ -143,7 +143,7 @@ fn Inspector.open_person(mut t: Inspector, i: u64) {
     for p in t.people[i].paths.clone() { t.open.insert(p.clone()) }
 }
 /// An entity, and if it is open, what it has.
-priv fn Inspector.push_person<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut out: Vec<bve.inspect.Row>, i: u64) {
+priv fn Inspector.push_person<G: bve.inspect.Inspect>(mut t: Inspector, mut g: Running<G>, mut out: Vec<bve.inspect.Row>, i: u64) {
     let s = t.people[i].clone()
     let is_open = t.open.contains(s.key())
     out.push(bve.inspect.Row { path: s.key(), name: "#${s.slot} ${s.world}", depth: 0, kind: .Group, type_name: "", text: s.components(), has_parts: true, is_open })
@@ -161,7 +161,7 @@ priv fn Inspector.push_person<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G
 }
 
 /// Who is there: what was near to the last click, and then every entity with its components.
-priv fn Inspector.rows_of_world<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G) -> Vec<bve.inspect.Row> {
+priv fn Inspector.rows_of_world<G: bve.inspect.Inspect>(mut t: Inspector, mut g: Running<G>) -> Vec<bve.inspect.Row> {
     if t.wait <= 0.0 {
         t.count_people(mut g)
         t.wait = 0.25
@@ -188,7 +188,7 @@ priv fn Inspector.rows_of_world<G: bve.inspect.Inspect>(mut t: Inspector, mut g:
     out
 }
 
-priv fn Inspector.list_rows<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut ui: bve.render.Ui, rows: [bve.inspect.Row], tab: u64, top: f32, low: f32) {
+priv fn Inspector.list_rows<G: bve.inspect.Inspect>(mut t: Inspector, mut g: Running<G>, mut ui: bve.render.Ui, rows: [bve.inspect.Row], tab: u64, top: f32, low: f32) {
     let k = t.gui.dot
     let n = ((low - top) / (LINE * k)).max(1.0).to_u64()
     if t.is_sought {
@@ -225,7 +225,7 @@ priv fn Inspector.scrolled(mut t: Inspector, mut ui: bve.render.Ui, count: u64, 
     t.scroll[tab].to_u64()
 }
 
-priv fn Inspector.draw_row<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut ui: bve.render.Ui, r: bve.inspect.Row, y: f32, left: f32) {
+priv fn Inspector.draw_row<G: bve.inspect.Inspect>(mut t: Inspector, mut g: Running<G>, mut ui: bve.render.Ui, r: bve.inspect.Row, y: f32, left: f32) {
     let (k, h) = (t.gui.dot, LINE * t.gui.dot)
     let is_there = t.gui.is_over(0.0, y, (WIDE - 3.0) * k, h)
     if r.path == t.picked { ui.rect(0.0, y, (WIDE - 3.0) * k, h, LIT.scale(0.8)) } else if is_there { ui.rect(0.0, y, (WIDE - 3.0) * k, h, RAISED.scale(0.8)) }
@@ -252,7 +252,7 @@ priv fn Inspector.draw_row<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, m
 }
 
 /// A value, and what can be done with it.
-priv fn Inspector.draw_value<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut ui: bve.render.Ui, r: bve.inspect.Row, x: f32, y: f32, wide: f32) {
+priv fn Inspector.draw_value<G: bve.inspect.Inspect>(mut t: Inspector, mut g: Running<G>, mut ui: bve.render.Ui, r: bve.inspect.Row, x: f32, y: f32, wide: f32) {
     let (k, h, at, w) = (t.gui.dot, LINE * t.gui.dot, y + 1.5 * t.gui.dot, wide)
     let field = "value ${r.path}"
     if r.is_option && !(r.kind is .Nothing | .Entity | .Sealed) {
@@ -332,7 +332,7 @@ priv fn Inspector.draw_value<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G,
         _ => ui.text(x, at, k, FAINT, fit(r.text, room)),
     }
 }
-priv fn Inspector.write_value<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, path: str, text: str) {
+priv fn Inspector.write_value<G: bve.inspect.Inspect>(mut t: Inspector, mut g: Running<G>, path: str, text: str) {
     let wrong = t.change(mut g, path, text)
     t.say(wrong)
 }
@@ -360,7 +360,7 @@ priv fn colors_of(text: str) -> math.Vec3 {
 }
 
 /// The choices are over all else, so that a click is for them first.
-priv fn Inspector.choose<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G) {
+priv fn Inspector.choose<G: bve.inspect.Inspect>(mut t: Inspector, mut g: Running<G>) {
     let .Some(c) = t.choices.clone() else { return }
     if !t.gui.is_clicked { return }
     t.choices = .None
@@ -384,7 +384,7 @@ priv fn Inspector.draw_choices(mut t: Inspector, mut ui: bve.render.Ui, high: f3
 
 // ---- What is picked ----
 
-priv fn Inspector.draw_details<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut ui: bve.render.Ui, y: f32) {
+priv fn Inspector.draw_details<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: Running<G>, mut ui: bve.render.Ui, y: f32) {
     let k = t.gui.dot
     ui.rect(4.0 * k, y, (WIDE - 8.0) * k, 1.0, FAINT)
     let .Some(r) = t.row(mut g, t.picked) else {
@@ -433,8 +433,8 @@ priv fn broken(text: str, most: u64) -> (str, str) {
     (text[..at].clone(), text[at..].trim())
 }
 /// Where in the world a value is, if it is or has a place.
-fn Inspector.place_of<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, path: str) -> Option<math.Vec3> { if t.places_in(mut g, path).get_cloned(0) is .Some(p) { .Some(p.at) } else { .None } }
-fn Inspector.places_in<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, path: str) -> Vec<bve.inspect.Place> {
+fn Inspector.place_of<G: bve.inspect.Inspect>(mut t: Inspector, mut g: Running<G>, path: str) -> Option<math.Vec3> { if t.places_in(mut g, path).get_cloned(0) is .Some(p) { .Some(p.at) } else { .None } }
+fn Inspector.places_in<G: bve.inspect.Inspect>(mut t: Inspector, mut g: Running<G>, path: str) -> Vec<bve.inspect.Place> {
     if path.is_empty() || path.starts_with("engine.look") { return [] }
     let p = bve.inspect.Probe.census(path)
     t.visit(mut g, mut p)
@@ -443,7 +443,7 @@ fn Inspector.places_in<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, path:
 
 // ---- Edits, orders and watches ----
 
-priv fn Inspector.draw_edits<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut ui: bve.render.Ui, top: f32, low: f32) {
+priv fn Inspector.draw_edits<G: bve.inspect.Inspect>(mut t: Inspector, mut g: Running<G>, mut ui: bve.render.Ui, top: f32, low: f32) {
     let (k, h) = (t.gui.dot, LINE * t.gui.dot)
     if t.edits.is_empty() {
         ui.text(4.0 * k, top + 1.5 * k, k, FAINT, "What you change is listed here.")
@@ -464,7 +464,7 @@ priv fn Inspector.draw_edits<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G,
 }
 
 /// A line for whoever would rather write: an order of the game, a path to read it, or `PATH = VALUE`.
-fn Inspector.obey<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: G, line: str) -> str {
+fn Inspector.obey<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: Running<G>, line: str) -> str {
     let words = line.split(" ").filter { w => !w.is_empty() }
     if words.is_empty() { return "" }
     if words.len() > 2 && words[1] == "=" {
@@ -472,10 +472,10 @@ fn Inspector.obey<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: G, lin
         if !wrong.is_empty() { return wrong }
     }
     if t.row(mut g, words[0]) is .Some(r) { return "${r.path} is ${r.text}" }
-    let wrong = try { g.tell(Order.read(words, g.orders())?) } catch { Trouble { message } => message }
+    let wrong = try { g.game.tell(mut g.engine, Order.read(words, g.game.orders())?) } catch { Trouble { message } => message }
     if wrong.is_empty() { "done" } else { wrong }
 }
-priv fn Inspector.draw_orders<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut ui: bve.render.Ui, top: f32, low: f32) {
+priv fn Inspector.draw_orders<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: Running<G>, mut ui: bve.render.Ui, top: f32, low: f32) {
     let (k, h) = (t.gui.dot, LINE * t.gui.dot)
     if t.gui.edit(mut ui, 4.0 * k, top, (WIDE - 8.0) * k, "order", "", "an order, PATH, or PATH = VALUE") is .Some(line) {
         t.learn(g)
@@ -485,7 +485,7 @@ priv fn Inspector.draw_orders<G: Game + bve.inspect.Inspect>(mut t: Inspector, m
         t.gui.write_in("order", "")
     }
     let y = top + 14.0 * k
-    for usage in g.orders() {
+    for usage in g.game.orders() {
         if y + h > low { return }
         if t.gui.is_over(0.0, y, WIDE * k, h) { ui.rect(0.0, y, (WIDE - 3.0) * k, h, RAISED.scale(0.8)) }
         ui.text(4.0 * k, y + 1.5 * k, k, VIOLET, fit(usage, 46))
@@ -501,7 +501,7 @@ priv fn Inspector.draw_orders<G: Game + bve.inspect.Inspect>(mut t: Inspector, m
     }
 }
 
-priv fn Inspector.draw_watches<G: bve.inspect.Inspect>(mut t: Inspector, mut g: G, mut s: bve.render.Scene) {
+priv fn Inspector.draw_watches<G: bve.inspect.Inspect>(mut t: Inspector, mut g: Running<G>, mut s: bve.render.Scene) {
     let (k, w, y): (f32, f32, f32) = (t.gui.dot, 146.0 * t.gui.dot, 4.0 * t.gui.dot)
     let x = s.width - w - 4.0 * k
     let gone: Option<u64> = .None

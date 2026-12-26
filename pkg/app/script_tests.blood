@@ -3,17 +3,19 @@ namespace bve.app
 /// A ball that jumps, which is all that a script needs of a game.
 @derive(Copy, bve.inspect.Inspect) priv struct Ball { y: f32 = 0.0, speed: f32 = 0.0, jumps: u64 = 0 }
 
+priv const JUMP: bve.input.Action = bve.input.Action { name: "jump", controls: "key.space" }
+
 impl Game for Ball {
-    fn take(mut g: Ball, path: str, bytes: [u8]) -> str { "" }
+    fn take(mut g: Ball, mut e: Engine, path: str, bytes: [u8]) -> str { "" }
     fn orders(g: Ball) -> Vec<str> { ["drop Y [SPEED]"] }
-    fn tell(mut g: Ball, o: Order) -> str {
+    fn tell(mut g: Ball, mut e: Engine, o: Order) -> str {
         if o.number(0) < 0.0 { return "it cannot be in the ground" }
         g.y = o.number(0)
         g.speed = o.number(1)
         ""
     }
-    fn step(mut g: Ball, mut a: bve.input.Actions, mut m: bve.sound.Mixer) {
-        if g.y <= 0.0 && a.is_pressed(0) {
+    fn step(mut g: Ball, mut e: Engine) {
+        if g.y <= 0.0 && e.actions.is_pressed(JUMP) {
             g.speed = 1.0
             g.jumps += 1
         }
@@ -24,34 +26,35 @@ impl Game for Ball {
             g.speed = 0.0
         }
     }
-    fn draw(mut g: Ball, mut meshes: bve.render.Store, mut s: bve.render.Scene, a: bve.input.Actions, between: f32) {}
-    fn facts(g: Ball, mut f: Facts) {
+    fn draw(g: Ball, e: Engine, mut s: bve.render.Scene, between: f32) {}
+    fn facts(g: Ball, e: Engine, mut f: Facts) {
         f.number("ball.y", g.y)
         f.number("jumps", g.jumps.to_f32())
         f.word("mood", if g.y > 0.0 { "glad" } else { "calm" })
     }
 }
 
+/// A game that needs no files.
+fn running<G: Game>(move g: G, s: Setup) -> Running<G> fails { Trouble } { Running<G> { game: move g, engine: Engine.new(s)?, setup: s.clone(), files: Files { folder: "", program: "" } } }
+
 /// How a script went: its wants as text, the steps it took, and whether all was well.
 priv struct Went { wants: Vec<str> = [], steps: u64 = 0, is_well: bool = false, checks: u64 = 0, jumps: u64 = 0 }
 
-priv fn went(text: str) -> Went needs { std.sys.Stdio } fails { bve.input.Mistake } {
-    let g = Ball {}
-    let a = bve.input.Actions.new(["jump"])
-    let s = Script.parse(text, "", a, g.orders())?
-    let m = bve.sound.Mixer.new()
+priv fn went(text: str) -> Went needs { std.sys.Stdio } fails { bve.input.Mistake, Trouble } {
+    let g = running(Ball {}, Setup { title: "ball", actions: [JUMP] })?
+    let s = Script.parse(text, "", g.engine.actions, g.game.orders())?
     let tools = Inspecting<Ball> { it: Inspector.new() }
     let out = Went {}
     while !s.is_over() {
-        s.act(mut a)
-        g.step(mut a, mut m)
+        s.act(mut g.engine.actions)
+        g.game.step(mut g.engine)
         while s.look(mut g, mut tools, out.steps) is .Some(w) { out.wants.push("${out.steps} ${match w { .Shot(name) => name.clone(), .Sound(name) => name.clone(), .Frame(i) => "frame" }}") }
         s.go_on()
         out.steps += 1
     }
     out.is_well = s.finish(out.steps, "")
     out.checks = s.checks
-    out.jumps = g.jumps
+    out.jumps = g.game.jumps
     out
 }
 
@@ -86,12 +89,13 @@ test "a script ends by itself, once its films are full" {
 
 test "mistakes are found before anything is played" {
     provide { std.sys.Host } {
+        let a = bve.input.Actions.new([JUMP])?
         let wrong: [(str, str); 8] = [
             ("0 !shoot x", "there is no cue `shoot`"), ("0 !shot", "`shot NAME`"), ("0 !expect ball.y == 0", "`==` is none of"), ("0 !tell go 1", "there is no order `go`, only drop"),
             ("0 !tell drop", "`drop Y [SPEED]`"), ("0 !tell drop far", "Y should be a number, not `far`"), ("0 !film fall 3 0", "`0` should be"), ("0 !until ball.y > 1 soon", "`soon` should be"),
         ]
         for w in wrong {
-            let r = try went("0 jump 1\n${w.0}")
+            let r = try Script.parse("0 jump 1\n${w.0}", "", a, Ball {}.orders())
             assert r is .Err(e) && e.line == 2 && e.message.contains(w.1)
         }
     }

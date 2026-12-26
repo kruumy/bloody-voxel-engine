@@ -10,14 +10,22 @@
 /// ```
 ///
 /// Every step it asks [[Menu.step]] what whoever plays does with them, and [[Menu.draw]] shows them. The menu is moved with the
-/// actions named in [[ACTIONS]], which the game has beside its own.
+/// [[ACTIONS]], which the game has beside its own.
 ///
 /// Places are from the middle of the picture, right and down, in heights of it: so a step can tell what the pointer is on,
 /// whatever the size of the window.
 namespace bve.ui
 
-/// Left and right, up and down, to choose, to go back, where the pointer is, and its button.
-pub const ACTIONS: [str; 7] = ["menu.x", "menu.y", "menu.choose", "menu.back", "menu.at.x", "menu.at.y", "menu.press"]
+priv const ACROSS: bve.input.Action = bve.input.Action { name: "menu.x", controls: "pad.left.x +pad.right -pad.left +key.right -key.left +key.d -key.a" }
+priv const UP: bve.input.Action = bve.input.Action { name: "menu.y", controls: "pad.left.y +pad.up -pad.down +key.up -key.down +key.w -key.s" }
+pub const CHOOSE: bve.input.Action = bve.input.Action { name: "menu.choose", controls: "pad.a key.enter key.space" }
+pub const BACK: bve.input.Action = bve.input.Action { name: "menu.back", controls: "pad.b pad.start key.escape key.backspace" }
+/// Where the pointer is, and its button.
+priv const AT_X: bve.input.Action = bve.input.Action { name: "menu.at.x", controls: "mouse.at.x" }
+priv const AT_Y: bve.input.Action = bve.input.Action { name: "menu.at.y", controls: "mouse.at.y" }
+priv const PRESS: bve.input.Action = bve.input.Action { name: "menu.press", controls: "mouse.left" }
+/// All that a menu asks for.
+pub const ACTIONS: [bve.input.Action; 7] = [ACROSS, UP, CHOOSE, BACK, AT_X, AT_Y, PRESS]
 
 pub struct Row {
     /// What the menu calls it when something was done with it: see [[Said]].
@@ -74,7 +82,6 @@ priv struct Place { name: str, at: u64 = 0 }
     pub long: f32 = 0.24
     /// The page that is open, and those that led to it.
     priv way: Vec<Place> = []
-    priv keys: [u64; 7] = [std.u64.MAX; 7]
     priv across: bve.input.Held = bve.input.Held {}
     priv up: bve.input.Held = bve.input.Held {}
     priv x: f32 = 0.0
@@ -94,11 +101,10 @@ pub fn Menu.new() -> Menu { Menu {} }
 /// Opens it with its first page. A direction that somebody was running in has to be let go before it counts.
 pub fn Menu.open(a: bve.input.Actions, first: str) -> Menu {
     let m = Menu { way: [Place { name: first.clone() }] }
-    for i in 0..ACTIONS.len() { m.keys[i] = a.find(ACTIONS[i]) ?? std.u64.MAX }
-    m.across = bve.input.Held.already(m.value(a, 0))
-    m.up = bve.input.Held.already(m.value(a, 1))
-    m.x = m.value(a, 4)
-    m.y = m.value(a, 5)
+    m.across = bve.input.Held.already(a.value(ACROSS))
+    m.up = bve.input.Held.already(a.value(UP))
+    m.x = a.value(AT_X)
+    m.y = a.value(AT_Y)
     m
 }
 pub fn Menu.is_open(m: Menu) -> bool { !m.way.is_empty() }
@@ -107,9 +113,6 @@ pub fn Menu.page(m: Menu) -> str { if m.way.is_empty() { "" } else { m.way[m.way
 /// The number of the row that is meant.
 pub fn Menu.at(m: Menu) -> u64 { if m.way.is_empty() { 0 } else { m.way[m.way.len() - 1].at } }
 pub fn Menu.close(mut m: Menu) { m.way.clear() }
-
-priv fn Menu.value(m: Menu, a: bve.input.Actions, i: u64) -> f32 { if m.keys[i] < a.names.len() { a.value(m.keys[i]) } else { 0.0 } }
-priv fn Menu.is_pressed(m: Menu, a: bve.input.Actions, i: u64) -> bool { m.keys[i] < a.names.len() && a.is_pressed(m.keys[i]) }
 
 priv fn Menu.high(m: Menu, rows: u64) -> f32 { m.tall.min(m.room / rows.to_f32()) }
 /// The middle of a row.
@@ -136,25 +139,25 @@ pub fn Menu.step(mut m: Menu, rows: [Row], mut a: bve.input.Actions, dt: f32) ->
 }
 priv fn Menu.answer(mut m: Menu, rows: [Row], mut a: bve.input.Actions, dt: f32) -> Said {
     if a.is_listening() { return .Nothing }
-    if m.is_pressed(a, 3) { return m.go_back() }
+    if a.is_pressed(BACK) { return m.go_back() }
     let page = m.way.len() - 1
     // The page may have fewer rows than it had.
     m.way[page].at = std.num.min(m.way[page].at, rows.len() - 1)
     // A stick is never quite straight.
-    let (x, y) = (m.value(a, 0), m.value(a, 1))
+    let (x, y) = (a.value(ACROSS), a.value(UP))
     let (across, up) = (m.across.step(if x.abs() > y.abs() { x } else { 0.0 }, dt), m.up.step(if y.abs() >= x.abs() { y } else { 0.0 }, dt))
     if up > 0 { m.way[page].at = (m.way[page].at + rows.len() - 1) % rows.len() }
     if up < 0 { m.way[page].at = (m.way[page].at + 1) % rows.len() }
 
-    let (x, y) = (m.value(a, 4), m.value(a, 5))
+    let (x, y) = (a.value(AT_X), a.value(AT_Y))
     let has_moved = (x - m.x).abs() + (y - m.y).abs() > 0.0005
     if has_moved {
         m.x = x
         m.y = y
     }
-    let is_press = m.is_pressed(a, 6)
-    if m.value(a, 6) <= 0.5 { m.is_dragging = false }
-    let is_chosen = m.is_pressed(a, 2)
+    let is_press = a.is_pressed(PRESS)
+    if !a.is_down(PRESS) { m.is_dragging = false }
+    let is_chosen = a.is_pressed(CHOOSE)
     if !m.is_dragging { if m.under_pointer(rows.len()) is .Some(i) {
         if has_moved || is_press { m.way[page].at = i }
         if is_press { if rows[i].kind is .Slider { .. } { m.is_dragging = true } else { is_chosen = true } }
@@ -241,10 +244,10 @@ priv fn some_rows(name: str, music: f32, is_full: bool, a: bve.input.Actions) ->
     if name == "controls" { return [control("jump", "Jump", a), back("Back")] }
     [back("Go on"), slider("music", "Music", music), toggle("full", "Fullscreen", is_full), choice("size", "Size", 2, ["small", "wide", "huge"]), page("controls", "Controls"), button("quit", "Quit")]
 }
-priv fn some_actions() -> bve.input.Actions {
+priv fn some_actions() -> bve.input.Actions fails { bve.input.Unbound } {
     let all = ACTIONS.to_vec()
-    all.push("jump")
-    bve.input.Actions.new(move all)
+    all.push(bve.input.Action { name: "jump" })
+    bve.input.Actions.new(all)?
 }
 /// Does something for one step, and then nothing for another.
 priv fn does(mut m: Menu, mut a: bve.input.Actions, what: [(u64, f32)]) -> Said {
@@ -261,7 +264,7 @@ priv fn does(mut m: Menu, mut a: bve.input.Actions, what: [(u64, f32)]) -> Said 
 }
 
 test "a menu is moved through with keys" {
-    let a = some_actions()
+    let a = some_actions()?
     let m = Menu.open(a, "main")
     let down = [(1u64, -1.0f32)]
     assert does(mut m, mut a, down) is .Moved && does(mut m, mut a, [(0, -1.0)]) is .Set(id, x) && id == "music" && (x - 0.45).abs() < 0.001
@@ -274,7 +277,7 @@ test "a menu is moved through with keys" {
 }
 
 test "a menu is pointed at with a mouse, and sliders are dragged" {
-    let a = some_actions()
+    let a = some_actions()?
     let m = Menu.open(a, "main")
     let y = m.middle(1.0, 6)
     assert does(mut m, mut a, [(4, 0.05), (5, y)]) is .Moved && m.at() == 1
@@ -285,7 +288,7 @@ test "a menu is pointed at with a mouse, and sliders are dragged" {
 }
 
 test "a menu can be drawn" {
-    let a = some_actions()
+    let a = some_actions()?
     let (m, ui) = (Menu.open(a, "main"), bve.render.Ui.new())
     m.draw(mut ui, some_rows("main", 0.5, true, a), 640.0, 360.0, 1.0)
     assert ui.count() > 60

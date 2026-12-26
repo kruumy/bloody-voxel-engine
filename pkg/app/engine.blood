@@ -1,0 +1,30 @@
+/// What the engine has for a game.
+namespace bve.app
+
+/// How many steps there are in a second, and how long one is. It is the same for every game and never changes, so that the same
+/// actions always lead to the same game.
+pub const STEPS: u32 = 120
+pub const DT: f32 = 1.0 / 120.0
+
+/// All that the engine has for a game, which gets it to work with and keeps none of it.
+pub struct Engine {
+    /// The ground of the world. Whatever changes in it flows, is meshed and is drawn by itself.
+    pub terrain: bve.terrain.Terrain
+    /// Where models go to be drawn: `bve.motion.Rig.new` puts them there.
+    pub meshes: bve.render.Store
+    pub sound: bve.sound.Mixer
+    /// What whoever plays does.
+    pub actions: bve.input.Actions
+    /// What [[Engine.save]] was given, until it is written.
+    pub unsaved: Option<str> = .None
+}
+
+/// The engine makes one itself. This is for the tests of a game.
+pub fn Engine.new(s: Setup) -> Engine fails { Trouble } {
+    let actions = try { bve.input.Actions.new(s.actions)? } catch { e => fail Trouble { message: e.message } }
+    Engine { terrain: bve.terrain.Terrain.new(s.reach), meshes: bve.render.Store.new(), sound: bve.sound.Mixer.new(), actions }
+}
+
+/// Keeps a text for [[Game.load]] to go on from the next time, in the file of `Setup.save`. If that cannot be written, the player
+/// is told, and it is tried again until it can.
+pub fn Engine.save(mut e: Engine, move text: str) { e.unsaved = .Some(move text) }

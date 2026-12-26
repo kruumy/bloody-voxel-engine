@@ -82,7 +82,7 @@ pub fn Tape.new(names: [str], steps_in_a_second: u32) -> Tape { Tape { names: na
 /// To be called for each step, once the actions are what they are in it.
 pub fn Tape.take(mut t: Tape, a: Actions) {
     for i in 0..t.names.len() {
-        let x = a.value(i)
+        let x = a.now[i]
         if x == t.last[i] { continue }
         t.last[i] = x
         t.lines.push("${t.steps} ${t.names[i]} $x\n")
@@ -95,7 +95,7 @@ pub fn Tape.text(t: Tape, from: u64 = 0) -> str { "${t.lines[from..]}${t.steps.s
 pub fn Tape.kept(t: Tape) -> u64 { t.lines.len() }
 
 test "what is on a tape plays the same" {
-    let a = Actions.new(["jump", "look.x"])
+    let a = Actions.new([Action { name: "jump" }, Action { name: "look.x" }])?
     let t = Tape.new(a.names, 120)
     let file = t.text()
     let steps: [[f32; 2]; 5] = [[0.0, 0.0], [1.0, 0.1], [1.0, -0.000012345], [0.0, 1.0 / 3.0], [0.0, 1.0 / 3.0]]
@@ -112,7 +112,7 @@ test "what is on a tape plays the same" {
 }
 
 test "a track plays as it is written" {
-    let a = Actions.new(["jump", "move.x"])
+    let a = Actions.new([Action { name: "jump" }, Action { name: "move.x" }])?
     let steps: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.125], [1.0, -0.5], [0.0, -0.5]]
     let t = Track.parse("1 jump 1\n1 move.x 0.125\n2 move.x -0.5\n+1 jump 0", a)?
     assert t.play(3, 1).to_vec() == steps[0].to_vec()

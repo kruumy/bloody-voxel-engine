@@ -1,14 +1,14 @@
 /// Actions: what a game asks for, instead of keys.
 ///
-/// The game names each of them with the controls that do it, so that any device can do anything:
+/// The game has a constant for each, with its name and the controls that do it, so that any device can do anything:
 ///
 /// ```blood
-/// const ACTIONS: [(str, str); 3] = [
-///     ("jump", "pad.a key.space"),
-///     ("move.x", "pad.left.x +key.d -key.a"),
-///     ("look.x", "pad.right.x*3 mouse.x*0.1"),
-/// ]
+/// const JUMP: bve.input.Action = bve.input.Action { name: "jump", controls: "pad.a key.space" }
+/// const MOVE_X: bve.input.Action = bve.input.Action { name: "move.x", controls: "pad.left.x +key.d -key.a" }
+/// const LOOK_X: bve.input.Action = bve.input.Action { name: "look.x", controls: "pad.right.x*3 mouse.x*0.1" }
 /// ```
+///
+/// Those that are given to [[Actions.new]], in any order, can be asked for: `a.is_pressed(JUMP)`.
 ///
 /// The value of an action is the sum of its controls, each times the number after `*`, or the other way round after `-`. It
 /// counts as down above a half. Controls are
@@ -21,6 +21,9 @@
 /// Whoever plays can bind the buttons of an action anew: see [[Actions.listen]].
 namespace bve.input
 
+/// Something to do, and the controls that do it.
+@derive(Eq) pub struct Action { pub name: str, pub controls: str = "" }
+
 /// Why an action cannot be bound so.
 @derive(Eq) pub struct Unbound { pub message: str }
 
@@ -31,7 +34,7 @@ priv fn Binding.word(b: Binding) -> str { if b.scale == 1.0 { b.control.name() }
 @derive(Copy, Eq) priv struct Way { action: u64, sign: f32 }
 priv fn Way.has(w: Way, b: Binding) -> bool { b.action == w.action && b.control.is_button() && (w.sign == 0.0 || w.sign * b.scale > 0.0) }
 
-/// The actions of a game, by the order of their names, and what they are at the moment.
+/// The actions of a game, and what they are at the moment.
 pub struct Actions {
     pub names: Vec<str>
     priv bindings: Vec<Binding> = []
@@ -54,23 +57,23 @@ pub struct Actions {
     priv pad_was: Pad = Pad {}
 }
 
-/// Actions that nothing is bound to.
-pub fn Actions.new(move names: Vec<str>) -> Actions {
-    let n = names.len()
-    Actions { names: move names, now: Vec.filled(n, 0.0), before: Vec.filled(n, 0.0) }
-}
-/// Actions by name, each with the controls that do it.
-pub fn Actions.bound(all: [(str, str)]) -> Actions fails { Unbound } {
-    let names: Vec<str> = []
-    for x in all { names.push(x.0.clone()) }
-    let a = Actions.new(move names)
-    for i in 0..all.len() { for word in words_of(all[i].1) { a.given.push(binding_of(i, word)?) } }
+pub fn Actions.new(all: [Action]) -> Actions fails { Unbound } {
+    let a = Actions { names: [x.name.clone() for x in all], now: Vec.filled(all.len(), 0.0), before: Vec.filled(all.len(), 0.0) }
+    for i in 0..all.len() {
+        if a.find(all[i].name) != .Some(i) { fail Unbound { message: "two actions are called `${all[i].name}`" } }
+        for word in words_of(all[i].controls) { a.given.push(binding_of(i, word)?) }
+    }
     a.bindings = a.given.clone()
     a
 }
 pub fn Actions.find(a: Actions, name: str) -> Option<u64> {
     for i in 0..a.names.len() { if a.names[i] == name { return .Some(i) } }
     .None
+}
+/// Whoever asks for an action that the game does not have gets no further than this.
+priv fn Actions.at(a: Actions, x: Action) -> u64 {
+    let .Some(i) = a.find(x.name) else { assert false }
+    i
 }
 
 /// Binds some of the actions in place of how the game has them: what [[Actions.own_text]] once said.
@@ -224,10 +227,12 @@ pub fn Actions.step_to(mut a: Actions, values: [f32]) {
     a.wanted = .None
     for i in 0..a.now.len() { a.now[i] = values[i] }
 }
-@inline pub fn Actions.value(a: Actions, i: u64) -> f32 { a.now[i] }
-@inline pub fn Actions.is_down(a: Actions, i: u64) -> bool { a.now[i] > 0.5 }
-@inline pub fn Actions.is_pressed(a: Actions, i: u64) -> bool { a.now[i] > 0.5 && a.before[i] <= 0.5 }
-@inline pub fn Actions.is_released(a: Actions, i: u64) -> bool { a.now[i] <= 0.5 && a.before[i] > 0.5 }
+pub fn Actions.value(a: Actions, x: Action) -> f32 { a.now[a.at(x)] }
+pub fn Actions.is_down(a: Actions, x: Action) -> bool { a.value(x) > 0.5 }
+pub fn Actions.is_pressed(a: Actions, x: Action) -> bool { a.is_down(x) && a.before[a.at(x)] <= 0.5 }
+pub fn Actions.is_released(a: Actions, x: Action) -> bool { !a.is_down(x) && a.before[a.at(x)] > 0.5 }
+/// The names of all that went down in this step.
+fn Actions.fresh(a: Actions) -> Vec<str> { [a.names[i].clone() for i in 0..a.names.len() if a.now[i] > 0.5 && a.before[i] <= 0.5] }
 
 /// A direction that is held: it counts at once, and after a while again and again, as in a menu.
 @derive(Copy, Eq, bve.inspect.Inspect) pub struct Held {
@@ -254,27 +259,32 @@ pub fn Held.step(mut h: Held, x: f32, dt: f32) -> i32 {
     way
 }
 
+priv const JUMP: Action = Action { name: "jump", controls: "pad.a key.space" }
+priv const MOVE_X: Action = Action { name: "move.x", controls: "pad.left.x +key.d -key.a" }
+
 test "any device can do an action" {
-    let a = Actions.bound([("jump", "pad.a key.space"), ("move.x", "pad.left.x*0.5 +key.d -key.a")])?
+    let a = Actions.new([JUMP, Action { name: "move.x", controls: "pad.left.x*0.5 +key.d -key.a" }])?
     let d = Devices {}
     d.set_key(.Char('A'), true)
     a.step(d)
-    assert a.value(1) == -1.0 && !a.is_down(0)
+    assert a.value(MOVE_X) == -1.0 && !a.is_down(JUMP)
     d.release()
     d.settle()
     d.pad = Pad { is_there: true, buttons: 0x1000, left_x: 1.0 }
     a.step(d)
-    assert a.value(1) == 0.5 && a.is_pressed(0)
+    assert a.value(MOVE_X) == 0.5 && a.is_pressed(JUMP)
     a.step(d)
-    assert a.is_down(0) && !a.is_pressed(0)
+    assert a.is_down(JUMP) && !a.is_pressed(JUMP)
 }
 
 test "a mistake in a binding is told" {
-    let r = try { Actions.bound([("jump", "key.space pad.q")])? }
+    let r = try { Actions.new([Action { name: "jump", controls: "key.space pad.q" }])? }
     assert r is .Err(e) && e.message == "there is no control `pad.q`"
-    let r = try { Actions.bound([("look.x", "mouse.x*fast")])? }
+    let r = try { Actions.new([Action { name: "look.x", controls: "mouse.x*fast" }])? }
     assert r is .Err(e) && e.message.contains("no number")
-    let a = Actions.new(["jump"])
+    let r = try { Actions.new([JUMP, MOVE_X, JUMP])? }
+    assert r is .Err(e) && e.message == "two actions are called `jump`"
+    let a = Actions.new([Action { name: "jump" }])?
     let r = try { a.bind_own(r#"{ "jumps": ["pad.a"] }"#)? }
     assert r is .Err(e) && e.message == "the game has no action `jumps`"
     let r = try { a.bind_own(r#"{ "jump" [] }"#)? }
@@ -282,7 +292,10 @@ test "a mistake in a binding is told" {
 }
 
 priv fn some() -> Actions fails { Unbound } {
-    Actions.bound([("jump", "pad.a key.space"), ("stick", "pad.x mouse.left key.j"), ("move.x", "pad.left.x +key.d -key.a"), ("move.y", "pad.left.y +key.w -key.s"), ("look.x", "mouse.x*0.055"), ("look.y", "mouse.y*-0.055")])?
+    Actions.new([
+        JUMP, Action { name: "stick", controls: "pad.x mouse.left key.j" }, MOVE_X, Action { name: "move.y", controls: "pad.left.y +key.w -key.s" }, Action { name: "look.x", controls: "mouse.x*0.055" },
+        Action { name: "look.y", controls: "mouse.y*-0.055" },
+    ])?
 }
 
 test "hints name the button that an action has" {
@@ -310,12 +323,12 @@ test "the next button is bound, and whoever had it gets the old one" {
     assert !a.is_listening() && a.button("jump") == "A" && a.button("-move.x") == "SPACE" && a.button("move") == "W SPACE S D" && a.changes == 2
     // And it does nothing yet.
     a.step(d)
-    assert a.value(0) == 0.0
+    assert a.value(JUMP) == 0.0
     d.set_key(.Char('A'), false)
     a.step(d)
     d.set_key(.Char('A'), true)
     a.step(d)
-    assert a.is_pressed(0) && a.value(2) == 0.0
+    assert a.is_pressed(JUMP) && a.value(MOVE_X) == 0.0
     // The pad still has its own, and all of it can be kept.
     let b = some()?
     b.bind_own(a.own_text())?

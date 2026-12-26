@@ -17,23 +17,23 @@ trait Tools<G> {
     fn mouse(t: Self, is_wanted: bool) -> bool { is_wanted }
     /// Before a step of the game, with what is to be written down before it, and after it.
     fn acted(mut t: Self, a: bve.input.Actions) -> Option<Note> { .None }
-    fn stepped(mut t: Self, mut g: G) {}
+    fn stepped(mut t: Self, mut g: Running<G>) {}
     /// Once the game has set up a scene, before the ground is put into it.
-    fn seen(mut t: Self, mut g: G, mut s: bve.render.Scene) {}
+    fn seen(mut t: Self, mut g: Running<G>, mut s: bve.render.Scene) {}
     /// How long the parts of a frame took.
     fn took(mut t: Self, c: Cost) {}
     /// Draws its own over a scene that has all in it. `status` is how the frame went.
-    fn show(mut t: Self, mut g: G, mut s: bve.render.Scene, status: str) {}
+    fn show(mut t: Self, mut g: Running<G>, mut s: bve.render.Scene, status: str) {}
     /// Whether the files of the game that changed are to be read again now, and what came of it.
     fn is_reloading(mut t: Self) -> bool { false }
     fn reloaded(mut t: Self, said: str) {}
     /// Reads and writes the state of the game by its paths, for scripts.
-    fn get(mut t: Self, mut g: G, path: str) -> Option<str> { .None }
-    fn set(mut t: Self, mut g: G, path: str, text: str) -> str { "" }
+    fn get(mut t: Self, mut g: Running<G>, path: str) -> Option<str> { .None }
+    fn set(mut t: Self, mut g: Running<G>, path: str, text: str) -> str { "" }
     /// The state below a path, a line for each value, or what the whole game is made of.
-    fn list(mut t: Self, mut g: G, path: str) -> Vec<str> { [] }
+    fn list(mut t: Self, mut g: Running<G>, path: str) -> Vec<str> { [] }
     /// A checksum for each part of what is at a path, and for all of it.
-    fn sums(mut t: Self, mut g: G, path: str) -> Vec<str> { [] }
+    fn sums(mut t: Self, mut g: Running<G>, path: str) -> Vec<str> { [] }
     /// Opens the inspector at a path, or closes it if that is `-`.
     fn open(mut t: Self, path: str) {}
 }

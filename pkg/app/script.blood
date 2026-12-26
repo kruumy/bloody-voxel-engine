@@ -106,13 +106,13 @@ priv fn misfit(words: [str], known: [str]) -> str {
     "there is no cue `${words[0]}`, only ${std.text.join(names, ", ")}"
 }
 
-fn facts_of<G: Game>(g: G) -> Facts {
+fn facts_of<G: Game>(g: Running<G>) -> Facts {
     let f = Facts {}
-    g.facts(mut f)
+    g.game.facts(g.engine, mut f)
     f
 }
 /// A fact, or else a value of the state.
-fn find<G: Game, T: Tools<G>>(mut g: G, mut tools: T, name: str) -> Option<str> {
+fn find<G: Game, T: Tools<G>>(mut g: Running<G>, mut tools: T, name: str) -> Option<str> {
     if facts_of(g).find(name) is .Some(x) { return .Some(x) }
     tools.get(mut g, name)
 }
@@ -131,7 +131,7 @@ fn Script.act(mut s: Script, mut a: bve.input.Actions) {
 }
 
 /// Does what is due after a step of the game. To be asked until it wants nothing more.
-fn Script.look<G: Game, T: Tools<G>>(mut s: Script, mut g: G, mut tools: T, step: u64) -> Option<Want> needs { std.sys.Stdio } {
+fn Script.look<G: Game, T: Tools<G>>(mut s: Script, mut g: Running<G>, mut tools: T, step: u64) -> Option<Want> needs { std.sys.Stdio } {
     while !s.is_ended && s.is_due() {
         let words = s.track.cues[s.next].words.clone()
         if words[0] == "until" {
@@ -173,7 +173,7 @@ fn Script.look<G: Game, T: Tools<G>>(mut s: Script, mut g: G, mut tools: T, step
                 s.check(step, words, is, holds(is, words[2], words[3]))
             }
             "tell" => {
-                let wrong = try { g.tell(Order.read(words.view_of()[1..words.len()], g.orders())?) } catch { e => e.message }
+                let wrong = try { g.game.tell(mut g.engine, Order.read(words.view_of()[1..words.len()], g.game.orders())?) } catch { e => e.message }
                 if !wrong.is_empty() { s.fail_at(step, wrong) }
             }
             "say" => print("$step ${std.text.join(words.slice(1, words.len()), " ")}"),
@@ -261,14 +261,12 @@ priv fn holds(is: Option<str>, op: str, value: str) -> bool {
 priv fn whole(words: [str], i: u64, or: u64) -> u64 { if i < words.len() { std.num.parse_u64(words[i]) ?? or } else { or } }
 
 /// Lists all that a script can use in this game.
-fn help<G: Game, T: Tools<G>>(mut g: G, s: Setup, mut tools: T) needs { System } fails { Trouble } {
-    let a = s.bound()?
-    read_files(mut g, s, Files.find()?)?
+fn help<G: Game, T: Tools<G>>(mut g: Running<G>, mut tools: T) needs { System } {
     print(ARGUMENTS)
-    print("\nEach line of a script is `STEP ACTION VALUE` or `STEP !CUE ...`. There are ${s.steps} steps in a second, and `+STEP` counts from the line above.\n\nCues:")
+    print("\nEach line of a script is `STEP ACTION VALUE` or `STEP !CUE ...`. There are $STEPS steps in a second, and `+STEP` counts from the line above.\n\nCues:")
     for c in CUES { print("  !${c.0}\n      ${c.1}") }
-    print("\nActions, which are 0 until they are changed:\n  ${std.text.join(a.names, "\n  ")}\n\nOrders, for `!tell`:\n  ${std.text.join(g.orders(), "\n  ")}\n\nFacts, and what they are after the first step:")
-    advance(mut g, mut a, mut bve.sound.Mixer.new(), mut Cost {}, 1.0 / s.steps.to_f32())
+    print("\nActions, which are 0 until they are changed:\n  ${std.text.join(g.engine.actions.names, "\n  ")}\n\nOrders, for `!tell`:\n  ${std.text.join(g.game.orders(), "\n  ")}\n\nFacts, and what they are after the first step:")
+    advance(mut g, mut Cost {})
     for line in facts_of(g).to_text().lines() { print("  $line") }
     print("\nState, which `!state PATH` shows all of, such as `!state engine.look`:")
     for line in tools.list(mut g, "") { print("  $line") }
