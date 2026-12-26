@@ -5,6 +5,8 @@ namespace bve.render
 @derive(Copy) pub struct Mesh {
     first: u32 = 0
     solid: u32 = 0
+    /// Where those of its solid faces end that look to each side: see `bve.voxel.Face.side`.
+    ends: [u32; 6] = [0; 6]
     water: u32 = 0
     /// Of a ball of dust: see [[Scene.puff]].
     soft: u32 = 0
@@ -16,7 +18,9 @@ namespace bve.render
     /// And a box.
     half: math.Vec3 = math.Vec3.ZERO
 }
-pub fn Mesh.is_empty(m: Mesh) -> bool { m.solid + m.water + m.soft == 0 }
+/// How many faces it has.
+pub fn Mesh.count(m: Mesh) -> u32 { m.solid + m.water + m.soft }
+pub fn Mesh.is_empty(m: Mesh) -> bool { m.count() == 0 }
 
 /// How one thing looks.
 @derive(Copy, bve.inspect.Inspect) pub struct Paint {
@@ -84,7 +88,7 @@ pub struct Scene {
     pub width: f32 = 1280.0
     pub height: f32 = 720.0
     pub ui: Ui = Ui {}
-    /// Whether [[Scene.sees]] says yes to everything: for whoever looks at it from elsewhere than the game does.
+    /// Whether [[Sight.sees]] says yes to everything: for whoever looks at it from elsewhere than the game does.
     pub sees_all: bool = false
     pub ripples: Option<Ripples> = .None
     /// The color of the liquid that the eye is in, if it is in one.
@@ -153,8 +157,6 @@ pub fn Scene.outline(mut s: Scene) -> f32 {
 }
 
 pub fn Scene.aspect(s: Scene) -> f32 { s.width / s.height.max(1.0) }
-/// Whether a ball can be in the picture: to be asked before working out much about something small. The camera has to be there.
-pub fn Scene.sees(s: Scene, middle: math.Vec3, radius: f32) -> bool { s.sees_all || s.camera.sees(middle, radius, s.aspect()) }
 
 /// How far the wind bends what stands there, in gusts that go through the world the way it blows. Set the look before.
 pub fn Scene.wind(s: Scene, at: math.Vec3) -> math.Vec3 {
@@ -199,89 +201,210 @@ pub fn Camera.mark(c: Camera, at: math.Vec3, w: f32, h: f32, edge: f32) -> (math
     (math.Vec2 { x: w * 0.5 + way.x * u, y: h * 0.5 + way.y * u }, .Some(math.Vec2 { x: way.x, y: way.y }))
 }
 
-/// Whether a ball can be in a picture so many times as wide as high.
-pub fn Camera.sees(c: Camera, middle: math.Vec3, radius: f32, aspect: f32) -> bool {
-    let d = middle.sub(c.eye)
-    let far = d.dot(c.way)
-    if far < -radius { return false }
-    // A cone around the corners of the picture.
-    let t = (c.angle * 0.5).tan() * (1.0 + aspect * aspect).sqrt()
-    let side = (d.length_sq() - far * far).max(0.0).sqrt()
-    side <= far.max(0.0) * t + radius * (1.0 + t * t).sqrt()
+/// A part of the world with flat sides. Each has its normal, which goes in, and how far the origin is inside. They are kept by
+/// number, to be asked eight at once, and one that is not there has all inside.
+struct Space { x: [f32; 24] = [0.0; 24], y: [f32; 24] = [0.0; 24], z: [f32; 24] = [0.0; 24], inside: [f32; 24] = [1.0e30; 24], count: u64 = 0 }
+priv fn Space.push(mut s: Space, normal: math.Vec3, on: math.Vec3) {
+    s.x[s.count] = normal.x
+    s.y[s.count] = normal.y
+    s.z[s.count] = normal.z
+    s.inside[s.count] = -normal.dot(on)
+    s.count += 1
+}
+/// Whether some of a ball can be in it.
+@inline fn Space.holds(s: Space, middle: math.Vec3, radius: f32) -> bool {
+    let (x, y, z, r) = (std.simd.f32x8.splat(middle.x), std.simd.f32x8.splat(middle.y), std.simd.f32x8.splat(middle.z), std.simd.f32x8.splat(radius))
+    let i: u64 = 0
+    while i < s.count {
+        let far = std.simd.f32x8.load_slice(s.x, i).fma(x, std.simd.f32x8.load_slice(s.y, i).fma(y, std.simd.f32x8.load_slice(s.z, i).fma(z, std.simd.f32x8.load_slice(s.inside, i).add(r))))
+        if (far < std.simd.f32x8.splat(0.0)).any() { return false }
+        i += 8
+    }
+    true
 }
 
-/// Things of the same mesh in a row on the GPU.
-@derive(Copy) struct Batch { mesh: Mesh, first: u32, count: u32, is_shadow: bool, is_seen: bool }
+/// To the right and up, as far as the picture goes at a distance of 1.
+priv fn Camera.sides(c: Camera, aspect: f32) -> (math.Vec3, math.Vec3) {
+    let t = (c.angle * 0.5).tan()
+    let right = c.way.cross(c.up).normalize_or_zero()
+    (right.scale(t * aspect), right.cross(c.way).scale(t))
+}
+/// What the picture shows.
+fn Camera.space(c: Camera, aspect: f32) -> Space {
+    let (right, up) = c.sides(aspect)
+    let out = Space {}
+    out.push(c.way, c.eye)
+    for side in [right, right.neg(), up, up.neg()] { out.push(side.scale(1.0 / side.length_sq().max(1.0e-9)).add(c.way).normalize_or_zero(), c.eye) }
+    out
+}
+/// How far above what is seen something still throws a shadow on it.
+const SUN_REACH: f32 = 220.0
+/// All that can throw a shadow on what is seen from `near` to `far` away.
+fn Camera.shaded(c: Camera, aspect: f32, near: f32, far: f32, sun: math.Vec3) -> Space {
+    let (right, up) = c.sides(aspect)
+    // At the edge of the picture, less of the same distance is straight ahead.
+    let least = near / (1.0 + right.length_sq() + up.length_sq()).sqrt()
+    let ends = [math.Vec3.ZERO; 8]
+    for i in 0..8u64 {
+        let out = c.way.add(if i & 1 == 0 { right.neg() } else { right }).add(if i & 2 == 0 { up.neg() } else { up })
+        ends[i] = c.eye.add(out.scale(if i & 4 == 0 { least.max(0.01) } else { far }))
+    }
+    let out = Space {}
+    // It has the sides that look away from the sun, and between them and the others one along the light through each edge.
+    for (a, b, c) in [(0u64, 1u64, 2u64), (4, 6, 5), (0, 4, 1), (2, 3, 6), (0, 2, 4), (1, 5, 3)] { out.bound(ends, ends[b].sub(ends[a]).cross(ends[c].sub(ends[a])), a, sun) }
+    let high = ends[0].dot(sun)
+    for p in ends { high = high.max(p.dot(sun)) }
+    out.push(sun.neg(), sun.scale(high + SUN_REACH))
+    for i in 0..8u64 { for bit in [1u64, 2, 4] { if i & bit == 0 { out.bound(ends, ends[i | bit].sub(ends[i]).cross(sun), i, sun) } } }
+    out
+}
+/// Adds a side through one of the points if all of them are on one side of it, and what is toward the sun too.
+priv fn Space.bound(mut s: Space, points: [math.Vec3; 8], normal: math.Vec3, on: u64, sun: math.Vec3) {
+    let n = normal.normalize_or_zero()
+    if n.length_sq() < 0.5 { return }
+    let (low, high): (f32, f32) = (0.0, 0.0)
+    for p in points {
+        let far = p.sub(points[on]).dot(n)
+        low = low.min(far)
+        high = high.max(far)
+    }
+    // As far as numbers are exact at this size.
+    let little = (high - low) * 1.0e-4
+    let n = if low >= -little { n } else if high <= little { n.neg() } else { return }
+    if n.dot(sun) >= -1.0e-4 { s.push(n, points[on]) }
+}
+
+/// What of the world is in a picture: what can be seen, and what throws a shadow on that, for each picture of the sun.
+pub struct Sight { view: Space, shaded: [Space; 3], loose: f32, sees_all: bool }
+/// To be asked once the camera and the look are as they will be drawn.
+pub fn Scene.sight(s: Scene) -> Sight {
+    let shaded = [Space {}, Space {}, Space {}]
+    let near: f32 = 0.0
+    for (i, far) in [(0u64, s.look.shadow_reach.x), (1, s.look.shadow_reach.y), (2, s.look.shadow_reach.z)] {
+        shaded[i] = s.camera.shaded(s.aspect(), near, far, s.look.sun)
+        near = far
+    }
+    Sight { view: s.camera.space(s.aspect()), shaded, loose: s.look.loose, sees_all: s.sees_all }
+}
+/// Whether a ball can be in the picture: to be asked before working out much about something small.
+pub fn Sight.sees(v: Sight, middle: math.Vec3, radius: f32) -> bool { v.sees_all || v.view.holds(middle, radius) }
+/// Whether a piece of the ground matters to it: there is no need to put others into the scene.
+pub fn Sight.has(v: Sight, m: Mesh, at: math.Vec3) -> bool {
+    let (middle, radius) = (at.sub(m.pivot).add(m.middle), m.radius + v.loose)
+    if v.view.holds(middle, radius) { return true }
+    for i in 0..3u64 { if v.shaded[i].holds(middle, radius + SOFT) { return true } }
+    false
+}
+
 const OBJECT_SIZE: u64 = 96
 /// How many lights shine at once. Each thing has a bit for each of them.
 pub const LIGHTS: u64 = 128
 
-/// What of a scene the GPU gets to know.
-struct Order { objects: Vec<u8> = [], batches: Vec<Batch> = [], lights: Vec<Light> = [], count: u64 = 0, seen: u64 = 0, left_out: u64 = 0, unlit: u64 = 0 }
+/// The pictures that a scene is drawn into: three for the sun, and then what is solid, liquids and dust.
+const SOLID_PASS: u64 = 3
+const WATER_PASS: u64 = 4
+const DUST_PASS: u64 = 5
+const PASSES: u64 = 6
+/// What of a scene the GPU gets to know: the things, of which there can be room for more than `count`, and what of them is drawn in
+/// each pass.
+struct Order { objects: Vec<u8> = [], draws: [Vec<bgpu_types.DrawIndexedIndirectArgs>; 6] = [[], [], [], [], [], []], lights: Vec<Light> = [], count: u64 = 0, seen: u64 = 0, left_out: u64 = 0, unlit: u64 = 0 }
 
-/// Leaves out what cannot be seen and throws no shadow into the picture. `suns` are the pictures that the sun has,
-/// and `most` is how many things there is room for.
-fn Scene.arrange(s: Scene, suns: [math.Mat4], aspect: f32, most: u64, mut o: Order) {
-    o.objects.clear()
-    o.batches.clear()
+/// Leaves out what cannot be seen and throws no shadow into the picture. `most` is how many things there is room for.
+fn Scene.arrange(s: Scene, most: u64, mut o: Order) {
+    for d in mut o.draws { d.clear() }
     o.count = 0
     o.seen = 0
     o.left_out = 0
-    o.lights = s.lights.filter { l => s.camera.sees(l.at, l.reach, aspect) }
+    let sight = s.sight()
+    o.lights = s.lights.filter { l => sight.view.holds(l.at, l.reach) }
     if o.lights.len() > LIGHTS { o.lights.sort_by_key({ l => (l.at.distance(s.camera.eye) / l.reach * 1000.0).to_u64() }) }
     o.unlit = o.lights.len().saturating_sub(LIGHTS)
     o.lights.truncate(LIGHTS)
-    let ways: Vec<u8> = Vec.with_capacity(s.things.len())
+    let lit = toward(s.look.sun, math.Vec3.ZERO)
     for t in s.things {
-        let is_near = t.paint.far <= 0.0 || t.middle.distance_sq(s.camera.eye) <= t.paint.far * t.paint.far
+        if t.paint.far > 0.0 && t.middle.distance_sq(s.camera.eye) > t.paint.far * t.paint.far { continue }
         let radius = s.radius_of(t)
-        let is_seen = is_near && s.camera.sees(t.middle, radius, aspect)
-        let is_shadow = is_near && t.paint.casts && t.mesh.solid > 0 && suns.any({ m => is_lit(m, t.middle, radius) })
-        ways.push((if is_seen { 1u8 } else { 0 }) | (if is_shadow { 2u8 } else { 0 }))
-    }
-    let from: u64 = 0
-    while from < s.things.len() {
-        let end = from + 1
-        while end < s.things.len() && s.things[end].mesh.first == s.things[from].mesh.first && s.things[end].mesh.soft == s.things[from].mesh.soft { end += 1 }
-        for way in [3u8, 1, 2] {
-            let first = o.count
-            for i in from..end {
-                if ways[i] != way { continue }
-                if o.count < most { o.push(s.things[i], s.radius_of(s.things[i])) } else { o.left_out += 1 }
+        let is_seen = sight.view.holds(t.middle, radius)
+        let shades = [false; 3]
+        let is_needed = is_seen
+        if t.paint.casts && t.mesh.solid > 0 {
+            for i in 0..3u64 {
+                shades[i] = sight.shaded[i].holds(t.middle, radius + SOFT)
+                is_needed = is_needed || shades[i]
             }
-            if o.count == first { continue }
-            if way & 1 != 0 { o.seen += o.count - first }
-            o.batches.push(Batch { mesh: s.things[from].mesh, first: first.to_u32(), count: (o.count - first).to_u32(), is_shadow: way & 2 != 0, is_seen: way & 1 != 0 })
         }
-        from = end
+        if !is_needed { continue }
+        if o.count == most {
+            o.left_out += 1
+            continue
+        }
+        let (m, object) = (t.mesh, o.count.to_u32())
+        o.push(t, radius)
+        for i in 0..3u64 { if shades[i] { put_solid(mut o.draws[i], t, object, lit) } }
+        if !is_seen { continue }
+        o.seen += 1
+        put_solid(mut o.draws[SOLID_PASS], t, object, toward(s.camera.eye.sub(t.middle), m.half.add(math.Vec3.splat(radius - m.radius + SOFT))))
+        put(mut o.draws[WATER_PASS], m.first + m.solid, m.water, object)
+        put(mut o.draws[DUST_PASS], m.first, m.soft, object)
     }
+}
+/// How far a shadow is wider than what throws it, as its edge is soft.
+priv const SOFT: f32 = 0.5
+
+/// Which sides of a box can be seen from somewhere, that is so far from its middle.
+@inline priv fn toward(from: math.Vec3, half: math.Vec3) -> [bool; 6] { [from.x < half.x, from.x > -half.x, from.y < half.y, from.y > -half.y, from.z < half.z, from.z > -half.z] }
+/// Whether a mesh is drawn with its sides the way they are in it, however large.
+@inline priv fn is_straight(t: math.Transform) -> bool {
+    let (x, y, z) = (t.x_axis, t.y_axis, t.z_axis)
+    x.x > 0.0 && y.y > 0.0 && z.z > 0.0 && x.y == 0.0 && x.z == 0.0 && y.x == 0.0 && y.z == 0.0 && z.x == 0.0 && z.y == 0.0
+}
+/// Of the ground only some of its sides, unless it is turned. All else is drawn whole: it is mostly small.
+priv fn put_solid(mut out: Vec<bgpu_types.DrawIndexedIndirectArgs>, t: Thing, object: u32, sides: [bool; 6]) {
+    if !t.paint.is_ground || !is_straight(t.at) { return put(mut out, t.mesh.first, t.mesh.solid, object) }
+    let from: u32 = 0
+    for i in 0..6u64 {
+        if sides[i] { put(mut out, t.mesh.first + from, t.mesh.ends[i] - from, object) }
+        from = t.mesh.ends[i]
+    }
+}
+/// Draws some faces of a thing, together with those before if they are the same of the thing before, or the next of the same.
+priv fn put(mut out: Vec<bgpu_types.DrawIndexedIndirectArgs>, first: u32, count: u32, object: u32) {
+    if count == 0 { return }
+    let base = (first * 4).to_i32()
+    if !out.is_empty() {
+        let i = out.len() - 1
+        let was = out[i]
+        if was.base_vertex == base && was.index_count == count * 6 && was.first_instance + was.instance_count == object {
+            out[i].instance_count += 1
+            return
+        }
+        if was.first_instance == object && was.instance_count == 1 && was.base_vertex + (was.index_count / 6 * 4).to_i32() == base {
+            out[i].index_count += count * 6
+            return
+        }
+    }
+    out.push(bgpu_types.DrawIndexedIndirectArgs { index_count: count * 6, instance_count: 1, base_vertex: base, first_instance: object })
 }
 
 /// How far from its middle a thing can be, wherever the shader of the game moves it.
 priv fn Scene.radius_of(s: Scene, t: Thing) -> f32 { t.radius + if t.paint.is_ground { s.look.loose } else { 0.0 } }
 
-/// Whether a ball is in a picture of the sun, or between it and the sun.
-priv fn is_lit(m: math.Mat4, middle: math.Vec3, radius: f32) -> bool {
-    let p = m.transform_point3(middle)
-    let k = radius * (m.x_axis.x * m.x_axis.x + m.y_axis.x * m.y_axis.x + m.z_axis.x * m.z_axis.x).sqrt()
-    let deep = radius * (m.x_axis.z * m.x_axis.z + m.y_axis.z * m.y_axis.z + m.z_axis.z * m.z_axis.z).sqrt()
-    p.x.abs() <= 1.0 + k && p.y.abs() <= 1.0 + k && p.z >= -deep && p.z <= 1.0 + deep
-}
-
 priv fn Order.push(mut o: Order, thing: Thing, radius: f32) {
     let (t, p) = (thing.at, thing.paint)
     let ground: f32 = if p.is_ground { 1.0 } else { 0.0 }
-    let numbers: [f32; 20] = [
-        t.x_axis.x, t.y_axis.x, t.z_axis.x, t.translation.x, t.x_axis.y, t.y_axis.y, t.z_axis.y, t.translation.y, t.x_axis.z, t.y_axis.z, t.z_axis.z, t.translation.z,
-        p.tint.x, p.tint.y, p.tint.z, p.tint.w, p.glow, p.outline, ground, p.seed,
-    ]
-    for x in numbers { o.objects.push_u32_le(x.to_bits()) }
     let lit: [u32; 4] = [0; 4]
     for i in 0..o.lights.len() {
         let near = o.lights[i].reach + radius
         if o.lights[i].at.distance_sq(thing.middle) < near * near { lit[i / 32] |= 1u32 << (i % 32).to_u32() }
     }
-    for x in lit { o.objects.push_u32_le(x) }
+    let numbers: [f32; 24] = [
+        t.x_axis.x, t.y_axis.x, t.z_axis.x, t.translation.x, t.x_axis.y, t.y_axis.y, t.z_axis.y, t.translation.y, t.x_axis.z, t.y_axis.z, t.z_axis.z, t.translation.z,
+        p.tint.x, p.tint.y, p.tint.z, p.tint.w, p.glow, p.outline, ground, p.seed,
+        f32.from_bits(lit[0]), f32.from_bits(lit[1]), f32.from_bits(lit[2]), f32.from_bits(lit[3]),
+    ]
+    let at = o.count * OBJECT_SIZE
+    if o.objects.len() < at + OBJECT_SIZE { o.objects.push_bytes(Vec.filled(std.num.max(at, 256 * OBJECT_SIZE), 0u8)) }
+    for i in 0..3u64 { std.simd.f32x8.load_slice(numbers, i * 8).store(mut o.objects, at + i * 32) }
     o.count += 1
 }
 
@@ -293,21 +416,21 @@ test "a thing knows the lights that reach it, and the nearest shine if there are
     s.light(Light { at: math.Vec3.new(0.0, 3.0, -10.0) })
     // Behind the camera it lights nothing that can be seen.
     s.light(Light { at: math.Vec3.new(0.0, 0.0, 30.0) })
-    s.arrange([], s.aspect(), 100, mut o)
-    assert o.lights.len() == 2 && o.unlit == 0 && o.objects.len() == OBJECT_SIZE && std.bytes.load_u32_le(o.objects, 80) == 2
+    s.arrange(100, mut o)
+    assert o.lights.len() == 2 && o.unlit == 0 && o.count == 1 && std.bytes.load_u32_le(o.objects, 80) == 2
     for i in 0..LIGHTS { s.light(Light { at: math.Vec3.new(0.0, 0.0, -11.0 - i.to_f32() * 0.01) }) }
-    s.arrange([], s.aspect(), 100, mut o)
+    s.arrange(100, mut o)
     assert o.lights.len() == LIGHTS && o.unlit == 2 && o.left_out == 0 && !o.lights.any({ l => l.at.z == -40.0 })
     s.clear()
-    s.arrange([], s.aspect(), 100, mut o)
+    s.arrange(100, mut o)
     assert o.lights.is_empty()
     // The shader of the game can move the ground into a light.
     s.draw(CUBE, math.Transform.from_translation(math.Vec3.new(0.0, 0.0, -10.0)), Paint { is_ground: true })
     s.light(Light { at: math.Vec3.new(0.0, 12.0, -10.0) })
-    s.arrange([], s.aspect(), 100, mut o)
+    s.arrange(100, mut o)
     assert std.bytes.load_u32_le(o.objects, 80) == 0
     s.look.loose = 6.0
-    s.arrange([], s.aspect(), 100, mut o)
+    s.arrange(100, mut o)
     assert std.bytes.load_u32_le(o.objects, 80) == 1
 }
 
@@ -315,28 +438,73 @@ test "what the camera looks at is in the picture" {
     let c = Camera { eye: math.Vec3.new(1.0, 2.0, 3.0), way: math.Vec3.X }
     let p = c.project(math.Vec3.new(11.0, 3.0, 5.0), 800.0, 600.0)
     assert p is .Some(q) && q.z == 10.0 && q.x > 400.0 && q.y < 300.0 && c.ray(q.x, q.y, 800.0, 600.0).dot(math.Vec3.new(10.0, 1.0, 2.0).normalize_or_zero()) > 0.9999
-    assert c.sees(math.Vec3.new(11.0, 2.0, 3.0), 1.0, 1.6) && !c.sees(math.Vec3.new(-11.0, 2.0, 3.0), 1.0, 1.6)
+    assert c.space(1.6).holds(math.Vec3.new(11.0, 2.0, 3.0), 1.0) && !c.space(1.6).holds(math.Vec3.new(-11.0, 2.0, 3.0), 1.0)
 }
 
 test "a wide picture has more in it, and what is out of it goes but for its shadow" {
     let s = Scene { width: 1600.0, height: 900.0 }
-    let sun = math.Mat4.orthographic_rh_zo(-60.0, 60.0, -60.0, 60.0, -60.0, 60.0)
     let o = Order {}
     let side = math.Transform.from_translation(math.Vec3.new(18.0, 0.0, -10.0))
     s.cube(math.Transform.from_translation(math.Vec3.new(0.0, 0.0, -10.0)))
     s.cube(side, Paint { casts: false })
-    s.arrange([sun], s.aspect(), 100, mut o)
+    s.look.sun = math.Vec3.Y
+    s.arrange(100, mut o)
     assert o.count == 1 && o.seen == 1
     s.width = 3840.0
     s.height = 1080.0
-    s.arrange([sun], s.aspect(), 100, mut o)
-    assert o.count == 2 && o.seen == 2 && s.sees(side.translation, 1.0)
-    s.cube(math.Transform.from_translation(math.Vec3.new(0.0, 0.0, 30.0)))
+    s.arrange(100, mut o)
+    assert o.count == 2 && o.seen == 2 && s.sight().sees(side.translation, 1.0)
+    // One above the picture throws a shadow into it, and one behind the camera or below the ground does not.
+    for p in [math.Vec3.new(0.0, 50.0, -10.0), math.Vec3.new(0.0, 0.0, 30.0), math.Vec3.new(0.0, -50.0, -10.0)] { s.cube(math.Transform.from_translation(p)) }
     s.cube(math.Transform.from_translation(math.Vec3.new(0.0, 0.0, -30.0)), Paint { far: 20.0 })
-    s.arrange([sun], s.aspect(), 100, mut o)
+    s.arrange(100, mut o)
     assert o.count == 3 && o.seen == 2 && o.left_out == 0
-    s.arrange([sun], s.aspect(), 1, mut o)
+    s.arrange(1, mut o)
     assert o.count == 1 && o.left_out == 2
+}
+
+test "nothing that throws a shadow into the picture is left out" {
+    let c = Camera { eye: math.Vec3.new(3.0, 40.0, -7.0), way: math.Vec3.new(0.6, -0.3, 0.74).normalize_or_zero() }
+    let (right, up) = c.sides(1.7)
+    for sun in [math.Vec3.new(0.4, 0.8, 0.3), math.Vec3.new(-0.9, 0.1, 0.2), math.Vec3.Y] {
+        let sun = sun.normalize_or_zero()
+        let (space, held): (Space, u64) = (c.shaded(1.7, 16.0, 52.0, sun), 0)
+        for i in 0..2000u64 {
+            let (a, b, far, high) = ((i * 37 % 1009).to_f32() / 1008.0, (i * 101 % 1009).to_f32() / 1008.0, (i * 211 % 1009).to_f32() / 1008.0, (i * 17 % 1009).to_f32() / 1008.0)
+            let way = c.way.add(right.scale(a * 2.0 - 1.0)).add(up.scale(b * 2.0 - 1.0)).normalize_or_zero()
+            let seen = c.eye.add(way.scale(16.0 + far * 36.0))
+            assert space.holds(seen.add(sun.scale(high * SUN_REACH)), 0.01)
+            if space.holds(seen.sub(sun.scale(80.0)), 0.0) { held += 1 }
+        }
+        // And what is behind it is.
+        assert held < 100
+    }
+}
+
+test "of the ground only the sides that can be seen are drawn" {
+    let s = Scene.new()
+    let m = Mesh { first: 100, ends: [10, 20, 30, 40, 50, 60], solid: 60, middle: math.Vec3.splat(16.0), half: math.Vec3.splat(16.0), radius: 28.0 }
+    let o = Order {}
+    s.look.sun = math.Vec3.new(0.5, 0.7, -0.5).normalize_or_zero()
+    // Ahead, to the right and below: its left, its top and its front.
+    s.draw(m, math.Transform.from_translation(math.Vec3.new(10.0, -40.0, -80.0)), Paint { is_ground: true })
+    s.arrange(100, mut o)
+    assert s.sight().has(m, math.Vec3.new(10.0, -40.0, -80.0)) && !s.sight().has(m, math.Vec3.new(10.0, -40.0, 800.0))
+    assert [(d.base_vertex, d.index_count) for d in o.draws[SOLID_PASS]] == [(400i32, 60u32), (520, 60), (600, 60)]
+    // Turned ground shows other sides.
+    s.clear()
+    s.draw(m, math.Transform.from_scale_rotation_translation(math.Vec3.ONE, math.Quat.from_rotation_y(1.57), math.Vec3.new(10.0, -40.0, -80.0)), Paint { is_ground: true })
+    s.arrange(100, mut o)
+    assert [(d.base_vertex, d.index_count) for d in o.draws[SOLID_PASS]] == [(400i32, 360u32)]
+    // A cube has its sides too: those to the front, to the right and above.
+    s.clear()
+    s.block(math.Vec3.new(-5.0, -5.0, -20.0), math.Vec3.ONE, Paint { is_ground: true })
+    s.arrange(100, mut o)
+    assert [(d.base_vertex, d.index_count) for d in o.draws[SOLID_PASS]] == [(4i32, 6u32), (12, 6), (20, 6)]
+    s.clear()
+    s.draw(m, math.Transform.from_translation(math.Vec3.new(10.0, -40.0, -80.0)))
+    s.arrange(100, mut o)
+    assert [(d.base_vertex, d.index_count) for d in o.draws[SOLID_PASS]] == [(400i32, 360u32)]
 }
 
 test "a ray meets the nearest box, and nothing it starts in" {

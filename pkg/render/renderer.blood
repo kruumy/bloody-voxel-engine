@@ -4,6 +4,24 @@ namespace bve.render
 /// What it takes to draw.
 pub bundle Gpu = { bgpu.Gpu, std.Log }
 
+/// An instance for a [[Renderer]]. What the environment says about it goes first.
+pub fn instance_for(display: Option<bgpu_types.RawDisplayHandle> = .None) -> bgpu.Instance needs { Gpu, std.sys.Env } {
+    // It counts right by itself, and to have each of its draws checked takes longer than to draw them.
+    let how = bgpu_types.InstanceDescriptor { display, flags: bgpu_types.InstanceFlags.empty() }
+    bgpu.Instance.new(how.with_env())
+}
+/// What a device is to have for a [[Renderer]], as far as the adapter has it. It does without, but slower or with less. `is_timed`
+/// is whether it should tell how long it takes.
+pub fn needs_of(a: bgpu.Adapter, is_timed: bool = true) -> bgpu_types.DeviceDescriptor {
+    // Without the checks that [[instance_for]] leaves out, Direct3D is not told where such draws begin.
+    let wanted = if a.get_info().backend is .Dx12 { bgpu_types.Features {} } else { bgpu_types.Features.INDIRECT_FIRST_INSTANCE }
+    if is_timed { wanted = wanted.union(bgpu_types.Features.TIMESTAMP_QUERY) }
+    let limits = bgpu_types.Limits {}
+    limits.max_storage_buffer_binding_size = a.limits().max_storage_buffer_binding_size
+    limits.max_buffer_size = a.limits().max_buffer_size
+    bgpu_types.DeviceDescriptor { required_features: a.features().intersection(wanted), required_limits: limits }
+}
+
 const DEPTH: bgpu_types.TextureFormat = .Depth32Float
 const LIGHT: bgpu_types.TextureFormat = .Rgba16Float
 const TONED: bgpu_types.TextureFormat = .Rgba8Unorm
@@ -14,20 +32,31 @@ priv const BLOOMS: u64 = 7
 /// What a GPU binds at most if it is not asked for more, which is 1398101 things or 2796202 marks.
 priv const MOST: u64 = 1 << 27
 priv const MARK_SIZE: u64 = 48
+priv const DRAW_SIZE: u64 = 20
+/// All sides of all voxels of a chunk.
+priv const MESH_FACES: u32 = 6 << 15
+/// Whether the device can begin at any face with the same corners.
+priv fn has_corners(d: bgpu.Device) -> bool { d.as_core().downlevel_flags() & bgpu_types.DownlevelFlags.BASE_VERTEX != 0 }
+/// The corners of the two triangles of each face, for as many as a mesh can have at most.
+priv fn new_corners(d: bgpu.Device) -> bgpu.Buffer needs { Gpu } {
+    let corners: Vec<u32> = Vec.with_capacity(MESH_FACES.to_u64() * 6)
+    for face in 0..MESH_FACES { for k in [0u32, 1, 2, 0, 2, 3] { corners.push(face * 4 + k) } }
+    d.create_buffer_init(label: "corners", contents: bgpu.bytes_of(corners), usage: bgpu_types.BufferUsages.INDEX)
+}
 priv const RIPPLES_SIZE: u64 = (RIPPLES * RIPPLES).to_u64()
 
 /// A buffer that gets larger when it has to.
-@derive(Copy) priv struct Grown { buffer: bgpu.Buffer, size: u64 }
-priv fn new_grown(d: bgpu.Device, name: view str, size: u64) -> Grown needs { Gpu } {
-    let usage = bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.COPY_SRC
-    Grown { buffer: d.create_buffer(label: name.to_owned(), size: size, usage: usage), size }
+@derive(Copy) priv struct Grown { buffer: bgpu.Buffer, size: u64, usage: u64 }
+priv fn new_grown(d: bgpu.Device, name: view str, size: u64, usage: u64 = bgpu_types.BufferUsages.STORAGE) -> Grown needs { Gpu } {
+    Grown { buffer: d.create_buffer(label: name.to_owned(), size: size, usage: usage | bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.COPY_SRC), size, usage }
 }
 /// Whether it is another one now. `keeps` is whether what was in it is in the new one.
 priv fn Grown.fit(mut r: Grown, d: bgpu.Device, size: u64, keeps: bool) -> bool needs { Gpu } {
     if size <= r.size { return false }
     let more = r.size
     while more < size { more *= 2 }
-    let next = new_grown(d, "room", std.num.min(more, MOST))
+    // No more than can be bound.
+    let next = new_grown(d, "room", std.num.max(size, std.num.min(more, d.limits().max_storage_buffer_binding_size)), r.usage)
     if keeps {
         let e = d.create_command_encoder("more room")
         e.copy_buffer_to_buffer(r.buffer, 0, next.buffer, 0, .Some(r.size))
@@ -75,6 +104,11 @@ priv fn Grown.fit(mut r: Grown, d: bgpu.Device, size: u64, keeps: bool) -> bool 
 pub struct Renderer {
     priv faces: Grown
     priv objects: Grown
+    /// `.None` if the device lacks what they take: then each face has six vertices of its own.
+    priv corners: Option<bgpu.Buffer>
+    /// The draws of all passes, one after another, or `.None` if the device takes them one by one only.
+    priv draws: Option<Grown>
+    priv told: Vec<u8> = []
     priv world: bgpu.Buffer
     priv marks: Grown
     priv marks_size: bgpu.Buffer
@@ -104,7 +138,7 @@ pub struct Renderer {
     priv order: Order = Order {}
     pub shown: Shown = Shown {}
     priv watch: Option<Watch> = .None
-    /// How long the GPU took for one of the last frames, if the device can tell: see [[time_features]].
+    /// How long the GPU took for one of the last frames, if the device can tell: see [[needs_of]].
     pub took: Took = Took {}
 }
 
@@ -188,7 +222,8 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
     )
     let smooth_sampler = d.create_sampler(mag_filter: .Linear, min_filter: .Linear)
     Renderer {
-        faces, objects, world, marks, marks_size, world_layout, world_group: world_group(d, world_layout, world, faces, objects),
+        faces, objects, corners: if has_corners(d) { .Some(new_corners(d)) } else { .None },
+        draws: if has_corners(d) && d.features().contains(bgpu_types.Features.INDIRECT_FIRST_INSTANCE) { .Some(new_grown(d, "draws", 4096 * DRAW_SIZE, bgpu_types.BufferUsages.INDIRECT)) } else { .None }, world, marks, marks_size, world_layout, world_group: world_group(d, world_layout, world, faces, objects),
         which_layout, which, shadow_layout, shadows: make_shadows(d, shadow_layout, quality.shadows), flat_layout, flat_group: flat_group(d, flat_layout, marks, marks_size), picture_layout, tone_layout, water_layout, ripples, smooth_sampler,
         flat_pipeline, worldly: make_worldly(d, world_layout, which_layout, shadow_layout, water_layout, tone_layout, ""),
         bright_pipeline: cover(d, "bright", "$COMMON$COVER$BRIGHT", "fs", [.Some(world_layout), .Some(picture_layout)], LIGHT, .None),
@@ -201,7 +236,7 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
 
 /// `text` is the shader of the game.
 priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_layout: bgpu.BindGroupLayout, shadow_layout: bgpu.BindGroupLayout, water_layout: bgpu.BindGroupLayout, tone_layout: bgpu.BindGroupLayout, text: str) -> Worldly needs { Gpu } {
-    let own = text.clone()
+    let own = "$text\n${if has_corners(d) { INDEXED } else { PLAIN }}"
     for (name, usual) in HOOKS { if !text.contains(name) { own.push("\n$name$usual") } }
     let shadow_module_code = "$COMMON$own$FACES$SHADOW"
     let shadow_module = d.create_shader_module(label: "shadow", source: .Wgsl(shadow_module_code))
@@ -249,7 +284,8 @@ priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_l
 /// keeps the old one. It is WGSL, with any of these functions:
 ///
 /// ```wgsl
-/// // Moves what is in the world. Say in `Look.loose` how far the ground goes at most.
+/// // Moves what is in the world. Say in `Look.loose` how far the ground goes at most. It should not turn it: sides of the ground that
+/// // look away from the eye or the sun are not drawn.
 /// fn own_place(p: vec3<f32>, is_ground: bool) -> vec3<f32>
 /// // Colors a voxel before light falls on it. `cell` is which one it is, and `at` the very place.
 /// fn own_color(color: vec3<f32>, cell: vec3<f32>, at: vec3<f32>, is_ground: bool) -> vec3<f32>
@@ -398,7 +434,7 @@ priv fn sun_proj(c: Camera, sun: math.Vec3, near: f32, far: f32, aspect: f32, si
     // Moved by whole texels only, so that edges of shadows do not crawl.
     let texel = radius * 2.0 / size.to_f32()
     let (x, y) = ((p.x / texel).floor() * texel, (p.y / texel).floor() * texel)
-    math.Mat4.orthographic_rh_zo(x - radius, x + radius, y - radius, y + radius, -p.z - radius - 220.0, -p.z + radius).mul(to)
+    math.Mat4.orthographic_rh_zo(x - radius, x + radius, y - radius, y + radius, -p.z - radius - SUN_REACH, -p.z + radius).mul(to)
 }
 
 priv fn push_mat(mut out: Vec<u8>, m: math.Mat4) { for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis] { push_vec(mut out, c.x, c.y, c.z, c.w) } }
@@ -475,13 +511,21 @@ priv fn Renderer.regroup(mut r: Renderer, d: bgpu.Device) needs { Gpu } {
 /// Draws a scene on `to`, which has the size and the format that the renderer was told.
 pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.TextureView) needs { Gpu } {
     let suns = r.suns(s)
-    s.arrange(suns, r.aspect(), MOST / OBJECT_SIZE, mut r.order)
+    s.arrange(MOST / OBJECT_SIZE, mut r.order)
     let marks = std.num.min(s.ui.count(), MOST / MARK_SIZE)
     r.shown = Shown { things: s.count(), seen: r.order.seen, lights: r.order.lights.len(), left_out: r.order.left_out + (s.ui.count() - marks), unlit: r.order.unlit }
     d.write_buffer(r.world, 0, r.world_bytes(s, suns))
     if s.ripples is .Some(p) { d.write_buffer(r.ripples, 0, p.high) }
-    if r.objects.fit(d, r.order.objects.len(), false) { r.regroup(d) }
-    if r.order.count > 0 { d.write_buffer(r.objects.buffer, 0, r.order.objects) }
+    let size = r.order.count * OBJECT_SIZE
+    if r.objects.fit(d, size, false) { r.regroup(d) }
+    if r.order.count > 0 { d.write_buffer(r.objects.buffer, 0, r.order.objects[0..size]) }
+    if r.draws is .Some(was) {
+        r.told.clear()
+        for all in r.order.draws { for a in all { for x in [a.index_count, a.instance_count, a.first_index, a.base_vertex.to_u32(), a.first_instance] { r.told.push_u32_le(x) } } }
+        let draws = was
+        if draws.fit(d, r.told.len(), false) { r.draws = .Some(draws) }
+        if !r.told.is_empty() { d.write_buffer(draws.buffer, 0, r.told) }
+    }
     if marks > 0 {
         if r.marks.fit(d, marks * MARK_SIZE, false) {
             d.drop(r.flat_group)
@@ -498,7 +542,7 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
         pass.set_pipeline(r.worldly.shadow)
         pass.set_bind_group(0, r.world_group)
         pass.set_bind_group(1, r.which[i])
-        for b in r.order.batches { if b.is_shadow { draw_faces(mut pass, b, b.mesh.first, b.mesh.solid) } }
+        r.draw_pass(mut pass, i)
         pass.end(mut e)
     }
     let pass = e.begin_render_pass(
@@ -508,12 +552,12 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
     pass.set_bind_group(0, r.world_group)
     pass.set_bind_group(1, r.shadows.group)
     pass.set_pipeline(r.worldly.solid)
-    for b in r.order.batches { if b.is_seen && b.mesh.solid > 0 { draw_faces(mut pass, b, b.mesh.first, b.mesh.solid) } }
+    r.draw_pass(mut pass, SOLID_PASS)
     pass.set_pipeline(r.worldly.sky)
     pass.draw(0..3)
     pass.end(mut e)
 
-    let has_water = r.order.batches.any({ b => b.is_seen && b.mesh.water > 0 })
+    let has_water = !r.order.draws[WATER_PASS].is_empty()
     if has_water {
         let size = extent(scaled(r.width, r.quality), scaled(r.height, r.quality))
         for i in 0..2 { e.copy_texture_to_texture(.{ texture: t.all[i] }, .{ texture: t.all[i + 2] }, size) }
@@ -527,10 +571,10 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
     if has_water {
         over.set_pipeline(r.worldly.water)
         over.set_bind_group(2, t.water)
-        for b in r.order.batches { if b.is_seen && b.mesh.water > 0 { draw_faces(mut over, b, b.mesh.first + b.mesh.solid, b.mesh.water) } }
+        r.draw_pass(mut over, WATER_PASS)
     }
     over.set_pipeline(r.worldly.puff)
-    for b in r.order.batches { if b.is_seen && b.mesh.soft > 0 { draw_faces(mut over, b, b.mesh.first, b.mesh.soft) } }
+    r.draw_pass(mut over, DUST_PASS)
     over.end(mut e)
 
     cover_pass(mut e, t.blooms[0], CLEAR, r.bright_pipeline, [r.world_group, t.of_light], stamps(watch, 2, true, false))
@@ -558,7 +602,18 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
     let _ = d.submit([e.finish()])
 }
 
-@inline priv fn draw_faces(mut pass: bgpu.RenderPass, b: Batch, first: u32, count: u32) {
-    let from = first.to_u64() * 6
-    pass.draw(from..from + count.to_u64() * 6, b.first.to_u64()..(b.first + b.count).to_u64())
+/// Draws what a pass has of the scene.
+priv fn Renderer.draw_pass(r: Renderer, mut pass: bgpu.RenderPass, which: u64) {
+    let all = r.order.draws[which]
+    if all.is_empty() { return }
+    if r.corners is .Some(corners) { pass.set_index_buffer(corners, .Uint32) }
+    if r.draws is .Some(draws) {
+        let before: u64 = 0
+        for i in 0..which { before += r.order.draws[i].len() }
+        return pass.multi_draw_indexed_indirect(draws.buffer, before * DRAW_SIZE, all.len().to_u32())
+    }
+    for a in all {
+        let (things, from) = (a.first_instance.to_u64()..(a.first_instance + a.instance_count).to_u64(), a.base_vertex.to_u64() / 4 * 6)
+        if r.corners is .Some(_) { pass.draw_indexed(0..a.index_count.to_u64(), a.base_vertex, things) } else { pass.draw(from..from + a.index_count.to_u64(), things) }
+    }
 }

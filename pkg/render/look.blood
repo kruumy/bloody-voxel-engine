@@ -112,6 +112,7 @@ pub fn Look.lerp(a: Look, b: Look, much: f32) -> Look {
         let (from, to) = (a.part(i), b.part(i))
         out.set_part(i, from.add(to.sub(from).scale(much)))
     }
+    out.sun = out.sun.normalize_or_zero()
     out
 }
 
@@ -195,6 +196,8 @@ test "looks have all their parts, and go over into each other" {
         assert b.part(i).x == 3.0
     }
     assert a.lerp(b, 0.0) == a && a.lerp(b, 1.0) == b && (a.lerp(b, 0.5).air - 1.5009).abs() < 0.001 && a.lerp(b, 0.5).own.x == 1.5
+    b.sun = math.Vec3.Y
+    assert (a.lerp(b, 0.5).sun.length() - 1.0).abs() < 0.0001
 }
 
 test "a file of looks says what differs, and what is wrong with it" {

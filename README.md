@@ -65,7 +65,7 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as a `bv
   that are doomed out of every pool, also out of one that is added later. Pools inside of other structs it does not see.
 - **Liquids**: a material of the kind `water` in a `.sculpt` file is a spring wherever it is put, and `stream` digs a bed for it.
   `Terrain.pool` tells how deep a place is in it and where its current goes, `Terrain.splash` makes waves, and `Terrain.falls` has
-  where it lands, for mist and sound. What a chunk has from the start goes in with `Chunk.pour`.
+  where it lands, for mist and sound. What a column has from the start goes in with `Column.pour`.
 - **Lamps**: `Scene.light` puts a `bve.render.Light` into a frame. There can be 128 near the camera, and they throw no shadows.
 - **How the world looks** is a `bve.render.Look`: light, sky, mist, bloom, wind, grain, outlines, water. A game can keep its looks
   in a JSON file (`read_looks`), and blend them (`Look.lerp`). What a look cannot do, a shader of its own can: `Setup.shader` names a

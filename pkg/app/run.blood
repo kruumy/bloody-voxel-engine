@@ -59,13 +59,13 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
 
     let window = bve.platform.open_window(s.title, s.width, s.height)?
     defer window.close()
-    let instance = bgpu.Instance.from_env(window.handle().display)
+    let instance = bve.render.instance_for(window.handle().display)
     defer instance.close()
     let surface = instance.create_surface(window.handle())?
     defer surface.close()
     let adapter = instance.request_adapter(power_preference: .HighPerformance, compatible_surface: .Some(surface))?
     defer adapter.close()
-    let device = adapter.request_device(required_features: if is_dev { bve.render.time_features(adapter) } else { bgpu_types.Features {} })?
+    let device = adapter.request_device(bve.render.needs_of(adapter, is_dev))?
     defer device.close()
     let (width, height) = window.size()
     let .Some(config) = surface.get_default_config(adapter, width, height) else { fail Trouble { message: "nothing can be drawn in this window" } }
@@ -74,7 +74,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
     config.desired_maximum_frame_latency = 1
     surface.configure(device, config)
     let r = renderer_for(s, files, device, config.width, config.height, format)?
-    let meshes = bve.render.Store.new()
+    let meshes = bve.render.Store.new_for(device)
     let scene = bve.render.Scene.new()
     let mixer = bve.sound.Mixer.new()
     let speaker = bve.platform.Speaker.open()
@@ -89,7 +89,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
     let pace: f64 = 0.016
     let is_synced = true
     let wants: Vec<Want> = []
-    let (frames, slowest): (u64, f64) = (0, 0.0)
+    let (frames, slowest, all): (u64, f64, Cost) = (0, 0.0, Cost {})
     let began = last
     while window.is_open() && !script.is_ended {
         while window.next_event() is .Some(e) {
@@ -130,8 +130,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
         let passed = ((now - last).to_f64() / 1000000000.0).min(0.1)
         last = now
         pace += (passed - pace) * 0.05
-        // The first ones make the world.
-        if frames > 30 { slowest = slowest.max(passed) }
+        if frames > FIRST_FRAMES { slowest = slowest.max(passed) }
 
         let cost = Cost {}
         let goes = tools.begin(mut hands.devices, passed, length)
@@ -188,6 +187,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
         cost.send = lap(mut since)
         cost.gpu = r.took
         tools.took(cost)
+        if frames > FIRST_FRAMES { all = all.add(cost) }
         frame.present(surface, device)
         frames += 1
     }
@@ -197,7 +197,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
         if !wrong.is_empty() { bve.platform.tell(s.title, wrong) }
     }
     hands.close(window)
-    !is_scripted || script.finish(step, "$step steps and $frames frames in ${short(seconds.to_f32())} s, the slowest of ${short((slowest * 1000.0).to_f32())} ms")
+    !is_scripted || script.finish(step, "$step steps and $frames frames in ${short(seconds.to_f32())} s, the slowest of ${short((slowest * 1000.0).to_f32())} ms; on average one took, in ms: ${all.over(frames.saturating_sub(FIRST_FRAMES + 1)).to_text()}")
 }
 
 /// What there was no room for, if anything.
@@ -207,4 +207,6 @@ priv fn left_out(r: bve.render.Renderer, meshes: bve.render.Store, m: bve.sound.
     if all.is_empty() { "" } else { "  LEFT OUT: ${std.text.join(all, ", ")}" }
 }
 
+/// So many frames make the world, and do not count for how long one takes.
+priv const FIRST_FRAMES: u64 = 30
 priv const WHITE: math.Vec4 = math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }

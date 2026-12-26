@@ -106,11 +106,11 @@ priv fn check<G: Game>(mut g: G, s: Setup) -> bool needs { System } fails { Trou
     all.all({ x => x.1.is_empty() })
 }
 priv fn check_shader(bytes: [u8]) -> str needs { System } fails { bgpu.Error } {
-    let instance = bgpu.Instance.from_env()
+    let instance = bve.render.instance_for()
     defer instance.close()
     let adapter = instance.request_adapter()?
     defer adapter.close()
-    let device = adapter.request_device()?
+    let device = adapter.request_device(bve.render.needs_of(adapter, false))?
     defer device.close()
     let r = bve.render.Renderer.new(device, 64, 64, .Rgba8Unorm)
     r.take_shader(device, std.text.from_utf8_lossy(bytes))

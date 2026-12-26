@@ -26,20 +26,22 @@ fn play_script<G: Game, T: Tools<G>>(mut g: G, s: Setup, mut tools: T, move scri
     let files = Files.find()?
     read_files(mut g, s, files)?
 
-    let instance = bgpu.Instance.from_env()
+    let instance = bve.render.instance_for()
     defer instance.close()
     let adapter = instance.request_adapter(power_preference: .HighPerformance)?
     defer adapter.close()
-    let device = adapter.request_device(required_features: bve.render.time_features(adapter))?
+    let device = adapter.request_device(bve.render.needs_of(adapter))?
     defer device.close()
     let r = renderer_for(s, files, device, width, height, .Rgba8Unorm)?
-    let meshes = bve.render.Store.new()
+    let meshes = bve.render.Store.new_for(device)
     let scene = bve.render.Scene.new()
     let mixer = bve.sound.Mixer.new()
     let heard: Vec<f32> = []
     let frames = (bve.sound.RATE / s.steps).to_u64()
     let step: u64 = 0
     let (all, drawn, timed, gpu): (Cost, u64, u64, f32) = (Cost {}, 0, 0, 0.0)
+    // The first step makes the world, so the slowest is that of the others.
+    let (first, slowest, slowest_at): (f32, f32, u64) = (0.0, 0.0, 0)
     let began = std.sys.Clock.now()
     while !script.is_over() {
         script.act(mut a)
@@ -47,6 +49,11 @@ fn play_script<G: Game, T: Tools<G>>(mut g: G, s: Setup, mut tools: T, move scri
         advance(mut g, mut a, mut mixer, mut cost, 1.0 / s.steps.to_f32())
         all.step += cost.step
         all.ground += cost.ground
+        let took = cost.step + cost.ground
+        if step == 0 { first = took } else if took > slowest {
+            slowest = took
+            slowest_at = step
+        }
         tools.stepped(mut g)
         for x in mixer.mix(frames) { heard.push(x) }
         while script.look(mut g, mut tools, step) is .Some(want) {
@@ -74,7 +81,7 @@ fn play_script<G: Game, T: Tools<G>>(mut g: G, s: Setup, mut tools: T, move scri
         step += 1
     }
     let (n, seen) = (std.num.max(step, 1).to_f32(), std.num.max(drawn, 1).to_f32())
-    print("a step took ${short(all.step / n)} ms, with ${short(all.ground / n)} ms more for the ground, and a picture ${short(all.scene / seen)} ms to set up${if timed > 0 { " and ${short(gpu / timed.to_f32())} ms on the GPU" } else { "" }}")
+    print("a step took ${short(all.step / n)} ms, with ${short(all.ground / n)} ms more for the ground; the first took ${short(first)} ms, and the slowest after it ${short(slowest)} ms, at $slowest_at; a picture took ${short(all.scene / seen)} ms to set up${if timed > 0 { " and ${short(gpu / timed.to_f32())} ms on the GPU" } else { "" }}")
     script.finish(step, "$step steps in ${(std.sys.Clock.now() - began) / 1000000} ms")
 }
 

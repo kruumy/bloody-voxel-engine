@@ -57,7 +57,16 @@ const HOOKS: [(str, str); 5] = [
     ("fn own_picture(", "color: vec3<f32>, uv: vec2<f32>, pixel: vec2<i32>) -> vec3<f32> { return color; }"),
 ]
 
-/// Pulls the faces of `bve.voxel` out of a buffer: six vertices each, placed by the object that the instance names.
+/// Which corner a vertex is, four for each face: as an index has it, or by counting the vertices of its two triangles.
+const INDEXED: str = "fn nth_corner(vertex: u32) -> u32 { return vertex; }"
+const PLAIN: str = "
+fn nth_corner(vertex: u32) -> u32 {
+    let i = vertex % 6u;
+    return vertex / 6u * 4u + select(i, select(i - 2u, 0u, i == 3u), i > 2u);
+}
+"
+
+/// Pulls the faces of `bve.voxel` out of a buffer, placed by the object that the instance names.
 const FACES: str = "
 struct Object {
     row0: vec4<f32>, row1: vec4<f32>, row2: vec4<f32>,
@@ -70,8 +79,9 @@ struct Object {
 
 struct Corner { local: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, light: f32, look: u32, kind: u32 };
 
-fn corner_of(vertex: u32) -> Corner {
-    let face = faces[vertex / 6u];
+fn corner_of(nth: u32) -> Corner {
+    let vertex = nth_corner(nth);
+    let face = faces[vertex / 4u];
     let d = (face.x >> 15u) & 7u;
     var size = vec2<f32>(f32((face.x >> 18u) & 31u) + 1.0, f32((face.x >> 23u) & 31u) + 1.0);
     var l = vec4<u32>(face.y & 3u, (face.y >> 2u) & 3u, (face.y >> 4u) & 3u, (face.y >> 6u) & 3u);
@@ -84,11 +94,10 @@ fn corner_of(vertex: u32) -> Corner {
         l = vec4<u32>(low & 15u, (low >> 4u) & 15u, (low >> 8u) & 15u, low >> 12u);
     } else if (kind == 3u) { l = vec4<u32>(face.y & 7u); }
     // The two triangles share the diagonal along which the light is more even.
-    var order = array<u32, 6>(0u, 1u, 2u, 0u, 2u, 3u);
-    if (l.x + l.z < l.y + l.w) { order = array<u32, 6>(1u, 2u, 3u, 1u, 3u, 0u); }
-    var i = vertex % 6u;
-    if (d == 1u || d == 3u || d == 4u) { i = 5u - i; }
-    let c = order[i];
+    var c = vertex & 3u;
+    if (d == 1u || d == 3u || d == 4u) { c = 2u - c; }
+    if (l.x + l.z < l.y + l.w) { c += 1u; }
+    c &= 3u;
     let far_side = vec2<f32>(select(0.0, 1.0, c == 1u || c == 2u), select(0.0, 1.0, c >= 2u));
     // A little larger than it is, or the sky would shine through where a long edge meets short ones.
     let uv = far_side * size + (far_side - 0.5) * 0.006;

@@ -16,6 +16,8 @@ namespace bve.voxel
 
 priv const SLOPED: u32 = 1 << 31
 
+/// Which way it looks, in the order -x +x -y +y -z +z. Those of a mesh that are solid come in this order.
+@inline pub fn Face.side(f: Face) -> u64 { (f.place >> 15 & 7).to_u64() }
 /// Its lowest corner and its highest.
 pub fn Face.bounds(f: Face) -> (math.Vec3, math.Vec3) {
     let (x, y, z) = ((f.place & 31).to_f32(), (f.place >> 5 & 31).to_f32(), (f.place >> 10 & 31).to_f32())
@@ -31,106 +33,168 @@ pub fn Face.bounds(f: Face) -> (math.Vec3, math.Vec3) {
 pub struct Mesh { pub solid: Vec<Face> = [], pub water: Vec<Face> = [] }
 pub fn Mesh.is_empty(m: Mesh) -> bool { m.solid.is_empty() && m.water.is_empty() }
 
-/// With one voxel more on each side than what is meshed.
+/// Voxels along each side of what is meshed, with one more on each side, and how many are in one layer of them.
 priv const PAD: i32 = 34
-priv const PADDED: u64 = 39304
-@inline priv fn pad_index(x: i32, y: i32, z: i32) -> u64 { ((y + 1) * PAD * PAD + (z + 1) * PAD + x + 1).to_u64() }
+priv const LAYER: u64 = 1156
 
-/// The voxels to mesh, with those around them, and how their liquids are, if any flows.
-pub struct Padded {
+/// Which column of chunks, counted in chunks from the origin.
+@derive(Copy, Eq, Hash, Show) pub struct ColumnAt { pub x: i32, pub z: i32 }
+/// How far it is to another, squared.
+@inline pub fn ColumnAt.away(a: ColumnAt, b: ColumnAt) -> i32 { (a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z) }
+/// The chunk of a column that is so high.
+@inline pub fn ColumnAt.chunk(c: ColumnAt, y: i32) -> ChunkAt { ChunkAt { x: c.x, y, z: c.z } }
+
+/// Chunks on top of each other to be filled and meshed, with one voxel more on each side, on which it depends what of them is seen.
+/// Above and below them there is nothing.
+pub struct Column {
+    /// The first voxel to fill along x, y and z, and the first behind the last.
+    pub from: [i32; 3]
+    pub end: [i32; 3]
+    /// The lowest that it has, filled or not.
+    priv low: i32
+    /// By x, then z, then y.
     priv cells: Vec<u16>
+    /// How its liquids are, as `Wet.bits`, or nothing if all of them are springs that lie still.
     priv wet: Vec<u32> = []
     /// Whether liquids have a surface that is lower than their voxel. Those of models are glass.
-    priv has_surface: bool = false
+    priv has_surface: bool = true
+}
+/// So many chunks from a voxel on.
+priv fn Column.of(x: i32, y: i32, z: i32, count: i32) -> Column {
+    Column { from: [x - 1, y - 1, z - 1], end: [x + 33, y + count * 32 + 1, z + 33], low: y - 1, cells: Vec.filled((count * 32 + 2).to_u64() * LAYER, AIR) }
+}
+/// The chunks of a column from `lowest` to `highest`, with nothing in them.
+pub fn Column.empty(at: ColumnAt, lowest: i32, highest: i32) -> Column {
+    let c = Column.of(at.x * 32, lowest * 32, at.z * 32, highest - lowest + 1)
+    c.from[1] += 1
+    c.end[1] -= 1
+    c
+}
+@inline @overflow(wrap) fn Column.index(c: Column, x: i32, y: i32, z: i32) -> u64 { ((y - c.low) * PAD * PAD + (z - c.from[2]) * PAD + x - c.from[0]).to_u64() }
+
+/// Puts a voxel somewhere from `from` on and before `end`. A liquid is a spring there.
+@inline pub fn Column.set(mut c: Column, x: i32, y: i32, z: i32, voxel: u16) {
+    let i = c.index(x, y, z)
+    c.cells[i] = voxel
+    if !c.wet.is_empty() { c.wet[i] = 0 }
+}
+/// The same for all from `x` on and before `end` along x.
+@inline pub fn Column.set_row(mut c: Column, x: i32, end: i32, y: i32, z: i32, voxel: u16) {
+    let from = c.index(x, y, z)
+    for i in from..from + (end - x).to_u64() { c.cells[i] = voxel }
+    if !c.wet.is_empty() { for i in from..from + (end - x).to_u64() { c.wet[i] = 0 } }
+}
+/// The same for a liquid that is not a spring.
+pub fn Column.pour(mut c: Column, x: i32, y: i32, z: i32, voxel: u16, wet: Wet) {
+    c.set(x, y, z, voxel)
+    if c.wet.is_empty() {
+        if wet.bits == 0 { return }
+        c.wet = Vec.filled(c.cells.len(), 0u32)
+    }
+    c.wet[c.index(x, y, z)] = wet.bits
+}
+@inline pub fn Column.holds(c: Column, x: i32, y: i32, z: i32) -> bool { x >= c.from[0] && x < c.end[0] && y >= c.from[1] && y < c.end[1] && z >= c.from[2] && z < c.end[2] }
+
+/// The voxels of one of its chunks alone, counted from the lowest.
+pub fn Column.chunk(c: Column, n: u64) -> Chunk {
+    let out = Chunk.empty()
+    let is_wet = false
+    for row in 0..1024u64 {
+        let from = (n * 32 + 1 + (row >> 5)) * LAYER + ((row & 31) + 1) * 34 + 1
+        out.cells.items.copy_from_slice(row * 32, c.cells, from, 32)
+        if !c.wet.is_empty() { for i in from..from + 32 { is_wet = is_wet || c.wet[i] != 0 } }
+    }
+    if is_wet {
+        out.wet = Vec.filled(CELLS, 0u32)
+        for row in 0..1024u64 { out.wet.items.copy_from_slice(row * 32, c.wet, (n * 32 + 1 + (row >> 5)) * LAYER + ((row & 31) + 1) * 34 + 1, 32) }
+    }
+    for v in out.cells { if v != AIR { out.filled += 1 } }
+    out
 }
 
 /// The voxels of a chunk, with those around it.
-pub fn Grid.padded(g: Grid, at: ChunkAt) -> Padded {
-    let (x, y, z) = (at.x * 32, at.y * 32, at.z * 32)
-    Padded { cells: g.gather(x, y, z, 0u16) { c, i => c.cells[i] }, wet: if g.is_wet_about(at) { g.gather(x, y, z, 0u32) { c, i => c.wet_at(i).bits } } else { [] }, has_surface: true }
+pub fn Grid.padded(g: Grid, at: ChunkAt) -> Column {
+    let c = Column.of(at.x * 32, at.y * 32, at.z * 32, 1)
+    c.take(g, c.from, c.end)
+    c
 }
 /// The same, from any voxel on, for a model.
-pub fn Grid.padded_from(g: Grid, x0: i32, y0: i32, z0: i32) -> Padded { Padded { cells: g.gather(x0, y0, z0, 0u16) { c, i => c.cells[i] } } }
-
-/// Whether a liquid flows in a chunk or in one that touches it.
-priv fn Grid.is_wet_about(g: Grid, at: ChunkAt) -> bool {
-    for y in at.y - 1..at.y + 2 { for z in at.z - 1..at.z + 2 { for x in at.x - 1..at.x + 2 {
-        if g.chunk(ChunkAt { x, y, z }) is .Some(c) { if !c.wet.is_empty() { return true } }
-    } } }
-    false
+pub fn Grid.padded_from(g: Grid, x: i32, y: i32, z: i32) -> Column {
+    let c = Column.of(x, y, z, 1)
+    c.has_surface = false
+    c.take(g, c.from, c.end)
+    c
 }
 
-/// What `of` says of each voxel, and `none` where there is no chunk.
-priv fn Grid.gather<T: std.Copy>(g: Grid, x0: i32, y0: i32, z0: i32, move none: T, of: (Chunk, u64) -> T) -> Vec<T> {
-    let out: Vec<T> = Vec.filled(PADDED, move none)
-    for cy in (y0 - 1) >> 5..((y0 + 32) >> 5) + 1 {
-        for cz in (z0 - 1) >> 5..((z0 + 32) >> 5) + 1 {
-            for cx in (x0 - 1) >> 5..((x0 + 32) >> 5) + 1 {
-                let .Some(c) = g.chunk(ChunkAt { x: cx, y: cy, z: cz }) else { continue }
-                let (ax, bx) = overlap(cx, x0)
-                let (ay, by) = overlap(cy, y0)
-                let (az, bz) = overlap(cz, z0)
-                for y in ay..by {
-                    for z in az..bz {
-                        for x in ax..bx { out[pad_index(x - x0, y - y0, z - z0)] = of(c, cell_index(x, y, z)) }
+/// Has what a grid has from one voxel on and before another, whatever was there.
+pub fn Column.replace(mut c: Column, g: Grid, from: [i32; 3], end: [i32; 3]) {
+    for y in from[1]..end[1] { for z in from[2]..end[2] { c.set_row(from[0], end[0], y, z, AIR) } }
+    c.take(g, from, end)
+}
+/// The same where there is nothing yet.
+priv fn Column.take(mut c: Column, g: Grid, from: [i32; 3], end: [i32; 3]) {
+    for cy in from[1] >> 5..(end[1] - 1 >> 5) + 1 {
+        for cz in from[2] >> 5..(end[2] - 1 >> 5) + 1 {
+            for cx in from[0] >> 5..(end[0] - 1 >> 5) + 1 {
+                let .Some(own) = g.chunk(ChunkAt { x: cx, y: cy, z: cz }) else { continue }
+                let (x0, x1) = (std.num.max(cx * 32, from[0]), std.num.min(cx * 32 + 32, end[0]))
+                let count = (x1 - x0).to_u64()
+                for y in std.num.max(cy * 32, from[1])..std.num.min(cy * 32 + 32, end[1]) {
+                    for z in std.num.max(cz * 32, from[2])..std.num.min(cz * 32 + 32, end[2]) {
+                        let (to, i) = (c.index(x0, y, z), cell_index(x0, y, z))
+                        c.cells.items.copy_from_slice(to, own.cells, i, count)
+                        if own.wet.is_empty() { continue }
+                        // It is large, and most often nothing flows where two chunks meet.
+                        if c.wet.is_empty() && own.wet[i..i + count].any({ w => w != 0 }) { c.wet = Vec.filled(c.cells.len(), 0u32) }
+                        if !c.wet.is_empty() { c.wet.items.copy_from_slice(to, own.wet, i, count) }
                     }
                 }
             }
         }
     }
-    out
 }
-
-/// What a chunk has of the padded range that starts before `from`.
-priv fn overlap(chunk: i32, from: i32) -> (i32, i32) { (std.num.max(chunk * 32, from - 1), std.num.min(chunk * 32 + 32, from + 33)) }
 
 /// For each direction: the way out, and the ways along which width and height go.
 priv const OUT: [[i32; 3]; 6] = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]]
-priv const ALONG_U: [[i32; 3]; 6] = [[0, 0, 1], [0, 0, 1], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0]]
-priv const ALONG_V: [[i32; 3]; 6] = [[0, 1, 0], [0, 1, 0], [0, 0, 1], [0, 0, 1], [0, 1, 0], [0, 1, 0]]
-
 @inline priv fn step_of(d: [i32; 3]) -> i64 { (d[1] * PAD * PAD + d[2] * PAD + d[0]).to_i64() }
+@inline priv fn ahead_of(at: u64, d: u64) -> u64 { (at.to_i64() + step_of(OUT[d])).to_u64() }
 @inline priv fn kind_bits(k: Kind) -> u32 { match k { .Solid => 0, .Glow => 1, .Leaf => 2, .Water => 3, .Clear => 0 } }
 
-/// The light of a corner: 3 if nothing is near, 0 if it is a nook.
-@inline
-priv fn corner(a: bool, b: bool, c: bool) -> u32 {
-    if a && b { return 0 }
-    (if a { 0u32 } else { 1 }) + (if b { 0u32 } else { 1 }) + (if c { 0u32 } else { 1 })
-}
-
-priv fn Padded.wet_at(p: Padded, at: i64) -> Wet { if p.wet.is_empty() { Wet {} } else { Wet { bits: p.wet[at.to_u64()] } } }
+priv fn Column.wet_at(c: Column, at: u64) -> Wet { if c.wet.is_empty() { Wet {} } else { Wet { bits: c.wet[at] } } }
 
 /// How low the surface of a liquid is at its corners: 0 where it goes on above.
-priv fn Padded.drops(p: Padded, at: i64) -> [u32; 4] {
-    if !p.has_surface { return [0; 4] }
-    let above = at + step_of(OUT[3])
-    if p.cells[above.to_u64()] != p.cells[at.to_u64()] { return p.wet_at(at).drops() }
+priv fn Column.drops(c: Column, at: u64) -> [u32; 4] {
+    if !c.has_surface { return [0; 4] }
+    let above = at + LAYER
+    if c.cells[above] != c.cells[at] { return c.wet_at(at).drops() }
     // What slopes above it can come down into it.
-    let d = p.wet_at(above).drops()
-    for c in 0..4 { d[c] = if d[c] > PARTS { d[c] - PARTS } else { 0 } }
+    let d = c.wet_at(above).drops()
+    for k in 0..4 { d[k] = if d[k] > PARTS { d[k] - PARTS } else { 0 } }
     d
 }
 /// For each side, which of [[CORNERS]] it has at its start and at its end.
 priv const ENDS: [[u64; 2]; 6] = [[0, 3], [1, 2], [0, 0], [0, 0], [0, 1], [3, 2]]
 
 /// What the face of a liquid has for `look`, and above that how low it is at its corners if it slopes, or 0 if nothing of it is to be
-/// seen. `is_step` is for a side behind which the liquid goes on.
-priv fn Padded.look(p: Padded, at: i64, d: u64, is_step: bool, color: u32, is_opaque: [bool]) -> u64 {
-    let ahead = at + step_of(OUT[d])
-    let drops = p.drops(at)
+/// seen.
+priv fn Column.look(c: Column, at: u64, d: u64, t: Traits) -> u64 {
+    let (voxel, ahead) = (c.cells[at], ahead_of(at, d))
+    // Where it goes on lower, it can be seen from the side.
+    let is_step = c.cells[ahead] == voxel && d != 2 && d != 3
+    if !is_step && (c.cells[ahead] == voxel || t.is(c.cells[ahead], HIDES)) { return 0 }
+    let drops = c.drops(at)
     if d == 2 { drops = [0; 4] } else if d != 3 {
         let (from, to) = (drops[ENDS[d][0]], drops[ENDS[d][1]])
         if from >= PARTS && to >= PARTS { return 0 }
         if is_step {
-            let next = p.drops(ahead)
+            let next = c.drops(ahead)
             if next[ENDS[d ^ 1][0]] <= from && next[ENDS[d ^ 1][1]] <= to { return 0 }
         }
         drops = if from == to { [from; 4] } else { [0, 0, to, from] }
     }
     let banks: u32 = 0
-    for (i, side) in [(0u32, 0u64), (1, 1), (2, 4), (3, 5)] { if is_opaque[p.cells[(at + step_of(OUT[side])).to_u64()].to_u64()] { banks |= 1u32 << i } }
-    let current = p.wet_at(at).bits >> 4 & 0xFF
+    for (i, side) in [(0u32, 0u64), (1, 1), (2, 4), (3, 5)] { if t.is(c.cells[ahead_of(at, side)], HIDES | LEAF) { banks |= 1u32 << i } }
+    let (current, color) = (c.wet_at(at).bits >> 4 & 0xFF, (t.looks[voxel.to_u64()] >> 8 & 0xFF_FFFF).to_u32())
     let look = WET | ((color >> 19 & 31) << 27 | (color >> 10 & 63) << 21 | (color >> 3 & 31) << 16 | current << 3 | banks << 11).to_u64()
     if drops == [drops[0]; 4] && drops[0] < PARTS { return look | drops[0].to_u64() }
     look | SLOPES | (drops[0] | drops[1] << 4 | drops[2] << 8 | drops[3] << 12).to_u64() << 34
@@ -140,63 +204,160 @@ priv const SHOWN: u64 = 1 << 63
 priv const WET: u64 = SHOWN | 3 << 32
 priv const SLOPES: u64 = 1 << 62
 
-/// Makes the faces of what [[Grid.padded]] gave. Those that touch and look the same become one.
-pub fn mesh(p: Padded, palette: Palette) -> Mesh {
-    let cells = p.cells.view_of()
-    let out = Mesh {}
-    let is_liquid: Vec<bool> = [palette.material(i.to_u16()).kind is .Water for i in 0..palette.len()]
-    let is_opaque: Vec<bool> = [i > 0 && !(palette.material(i.to_u16()).kind is .Water | .Clear) for i in 0..palette.len()]
-    // Leaves sway, and what they grow on has to be there behind them.
-    let is_leaf: Vec<bool> = [palette.material(i.to_u16()).kind is .Leaf for i in 0..palette.len()]
-    // What each cell of a slice shows: its place bits above its look, or 0 for nothing.
-    let mask: [u64; 1024] = [0; 1024]
-    for d in 0..6 {
-        let (n, u, v) = (OUT[d], ALONG_U[d], ALONG_V[d])
-        let (to_n, to_u, to_v) = (step_of(n), step_of(u), step_of(v))
-        for s in 0i32..32 {
-            let shown: u32 = 0
-            for j in 0i32..32 {
-                for i in 0i32..32 {
-                    let k = (j * 32 + i).to_u64()
-                    mask[k] = 0
-                    let at = pad_index(slice_x(d, s, i), slice_y(d, s, j), slice_z(d, s, i, j)).to_i64()
-                    let voxel = cells[at.to_u64()]
-                    if !palette.is_shown(voxel) { continue }
-                    let ahead = cells[(at + to_n).to_u64()]
-                    // Where a liquid goes on lower, it can be seen from the side.
-                    let is_step = ahead == voxel && is_liquid[voxel.to_u64()] && n[1] == 0
-                    if (ahead == voxel && !is_step) || (is_opaque[ahead.to_u64()] && (is_leaf[voxel.to_u64()] || !is_leaf[ahead.to_u64()])) { continue }
-                    let m = palette.material(voxel)
-                    if is_liquid[voxel.to_u64()] {
-                        mask[k] = p.look(at, d, is_step, m.color, is_opaque)
-                        if mask[k] != 0 { shown += 1 }
-                        continue
-                    }
-                    shown += 1
-                    let light: u32 = 0xFF
-                    if is_opaque[voxel.to_u64()] {
-                        let f = at + to_n
-                        let left = is_opaque[cells[(f - to_u).to_u64()].to_u64()]
-                        let right = is_opaque[cells[(f + to_u).to_u64()].to_u64()]
-                        let down = is_opaque[cells[(f - to_v).to_u64()].to_u64()]
-                        let up = is_opaque[cells[(f + to_v).to_u64()].to_u64()]
-                        light = corner(left, down, is_opaque[cells[(f - to_u - to_v).to_u64()].to_u64()])
-                            | corner(right, down, is_opaque[cells[(f + to_u - to_v).to_u64()].to_u64()]) << 2
-                            | corner(right, up, is_opaque[cells[(f + to_u + to_v).to_u64()].to_u64()]) << 4
-                            | corner(left, up, is_opaque[cells[(f - to_u + to_v).to_u64()].to_u64()]) << 6
-                    }
-                    mask[k] = SHOWN | kind_bits(m.kind).to_u64() << 32 | m.color.to_u64() << 8 | light.to_u64()
-                }
-            }
-            if shown > 0 { merge(mut mask, d.to_u32(), s, mut out) }
-        }
+/// What of a material matters here: whether it hides what is behind it, sways, or flows. Leaves sway, and hide only each other: what
+/// they grow on has to be there behind them.
+priv const HIDES: u8 = 1
+priv const LEAF: u8 = 2
+priv const LIQUID: u8 = 4
+/// For each voxel these, and what its faces look like without their light. `others` are those that do not hide.
+priv struct Traits { kinds: Vec<u8> = [0], looks: Vec<u64> = [0], others: Vec<u16> = [] }
+priv fn Traits.of(p: Palette) -> Traits {
+    let t = Traits {}
+    for i in 1..p.len() {
+        let m = p.material(i.to_u16())
+        t.kinds.push(match m.kind { .Solid | .Glow => HIDES, .Leaf => LEAF, .Water => LIQUID, .Clear => 0 })
+        if t.kinds[i] != HIDES { t.others.push(i.to_u16()) }
+        t.looks.push(SHOWN | kind_bits(m.kind).to_u64() << 32 | m.color.to_u64() << 8)
     }
+    t
+}
+@inline priv fn Traits.is(t: Traits, voxel: u16, kinds: u8) -> bool { t.kinds[voxel.to_u64()] & kinds != 0 }
+
+/// The light of the corners of a face, by which of the nine voxels before it are there: 3 if nothing is near, 0 if it is a nook.
+priv fn light_of(near: u64) -> u64 {
+    let (at, out): ([u64; 9], u64) = ([0; 9], 0)
+    for i in 0..9u64 { at[i] = near >> i & 1 }
+    for (i, a, b, c) in [(0u64, 3u64, 1u64, 0u64), (2, 5, 1, 2), (4, 5, 7, 8), (6, 3, 7, 6)] { out |= (if at[a] + at[b] == 2 { 0 } else { 3 - at[a] - at[b] - at[c] }) << i }
     out
 }
 
-@inline priv fn slice_x(d: u64, s: i32, i: i32) -> i32 { if d < 2 { s } else { i } }
-@inline priv fn slice_y(d: u64, s: i32, j: i32) -> i32 { if d == 2 || d == 3 { s } else { j } }
-@inline priv fn slice_z(d: u64, s: i32, i: i32, j: i32) -> i32 { if d < 2 { i } else { if d < 4 { j } else { s } } }
+/// Turns a square of bits, so that rows become columns.
+priv fn turn(mut a: [u32; 32]) {
+    let (j, m): (u32, u32) = (16, 0xFFFF)
+    while j != 0 {
+        let k: u32 = 0
+        while k < 32 {
+            let (p, q) = (k.to_u64(), (k + j).to_u64())
+            let x = (a[p] >> j ^ a[q]) & m
+            a[p] ^= x << j
+            a[q] ^= x
+            k = (k + j + 1) & ~j
+        }
+        j >>= 1
+        m ^= m << j
+    }
+}
+
+/// Makes the faces of one of its chunks, counted from the lowest. Those that touch and look the same become one.
+///
+/// It goes by whole rows of voxels, with a bit for each, so that it takes hardly any time but for the faces that there are.
+pub fn mesh(c: Column, palette: Palette, n: u64 = 0) -> Mesh {
+    let out = Mesh {}
+    let t = Traits.of(palette)
+    let first = n * 32 * LAYER
+    // What hides, leaves, and both, by rows along x.
+    let (hard, leaf, there): ([u64; 1156], [u64; 1156], [u64; 1156]) = ([0; 1156], [0; 1156], [0; 1156])
+    let (some, all) = (0u8, 0u64)
+    for r in 0..LAYER {
+        let from = first + r * 34
+        let row = c.cells.view_of()[from..from + 34]
+        let air = bits_of(row, AIR)
+        if air == ALL { continue }
+        let other: u64 = 0
+        for voxel in t.others {
+            let bits = bits_of(row, voxel)
+            if bits == 0 { continue }
+            other |= bits
+            some |= t.kinds[voxel.to_u64()]
+            if t.is(voxel, LEAF) { leaf[r] |= bits }
+        }
+        hard[r] = ~(air | other) & ALL
+        there[r] = hard[r] | leaf[r]
+        all |= there[r]
+    }
+    let mask: [u64; 1024] = [0; 1024]
+    if all != 0 { for d in 0..6u64 {
+        // Which voxels show this side: 32 slices of 32 rows.
+        let rows: [[u32; 32]; 32] = [[0; 32]; 32]
+        let shown: u32 = 0
+        for a in 0..32u64 {
+            let line: [u32; 32] = [0; 32]
+            for b in 0..32u64 {
+                let r = if d < 4 { (a + 1) * 34 + b + 1 } else { (b + 1) * 34 + a + 1 }
+                if there[r] == 0 { continue }
+                let (next, next_there) = match d { 0 => (hard[r] << 1, there[r] << 1), 1 => (hard[r] >> 1, there[r] >> 1), 2 => (hard[r - 34], there[r - 34]), 3 => (hard[r + 34], there[r + 34]), 4 => (hard[r - 1], there[r - 1]), _ => (hard[r + 1], there[r + 1]) }
+                line[b] = ((hard[r] & ~next | leaf[r] & ~next_there) >> 1).to_u32()
+            }
+            if d < 2 {
+                turn(mut line)
+                for s in 0..32u64 { if line[s] != 0 {
+                    rows[s][a] = line[s]
+                    shown |= 1u32 << s.to_u32()
+                } }
+            } else {
+                for b in 0..32u64 { if line[b] != 0 {
+                    rows[a][b] = line[b]
+                    shown |= 1u32 << a.to_u32()
+                } }
+            }
+        }
+        while shown != 0 {
+            let s = shown.trailing_zeros().to_u64()
+            shown &= shown - 1
+            for j in 0..32u64 {
+                let left = rows[s][j]
+                while left != 0 {
+                    let i = left.trailing_zeros().to_u64()
+                    left &= left - 1
+                    let (x, y, z) = place_of(d, s, i, j)
+                    // The three rows of what is before it.
+                    let near = if d < 2 {
+                        let (col, r) = (x + d * 2, (y + 1) * 34 + z)
+                        three(there, r - 34, col) | three(there, r, col) << 3 | three(there, r + 34, col) << 6
+                    } else {
+                        let r = if d < 4 { (y + (d - 2) * 2) * 34 + z + 1 } else { (y + 1) * 34 + z + (d - 4) * 2 }
+                        let up: u64 = if d < 4 { 1 } else { 34 }
+                        there[r - up] >> x & 7 | (there[r] >> x & 7) << 3 | (there[r + up] >> x & 7) << 6
+                    }
+                    mask[j * 32 + i] = t.looks[c.cells[first + (y + 1) * LAYER + (z + 1) * 34 + x + 1].to_u64()] | LIGHTS[near]
+                }
+            }
+            merge(mask, mut rows[s], d, s, mut out)
+        }
+    } }
+    if some & LIQUID != 0 { for d in 0..6u64 { for s in 0..32u64 {
+        let (rows, shown): ([u32; 32], u32) = ([0; 32], 0)
+        for j in 0..32u64 {
+            for i in 0..32u64 {
+                let (x, y, z) = place_of(d, s, i, j)
+                let at = first + (y + 1) * LAYER + (z + 1) * 34 + x + 1
+                if !t.is(c.cells[at], LIQUID) { continue }
+                mask[j * 32 + i] = c.look(at, d, t)
+                if mask[j * 32 + i] != 0 { rows[j] |= 1u32 << i.to_u32() }
+            }
+            shown |= rows[j]
+        }
+        if shown != 0 { merge(mask, mut rows, d, s, mut out) }
+    } } }
+    out
+}
+priv const LIGHTS: [u64; 512] = lights()
+priv fn lights() -> [u64; 512] {
+    let out: [u64; 512] = [0; 512]
+    for i in 0..512u64 { out[i] = light_of(i) }
+    out
+}
+/// Three voxels along z at one x, from the row `r` on.
+@inline priv fn three(there: [u64; 1156], r: u64, x: u64) -> u64 { there[r] >> x & 1 | (there[r + 1] >> x & 1) << 1 | (there[r + 2] >> x & 1) << 2 }
+/// Which of a row are this voxel.
+@inline priv fn bits_of(row: [u16], voxel: u16) -> u64 {
+    let v = std.simd.u16x16.splat(voxel)
+    let end = (std.simd.u16x16.load_slice(row, 18) == v).bitmask() >> 14
+    ((std.simd.u16x16.load_slice(row, 0) == v).bitmask() | (std.simd.u16x16.load_slice(row, 16) == v).bitmask() << 16).to_u64() | end.to_u64() << 32
+}
+priv const ALL: u64 = (1 << 34) - 1
+/// Where in a chunk a cell of a slice is.
+@inline priv fn place_of(d: u64, s: u64, i: u64, j: u64) -> (u64, u64, u64) { if d < 2 { (s, j, i) } else if d < 4 { (i, s, j) } else { (i, j, s) } }
 
 /// Whether all four corners have the same light, so that the face can be stretched.
 @inline
@@ -205,31 +366,25 @@ priv fn is_even(look: u64) -> bool {
     l == 0xFF || l == 0xAA || l == 0x55 || l == 0
 }
 
-priv fn merge(mut mask: [u64; 1024], d: u32, s: i32, mut out: Mesh) {
+/// Makes the faces of a slice. `rows` has a bit for each cell of `mask` that shows something, and is empty after it.
+priv fn merge(mask: [u64], mut rows: [u32], d: u64, s: u64, mut out: Mesh) {
     for j in 0u64..32 {
-        let i: u64 = 0
-        while i < 32 {
+        while rows[j] != 0 {
+            let i = rows[j].trailing_zeros().to_u64()
             let m = mask[j * 32 + i]
-            if m == 0 {
-                i += 1
-                continue
-            }
             let (w, h): (u64, u64) = (1, 1)
             let is_sloped = m & SLOPES != 0
             if !is_sloped && ((m >> 32 & 3) == 3 || is_even(m)) {
-                while i + w < 32 && mask[j * 32 + i + w] == m { w += 1 }
-                while j + h < 32 {
-                    let is_same = true
-                    for k in i..i + w { if mask[(j + h) * 32 + k] != m { is_same = false } }
-                    if !is_same { break }
-                    h += 1
-                }
+                while i + w < 32 && rows[j] >> (i + w).to_u32() & 1 != 0 && mask[j * 32 + i + w] == m { w += 1 }
+                let bits = (((1u64 << w) - 1) << i).to_u32()
+                while j + h < 32 && rows[j + h] & bits == bits && mask[(j + h) * 32 + i..(j + h) * 32 + i + w].all({ x => x == m }) { h += 1 }
             }
-            for y in j..j + h { for x in i..i + w { mask[y * 32 + x] = 0 } }
-            let (x, y, z) = (slice_x(d.to_u64(), s, i.to_i32()), slice_y(d.to_u64(), s, j.to_i32()), slice_z(d.to_u64(), s, i.to_i32(), j.to_i32()))
+            let bits = (((1u64 << w) - 1) << i).to_u32()
+            for y in j..j + h { rows[y] &= ~bits }
+            let (x, y, z) = place_of(d, s, i, j)
             let kind = (m >> 32 & 3).to_u32()
             let face = Face {
-                place: x.to_u32() | y.to_u32() << 5 | z.to_u32() << 10 | d << 15 | (w - 1).to_u32() << 18 | (h - 1).to_u32() << 23 | kind << 28,
+                place: x.to_u32() | y.to_u32() << 5 | z.to_u32() << 10 | d.to_u32() << 15 | (w - 1).to_u32() << 18 | (h - 1).to_u32() << 23 | kind << 28,
                 look: (m & 0xFFFF_FFFF).to_u32(),
             }
             if is_sloped {
@@ -238,7 +393,6 @@ priv fn merge(mut mask: [u64; 1024], d: u32, s: i32, mut out: Mesh) {
                 face.look |= drops >> 13
             }
             if kind == 3 { out.water.push(face) } else { out.solid.push(face) }
-            i += w
         }
     }
 }
@@ -282,6 +436,29 @@ test "a floor is one face from above, and water between water has none" {
     for x in 0i32..32 { for z in 0i32..32 { g.set(x, 0, z, 1) } }
     assert mesh(g.padded(ChunkAt { x: 0, y: 0, z: 0 }), one_material(.Solid)).solid.len() == 6
     assert mesh(g.padded(ChunkAt { x: 0, y: 0, z: 0 }), one_material(.Water)).water.len() == 6
+}
+
+test "a column that is full has a top and an underside, and a liquid that is set in it is a spring" {
+    let c = Column.empty(ColumnAt { x: 2, z: -1 }, -1, 0)
+    for y in c.from[1]..c.end[1] { for z in c.from[2]..c.end[2] { c.set_row(c.from[0], c.end[0], y, z, 1) } }
+    assert [[f.side() for f in mesh(c, one_material(.Solid), n).solid] for n in 0..2u64] == [[2u64], [3]]
+    let wet = Wet.running(3)
+    c.pour(70, 5, -10, 1, wet)
+    assert c.wet_at(c.index(70, 5, -10)) == wet && c.chunk(1).wet.len() == CELLS
+    c.set(70, 5, -10, 1)
+    assert c.wet_at(c.index(70, 5, -10)) == Wet {} && c.chunk(1).wet.is_empty()
+}
+
+test "a column takes in how a liquid flows from what touches it, and has no room for that if nothing flows there" {
+    let g = Grid.new()
+    let wet = Wet.running(3)
+    g.pour(30, 5, 5, 1, wet)
+    let c = Column.empty(ColumnAt { x: 1, z: 0 }, 0, 0)
+    c.replace(g, [31, 0, 0], [32, 32, 32])
+    assert c.wet.is_empty()
+    g.pour(31, 6, 5, 1, wet)
+    c.replace(g, [31, 0, 0], [32, 32, 32])
+    assert c.wet_at(c.index(31, 6, 5)) == wet && c.wet_at(c.index(31, 5, 5)) == Wet {}
 }
 
 test "a liquid shows where it goes on lower, and at which sides there are banks" {

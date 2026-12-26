@@ -18,10 +18,7 @@ priv const STAMPS: u32 = 8
 /// One frame at a time is measured, and those that come before its times are back are not.
 @derive(Copy) struct Watch { set: bgpu.QuerySet, found: bgpu.Buffer, back: bgpu.Buffer }
 
-/// What a device has to have to be asked for the times, if the adapter can tell them.
-pub fn time_features(a: bgpu.Adapter) -> bgpu_types.Features { if a.features().contains(bgpu_types.Features.TIMESTAMP_QUERY) { bgpu_types.Features.TIMESTAMP_QUERY } else { bgpu_types.Features {} } }
-
-/// `.None` if the device was made without [[time_features]].
+/// `.None` if the device was made without what it takes: see [[needs_of]].
 fn Watch.new(d: bgpu.Device) -> Option<Watch> needs { Gpu } {
     if !d.features().contains(bgpu_types.Features.TIMESTAMP_QUERY) { return .None }
     let size = STAMPS.to_u64() * 8

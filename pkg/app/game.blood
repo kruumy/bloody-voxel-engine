@@ -16,9 +16,9 @@ pub trait Game {
     /// Changes places with the ground of the game: `std.mem.swap(mut g.ground, mut t)`. The engine borrows it so after each
     /// step and for each picture, to make, mesh and draw it, and gives it back at once.
     fn swap_terrain(mut g: Self, mut t: bve.terrain.Terrain) {}
-    /// Makes a chunk of a world without an end, always the same for the same place. Many are made at once, on all cores. `t` is
-    /// the ground as it is.
-    fn fill(g: Self, t: bve.terrain.Terrain, at: bve.voxel.ChunkAt) -> bve.voxel.Chunk { bve.voxel.Chunk.empty() }
+    /// Fills a column of chunks of a world without an end, from `c.from` to before `c.end`, always the same for the same place: what
+    /// is at its edge is made again for the next one. Many are made at once, on all cores. `t` is the ground as it is.
+    fn fill(g: Self, t: bve.terrain.Terrain, mut c: bve.voxel.Column) {}
 
     /// Goes on from what [[Wishes]] once asked to save. Answers what is wrong with it, or nothing.
     fn load(mut g: Self, saved: str) -> str { "" }
@@ -40,14 +40,13 @@ fn advance<G: Game>(mut g: G, mut a: bve.input.Actions, mut m: bve.sound.Mixer, 
     let t = bve.terrain.Terrain.new()
     g.swap_terrain(mut t)
     t.flow(dt)
-    let errands = t.errands()
-    if !errands.is_empty() {
-        let all = std.tasks.par_map_dynamic(errands, 1, |e: bve.terrain.Errand| -> bve.terrain.Fetched {
-            match e { .Fill(at) => .Filled(at, g.fill(t, at)), .Mesh(at) => .Meshed(at, t.mesh(at)) }
-        })
-        // In the order they were asked for, so that it always comes out the same.
-        for f in all { t.fetch(f.clone()) }
-    }
+    let due = t.due()
+    let columns = std.tasks.par_map_dynamic(due, 1, |at: bve.voxel.ColumnAt| -> bve.voxel.Column {
+        let column = t.column(at)
+        g.fill(t, mut column)
+        column
+    })
+    t.tend(due, move columns)
     g.swap_terrain(mut t)
     c.ground += lap(mut since)
 }
