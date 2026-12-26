@@ -71,7 +71,7 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as a `bv
 
 | File | What it is | Described in |
 |---|---|---|
-| `.vox` | a model, with its parts as named groups: edit it in [MagicaVoxel](https://ephtracy.github.io); `./dev sculpt IN.vox OUT.sculpt` makes text of one | `pkg/voxel/vox.blood` |
+| `.vox` | a model, with its parts as named groups`./dev sculpt IN.vox OUT.sculpt` makes text of one | `pkg/voxel/vox.blood` |
 | `.sculpt` | a world as text, a shape on each line; `./dev vox IN.sculpt OUT.vox` makes a model of one | `pkg/voxel/sculpt.blood` |
 | `.json` | bindings, saved games, and numbers of the game | `pkg/input/actions.blood` |
 | `.json` | looks | `pkg/render/look.blood` |
