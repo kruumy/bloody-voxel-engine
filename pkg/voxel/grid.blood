@@ -14,7 +14,7 @@ priv const CELLS: u64 = 32768
 pub struct Chunk {
     pub cells: Vec<u16>
     /// How its liquids are, as `Wet.bits` for each voxel, or nothing if all of them are springs that lie still.
-    pub wet: Vec<u16> = []
+    pub wet: Vec<u32> = []
     /// How many are not air.
     pub filled: u32 = 0
     /// Whether it is among the chunks that [[Grid.take_dirty]] will give.
@@ -29,7 +29,7 @@ pub fn Chunk.pour(mut c: Chunk, i: u64, voxel: u16, wet: Wet) {
     c.cells[i] = voxel
     if c.wet.is_empty() {
         if wet.bits == 0 { return }
-        c.wet = Vec.filled(CELLS, 0u16)
+        c.wet = Vec.filled(CELLS, 0u32)
     }
     c.wet[i] = wet.bits
 }
@@ -115,7 +115,7 @@ pub fn Grid.pour(mut g: Grid, x: i32, y: i32, z: i32, voxel: u16, wet: Wet) {
     // The faces and the shade of the voxels around it change too.
     if !g.chunks[spot].is_dirty { g.touch(at) }
     // But not if only a current is another.
-    if old == voxel && was.is_like(wet) { return }
+    if old == voxel && was.is_shaped_like(wet) { return }
     let (lx, ly, lz) = (x & 31, y & 31, z & 31)
     if lx == 0 || ly == 0 || lz == 0 || lx == 31 || ly == 31 || lz == 31 {
         for dy in -1i32..2 {

@@ -73,8 +73,16 @@ struct Corner { local: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, light: f32, 
 fn corner_of(vertex: u32) -> Corner {
     let face = faces[vertex / 6u];
     let d = (face.x >> 15u) & 7u;
-    let size = vec2<f32>(f32((face.x >> 18u) & 31u) + 1.0, f32((face.x >> 23u) & 31u) + 1.0);
-    let l = vec4<u32>(face.y & 3u, (face.y >> 2u) & 3u, (face.y >> 4u) & 3u, (face.y >> 6u) & 3u);
+    var size = vec2<f32>(f32((face.x >> 18u) & 31u) + 1.0, f32((face.x >> 23u) & 31u) + 1.0);
+    var l = vec4<u32>(face.y & 3u, (face.y >> 2u) & 3u, (face.y >> 4u) & 3u, (face.y >> 6u) & 3u);
+    // The surface of a liquid is lower than its voxel, and one that slopes is one voxel.
+    let is_sloped = (face.x >> 31u) != 0u;
+    let kind = select((face.x >> 28u) & 3u, 3u, is_sloped);
+    if (is_sloped) {
+        size = vec2<f32>(1.0);
+        let low = ((face.x >> 18u) & 0x1fffu) | ((face.y & 7u) << 13u);
+        l = vec4<u32>(low & 15u, (low >> 4u) & 15u, (low >> 8u) & 15u, low >> 12u);
+    } else if (kind == 3u) { l = vec4<u32>(face.y & 7u); }
     // The two triangles share the diagonal along which the light is more even.
     var order = array<u32, 6>(0u, 1u, 2u, 0u, 2u, 3u);
     if (l.x + l.z < l.y + l.w) { order = array<u32, 6>(1u, 2u, 3u, 1u, 3u, 0u); }
@@ -87,20 +95,26 @@ fn corner_of(vertex: u32) -> Corner {
     var at = vec3<f32>(f32(face.x & 31u), f32((face.x >> 5u) & 31u), f32((face.x >> 10u) & 31u));
     var n = vec3<f32>(0.0);
     let side = f32(d & 1u);
-    // The surface of a liquid is lower than its voxel.
     var sunk = 0.0;
-    if (((face.x >> 28u) & 3u) == 3u && (face.y & 7u) != 0u) { sunk = 0.06 + 0.12 * f32(face.y & 7u); }
+    if (kind == 3u && l[c] != 0u) { sunk = (f32(l[c]) + 0.5) / 8.0; }
     if (d == 3u) { at.y -= sunk; } else if (d != 2u) { at.y -= sunk * far_side.y; }
     if (d < 2u) { n.x = side * 2.0 - 1.0; at += vec3<f32>(side, uv.y, uv.x); }
-    else if (d < 4u) { n.y = side * 2.0 - 1.0; at += vec3<f32>(uv.x, side, uv.y); }
+    else if (d < 4u) {
+        n.y = side * 2.0 - 1.0;
+        at += vec3<f32>(uv.x, side, uv.y);
+        if (is_sloped) {
+            let low = vec4<f32>(l) / 16.0;
+            n = normalize(vec3<f32>(low.y + low.z - low.x - low.w, 1.0, low.z + low.w - low.x - low.y));
+        }
+    }
     else { n.z = side * 2.0 - 1.0; at += vec3<f32>(uv.x, uv.y, side); }
     var out: Corner;
     out.local = at;
     out.normal = n;
     out.uv = uv;
     out.light = f32(l[c]) / 3.0;
-    out.look = face.y;
-    out.kind = (face.x >> 28u) & 3u;
+    out.look = select(face.y, (face.y & ~7u) | 1u, is_sloped);
+    out.kind = kind;
     return out;
 }
 
@@ -293,11 +307,11 @@ const SWELL = 0.22; // how far down the lowest go
 const STEPS = 5.0;  // of so many heights
 
 // What a face has in place of its light: see `Face` in `bve.voxel`.
-struct Wet { color: vec3<f32>, way: vec2<f32>, pace: f32, churn: f32, banks: u32, is_top: bool };
+struct Wet { color: vec3<f32>, way: vec2<f32>, pace: f32, churn: f32, banks: u32, is_top: bool, steep: f32 };
 fn wet_of(look: u32) -> Wet {
     let turn = f32((look >> 3u) & 15u) / 16.0 * 6.2831853;
     let color = vec3<f32>(f32(look >> 27u) / 31.0, f32((look >> 21u) & 63u) / 63.0, f32((look >> 16u) & 31u) / 31.0);
-    return Wet(to_linear(color), vec2<f32>(cos(turn), sin(turn)), f32((look >> 7u) & 3u), f32((look >> 9u) & 3u) / 3.0, (look >> 11u) & 15u, (look & 7u) != 0u);
+    return Wet(to_linear(color), vec2<f32>(cos(turn), sin(turn)), f32((look >> 7u) & 3u), f32((look >> 9u) & 3u) / 3.0, (look >> 11u) & 15u, (look & 7u) != 0u, 0.0);
 }
 
 fn hash2(p: vec2<f32>) -> f32 { return hash3(vec3<f32>(p, 7.0)); }
@@ -341,7 +355,14 @@ fn foam_on(c: vec2<f32>, m: Wet, t: f32) -> f32 {
     let bank = max(0.0, 0.72 - near * 0.24) * (0.85 + 0.15 * sin(t * 1.7 + (c.x + c.y) * 0.25));
     let crest = max(ripple(c), 0.0) * 1.1;
     let much = max(max(bank, m.churn * 0.74), max(crest, (m.pace - 1.0) * 0.20 + 0.16));
-    let n = drift(c * 0.55, m.way * m.pace * 3.4, t * 0.55) * 0.8 + hash2(c + 3.0) * 0.2;
+    var n = drift(c * 0.55, m.way * m.pace * 3.4, t * 0.55);
+    if (m.steep > 0.0) {
+        // Down a slope it is drawn out into streaks.
+        var sum = 0.0;
+        for (var i = -2; i <= 2; i++) { sum += drift((c + m.way * f32(i) * 1.6) * 0.8, m.way * m.pace * 5.0, t * 0.55 + 0.3); }
+        n = mix(n, clamp((sum / 5.0 - 0.5) * 2.0 + 0.5, 0.0, 1.0), min(m.steep * 3.0, 1.0));
+    }
+    n = n * 0.8 + hash2(c + 3.0) * 0.2;
     return smoothstep(-0.02, 0.10, much - n) * w.water.z;
 }
 
@@ -370,7 +391,7 @@ fn mirrored(from_: vec3<f32>, way: vec3<f32>) -> vec4<f32> {
     let far = distance(v.at, w.eye.xyz);
     let way = (v.at - w.eye.xyz) / far;
     let t = w.eye.w;
-    let m = wet_of(v.look.x);
+    var m = wet_of(v.look.x);
     let o = objects[v.instance];
     let calm = smoothstep(26.0, 70.0, far);
     var n = v.normal;    // of what the light falls on
@@ -378,12 +399,19 @@ fn mirrored(from_: vec3<f32>, way: vec3<f32>) -> vec4<f32> {
     var foam = 0.0;
     var tone = 1.0;
     var veil = 0.0;      // how much of what is behind is hidden, however thin it is
-    if (n.y > 0.5) {
+    let is_side = abs(n.y) < 0.01;
+    if (n.y > 0.01) {
+        // How much it goes up along x and z, if it slopes.
+        let rise = -v.normal.xz / v.normal.y;
+        m.steep = min(length(rise), 1.0);
+        m.pace += m.steep;
+        m.churn = max(m.churn, m.steep * 0.6);
         // Through the relief. `down` is how far below the highest the ray is.
         let start = v.at.xz * SMALL;
         var c = floor(start);
         var high = swell(c, m, t, calm);
-        let slope = max(-way.y, 0.02) / SWELL / SMALL;
+        var is_edge = false;
+        let slope = max(dot(rise, way.xz) - way.y, 0.02) / SWELL / SMALL;
         let every = 1.0 / max(abs(way.xz), vec2<f32>(0.0001));
         var next = (select(c + 1.0 - start, start - c, way.xz < vec2<f32>(0.0))) * every;
         for (var i = 0; i < 9; i++) {
@@ -394,15 +422,16 @@ fn mirrored(from_: vec3<f32>, way: vec3<f32>) -> vec4<f32> {
             high = swell(c, m, t, calm);
             if (1.0 - along * slope <= high) {
                 n = select(vec3<f32>(0.0, 0.0, -sign(way.z)), vec3<f32>(-sign(way.x), 0.0, 0.0), is_x);
+                is_edge = true;
                 break;
             }
         }
         let lean = vec2<f32>(swell(c + vec2<f32>(1.0, 0.0), m, t, calm) - high, swell(c + vec2<f32>(0.0, 1.0), m, t, calm) - high);
-        tilt = normalize(vec3<f32>(-lean.x * 0.42, 1.0, -lean.y * 0.42));
+        tilt = normalize(vec3<f32>(-lean.x * 0.42 - rise.x, 1.0, -lean.y * 0.42 - rise.y));
         foam = foam_on(c, m, t);
         tone = 0.86 + 0.28 * high;
-        if (n.y < 0.5) { tone *= 0.86; foam *= 0.7; }
-    } else if (n.y > -0.5) {
+        if (is_edge) { tone *= 0.86; foam *= 0.7; }
+    } else if (is_side) {
         // What falls: strands of small voxels, each as fast as it likes.
         let side = floor(select(v.at.x, v.at.z, abs(n.x) > 0.5) * SMALL);
         let pace = 7.0 + 5.0 * hash2(vec2<f32>(side, 2.0));
@@ -434,7 +463,7 @@ fn mirrored(from_: vec3<f32>, way: vec3<f32>) -> vec4<f32> {
     let shine = sunlight(v.at, vec3<f32>(0.0, 1.0, 0.0), far);
     // The sun draws a net on the ground below.
     let bed = v.at + way * thick;
-    if (thick < 14.0 && v.normal.y > 0.5) {
+    if (thick < 14.0 && v.normal.y > 0.01) {
         let q = floor(bed.xz * SMALL + bed.y) * 0.34;
         let net = 1.0 - abs(noise2(q + vec2<f32>(t * 0.50, t * 0.31)) - noise2(q * 1.13 + vec2<f32>(9.0 - t * 0.37, t * 0.44))) * 2.0;
         back *= 1.0 + smoothstep(0.72, 0.98, net) * 0.85 * shine * exp(-thick * 0.22) * (1.0 - calm);

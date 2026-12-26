@@ -3,7 +3,8 @@
 /// A liquid that a sculpture or a game puts somewhere is a spring: it is always there, and feeds what is around it. From there its
 /// liquid falls, and over solid ground it goes on for [[bve.voxel.REACH]] voxels, and anew wherever it fell. Take the ground away,
 /// and it finds another way; take the spring away, and it runs dry. Once it has settled, its currents are worked out: they go
-/// to the nearest place where it falls, and it is stirred up where it lands.
+/// to the nearest place where it falls, and it is stirred up where it lands. Where it goes down by one voxel only it does not fall, but
+/// slopes, and what is before that sinks toward it, so that a stream comes down a hill without steps.
 namespace bve.terrain
 
 /// Where liquids are not settled yet.
@@ -42,7 +43,7 @@ pub fn Terrain.pool(t: Terrain, at: math.Vec3) -> Option<Pool> {
     if voxel == bve.voxel.AIR || !t.palette.is_liquid(voxel) { return .None }
     let top = y
     while top < y + 40 && t.at(x, top + 1, z) == voxel { top += 1 }
-    let deep = (top + 1).to_f32() - t.grid.sunk(x, top, z) - at.y
+    let deep = (top + 1).to_f32() - t.grid.sunk(x, top, z, at.x - at.x.floor(), at.z - at.z.floor()) - at.y
     if deep <= 0.0 { return .None }
     let is_fall = t.grid.wet_at(x, y, z).pace() == 3
     // All of a column goes where its surface does, also in front of a step in its bed.
@@ -202,7 +203,9 @@ priv fn Terrain.body(t: Terrain, from: Cell, mut seen: Set<Cell>) -> Body {
 }
 
 /// How many steps it is from each voxel to the nearest one of `from`, through those that do not fall.
-priv fn Body.steps(b: Body, move from: Vec<u64>, most: u32) -> Vec<u32> {
+priv fn Body.steps(b: Body, move from: Vec<u64>, most: u32) -> Vec<u32> { b.steps_in([!f for f in b.falls], move from, most) }
+/// The same through those that `is_in` has.
+priv fn Body.steps_in(b: Body, is_in: [bool], move from: Vec<u64>, most: u32) -> Vec<u32> {
     let far = Vec.filled(b.cells.len(), FAR)
     for i in from { far[i] = 0 }
     let k: u64 = 0
@@ -211,7 +214,7 @@ priv fn Body.steps(b: Body, move from: Vec<u64>, most: u32) -> Vec<u32> {
         k += 1
         if far[i] >= most { continue }
         for n in b.near[i] {
-            if n == NOBODY || b.falls[n] || far[n] <= far[i] + 1 { continue }
+            if n == NOBODY || !is_in[n] || far[n] <= far[i] + 1 { continue }
             far[n] = far[i] + 1
             from.push(n)
         }
@@ -230,6 +233,67 @@ priv fn Body.fell(b: Body, i: u64) -> u32 {
 }
 /// A fall of so many voxels stirs up all that it lands in, and a lower one hardly anything.
 priv const STIRS: u32 = 3
+
+/// Whether it only goes down by one voxel there, on what lies below: a slope.
+priv fn Body.is_ramp(b: Body, i: u64) -> bool { b.falls[i] && b.near[i][5] == NOBODY && b.near[i][4] != NOBODY && !b.falls[b.near[i][4]] }
+
+/// How many voxels before a slope it begins to sink, and by how many parts of a voxel at most, so that its bed stays below it.
+priv const SINKS: u32 = 4
+priv const SINKS_MOST: f32 = 5.0
+/// How low what falls is where it bends over an edge.
+priv const BENDS: u32 = 7
+
+/// How low the surface of each voxel is at its corners. Those that share a corner agree on it, as all of them ask the same four.
+priv fn Body.slopes(b: Body) -> Vec<bve.voxel.Wet> {
+    // What lies and has a surface, or a slope that comes down to it. Of these, those at an edge, and those below a slope.
+    let (lies, over, under): (Vec<bool>, Vec<u64>, Vec<u64>) = ([], [], [])
+    for i in 0..b.cells.len() {
+        let near = b.near[i]
+        let is_under = near[5] != NOBODY && b.is_ramp(near[5])
+        lies.push(!b.falls[i] && (near[5] == NOBODY || is_under))
+        if !lies[i] { continue }
+        if is_under { under.push(i) }
+        for k in 0..4 { if near[k] != NOBODY && b.falls[near[k]] {
+            over.push(i)
+            break
+        } }
+    }
+    let s = Slopes { to_edge: b.steps_in(lies, move over, SINKS), from_slope: b.steps_in(lies, move under, SINKS), lies: move lies }
+    let out: Vec<bve.voxel.Wet> = []
+    for i in 0..b.cells.len() {
+        let drops: [u32; 4] = [b.wet[i].low(); 4]
+        if b.near[i][5] == NOBODY { for c in 0..4 { drops[c] = b.corner(s, i, c) } }
+        out.push(b.wet[i].with_drops(drops))
+    }
+    out
+}
+priv struct Slopes { lies: Vec<bool>, to_edge: Vec<u32>, from_slope: Vec<u32> }
+
+/// The four voxels around a corner of one, itself first, or `NOBODY`.
+priv fn Body.around(b: Body, i: u64, c: u64) -> [u64; 4] {
+    let (x, z) = (bve.voxel.CORNERS[c][0].to_u64(), 2 + bve.voxel.CORNERS[c][1].to_u64())
+    let (a, d) = (b.near[i][x], b.near[i][z])
+    [i, a, d, if a != NOBODY { b.near[a][z] } else if d != NOBODY { b.near[d][x] } else { NOBODY }]
+}
+
+priv fn Body.corner(b: Body, s: Slopes, i: u64, c: u64) -> u32 {
+    let (low, to_edge, from_slope) = (0u32, FAR, FAR)
+    for n in b.around(i, c) {
+        if n == NOBODY { continue }
+        if s.lies[n] {
+            low = if low == 0 { b.wet[n].low() } else { std.num.min(low, b.wet[n].low()) }
+            to_edge = std.num.min(to_edge, s.to_edge[n] + 1)
+            from_slope = std.num.min(from_slope, if b.near[n][5] != NOBODY { 0 } else { s.from_slope[n] + 1 })
+        } else if b.falls[n] && b.near[n][5] == NOBODY { to_edge = 0 }
+    }
+    // Where only what falls meets, it goes on to what is below.
+    if low == 0 { return if b.is_ramp(i) { bve.voxel.PARTS + b.corner(s, b.near[i][4], c) } else { BENDS } }
+    // As even as it can be from one slope to the next.
+    let behind = std.num.min(from_slope, SINKS - std.num.min(to_edge, SINKS)).to_f32()
+    if behind == 0.0 { return low }
+    let most = (bve.voxel.PARTS.to_f32() * (1.0 - 1.0 / (to_edge.to_f32() + behind + 1.0))).min(SINKS_MOST)
+    std.num.max(low, (low.to_f32() + most * behind / (to_edge.to_f32() + behind)).min(bve.voxel.PARTS.to_f32() - 1.0).round().to_u32())
+}
 
 /// How each voxel of it is with its current.
 priv fn Body.currents(b: Body) -> Vec<bve.voxel.Wet> {
@@ -272,21 +336,29 @@ priv fn Body.currents(b: Body) -> Vec<bve.voxel.Wet> {
         }
         ways = move next
     }
-    let out: Vec<bve.voxel.Wet> = []
+    let out = b.slopes()
     for i in 0..b.cells.len() {
         let near = b.near[i]
+        if b.is_ramp(i) {
+            // Down its slope.
+            let d = out[i].drops()
+            let (x, z) = ((d[1] + d[2]).to_f32() - (d[0] + d[3]).to_f32(), (d[2] + d[3]).to_f32() - (d[0] + d[1]).to_f32())
+            out[i] = out[i].with_current(way_index(x, z), if x == 0.0 && z == 0.0 { 0 } else { 2 }, 1)
+            continue
+        }
         if b.falls[i] {
             let is_end = near[4] == NOBODY || !b.falls[near[4]]
-            out.push(b.wet[i].with_current(0, 3, if is_end && b.fell(i) >= STIRS { 3 } else if is_end || near[5] == NOBODY { 1 } else { 0 }))
+            out[i] = out[i].with_current(0, 3, if is_end && b.fell(i) >= STIRS { 3 } else if is_end || near[5] == NOBODY { 1 } else { 0 })
             continue
         }
         let churn: u32 = match stirred[i] { 0 | 1 => 3, 2 => 2, 3 | 4 => 1, _ => if ruffled[i] <= 1 { 1 } else { 0 } }
-        let turn = std.f32.atan2(ways[i].y, ways[i].x) / 6.2831855 + 1.0
         let pace: u32 = if ways[i].length_sq() < 0.01 { 0 } else if far[i] <= 2 { 2 } else { 1 }
-        out.push(b.wet[i].with_current((turn * bve.voxel.WAYS.to_f32()).round().to_u32(), pace, churn))
+        out[i] = out[i].with_current(way_index(ways[i].x, ways[i].y), pace, churn)
     }
     out
 }
+/// Which of the ways of a current goes along x and z.
+priv fn way_index(x: f32, z: f32) -> u32 { ((std.f32.atan2(z, x) / 6.2831855 + 1.0) * bve.voxel.WAYS.to_f32()).round().to_u32() }
 priv fn Body.height(b: Body, i: u64, far: [u32]) -> f32 { if far[i] < FAR { far[i].to_f32() } else { b.wet[i].run().to_f32() } }
 
 /// Works out where the currents of all go that changed.
@@ -356,6 +428,29 @@ test "it falls over an edge and out of the world, and through a hole that is dug
     t.set(2, -1, 0, 0)
     for _ in 0..400 { t.flow(0.1) }
     assert t.at(2, -10, 0) == 2 && t.at(5, 0, 0) == 0 && t.falls().len() == 1
+}
+
+test "a stream slopes down a stair of single steps, and falls where it is higher" {
+    let t = table(12)
+    // Steps of one, two and three voxels, between walls, and then an edge that is two high.
+    let high: [i32; 12] = [6, 6, 5, 4, 4, 3, 3, 3, 2, 2, 2, 0]
+    for i in 0i32..12 { for z in -1i32..2 { for k in 0..high[i.to_u64()] + if z == 0 { 0 } else { 3 } { t.set(i, k, z, 1) } } }
+    for k in 0i32..9 { t.set(-1, k, 0, 1) }
+    t.set(0, 6, 0, 2)
+    for _ in 0..200 { t.flow(0.1) }
+    let last: f32 = 6.5
+    for i in 0..108u64 {
+        let x = i.to_f32() * 0.1 + 0.05
+        let bed = high[x.to_u64()].to_f32()
+        let .Some(p) = t.pool(math.Vec3.new(x, bed + 0.01, 0.5)) else { assert false }
+        let top = bed + 0.01 + p.deep
+        assert p.deep > 0.05 && top < last + 0.001 && last - top < 0.2 && !p.is_fall
+        last = top
+        // Down the slope, also where that is above what it comes down to.
+        if x > 2.0 && x < 3.0 { assert p.flow.x > 2.0 && p.flow.y == 0.0 }
+    }
+    let .Some(f) = t.pool(math.Vec3.new(11.5, 1.5, 0.5)) else { assert false }
+    assert f.is_fall
 }
 
 test "what is there at first is settled at once" {
