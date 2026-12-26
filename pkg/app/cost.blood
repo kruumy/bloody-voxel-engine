@@ -24,12 +24,16 @@ fn Cost.follow(mut c: Cost, to: Cost) {
     c.gpu = bve.render.Took { shadows: c.gpu.shadows.lerp(to.gpu.shadows, k), world: c.gpu.world.lerp(to.gpu.world, k), glow: c.gpu.glow.lerp(to.gpu.glow, k), screen: c.gpu.screen.lerp(to.gpu.screen, k) }
 }
 fn Cost.text(c: Cost) -> str { "step ${tenth(c.step)} ground ${tenth(c.ground)} scene ${tenth(c.scene)} send ${tenth(c.send)} gpu ${tenth(c.gpu.all())}" }
-/// No more than three letters, or the last number does not fit into the panel.
-priv fn tenth(x: f32) -> str { short(if x < 9.95 { (x * 10.0).round() / 10.0 } else { x.round() }) }
+/// Always three letters: with more the last number does not fit into the panel, and with fewer all that comes after it moves.
+priv fn tenth(x: f32) -> str {
+    let out = ""
+    std.text.push_pad_start(mut out, std.text.fmt_f32_fixed(x, if x < 9.95 { 1 } else { 0 }), 3, std.text.Char(' '))
+    out
+}
 
-test "the times fit into the panel, however long they are" {
+test "the times fit into the panel, and stay in their places, however long they are" {
     let c = Cost { step: 9.94, ground: 9.96, scene: 123.4, send: 0.04, gpu: bve.render.Took { world: 12.3 } }
-    assert c.text() == "step 9.9 ground 10 scene 123 send 0 gpu 12"
+    assert c.text() == "step 9.9 ground  10 scene 123 send 0.0 gpu  12"
 }
 
 /// The milliseconds since a time, which becomes now.
