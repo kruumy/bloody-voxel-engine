@@ -104,11 +104,16 @@ models to `bve.voxel.sculpt` and to `Terrain.set_ground`.
 
 ## Checking a game
 
-`./dev` runs the game in a window, `./dev check` finds what is wrong with its files, and `./dev help` lists everything else, with all that a
-script can use in this game. Tell your agent to begin there.
+```sh
+./dev                         # runs the game in a window
+./dev check                   # finds what is wrong with its files
+./dev play SCRIPT.track       # plays a script without a window, the same way each time
+./dev watch SCRIPT.track      # plays a script in a window
+./dev record SCRIPT.track     # writes what you do as a script, so that an agent can play a fault that you ran into
+./dev help                    # everything else, and all that a script can use: tell your agent to begin here
+```
 
-An agent checks its work by playing the game with a script, without a window. The script presses actions, waits for things to happen, takes
-pictures, and fails if something is not as expected:
+An agent checks its work with a script, which plays the game and fails if something is not as expected:
 
 ```text
 0 !tell go 0 5 0                 // begins where there is something to check
@@ -117,9 +122,6 @@ pictures, and fails if something is not as expected:
 +0 !until hero.is_down = 0       // waits for it, and fails if it takes too long
 +0 !expect hero.at.y > 0
 ```
-
-`./dev play SCRIPT.track` plays it, the same way each time, and `./dev watch SCRIPT.track` shows it to you in a window. If you run into a
-fault, play it with `./dev record SCRIPT.track`, and the agent can play the same again.
 
 For this, a game changes only by steps, never by the clock. `Game.facts` tells scripts what no field has, such as how far it is to something,
 and `Game.orders` and `Game.tell` let them begin anywhere.
