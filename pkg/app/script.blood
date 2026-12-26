@@ -268,7 +268,7 @@ fn help<G: Game, T: Tools<G>>(mut g: G, s: Setup, mut tools: T) needs { System }
     print("\nEach line of a script is `STEP ACTION VALUE` or `STEP !CUE ...`. There are ${s.steps} steps in a second, and `+STEP` counts from the line above.\n\nCues:")
     for c in CUES { print("  !${c.0}\n      ${c.1}") }
     print("\nActions, which are 0 until they are changed:\n  ${std.text.join(s.actions, "\n  ")}\n\nOrders, for `!tell`:\n  ${std.text.join(g.orders(), "\n  ")}\n\nFacts, and what they are after the first step:")
-    advance(mut g, mut a, mut bve.sound.Mixer.new(), mut Cost {})
+    advance(mut g, mut a, mut bve.sound.Mixer.new(), mut Cost {}, 1.0 / s.steps.to_f32())
     for line in facts_of(g).to_text().lines() { print("  $line") }
     print("\nState, which `!state PATH` shows all of, such as `!state engine.look`:")
     for line in tools.list(mut g, "") { print("  $line") }

@@ -146,7 +146,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: G, s: Setup, asked: Option<Script>, m
             if is_played { script.act(mut a) } else if is_dev { a.step(tools.left_of(hands.devices)) } else { a.step(hands.devices) }
             hands.devices.settle()
             if tools.acted(a) is .Some(n) { n.write() }
-            advance(mut g, mut a, mut mixer, mut cost)
+            advance(mut g, mut a, mut mixer, mut cost, 1.0 / s.steps.to_f32())
             tools.stepped(mut g)
             if is_played {
                 while script.look(mut g, mut tools, step) is .Some(want) {

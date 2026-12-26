@@ -3,6 +3,7 @@ namespace bve.render
 
 /// What every shader of the world begins with. `World` is written by [[Renderer.draw]], in this order.
 const COMMON: str = "
+const NEAR = 0.08;
 struct World {
     view_proj: mat4x4<f32>,
     from_clip: mat4x4<f32>,
@@ -23,6 +24,8 @@ struct World {
     water: vec4<f32>,      // how dense, how much of a mirror, foam, and nothing
     bright: vec4<f32>,     // from where to where it glows, and nothing
     own: vec4<f32>,        // for the shader of the game
+    pool: vec4<f32>,       // the lowest corner of the ripples, in small voxels, whether there are any, and nothing
+    under: vec4<f32>,      // the color of the liquid that the eye is in, and how dense that is
     lights: array<vec4<f32>, 256>, // of each its place and its reach, and then its color
 };
 @group(0) @binding(0) var<uniform> w: World;
@@ -32,6 +35,9 @@ fn hash3(p: vec3<f32>) -> f32 {
     q += dot(q, q.yzx + 33.33);
     return fract((q.x + q.y) * q.z);
 }
+
+// How far away a depth is, along the way that the camera looks. The sky has 0.
+fn far_of(depth: f32) -> f32 { return NEAR / max(depth, 0.00001); }
 
 fn sky(way: vec3<f32>) -> vec3<f32> {
     let up = clamp(way.y, 0.0, 1.0);
@@ -81,6 +87,10 @@ fn corner_of(vertex: u32) -> Corner {
     var at = vec3<f32>(f32(face.x & 31u), f32((face.x >> 5u) & 31u), f32((face.x >> 10u) & 31u));
     var n = vec3<f32>(0.0);
     let side = f32(d & 1u);
+    // The surface of a liquid is lower than its voxel.
+    var sunk = 0.0;
+    if (((face.x >> 28u) & 3u) == 3u && (face.y & 7u) != 0u) { sunk = 0.06 + 0.12 * f32(face.y & 7u); }
+    if (d == 3u) { at.y -= sunk; } else if (d != 2u) { at.y -= sunk * far_side.y; }
     if (d < 2u) { n.x = side * 2.0 - 1.0; at += vec3<f32>(side, uv.y, uv.x); }
     else if (d < 4u) { n.y = side * 2.0 - 1.0; at += vec3<f32>(uv.x, side, uv.y); }
     else { n.z = side * 2.0 - 1.0; at += vec3<f32>(uv.x, uv.y, side); }
@@ -234,33 +244,6 @@ fn hazy(color: vec3<f32>, at: vec3<f32>, far: f32) -> vec3<f32> {
     return vec4<f32>(hazy(out, v.at, far), o.look.y);
 }
 
-@fragment fn fs_water(v: Seen) -> @location(0) vec4<f32> {
-    let n = v.normal;
-    let far = distance(v.at, w.eye.xyz);
-    let t = w.eye.w;
-    var color = color_of(v.look.x);
-    var foam = 0.0;
-    if (abs(n.y) > 0.5) {
-        let c = floor(v.at.xz * 2.0);
-        let wave = sin(c.x * 0.55 + t * 1.6) + sin(c.y * 0.7 - t * 1.3) + sin((c.x + c.y) * 0.4 + t * 2.1);
-        foam = step(2.05, wave) * 0.55 + smoothstep(0.6, 2.0, wave) * 0.12;
-    } else {
-        let side = select(v.at.x, v.at.z, abs(n.x) > 0.5);
-        let col = floor(side * 2.0);
-        let speed = 9.0 + 5.0 * hash3(vec3<f32>(col, 1.0, 2.0));
-        let row = floor(v.at.y * 1.0 + t * speed);
-        let h = hash3(vec3<f32>(col, floor(row / 3.0), 5.0));
-        foam = step(0.72, h) * 0.5 + step(0.5, h) * 0.12;
-    }
-    foam *= w.water.z;
-    color = mix(color, vec3<f32>(0.85, 0.95, 1.0), foam);
-    let way = normalize(v.at - w.eye.xyz);
-    let mirror = pow(1.0 - max(dot(-way, n), 0.0), 4.0) * w.water.y;
-    var out = lit(color, v.at, n, 1.0, far, objects[v.instance].lights) * 1.1;
-    out = mix(out, sky(reflect(way, n)), mirror);
-    return vec4<f32>(hazy(out, v.at, far), w.water.x + foam * (1.0 - w.water.x));
-}
-
 // Goes softly from 0 to 1 and back between places that are 1 apart.
 fn billow(p: vec3<f32>) -> f32 {
     let c = floor(p);
@@ -293,6 +276,192 @@ fn billow(p: vec3<f32>) -> f32 {
     let out = lit(color, v.at, normalize(n + vec3<f32>(0.0, 0.8, 0.0)), 0.6 + 0.4 * ragged, far, o.lights) + color * o.look.x * w.matter.y;
     // It lies on the ground, and does not end where it goes into it.
     return vec4<f32>(hazy(out, v.at, far), much * o.tint.a * smoothstep(-1.0, -0.2, n.y));
+}
+"
+
+/// Liquids, which show what is behind them. Their surface is made of small voxels, that go up and down.
+///
+/// What is flat to the GPU has a relief here: a ray goes on from where it meets the surface, from one small voxel to the next, until it
+/// is below the top of one.
+const WATER: str = "
+@group(2) @binding(0) var behind: texture_2d<f32>;
+@group(2) @binding(1) var behind_depth: texture_depth_2d;
+@group(2) @binding(2) var<storage, read> ripples: array<u32>;
+
+const SMALL = 4.0;  // small voxels along each side of a block
+const SWELL = 0.22; // how far down the lowest go
+const STEPS = 5.0;  // of so many heights
+
+// What a face has in place of its light: see `Face` in `bve.voxel`.
+struct Wet { color: vec3<f32>, way: vec2<f32>, pace: f32, churn: f32, banks: u32, is_top: bool };
+fn wet_of(look: u32) -> Wet {
+    let turn = f32((look >> 3u) & 15u) / 16.0 * 6.2831853;
+    let color = vec3<f32>(f32(look >> 27u) / 31.0, f32((look >> 21u) & 63u) / 63.0, f32((look >> 16u) & 31u) / 31.0);
+    return Wet(to_linear(color), vec2<f32>(cos(turn), sin(turn)), f32((look >> 7u) & 3u), f32((look >> 9u) & 3u) / 3.0, (look >> 11u) & 15u, (look & 7u) != 0u);
+}
+
+fn hash2(p: vec2<f32>) -> f32 { return hash3(vec3<f32>(p, 7.0)); }
+fn noise2(p: vec2<f32>) -> f32 {
+    let c = floor(p);
+    let f = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), p - c);
+    return mix(mix(hash2(c), hash2(c + vec2<f32>(1.0, 0.0)), f.x), mix(hash2(c + vec2<f32>(0.0, 1.0)), hash2(c + vec2<f32>(1.0, 1.0)), f.x), f.y);
+}
+// Noise that goes along with a current. It starts over again and again, one of two while the other can be seen, or currents that
+// go different ways would tear it apart.
+fn drift(p: vec2<f32>, by: vec2<f32>, t: f32) -> f32 {
+    let a = fract(t);
+    let b = fract(t + 0.5);
+    return mix(noise2(p - by * (a - 0.5) + floor(t) * 3.7), noise2(p - by * (b - 0.5) + floor(t + 0.5) * 5.3 + 17.0), abs(a * 2.0 - 1.0));
+}
+
+fn ripple(c: vec2<f32>) -> f32 {
+    let q = c - w.pool.xy;
+    if (w.pool.z == 0.0 || min(q.x, q.y) < 0.0 || max(q.x, q.y) >= 128.0) { return 0.0; }
+    let i = u32(i32(c.y) & 127) * 128u + u32(i32(c.x) & 127);
+    return (f32((ripples[i / 4u] >> ((i % 4u) * 8u)) & 255u) - 128.0) / 127.0;
+}
+
+// How high a small voxel is, from 0 to 1. `calm` is how much of its waves is left out, as it is too far away for them.
+fn swell(c: vec2<f32>, m: Wet, t: f32, calm: f32) -> f32 {
+    let slow = sin(c.x * 0.31 + t * 1.1) + sin(c.y * 0.37 - t * 0.9) + sin((c.x + c.y) * 0.21 + t * 1.5);
+    let run = drift(c * 0.42, m.way * m.pace * 2.6, t * 0.55) - 0.5;
+    let boil = (hash2(c + floor(t * 9.0) * 1.7) - 0.5) * m.churn * m.churn;
+    let high = 0.55 + (slow * 0.10 + run * (0.35 + 0.35 * m.pace) + boil * 0.8) * (1.0 - calm) + ripple(c) * 1.5;
+    return clamp(floor(high * STEPS + 0.5) / STEPS, 0.0, 1.0);
+}
+
+// How much foam is on a small voxel: at banks, where it is stirred up, and on what runs fast.
+fn foam_on(c: vec2<f32>, m: Wet, t: f32) -> f32 {
+    let p = (c + 0.5) - floor((c + 0.5) / SMALL) * SMALL;
+    var near = 9.0;
+    if ((m.banks & 1u) != 0u) { near = min(near, p.x); }
+    if ((m.banks & 2u) != 0u) { near = min(near, SMALL - p.x); }
+    if ((m.banks & 4u) != 0u) { near = min(near, p.y); }
+    if ((m.banks & 8u) != 0u) { near = min(near, SMALL - p.y); }
+    let bank = max(0.0, 0.72 - near * 0.24) * (0.85 + 0.15 * sin(t * 1.7 + (c.x + c.y) * 0.25));
+    let crest = max(ripple(c), 0.0) * 1.1;
+    let much = max(max(bank, m.churn * 0.74), max(crest, (m.pace - 1.0) * 0.20 + 0.16));
+    let n = drift(c * 0.55, m.way * m.pace * 3.4, t * 0.55) * 0.8 + hash2(c + 3.0) * 0.2;
+    return smoothstep(-0.02, 0.10, much - n) * w.water.z;
+}
+
+// What can be seen in a mirror: the picture where the way back meets something in it, and how much of it that is.
+fn mirrored(from_: vec3<f32>, way: vec3<f32>) -> vec4<f32> {
+    var far = 0.3;
+    var long = 0.35;
+    for (var i = 0; i < 22; i++) {
+        let clip = w.view_proj * vec4<f32>(from_ + way * far, 1.0);
+        if (clip.w < NEAR) { break; }
+        let uv = clip.xy / clip.w * vec2<f32>(0.5, -0.5) + 0.5;
+        if (min(uv.x, uv.y) < 0.0 || max(uv.x, uv.y) >= 1.0) { break; }
+        let pixel = vec2<i32>(uv * w.screen.xy);
+        let there = far_of(textureLoad(behind_depth, pixel, 0));
+        if (there < clip.w && clip.w - there < long * 2.0 + 0.4) {
+            let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+            return vec4<f32>(textureLoad(behind, pixel, 0).rgb, smoothstep(0.0, 0.08, edge));
+        }
+        far += long;
+        long *= 1.24;
+    }
+    return vec4<f32>(0.0);
+}
+
+@fragment fn fs_water(v: Seen) -> @location(0) vec4<f32> {
+    let far = distance(v.at, w.eye.xyz);
+    let way = (v.at - w.eye.xyz) / far;
+    let t = w.eye.w;
+    let m = wet_of(v.look.x);
+    let o = objects[v.instance];
+    let calm = smoothstep(26.0, 70.0, far);
+    var n = v.normal;    // of what the light falls on
+    var tilt = v.normal; // of what mirrors and bends
+    var foam = 0.0;
+    var tone = 1.0;
+    var veil = 0.0;      // how much of what is behind is hidden, however thin it is
+    if (n.y > 0.5) {
+        // Through the relief. `down` is how far below the highest the ray is.
+        let start = v.at.xz * SMALL;
+        var c = floor(start);
+        var high = swell(c, m, t, calm);
+        let slope = max(-way.y, 0.02) / SWELL / SMALL;
+        let every = 1.0 / max(abs(way.xz), vec2<f32>(0.0001));
+        var next = (select(c + 1.0 - start, start - c, way.xz < vec2<f32>(0.0))) * every;
+        for (var i = 0; i < 9; i++) {
+            let along = min(next.x, next.y);
+            if (1.0 - along * slope <= high || calm >= 1.0) { break; }
+            let is_x = next.x < next.y;
+            if (is_x) { c.x += sign(way.x); next.x += every.x; } else { c.y += sign(way.z); next.y += every.y; }
+            high = swell(c, m, t, calm);
+            if (1.0 - along * slope <= high) {
+                n = select(vec3<f32>(0.0, 0.0, -sign(way.z)), vec3<f32>(-sign(way.x), 0.0, 0.0), is_x);
+                break;
+            }
+        }
+        let lean = vec2<f32>(swell(c + vec2<f32>(1.0, 0.0), m, t, calm) - high, swell(c + vec2<f32>(0.0, 1.0), m, t, calm) - high);
+        tilt = normalize(vec3<f32>(-lean.x * 0.42, 1.0, -lean.y * 0.42));
+        foam = foam_on(c, m, t);
+        tone = 0.86 + 0.28 * high;
+        if (n.y < 0.5) { tone *= 0.86; foam *= 0.7; }
+    } else if (n.y > -0.5) {
+        // What falls: strands of small voxels, each as fast as it likes.
+        let side = floor(select(v.at.x, v.at.z, abs(n.x) > 0.5) * SMALL);
+        let pace = 7.0 + 5.0 * hash2(vec2<f32>(side, 2.0));
+        let run = (v.at.y + t * pace) * SMALL;
+        let wide = noise2(vec2<f32>(side * 0.23 + 40.0, run * 0.013));
+        let strand = hash2(vec2<f32>(side, floor(run / 9.0) + side * 31.0)) * 0.6 + wide * 0.4;
+        let fleck = hash2(vec2<f32>(side, floor(run / 3.0)));
+        let top = 1.0 - fract(v.at.y + 0.18);
+        tone = 0.62 + 0.75 * strand;
+        foam = step(0.66, strand) * 0.35 + step(0.86 - m.churn * 0.45, fleck) * 0.6;
+        if (m.is_top) { foam = max(foam, 0.85 * step(top + 0.3 * fleck, 0.30)); }
+        foam *= w.water.z;
+        veil = 0.45;
+        tilt = normalize(n + vec3<f32>(fleck - 0.5, 0.25, strand - 0.5) * 0.35);
+        n = normalize(n + vec3<f32>(0.0, 0.9, 0.0));
+    }
+
+    // What is behind it, bent a little, unless that is in front of it.
+    let own = far_of(v.clip.z);
+    var pixel = vec2<i32>(v.clip.xy);
+    var there = far_of(textureLoad(behind_depth, pixel, 0));
+    let bend = (tilt.xz - v.normal.xz) * min(there - own, 1.5) * 0.35 / own * w.screen.y;
+    let bent = clamp(pixel + vec2<i32>(bend), vec2<i32>(0), vec2<i32>(w.screen.xy) - 1);
+    let bent_there = far_of(textureLoad(behind_depth, bent, 0));
+    if (bent_there > own) { pixel = bent; there = bent_there; }
+    let thick = min((there - own) * far / own, 60.0);
+    var back = textureLoad(behind, pixel, 0).rgb;
+
+    let shine = sunlight(v.at, vec3<f32>(0.0, 1.0, 0.0), far);
+    // The sun draws a net on the ground below.
+    let bed = v.at + way * thick;
+    if (thick < 14.0 && v.normal.y > 0.5) {
+        let q = floor(bed.xz * SMALL + bed.y) * 0.34;
+        let net = 1.0 - abs(noise2(q + vec2<f32>(t * 0.50, t * 0.31)) - noise2(q * 1.13 + vec2<f32>(9.0 - t * 0.37, t * 0.44))) * 2.0;
+        back *= 1.0 + smoothstep(0.72, 0.98, net) * 0.85 * shine * exp(-thick * 0.22) * (1.0 - calm);
+    }
+
+    // Red is lost first, and in the end only its own color is left.
+    let pure = m.color / max(m.color.r, max(m.color.g, m.color.b));
+    let left = exp(-thick * w.water.x * (1.0 - sqrt(pure) * vec3<f32>(1.0, 1.12, 0.80)) * 1.1) * (1.0 - veil);
+    // Where it is thin it is greener.
+    let body = lit(mix(m.color * vec3<f32>(1.6, 1.75, 0.95), m.color, smoothstep(0.5, 5.0, thick)), v.at, n, 1.0, far, o.lights) * tone;
+    let cloud = 1.0 - exp(-thick * w.water.x * 0.42);
+    var out = mix(back * left, body, max(cloud, veil));
+
+    // The sky and what stands around in it.
+    let to = reflect(way, tilt);
+    let up = normalize(vec3<f32>(to.x, abs(to.y) + 0.02, to.z));
+    var image = sky(up);
+    if (calm < 1.0 || far < 160.0) {
+        let met = mirrored(v.at + vec3<f32>(0.0, 0.02, 0.0), up);
+        image = mix(image, met.rgb, met.a);
+    }
+    let edge_on = pow(1.0 - max(dot(-way, tilt), 0.0), 4.0);
+    out = mix(out, image, clamp((0.05 + 0.95 * edge_on) * w.water.y * 1.5, 0.0, 0.92) * (1.0 - veil));
+    out += w.sun_color.rgb * pow(max(dot(up, w.sun.xyz), 0.0), 90.0) * 1.6 * shine * w.water.y;
+
+    out = mix(out, lit(vec3<f32>(0.80, 0.92, 0.97), v.at, n, 1.0, far, o.lights) * (0.9 + 0.1 * tone), clamp(foam, 0.0, 0.94));
+    return vec4<f32>(hazy(out, v.at, far), 0.0);
 }
 "
 
@@ -403,6 +572,8 @@ fn neutral(c0: vec3<f32>) -> vec3<f32> {
         if (abs(other - own) > 0.01 && other > 0.0 && other_depth > own_depth) { edge = max(edge, clamp(other_depth * 420.0 - 0.15, 0.0, 1.0)); }
     }
     c = mix(c, w.line.rgb, edge * w.screen.w);
+    // An eye in a liquid does not see far.
+    if (w.under.w > 0.0) { c = mix(c, w.under.rgb, 1.0 - exp(-far_of(own_depth) * w.under.w)); }
     c += textureSampleLevel(bloom, smooth_sampler, uv, 0.0).rgb * w.sun_color.w;
     c = neutral(c * w.screen.z);
     let grey = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));

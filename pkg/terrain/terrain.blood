@@ -44,6 +44,11 @@ priv struct Figure { model: str, pieces: Vec<bve.voxel.Piece>, meshes: Vec<bve.r
     /// Those to make, the nearest last.
     @bve.inspect.Inspect(skip) priv due: Vec<bve.voxel.ChunkAt> = []
     priv here: Option<bve.voxel.ChunkAt> = .None
+    @bve.inspect.Inspect(skip) flood: Flood = Flood {}
+    @bve.inspect.Inspect(skip) falls: Vec<Fall> = []
+    @bve.inspect.Inspect(skip) waves: Waves = Waves {}
+    /// Whom it follows: there are waves around that place.
+    priv middle: math.Vec3 = math.Vec3.ZERO
 }
 
 pub fn Terrain.new(reach: Reach = Reach {}) -> Terrain { Terrain { grid: bve.voxel.Grid.new(), palette: bve.voxel.Palette.new(), reach } }
@@ -66,6 +71,10 @@ pub fn Terrain.set_ground(mut t: Terrain, move grid: bve.voxel.Grid, move palett
     t.here = .None
     t.grid = move grid
     t.palette = move palette
+    t.flood = Flood {}
+    t.falls.clear()
+    t.waves = Waves {}
+    t.settle()
 }
 
 // ---- What is there ----
@@ -74,7 +83,13 @@ pub fn Terrain.set_ground(mut t: Terrain, move grid: bve.voxel.Grid, move palett
 /// The voxel that a place is in.
 pub fn Terrain.voxel_at(t: Terrain, p: math.Vec3) -> u16 { t.grid.at(p.x.floor().to_i32(), p.y.floor().to_i32(), p.z.floor().to_i32()) }
 @inline pub fn Terrain.is_solid(t: Terrain, x: i32, y: i32, z: i32) -> bool { t.palette.is_solid(t.grid.at(x, y, z)) }
-pub fn Terrain.set(mut t: Terrain, x: i32, y: i32, z: i32, voxel: u16) { t.grid.set(x, y, z, voxel) }
+/// Changes a voxel, and lets the liquids around it flow. Those that are put in `grid` itself do not.
+pub fn Terrain.set(mut t: Terrain, x: i32, y: i32, z: i32, voxel: u16) {
+    if t.at(x, y, z) == voxel && t.grid.wet_at(x, y, z).is_spring() { return }
+    t.grid.set(x, y, z, voxel)
+    t.wake(Cell { x, y, z })
+    if voxel != bve.voxel.AIR && t.palette.is_liquid(voxel) { t.flood.stale.push(Cell { x, y, z }) }
+}
 /// The color of a voxel, as a tint.
 pub fn Terrain.color(t: Terrain, voxel: u16) -> math.Vec3 { bve.render.hex(t.palette.material(voxel).color) }
 /// See [[bve.voxel.Grid.cast]].
@@ -102,10 +117,11 @@ priv fn Terrain.is_home(t: Terrain, at: bve.voxel.ChunkAt) -> bool {
     let (x, z) = ((at.x * 32 + 16).to_f32(), (at.z * 32 + 16).to_f32())
     (x * x + z * z).sqrt() < t.reach.home
 }
-priv fn Terrain.is_made(t: Terrain, at: bve.voxel.ChunkAt) -> bool { at.y < t.reach.lowest || at.y > t.reach.highest || t.is_home(at) || t.made.contains(at) }
+fn Terrain.is_made(t: Terrain, at: bve.voxel.ChunkAt) -> bool { at.y < t.reach.lowest || at.y > t.reach.highest || t.is_home(at) || t.made.contains(at) }
 
 /// Sees to it that there is a world around this place, and forgets what is far from it.
 pub fn Terrain.follow(mut t: Terrain, at: math.Vec3) {
+    t.middle = at
     let view = t.reach.chunks
     let here = bve.voxel.ChunkAt.of(at.x.floor().to_i32(), 0, at.z.floor().to_i32())
     if view <= 0 || t.here == .Some(here) { return }
@@ -179,6 +195,7 @@ pub fn Terrain.fetch(mut t: Terrain, move f: Fetched) {
         .Filled(at, c) => {
             t.made.insert(at)
             t.grid.put_chunk(at, move c)
+            t.take_wet(at)
         }
         .Meshed(at, m) => t.meshed.push((at, move m)),
     }
@@ -186,6 +203,8 @@ pub fn Terrain.fetch(mut t: Terrain, move f: Fetched) {
 
 /// Puts all of it into a scene.
 pub fn Terrain.draw(mut t: Terrain, mut meshes: bve.render.Store, mut s: bve.render.Scene) {
+    s.ripples = t.waves.seen()
+    if t.pool(s.camera.eye) is .Some(p) { s.under = .Some(t.color(p.voxel)) }
     for m in std.mem.replace(mut t.gone, []) { meshes.free(m) }
     for i in t.blocks.len()..t.palette.len() {
         let one = bve.voxel.Grid.new()

@@ -46,7 +46,7 @@ fn play_script<G: Game, T: Tools<G>>(mut g: G, s: Setup, mut tools: T, move scri
     while !script.is_over() {
         script.act(mut a)
         let cost = Cost {}
-        advance(mut g, mut a, mut mixer, mut cost)
+        advance(mut g, mut a, mut mixer, mut cost, 1.0 / s.steps.to_f32())
         all.step += cost.step
         all.ground += cost.ground
         tools.stepped(mut g)
@@ -88,6 +88,6 @@ fn play_through<G: Game>(mut g: G, s: Setup, move track: bve.input.Track) needs 
     let cost = Cost {}
     for step in 0..=track.end {
         a.step_to(track.play(step, std.u64.MAX))
-        advance(mut g, mut a, mut mixer, mut cost)
+        advance(mut g, mut a, mut mixer, mut cost, 1.0 / s.steps.to_f32())
     }
 }

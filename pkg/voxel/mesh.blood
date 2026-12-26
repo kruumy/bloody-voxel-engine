@@ -6,6 +6,9 @@ namespace bve.voxel
 /// `place` has, from the lowest bit: x, y and z of the lowest voxel (5 bits each), which way it looks (3 bits, in the order
 /// -x +x -y +y -z +z), its width and height less one (5 bits each), and its [[Kind]] (2 bits). `look` has the color in the
 /// upper 24 bits, and below them the light of each corner, 2 bits each.
+///
+/// The `look` of a liquid has its color in the upper 16 bits (5, 6 and 5), and from the lowest bit: how low its surface is (3 bits: see
+/// [[Wet]]), its current as `Wet.bits` has it (8), and at which of its sides there is a bank (4, in the order -x +x -z +z).
 @derive(Copy, Eq) pub struct Face { pub place: u32, pub look: u32 }
 
 /// Its lowest corner and its highest.
@@ -26,22 +29,44 @@ priv const PAD: i32 = 34
 priv const PADDED: u64 = 39304
 @inline priv fn pad_index(x: i32, y: i32, z: i32) -> u64 { ((y + 1) * PAD * PAD + (z + 1) * PAD + x + 1).to_u64() }
 
-/// The voxels of a chunk, with those around it.
-pub fn Grid.padded(g: Grid, at: ChunkAt) -> Vec<u16> { g.padded_from(at.x * 32, at.y * 32, at.z * 32) }
+/// The voxels to mesh, with those around them, and how their liquids are, if any flows.
+pub struct Padded {
+    priv cells: Vec<u16>
+    priv wet: Vec<u16> = []
+    /// Whether liquids have a surface that is lower than their voxel. Those of models are glass.
+    priv has_surface: bool = false
+}
 
-/// The same, from any voxel on.
-pub fn Grid.padded_from(g: Grid, x0: i32, y0: i32, z0: i32) -> Vec<u16> {
-    let out = Vec.filled(PADDED, AIR)
+/// The voxels of a chunk, with those around it.
+pub fn Grid.padded(g: Grid, at: ChunkAt) -> Padded {
+    let (x, y, z) = (at.x * 32, at.y * 32, at.z * 32)
+    Padded { cells: g.gather(x, y, z, false), wet: if g.is_wet_about(at) { g.gather(x, y, z, true) } else { [] }, has_surface: true }
+}
+/// The same, from any voxel on, for a model.
+pub fn Grid.padded_from(g: Grid, x0: i32, y0: i32, z0: i32) -> Padded { Padded { cells: g.gather(x0, y0, z0, false) } }
+
+/// Whether a liquid flows in a chunk or in one that touches it.
+priv fn Grid.is_wet_about(g: Grid, at: ChunkAt) -> bool {
+    for y in at.y - 1..at.y + 2 { for z in at.z - 1..at.z + 2 { for x in at.x - 1..at.x + 2 {
+        if g.chunk(ChunkAt { x, y, z }) is .Some(c) { if !c.wet.is_empty() { return true } }
+    } } }
+    false
+}
+
+/// The voxels, or how their liquids are.
+priv fn Grid.gather(g: Grid, x0: i32, y0: i32, z0: i32, is_wet: bool) -> Vec<u16> {
+    let out: Vec<u16> = Vec.filled(PADDED, 0u16)
     for cy in (y0 - 1) >> 5..((y0 + 32) >> 5) + 1 {
         for cz in (z0 - 1) >> 5..((z0 + 32) >> 5) + 1 {
             for cx in (x0 - 1) >> 5..((x0 + 32) >> 5) + 1 {
                 let .Some(c) = g.chunk(ChunkAt { x: cx, y: cy, z: cz }) else { continue }
+                if is_wet && c.wet.is_empty() { continue }
                 let (ax, bx) = overlap(cx, x0)
                 let (ay, by) = overlap(cy, y0)
                 let (az, bz) = overlap(cz, z0)
                 for y in ay..by {
                     for z in az..bz {
-                        for x in ax..bx { out[pad_index(x - x0, y - y0, z - z0)] = c.cells[cell_index(x, y, z)] }
+                        for x in ax..bx { out[pad_index(x - x0, y - y0, z - z0)] = if is_wet { c.wet[cell_index(x, y, z)] } else { c.cells[cell_index(x, y, z)] } }
                     }
                 }
             }
@@ -68,9 +93,25 @@ priv fn corner(a: bool, b: bool, c: bool) -> u32 {
     (if a { 0u32 } else { 1 }) + (if b { 0u32 } else { 1 }) + (if c { 0u32 } else { 1 })
 }
 
+/// How low the surface of a liquid is: 0 if it goes on above.
+priv fn Padded.low(p: Padded, at: i64) -> u32 {
+    if !p.has_surface || p.cells[(at + step_of(OUT[3])).to_u64()] == p.cells[at.to_u64()] { return 0 }
+    (if p.wet.is_empty() { Wet {} } else { Wet { bits: p.wet[at.to_u64()] } }).low()
+}
+
+/// What the face of a liquid has for `look`.
+priv fn Padded.look(p: Padded, at: i64, color: u32, is_opaque: [bool]) -> u32 {
+    let banks: u32 = 0
+    for (i, d) in [(0u32, 0u64), (1, 1), (2, 4), (3, 5)] { if is_opaque[p.cells[(at + step_of(OUT[d])).to_u64()].to_u64()] { banks |= 1u32 << i } }
+    let current = if p.wet.is_empty() { 0u32 } else { (p.wet[at.to_u64()] >> 4).to_u32() }
+    (color >> 19 & 31) << 27 | (color >> 10 & 63) << 21 | (color >> 3 & 31) << 16 | p.low(at) | current << 3 | banks << 11
+}
+
 /// Makes the faces of what [[Grid.padded]] gave. Those that touch and look the same become one.
-pub fn mesh(cells: [u16], palette: Palette) -> Mesh {
+pub fn mesh(p: Padded, palette: Palette) -> Mesh {
+    let cells = p.cells.view_of()
     let out = Mesh {}
+    let is_liquid: Vec<bool> = [palette.material(i.to_u16()).kind is .Water for i in 0..palette.len()]
     let is_opaque: Vec<bool> = [i > 0 && !(palette.material(i.to_u16()).kind is .Water | .Clear) for i in 0..palette.len()]
     // Leaves sway, and what they grow on has to be there behind them.
     let is_leaf: Vec<bool> = [palette.material(i.to_u16()).kind is .Leaf for i in 0..palette.len()]
@@ -89,8 +130,15 @@ pub fn mesh(cells: [u16], palette: Palette) -> Mesh {
                     let voxel = cells[at.to_u64()]
                     if !palette.is_shown(voxel) { continue }
                     let ahead = cells[(at + to_n).to_u64()]
-                    if ahead == voxel || (is_opaque[ahead.to_u64()] && (is_leaf[voxel.to_u64()] || !is_leaf[ahead.to_u64()])) { continue }
+                    // Where a liquid goes on lower, it can be seen from the side.
+                    let is_step = ahead == voxel && is_liquid[voxel.to_u64()] && n[1] == 0 && p.low(at + to_n) > p.low(at)
+                    if (ahead == voxel && !is_step) || (is_opaque[ahead.to_u64()] && (is_leaf[voxel.to_u64()] || !is_leaf[ahead.to_u64()])) { continue }
                     let m = palette.material(voxel)
+                    shown += 1
+                    if is_liquid[voxel.to_u64()] {
+                        mask[k] = 1u64 << 63 | kind_bits(m.kind).to_u64() << 32 | p.look(at, m.color, is_opaque).to_u64()
+                        continue
+                    }
                     let light: u32 = 0xFF
                     if is_opaque[voxel.to_u64()] {
                         let f = at + to_n
@@ -104,7 +152,6 @@ pub fn mesh(cells: [u16], palette: Palette) -> Mesh {
                             | corner(left, up, is_opaque[cells[(f - to_u + to_v).to_u64()].to_u64()]) << 6
                     }
                     mask[k] = 1u64 << 63 | kind_bits(m.kind).to_u64() << 32 | m.color.to_u64() << 8 | light.to_u64()
-                    shown += 1
                 }
             }
             if shown > 0 { merge(mut mask, d.to_u32(), s, mut out) }
@@ -134,7 +181,7 @@ priv fn merge(mut mask: [u64; 1024], d: u32, s: i32, mut out: Mesh) {
                 continue
             }
             let (w, h): (u64, u64) = (1, 1)
-            if is_even(m) {
+            if (m >> 32 & 3) == 3 || is_even(m) {
                 while i + w < 32 && mask[j * 32 + i + w] == m { w += 1 }
                 while j + h < 32 {
                     let is_same = true
@@ -195,6 +242,20 @@ test "a floor is one face from above, and water between water has none" {
     for x in 0i32..32 { for z in 0i32..32 { g.set(x, 0, z, 1) } }
     assert mesh(g.padded(ChunkAt { x: 0, y: 0, z: 0 }), one_material(.Solid)).solid.len() == 6
     assert mesh(g.padded(ChunkAt { x: 0, y: 0, z: 0 }), one_material(.Water)).water.len() == 6
+}
+
+test "a liquid shows where it goes on lower, and at which sides there are banks" {
+    let p = one_material(.Water)
+    let _ = p.define("rock", Material { color: 0x808080 })
+    let g = Grid.new()
+    g.set(1, 0, 0, 1)
+    g.pour(2, 0, 0, 1, Wet.running(3).with_current(0, 1, 0))
+    g.set(0, 0, 0, 2)
+    let m = mesh(g.padded(ChunkAt { x: 0, y: 0, z: 0 }), p)
+    // Four of each to the air, one from the spring to what runs from it, and one where that ends.
+    assert m.water.len() == 4 + 4 + 1 + 1
+    let tops = [(f.look & 7, f.look >> 11 & 15) for f in m.water if (f.place >> 15 & 7) == 3]
+    assert tops == [(1u32, 1u32), (5, 0)]
 }
 
 test "faces between chunks are not made, and corners there are dark" {

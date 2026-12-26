@@ -33,12 +33,13 @@ pub trait Game {
 }
 
 /// One step, and the work on the ground that came of it. Adds up what both cost.
-fn advance<G: Game>(mut g: G, mut a: bve.input.Actions, mut m: bve.sound.Mixer, mut c: Cost) needs { std.tasks.Tasks, std.sys.Clock } {
+fn advance<G: Game>(mut g: G, mut a: bve.input.Actions, mut m: bve.sound.Mixer, mut c: Cost, dt: f32) needs { std.tasks.Tasks, std.sys.Clock } {
     let since = std.sys.Clock.now()
     g.step(mut a, mut m)
     c.step += lap(mut since)
     let t = bve.terrain.Terrain.new()
     g.swap_terrain(mut t)
+    t.flow(dt)
     let errands = t.errands()
     if !errands.is_empty() {
         let all = std.tasks.par_map_dynamic(errands, 1, |e: bve.terrain.Errand| -> bve.terrain.Fetched {

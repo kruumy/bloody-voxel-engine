@@ -8,12 +8,13 @@ const DEPTH: bgpu_types.TextureFormat = .Depth32Float
 const LIGHT: bgpu_types.TextureFormat = .Rgba16Float
 const TONED: bgpu_types.TextureFormat = .Rgba8Unorm
 /// Up to the lights, which follow with a place, a reach and a color each.
-priv const PLAIN_SIZE: u64 = 576
+priv const PLAIN_SIZE: u64 = 608
 priv const WORLD_SIZE: u64 = PLAIN_SIZE + LIGHTS * 32
 priv const BLOOMS: u64 = 7
 /// What a GPU binds at most if it is not asked for more, which is 1398101 things or 2796202 marks.
 priv const MOST: u64 = 1 << 27
 priv const MARK_SIZE: u64 = 48
+priv const RIPPLES_SIZE: u64 = (RIPPLES * RIPPLES).to_u64()
 
 /// A buffer that gets larger when it has to.
 @derive(Copy) priv struct Grown { buffer: bgpu.Buffer, size: u64 }
@@ -53,6 +54,9 @@ priv fn Grown.fit(mut r: Grown, d: bgpu.Device, size: u64, keeps: bool) -> bool 
 @derive(Copy) priv struct Targets {
     light: bgpu.TextureView
     depth: bgpu.TextureView
+    /// The same, and what is copied of them before liquids are drawn, which show it.
+    all: [bgpu.Texture; 4]
+    water: bgpu.BindGroup
     toned: bgpu.TextureView
     blooms: [bgpu.TextureView; 7]
     /// To read the picture, and to read each bloom.
@@ -84,6 +88,8 @@ pub struct Renderer {
     priv flat_group: bgpu.BindGroup
     priv picture_layout: bgpu.BindGroupLayout
     priv tone_layout: bgpu.BindGroupLayout
+    priv water_layout: bgpu.BindGroupLayout
+    priv ripples: bgpu.Buffer
     priv smooth_sampler: bgpu.Sampler
     priv worldly: Worldly
     priv bright_pipeline: bgpu.RenderPipeline
@@ -119,11 +125,13 @@ priv fn cover(d: bgpu.Device, name: view str, code: str, entry: str, layouts: [O
     )
 }
 
+priv fn extent(width: u32, height: u32) -> bgpu_types.Extent3d { bgpu_types.Extent3d { width: std.num.max(width, 1), height: std.num.max(height, 1), depth_or_array_layers: 1 } }
+priv fn render_texture(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.TextureFormat) -> bgpu.Texture needs { Gpu } {
+    let copies = bgpu_types.TextureUsages.COPY_SRC | bgpu_types.TextureUsages.COPY_DST
+    d.create_texture(size: extent(width, height), format: format, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.TEXTURE_BINDING | copies)
+}
 priv fn render_view(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.TextureFormat) -> bgpu.TextureView needs { Gpu } {
-    let texture = d.create_texture(
-        size: .{ width: std.num.max(width, 1), height: std.num.max(height, 1), depth_or_array_layers: 1 }, format: format,
-        usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.TEXTURE_BINDING,
-    )
+    let texture = render_texture(d, width, height, format)
     let out = d.create_view(texture)
     d.drop(texture)
     out
@@ -157,6 +165,12 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
         .{ binding: 2, visibility: fragment, ty: .Texture { sample_type: .Depth, view_dimension: .D2, multisampled: false } },
         .{ binding: 3, visibility: fragment, ty: .Sampler(.Filtering) },
     ])
+    let water_layout = d.create_bind_group_layout(label: "water", entries: [
+        .{ binding: 0, visibility: fragment, ty: picture() },
+        .{ binding: 1, visibility: fragment, ty: .Texture { sample_type: .Depth, view_dimension: .D2, multisampled: false } },
+        .{ binding: 2, visibility: fragment, ty: storage() },
+    ])
+    let ripples = d.create_buffer(label: "ripples", size: RIPPLES_SIZE, usage: bgpu_types.BufferUsages.STORAGE | writes)
     let bloom_code = "$COVER$BLOOM"
     // The share of the wider glow is `Look.bloom_width`, which each frame sets as the blend constant. Mixing adds no light.
     let share = bgpu_types.BlendComponent { src_factor: .Constant, dst_factor: .OneMinusConstant, operation: .Add }
@@ -175,18 +189,18 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
     let smooth_sampler = d.create_sampler(mag_filter: .Linear, min_filter: .Linear)
     Renderer {
         faces, objects, world, marks, marks_size, world_layout, world_group: world_group(d, world_layout, world, faces, objects),
-        which_layout, which, shadow_layout, shadows: make_shadows(d, shadow_layout, quality.shadows), flat_layout, flat_group: flat_group(d, flat_layout, marks, marks_size), picture_layout, tone_layout, smooth_sampler,
-        flat_pipeline, worldly: make_worldly(d, world_layout, which_layout, shadow_layout, tone_layout, ""),
+        which_layout, which, shadow_layout, shadows: make_shadows(d, shadow_layout, quality.shadows), flat_layout, flat_group: flat_group(d, flat_layout, marks, marks_size), picture_layout, tone_layout, water_layout, ripples, smooth_sampler,
+        flat_pipeline, worldly: make_worldly(d, world_layout, which_layout, shadow_layout, water_layout, tone_layout, ""),
         bright_pipeline: cover(d, "bright", "$COMMON$COVER$BRIGHT", "fs", [.Some(world_layout), .Some(picture_layout)], LIGHT, .None),
         down_pipeline: cover(d, "down", bloom_code, "fs_down", [.Some(picture_layout)], LIGHT, .None),
         up_pipeline: cover(d, "up", bloom_code, "fs_up", [.Some(picture_layout)], LIGHT, .Some(.{ color: share, alpha: share })),
         smooth_pipeline: cover(d, "smooth", "$COVER$SMOOTH", "fs", [.Some(picture_layout)], format, .None),
-        targets: make_targets(d, scaled(width, quality), scaled(height, quality), picture_layout, tone_layout, smooth_sampler), width, height, quality, watch: Watch.new(d),
+        targets: make_targets(d, scaled(width, quality), scaled(height, quality), picture_layout, tone_layout, water_layout, ripples, smooth_sampler), width, height, quality, watch: Watch.new(d),
     }
 }
 
 /// `text` is the shader of the game.
-priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_layout: bgpu.BindGroupLayout, shadow_layout: bgpu.BindGroupLayout, tone_layout: bgpu.BindGroupLayout, text: str) -> Worldly needs { Gpu } {
+priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_layout: bgpu.BindGroupLayout, shadow_layout: bgpu.BindGroupLayout, water_layout: bgpu.BindGroupLayout, tone_layout: bgpu.BindGroupLayout, text: str) -> Worldly needs { Gpu } {
     let own = text.clone()
     for (name, usual) in HOOKS { if !text.contains(name) { own.push("\n$name$usual") } }
     let shadow_module_code = "$COMMON$own$FACES$SHADOW"
@@ -198,7 +212,7 @@ priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_l
         vertex: .{ module: shadow_module, entry_point: "vs" }, depth_stencil: .Some(to_shadow),
     )
 
-    let module_code = "$COMMON$own$FACES$SOLID"
+    let module_code = "$COMMON$own$FACES$SOLID$WATER"
     let module = d.create_shader_module(label: "voxels", source: .Wgsl(module_code))
     let layout = d.create_pipeline_layout(bind_group_layouts: [.Some(world_layout), .Some(shadow_layout)])
     // Depth goes from 1 near the eye to 0 without end, which keeps it exact far away.
@@ -207,11 +221,12 @@ priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_l
         fragment: .Some(.{ module: module, entry_point: "fs", targets: [.Some(.{ format: LIGHT })] }),
         primitive: .{ cull_mode: .Some(.Back) }, depth_stencil: .Some(.{ format: DEPTH, depth_write_enabled: .Some(true), depth_compare: .Some(.Greater) }),
     )
-    // Alpha has the outlines, so water leaves it alone.
+    // Alpha has the outlines, so water and dust leave it alone.
     let over = bgpu_types.BlendState { color: .{ src_factor: .SrcAlpha, dst_factor: .OneMinusSrcAlpha, operation: .Add }, alpha: .{ src_factor: .Zero, dst_factor: .One, operation: .Add } }
+    // It has all that is behind it in its own color.
     let water = d.create_render_pipeline(
-        label: "water", layout: .Some(layout), vertex: .{ module: module, entry_point: "vs" },
-        fragment: .Some(.{ module: module, entry_point: "fs_water", targets: [.Some(.{ format: LIGHT, blend: .Some(over) })] }),
+        label: "water", layout: .Some(d.create_pipeline_layout(bind_group_layouts: [.Some(world_layout), .Some(shadow_layout), .Some(water_layout)])), vertex: .{ module: module, entry_point: "vs" },
+        fragment: .Some(.{ module: module, entry_point: "fs_water", targets: [.Some(.{ format: LIGHT, write_mask: 7 })] }),
         primitive: .{ cull_mode: .Some(.Back) }, depth_stencil: .Some(.{ format: DEPTH, depth_write_enabled: .Some(true), depth_compare: .Some(.Greater) }),
     )
     // Dust hides nothing behind it, not even other dust.
@@ -265,7 +280,7 @@ pub fn Renderer.take_shader(mut r: Renderer, d: bgpu.Device, text: str) -> str n
     }
     // It may be right, but not do for what it is asked for.
     let scope = d.push_error_scope(.Validation)
-    let next = make_worldly(d, r.world_layout, r.which_layout, r.shadow_layout, r.tone_layout, text)
+    let next = make_worldly(d, r.world_layout, r.which_layout, r.shadow_layout, r.water_layout, r.tone_layout, text)
     let wrong = scope.pop(d)
     let gone = if wrong is .None { std.mem.replace(mut r.worldly, next) } else { next }
     for p in [gone.shadow, gone.solid, gone.water, gone.puff, gone.sky, gone.tone] { d.drop(p) }
@@ -322,9 +337,15 @@ priv fn picture_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, v: bgpu.Text
     d.create_bind_group(layout: layout, entries: [.{ binding: 0, resource: .TextureView(v) }, .{ binding: 1, resource: .Sampler(s) }])
 }
 
-priv fn make_targets(d: bgpu.Device, width: u32, height: u32, picture_layout: bgpu.BindGroupLayout, tone_layout: bgpu.BindGroupLayout, s: bgpu.Sampler) -> Targets needs { Gpu } {
-    let light = render_view(d, width, height, LIGHT)
-    let depth = render_view(d, width, height, DEPTH)
+priv fn make_targets(d: bgpu.Device, width: u32, height: u32, picture_layout: bgpu.BindGroupLayout, tone_layout: bgpu.BindGroupLayout, water_layout: bgpu.BindGroupLayout, ripples: bgpu.Buffer, s: bgpu.Sampler) -> Targets needs { Gpu } {
+    let all = [render_texture(d, width, height, LIGHT), render_texture(d, width, height, DEPTH), render_texture(d, width, height, LIGHT), render_texture(d, width, height, DEPTH)]
+    let (light, depth) = (d.create_view(all[0]), d.create_view(all[1]))
+    let (behind, behind_depth) = (d.create_view(all[2]), d.create_view(all[3]))
+    let water = d.create_bind_group(label: "water", layout: water_layout, entries: [
+        .{ binding: 0, resource: .TextureView(behind) }, .{ binding: 1, resource: .TextureView(behind_depth) }, .{ binding: 2, resource: ripples.as_entire_binding() },
+    ])
+    d.drop(behind)
+    d.drop(behind_depth)
     let toned = render_view(d, width, height, TONED)
     let blooms = [light; 7]
     let of_light = picture_group(d, picture_layout, light, s)
@@ -337,7 +358,7 @@ priv fn make_targets(d: bgpu.Device, width: u32, height: u32, picture_layout: bg
         .{ binding: 0, resource: .TextureView(light) }, .{ binding: 1, resource: .TextureView(blooms[0]) },
         .{ binding: 2, resource: .TextureView(depth) }, .{ binding: 3, resource: .Sampler(s) },
     ])
-    Targets { light, depth, toned, blooms, of_light, of_blooms, tone, smooth: picture_group(d, picture_layout, toned, s) }
+    Targets { light, depth, all, water, toned, blooms, of_light, of_blooms, tone, smooth: picture_group(d, picture_layout, toned, s) }
 }
 
 /// To be called when what it draws on has another size.
@@ -353,13 +374,15 @@ priv fn Renderer.retarget(mut r: Renderer, d: bgpu.Device) needs { Gpu } {
         d.drop(t.of_blooms[i])
         d.drop(t.blooms[i])
     }
+    d.drop(t.water)
+    for x in t.all { d.drop(x) }
     d.drop(t.of_light)
     d.drop(t.tone)
     d.drop(t.smooth)
     d.drop(t.light)
     d.drop(t.depth)
     d.drop(t.toned)
-    r.targets = make_targets(d, scaled(r.width, r.quality), scaled(r.height, r.quality), r.picture_layout, r.tone_layout, r.smooth_sampler)
+    r.targets = make_targets(d, scaled(r.width, r.quality), scaled(r.height, r.quality), r.picture_layout, r.tone_layout, r.water_layout, r.ripples, r.smooth_sampler)
 }
 
 pub fn Renderer.aspect(r: Renderer) -> f32 { r.width.to_f32() / std.num.max(r.height, 1).to_f32() }
@@ -415,6 +438,8 @@ priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec
     push_vec(mut out, l.water_dense, l.water_mirror, l.water_foam, 0.0)
     push_vec(mut out, l.bloom_from, l.bloom_full, 0.0, 0.0)
     push_vec(mut out, l.own.x, l.own.y, l.own.z, l.own.w)
+    if s.ripples is .Some(p) { push_vec(mut out, p.x.to_f32(), p.z.to_f32(), 1.0, 0.0) } else { push_vec(mut out, 0.0, 0.0, 0.0, 0.0) }
+    if s.under is .Some(c) { push_vec(mut out, c.x * 0.8, c.y * 0.8, c.z * 0.8, 0.12) } else { push_vec(mut out, 0.0, 0.0, 0.0, 0.0) }
     for x in r.order.lights {
         push_vec(mut out, x.at.x, x.at.y, x.at.z, x.reach)
         push_vec(mut out, x.color.x, x.color.y, x.color.z, 0.0)
@@ -454,6 +479,7 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
     let marks = std.num.min(s.ui.count(), MOST / MARK_SIZE)
     r.shown = Shown { things: s.count(), seen: r.order.seen, lights: r.order.lights.len(), left_out: r.order.left_out + (s.ui.count() - marks), unlit: r.order.unlit }
     d.write_buffer(r.world, 0, r.world_bytes(s, suns))
+    if s.ripples is .Some(p) { d.write_buffer(r.ripples, 0, p.high) }
     if r.objects.fit(d, r.order.objects.len(), false) { r.regroup(d) }
     if r.order.count > 0 { d.write_buffer(r.objects.buffer, 0, r.order.objects) }
     if marks > 0 {
@@ -476,7 +502,7 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
         pass.end(mut e)
     }
     let pass = e.begin_render_pass(
-        label: "world", timestamp_writes: stamps(watch, 1, true, true), color_attachments: [.Some(.{ view: t.light, ops: .{ load: CLEAR } })],
+        label: "world", timestamp_writes: stamps(watch, 1, true, false), color_attachments: [.Some(.{ view: t.light, ops: .{ load: CLEAR } })],
         depth_stencil_attachment: .Some(.{ view: t.depth, depth_ops: .Some(.{ load: .Clear(0.0) }) }),
     )
     pass.set_bind_group(0, r.world_group)
@@ -485,11 +511,27 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
     for b in r.order.batches { if b.is_seen && b.mesh.solid > 0 { draw_faces(mut pass, b, b.mesh.first, b.mesh.solid) } }
     pass.set_pipeline(r.worldly.sky)
     pass.draw(0..3)
-    pass.set_pipeline(r.worldly.water)
-    for b in r.order.batches { if b.is_seen && b.mesh.water > 0 { draw_faces(mut pass, b, b.mesh.first + b.mesh.solid, b.mesh.water) } }
-    pass.set_pipeline(r.worldly.puff)
-    for b in r.order.batches { if b.is_seen && b.mesh.soft > 0 { draw_faces(mut pass, b, b.mesh.first, b.mesh.soft) } }
     pass.end(mut e)
+
+    let has_water = r.order.batches.any({ b => b.is_seen && b.mesh.water > 0 })
+    if has_water {
+        let size = extent(scaled(r.width, r.quality), scaled(r.height, r.quality))
+        for i in 0..2 { e.copy_texture_to_texture(.{ texture: t.all[i] }, .{ texture: t.all[i + 2] }, size) }
+    }
+    let over = e.begin_render_pass(
+        label: "water and dust", timestamp_writes: stamps(watch, 1, false, true), color_attachments: [.Some(.{ view: t.light, ops: .{ load: .Load } })],
+        depth_stencil_attachment: .Some(.{ view: t.depth, depth_ops: .Some(.{ load: .Load }) }),
+    )
+    over.set_bind_group(0, r.world_group)
+    over.set_bind_group(1, r.shadows.group)
+    if has_water {
+        over.set_pipeline(r.worldly.water)
+        over.set_bind_group(2, t.water)
+        for b in r.order.batches { if b.is_seen && b.mesh.water > 0 { draw_faces(mut over, b, b.mesh.first + b.mesh.solid, b.mesh.water) } }
+    }
+    over.set_pipeline(r.worldly.puff)
+    for b in r.order.batches { if b.is_seen && b.mesh.soft > 0 { draw_faces(mut over, b, b.mesh.first, b.mesh.soft) } }
+    over.end(mut e)
 
     cover_pass(mut e, t.blooms[0], CLEAR, r.bright_pipeline, [r.world_group, t.of_light], stamps(watch, 2, true, false))
     for i in 1..BLOOMS { cover_pass(mut e, t.blooms[i], CLEAR, r.down_pipeline, [t.of_blooms[i - 1]], .None) }

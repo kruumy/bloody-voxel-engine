@@ -58,6 +58,19 @@ pub fn Mesh.is_empty(m: Mesh) -> bool { m.solid + m.water + m.soft == 0 }
 /// A camera that looks at a place.
 pub fn Camera.looking_at(eye: math.Vec3, at: math.Vec3, angle: f32 = 0.9) -> Camera { Camera { eye, way: at.sub(eye).normalize_or_zero(), angle } }
 
+/// Small voxels along each side of a block, which the surface of a liquid is made of.
+pub const SMALL: i32 = 4
+/// How many of them along each side [[Ripples]] have.
+pub const RIPPLES: i32 = 128
+/// Waves on liquids around a place, on top of those that are everywhere.
+pub struct Ripples {
+    /// The lowest corner, in small voxels from the origin.
+    pub x: i32
+    pub z: i32
+    /// How high each small voxel is: 128 is as if there were none. The one at x and z is at `(z % 128) * 128 + x % 128`.
+    pub high: Vec<u8>
+}
+
 /// One thing, as it was put into the scene.
 @derive(Copy) priv struct Thing { mesh: Mesh, at: math.Transform, paint: Paint, middle: math.Vec3, radius: f32 }
 
@@ -73,6 +86,9 @@ pub struct Scene {
     pub ui: Ui = Ui {}
     /// Whether [[Scene.sees]] says yes to everything: for whoever looks at it from elsewhere than the game does.
     pub sees_all: bool = false
+    pub ripples: Option<Ripples> = .None
+    /// The color of the liquid that the eye is in, if it is in one.
+    pub under: Option<math.Vec3> = .None
     priv things: Vec<Thing> = []
     priv lights: Vec<Light> = []
     priv outlines: u32 = 0
@@ -85,6 +101,8 @@ pub fn Scene.clear(mut s: Scene) {
     s.things.clear()
     s.lights.clear()
     s.outlines = 0
+    s.ripples = .None
+    s.under = .None
     s.ui.clear()
 }
 /// How many things are in it, seen or not.

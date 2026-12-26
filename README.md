@@ -16,6 +16,7 @@ It is designed for games that an AI agent develops together with a person, provi
 - `bve.ecs`: entities, and columns of components, which go through together with `Pool.join` and are tidied up by one `@derive`.
 - `bve.voxel`: chunks, materials, greedy meshing, sculpting worlds from text, models from and for MagicaVoxel, rays and collision.
 - `bve.terrain`: ground to walk on, which can go on without an end: pieces of it are made and meshed on other threads.
+  Liquids flow over it: they fall, run on, and find a new way when it changes, with currents, and waves of whatever moves in them.
 - `bve.render`: a voxel renderer with shadows, soft light, lamps, outlines, bloom, wind and water, text, and hooks for shaders of the
   game.
 - `bve.input`: actions that a JSON file binds to pads, keys and the mouse alike, that players can bind anew, and tracks that play
@@ -61,6 +62,9 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as a `bv
 
 - **Forgetting who is gone**: `@derive(bve.ecs.World)` on the struct with its `Entities` and pools writes `tidy`, which takes those
   that are doomed out of every pool, also out of one that is added later. Pools inside of other structs it does not see.
+- **Liquids**: a material of the kind `water` in a `.sculpt` file is a spring wherever it is put, and `stream` digs a bed for it.
+  `Terrain.pool` tells how deep a place is in it and where its current goes, `Terrain.splash` makes waves, and `Terrain.falls` has
+  where it lands, for mist and sound. What a chunk has from the start goes in with `Chunk.pour`.
 - **Lamps**: `Scene.light` puts a `bve.render.Light` into a frame. There can be 128 near the camera, and they throw no shadows.
 - **How the world looks** is a `bve.render.Look`: light, sky, mist, bloom, wind, grain, outlines, water. A game can keep its looks
   in a JSON file (`read_looks`), and blend them (`Look.lerp`). What a look cannot do, a shader of its own can: `Setup.shader` names a

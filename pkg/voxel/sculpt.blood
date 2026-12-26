@@ -15,7 +15,10 @@
 ///   `hill X Y Z RX RZ H TOP SOIL ROCK` (terraces, each one voxel high).
 /// - `bridge X Y Z X Y Z SAG W DECK ROPE` hangs planks between two places, with ropes at both sides.
 /// - `ramp X Y Z X Y Z W MAT` is an even slope between two places, with the way above it cleared: to slide down on.
-/// - `trail X Z X Z R MAT` changes what lies on top of the ground along a line: a path, or a stream if it is water.
+/// - `trail X Z X Z R MAT` changes what lies on top of the ground along a line, such as a path.
+/// - `stream X Z X Z R DEEP MAT BED` digs a bed along a line, so deep in its middle, and fills it with springs of a liquid. It goes
+///   down with the ground, and never higher than its banks, so that it runs over only where the ground ends. With the same place twice
+///   it is a pond. Put it before what stands on the ground.
 /// - A shape after `carve` takes voxels away and names no material. After `fill` it only goes where there is air, and after
 ///   `paint` only where there is not.
 /// - `MAT` can be several with `|` between, as in `stone|moss`: they lie in patches.
@@ -332,6 +335,11 @@ priv fn Sculptor.top(s: Sculptor, x: i32, z: i32, on: [u16]) -> Option<i32> {
     .Some(y)
 }
 
+priv fn Sculptor.is_liquid(s: Sculptor, p: Palette, x: i32, y: i32, z: i32) -> bool {
+    let voxel = s.out.grid.at(x, y, z)
+    voxel != AIR && p.is_liquid(voxel)
+}
+
 priv fn Sculptor.shape(mut s: Sculptor, name: str, how: How, frame: Frame, mut w: Words, palette: Palette) fails { SculptError } {
     match name {
         "box" => {
@@ -445,6 +453,35 @@ priv fn Sculptor.shape(mut s: Sculptor, name: str, how: How, frame: Frame, mut w
                     let .Some(y) = s.top(gx, gz, []) else { continue }
                     s.put(Frame {}, how, gx, y, gz, of)
                 }
+            }
+        }
+        "stream" => {
+            let (ax, az, bx, bz) = (w.number("x")?, w.number("z")?, w.number("x")?, w.number("z")?)
+            let (r, deep) = (w.number("a radius")?, w.number("a depth")?)
+            let (of, bed) = (w.materials(palette)?, w.materials(palette)?)
+            for voxel in of { if !palette.is_liquid(voxel) { fail w.fault("`${palette.name_of(voxel)}` is no liquid: a stream takes one, and then what its bed is made of") } }
+            let (dx, dz) = (bx - ax, bz - az)
+            let long = (dx * dx + dz * dz).max(0.0001)
+            // All of it is measured before any of it is dug.
+            let dug: Vec<(i32, i32, i32, i32, i32)> = []
+            for k in floor_of(az.min(bz) - r - 1.0)..floor_of(az.max(bz) + r + 1.0) + 1 {
+                for i in floor_of(ax.min(bx) - r - 1.0)..floor_of(ax.max(bx) + r + 1.0) + 1 {
+                    let (px, pz) = (i.to_f32() + 0.5, k.to_f32() + 0.5)
+                    let t = (((px - ax) * dx + (pz - az) * dz) / long).clamp(0.0, 1.0)
+                    let (ex, ez) = (px - ax - dx * t, pz - az - dz * t)
+                    let u = (ex * ex + ez * ez).sqrt() / (r + s.noise.simplex2(px * 0.3, pz * 0.3).value * 0.6)
+                    let (gx, _, gz) = frame.of(i, 0, k)
+                    if u > 1.0 { continue }
+                    let .Some(top) = s.top(gx, gz, []) else { continue }
+                    let level = top
+                    for z in gz - 1..gz + 2 { for x in gx - 1..gx + 2 { level = std.num.min(level, s.top(x, z, []) ?? level) } }
+                    dug.push((gx, gz, top, level, level - (deep * (1.0 - u * u)).round().max(1.0).to_i32()))
+                }
+            }
+            for (x, z, top, level, low) in dug {
+                for y in level + 1..top + 1 { s.out.grid.set(x, y, z, AIR) }
+                for y in low + 1..level + 1 { s.put(Frame {}, .Put, x, y, z, of) }
+                if !s.is_liquid(palette, x, low, z) { s.put(Frame {}, .Put, x, low, z, bed) }
             }
         }
         "island" | "hill" => {

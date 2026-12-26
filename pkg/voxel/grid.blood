@@ -13,6 +13,8 @@ priv const CELLS: u64 = 32768
 /// The voxels of one chunk, by x, then z, then y.
 pub struct Chunk {
     pub cells: Vec<u16>
+    /// How its liquids are, as `Wet.bits` for each voxel, or nothing if all of them are springs that lie still.
+    pub wet: Vec<u16> = []
     /// How many are not air.
     pub filled: u32 = 0
     /// Whether it is among the chunks that [[Grid.take_dirty]] will give.
@@ -20,6 +22,17 @@ pub struct Chunk {
 }
 pub fn Chunk.empty() -> Chunk { Chunk { cells: Vec.filled(CELLS, AIR) } }
 @inline pub fn cell_index(x: i32, y: i32, z: i32) -> u64 { ((y & 31) << 10 | (z & 31) << 5 | (x & 31)).to_u64() }
+
+@inline pub fn Chunk.wet_at(c: Chunk, i: u64) -> Wet { if c.wet.is_empty() { Wet {} } else { Wet { bits: c.wet[i] } } }
+/// Puts a liquid somewhere, for who makes a chunk.
+pub fn Chunk.pour(mut c: Chunk, i: u64, voxel: u16, wet: Wet) {
+    c.cells[i] = voxel
+    if c.wet.is_empty() {
+        if wet.bits == 0 { return }
+        c.wet = Vec.filled(CELLS, 0u16)
+    }
+    c.wet[i] = wet.bits
+}
 
 /// Counts again, for who wrote to `cells`.
 pub fn Chunk.recount(mut c: Chunk) {
@@ -54,6 +67,11 @@ pub fn Grid.at(g: Grid, x: i32, y: i32, z: i32) -> u16 {
     if g.spots.index_of_opt(ChunkAt.of(x, y, z)) is .Some(i) { g.chunks[g.spots.values_view()[i].to_u64()].cells[cell_index(x, y, z)] } else { AIR }
 }
 
+/// How the liquid at a place is.
+pub fn Grid.wet_at(g: Grid, x: i32, y: i32, z: i32) -> Wet {
+    if g.spots.index_of_opt(ChunkAt.of(x, y, z)) is .Some(i) { g.chunks[g.spots.values_view()[i].to_u64()].wet_at(cell_index(x, y, z)) } else { Wet {} }
+}
+
 pub fn Grid.has_chunk(g: Grid, at: ChunkAt) -> bool { g.spots.contains(at) }
 /// A whole chunk, or `.None` if it is all air.
 pub fn Grid.chunk(g: Grid, at: ChunkAt) -> Option<view Chunk> from { g } {
@@ -80,19 +98,24 @@ priv fn Grid.place(mut g: Grid, at: ChunkAt, move c: Chunk) -> u64 {
     n
 }
 
-/// Changes one voxel.
-pub fn Grid.set(mut g: Grid, x: i32, y: i32, z: i32, voxel: u16) {
+/// Changes one voxel. A liquid is a spring there.
+pub fn Grid.set(mut g: Grid, x: i32, y: i32, z: i32, voxel: u16) { g.pour(x, y, z, voxel, Wet {}) }
+
+/// Changes one voxel, and how it is if it is a liquid.
+pub fn Grid.pour(mut g: Grid, x: i32, y: i32, z: i32, voxel: u16, wet: Wet) {
     let at = ChunkAt.of(x, y, z)
     if voxel == AIR && !g.has_chunk(at) { return }
     let spot = g.spot(at)
     let i = cell_index(x, y, z)
-    let old = g.chunks[spot].cells[i]
-    if old == voxel { return }
-    g.chunks[spot].cells[i] = voxel
-    if old == AIR { g.chunks[spot].filled += 1 }
-    if voxel == AIR { g.chunks[spot].filled -= 1 }
+    let (old, was) = (g.chunks[spot].cells[i], g.chunks[spot].wet_at(i))
+    if old == voxel && was == wet { return }
+    g.chunks[spot].pour(i, voxel, wet)
+    if old == AIR && voxel != AIR { g.chunks[spot].filled += 1 }
+    if old != AIR && voxel == AIR { g.chunks[spot].filled -= 1 }
     // The faces and the shade of the voxels around it change too.
     if !g.chunks[spot].is_dirty { g.touch(at) }
+    // But not if only a current is another.
+    if old == voxel && was.is_like(wet) { return }
     let (lx, ly, lz) = (x & 31, y & 31, z & 31)
     if lx == 0 || ly == 0 || lz == 0 || lx == 31 || ly == 31 || lz == 31 {
         for dy in -1i32..2 {

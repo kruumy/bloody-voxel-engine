@@ -1,0 +1,372 @@
+/// How liquids flow.
+///
+/// A liquid that a sculpture or a game puts somewhere is a spring: it is always there, and feeds what is around it. From there its
+/// liquid falls, and over solid ground it goes on for [[bve.voxel.REACH]] voxels, and anew wherever it fell. Take the ground away,
+/// and it finds another way; take the spring away, and it runs dry. Once it has settled, its currents are worked out: they go
+/// to the nearest place where it falls, and it is stirred up where it lands.
+namespace bve.terrain
+
+/// Where liquids are not settled yet.
+struct Flood {
+    /// The voxels that may have to change.
+    due: Vec<Cell> = []
+    /// Those that did, since currents were worked out last.
+    stale: Vec<Cell> = []
+    wait: f32 = 0.0
+}
+/// How long a liquid takes for a voxel, in seconds.
+priv const BEAT: f32 = 0.07
+/// How many voxels a body of liquid has at most to have currents.
+priv const MOST_WET: u64 = 60000
+
+/// Where a liquid lands after it fell so far, or where it falls out of the world.
+@derive(Copy) pub struct Fall { pub at: math.Vec3, pub high: f32, pub voxel: u16, pub is_open: bool }
+
+/// The liquid at a place.
+@derive(Copy, bve.inspect.Inspect) pub struct Pool {
+    pub voxel: u16
+    /// How far below the surface the place is.
+    pub deep: f32
+    /// Where the current goes, in voxels a second.
+    pub flow: math.Vec3
+    /// Whether it falls there.
+    pub is_fall: bool
+}
+/// How many voxels a second each pace of a current is.
+priv const PACES: [f32; 4] = [0.0, 1.6, 3.4, 11.0]
+
+/// What of a liquid a place is in, if it is in any.
+pub fn Terrain.pool(t: Terrain, at: math.Vec3) -> Option<Pool> {
+    let (x, y, z) = (at.x.floor().to_i32(), at.y.floor().to_i32(), at.z.floor().to_i32())
+    let voxel = t.at(x, y, z)
+    if voxel == bve.voxel.AIR || !t.palette.is_liquid(voxel) { return .None }
+    let top = y
+    while top < y + 40 && t.at(x, top + 1, z) == voxel { top += 1 }
+    let deep = (top + 1).to_f32() - t.grid.sunk(x, top, z) - at.y
+    if deep <= 0.0 { return .None }
+    let is_fall = t.grid.wet_at(x, y, z).pace() == 3
+    // All of a column goes where its surface does, also in front of a step in its bed.
+    let w = t.grid.wet_at(x, if is_fall { y } else { top }, z)
+    .Some(Pool { voxel, deep, flow: w.way().scale(PACES[w.pace().to_u64()]), is_fall })
+}
+
+/// Where liquids land, and where they leave the world.
+pub fn Terrain.falls(t: Terrain) -> [Fall] from { t } { t.falls.view_of() }
+
+// ---- Where it goes ----
+
+@derive(Copy, Eq, Hash) struct Cell { x: i32, y: i32, z: i32 }
+/// Those at the four sides, in the order -x +x -z +z.
+@inline priv fn Cell.sides(c: Cell) -> [Cell; 4] { [Cell { x: c.x - 1, ..c }, Cell { x: c.x + 1, ..c }, Cell { z: c.z - 1, ..c }, Cell { z: c.z + 1, ..c }] }
+@inline priv fn Cell.above(c: Cell) -> Cell { Cell { y: c.y + 1, ..c } }
+@inline priv fn Cell.below(c: Cell) -> Cell { Cell { y: c.y - 1, ..c } }
+priv fn Terrain.liquid_at(t: Terrain, c: Cell) -> Option<(u16, bve.voxel.Wet)> {
+    let voxel = t.at(c.x, c.y, c.z)
+    if voxel != bve.voxel.AIR && t.palette.is_liquid(voxel) { .Some((voxel, t.grid.wet_at(c.x, c.y, c.z))) } else { .None }
+}
+/// Whether a liquid rests on a voxel. It does on what is not made yet.
+priv fn Terrain.holds(t: Terrain, c: Cell) -> bool { t.is_solid(c.x, c.y, c.z) || !t.is_made(bve.voxel.ChunkAt.of(c.x, c.y, c.z)) }
+/// Below this there is nothing, and liquids are gone.
+priv fn Terrain.depth(t: Terrain) -> i32 { t.reach.lowest * 32 }
+
+/// Has all looked at again that depends on a voxel.
+fn Terrain.wake(mut t: Terrain, c: Cell) {
+    let is_near = t.liquid_at(c) is .Some(_) || t.liquid_at(c.above()) is .Some(_)
+    for n in c.sides() { if t.liquid_at(n) is .Some(_) || t.liquid_at(n.above()) is .Some(_) { is_near = true } }
+    if is_near { t.stir(c) }
+}
+priv fn Terrain.stir(mut t: Terrain, c: Cell) {
+    t.flood.due.push(c)
+    t.flood.due.push(c.below())
+    for n in c.sides() {
+        t.flood.due.push(n)
+        // Whether a liquid spreads depends on what is below it.
+        t.flood.due.push(n.above())
+    }
+}
+
+/// What a voxel comes to be next, if it is something else.
+priv fn Terrain.turns_to(t: Terrain, c: Cell) -> Option<(u16, bve.voxel.Wet)> {
+    let (voxel, wet) = (t.at(c.x, c.y, c.z), t.grid.wet_at(c.x, c.y, c.z))
+    let is_air = voxel == bve.voxel.AIR
+    if (!is_air && (!t.palette.is_liquid(voxel) || wet.is_spring())) || c.y < t.depth() || !t.is_made(bve.voxel.ChunkAt.of(c.x, c.y, c.z)) { return .None }
+    let (to, best) = (bve.voxel.AIR, 0u32)
+    if t.liquid_at(c.above()) is .Some((v, _)) { to = v } else {
+        for n in c.sides() {
+            let .Some((v, w)) = t.liquid_at(n) else { continue }
+            if w.run() - 1 > best && (w.is_spring() || t.holds(n.below())) {
+                best = w.run() - 1
+                to = v
+            }
+        }
+    }
+    let how = if to == bve.voxel.AIR { bve.voxel.Wet {} } else if best > 0 { bve.voxel.Wet.running(best) } else { bve.voxel.Wet.falling() }
+    if to == voxel && (is_air || how.is_like(wet)) { .None } else { .Some((to, how)) }
+}
+
+/// All liquids go on by one voxel at once, so that it does not matter in which order they are looked at.
+priv fn Terrain.spread(mut t: Terrain) {
+    let seen: Set<Cell> = Set.new()
+    let all: Vec<(Cell, u16, bve.voxel.Wet)> = []
+    for c in std.mem.replace(mut t.flood.due, []) { if seen.insert(c) { if t.turns_to(c) is .Some((v, w)) { all.push((c, v, w)) } } }
+    for (c, v, w) in all {
+        t.grid.pour(c.x, c.y, c.z, v, w)
+        t.stir(c)
+        t.flood.stale.push(c)
+    }
+}
+
+/// Goes on with all that flows by so many seconds. Whoever runs the game calls it after each step.
+pub fn Terrain.flow(mut t: Terrain, dt: f32) {
+    if t.has_liquid() { t.wave(t.middle, dt) }
+    if t.flood.due.is_empty() && t.flood.stale.is_empty() { return }
+    t.flood.wait -= dt
+    if t.flood.wait > 0.0 { return }
+    t.flood.wait = BEAT
+    t.spread()
+    t.waves.is_new = true
+    if t.flood.due.is_empty() { t.find_currents() }
+}
+priv fn Terrain.has_liquid(t: Terrain) -> bool {
+    for i in 1..t.palette.len() { if t.palette.is_liquid(i.to_u16()) { return true } }
+    false
+}
+
+/// Lets all that is there flow until it has settled.
+fn Terrain.settle(mut t: Terrain) {
+    let springs: Vec<Cell> = []
+    t.grid.each() { c, voxel => if t.palette.is_liquid(voxel) { springs.push(Cell { x: c[0], y: c[1], z: c[2] }) } }
+    for c in springs {
+        t.flood.stale.push(c)
+        let s = c.sides()
+        for n in [c.below(), s[0], s[1], s[2], s[3]] { if t.at(n.x, n.y, n.z) == bve.voxel.AIR { t.flood.due.push(n) } }
+    }
+    for _ in 0..1000 {
+        if t.flood.due.is_empty() { break }
+        t.spread()
+    }
+    t.find_currents()
+}
+
+/// Has the currents of a chunk worked out that came with liquids in it.
+fn Terrain.take_wet(mut t: Terrain, at: bve.voxel.ChunkAt) {
+    let .Some(c) = t.grid.chunk(at) else { return }
+    if c.wet.is_empty() { return }
+    let found: Vec<Cell> = []
+    for i in 0..c.cells.len() {
+        let n = i.to_i32()
+        if c.cells[i] != bve.voxel.AIR && t.palette.is_liquid(c.cells[i]) { found.push(Cell { x: at.x * 32 + (n & 31), y: at.y * 32 + (n >> 10), z: at.z * 32 + ((n >> 5) & 31) }) }
+    }
+    for x in found { t.flood.stale.push(x) }
+}
+
+// ---- Currents ----
+
+/// A liquid that hangs together, as a list. `near` has who is next to each: at its four sides, below and above.
+priv struct Body {
+    cells: Vec<Cell> = []
+    wet: Vec<bve.voxel.Wet> = []
+    voxel: u16 = 0
+    near: Vec<[u64; 6]> = []
+    falls: Vec<bool> = []
+}
+priv const NOBODY: u64 = std.u64.MAX
+priv const FAR: u32 = 1 << 30
+
+priv fn Terrain.body(t: Terrain, from: Cell, mut seen: Set<Cell>) -> Body {
+    let b = Body {}
+    let .Some((voxel, _)) = t.liquid_at(from) else { return b }
+    b.voxel = voxel
+    let index: Map<Cell, u64> = Map.new()
+    index.insert(from, 0)
+    b.cells.push(from)
+    let i: u64 = 0
+    while i < b.cells.len() {
+        let c = b.cells[i]
+        seen.insert(c)
+        b.wet.push(t.grid.wet_at(c.x, c.y, c.z))
+        b.falls.push(!b.wet[i].is_spring() && !t.holds(c.below()))
+        let near: [u64; 6] = [NOBODY; 6]
+        let s = c.sides()
+        for (k, n) in [(0u64, s[0]), (1, s[1]), (2, s[2]), (3, s[3]), (4, c.below()), (5, c.above())] {
+            if index.lookup(n) is .Some(j) { near[k] = j } else if t.at(n.x, n.y, n.z) == voxel && b.cells.len() < MOST_WET {
+                near[k] = b.cells.len()
+                index.insert(n, near[k])
+                b.cells.push(n)
+            }
+        }
+        b.near.push(near)
+        i += 1
+    }
+    b
+}
+
+/// How many steps it is from each voxel to the nearest one of `from`, through those that do not fall.
+priv fn Body.steps(b: Body, move from: Vec<u64>, most: u32) -> Vec<u32> {
+    let far = Vec.filled(b.cells.len(), FAR)
+    for i in from { far[i] = 0 }
+    let k: u64 = 0
+    while k < from.len() {
+        let i = from[k]
+        k += 1
+        if far[i] >= most { continue }
+        for n in b.near[i] {
+            if n == NOBODY || b.falls[n] || far[n] <= far[i] + 1 { continue }
+            far[n] = far[i] + 1
+            from.push(n)
+        }
+    }
+    far
+}
+
+/// How far what falls in a voxel fell already.
+priv fn Body.fell(b: Body, i: u64) -> u32 {
+    let (n, k): (u32, u64) = (1, i)
+    while b.near[k][5] != NOBODY {
+        k = b.near[k][5]
+        n += 1
+    }
+    n
+}
+/// A fall of so many voxels stirs up all that it lands in, and a lower one hardly anything.
+priv const STIRS: u32 = 3
+
+/// How each voxel of it is with its current.
+priv fn Body.currents(b: Body) -> Vec<bve.voxel.Wet> {
+    let (over, under, near_under): (Vec<u64>, Vec<u64>, Vec<u64>) = ([], [], [])
+    for i in 0..b.cells.len() {
+        if b.falls[i] { continue }
+        let near = b.near[i]
+        if near[5] != NOBODY && b.falls[near[5]] { if b.fell(near[5]) >= STIRS { under.push(i) } else { near_under.push(i) } }
+        for k in 0..4 { if near[k] != NOBODY && b.falls[near[k]] && b.near[near[k]][5] == NOBODY {
+            over.push(i)
+            break
+        } }
+    }
+    let far = b.steps(move over, FAR)
+    let stirred = b.steps(move under, 4)
+    let ruffled = b.steps(move near_under, 1)
+    // Down to where it falls, or else to where it runs out.
+    let ways: Vec<math.Vec2> = []
+    for i in 0..b.cells.len() {
+        let own = b.height(i, far)
+        let h: [f32; 4] = [own; 4]
+        if !b.falls[i] { for k in 0..4 {
+            let n = b.near[i][k]
+            if n != NOBODY { h[k] = if !b.falls[n] { b.height(n, far) } else if b.near[n][5] == NOBODY { own - 1.0 } else { own } }
+        } }
+        ways.push(math.Vec2.new(h[0] - h[1], h[2] - h[3]).normalize_or_zero())
+    }
+    for _ in 0..2 {
+        let next: Vec<math.Vec2> = []
+        for i in 0..ways.len() {
+            let sum = ways[i]
+            let near = b.near[i]
+            for k in 0..4 { if near[k] != NOBODY { sum = sum.add(ways[near[k]]) } }
+            // Along a bank, and not into it.
+            if near[0] == NOBODY { sum.x = sum.x.max(0.0) }
+            if near[1] == NOBODY { sum.x = sum.x.min(0.0) }
+            if near[2] == NOBODY { sum.y = sum.y.max(0.0) }
+            if near[3] == NOBODY { sum.y = sum.y.min(0.0) }
+            next.push(sum.normalize_or_zero())
+        }
+        ways = move next
+    }
+    let out: Vec<bve.voxel.Wet> = []
+    for i in 0..b.cells.len() {
+        let near = b.near[i]
+        if b.falls[i] {
+            let is_end = near[4] == NOBODY || !b.falls[near[4]]
+            out.push(b.wet[i].with_current(0, 3, if is_end && b.fell(i) >= STIRS { 3 } else if is_end || near[5] == NOBODY { 1 } else { 0 }))
+            continue
+        }
+        let churn: u32 = match stirred[i] { 0 | 1 => 3, 2 => 2, 3 | 4 => 1, _ => if ruffled[i] <= 1 { 1 } else { 0 } }
+        let turn = std.f32.atan2(ways[i].y, ways[i].x) / 6.2831855 + 1.0
+        let pace: u32 = if ways[i].length_sq() < 0.01 { 0 } else if far[i] <= 2 { 2 } else { 1 }
+        out.push(b.wet[i].with_current((turn * bve.voxel.WAYS.to_f32()).round().to_u32(), pace, churn))
+    }
+    out
+}
+priv fn Body.height(b: Body, i: u64, far: [u32]) -> f32 { if far[i] < FAR { far[i].to_f32() } else { b.wet[i].run().to_f32() } }
+
+/// Works out where the currents of all go that changed.
+priv fn Terrain.find_currents(mut t: Terrain) {
+    let seen: Set<Cell> = Set.new()
+    let found: Vec<Fall> = []
+    for c in std.mem.replace(mut t.flood.stale, []) {
+        if seen.contains(c) { continue }
+        let b = t.body(c, mut seen)
+        let all = b.currents()
+        for i in 0..b.cells.len() {
+            let c = b.cells[i]
+            if all[i] != b.wet[i] { t.grid.pour(c.x, c.y, c.z, b.voxel, all[i]) }
+            // Where a fall ends.
+            let is_open = b.falls[i] && b.near[i][4] == NOBODY
+            let from = if is_open { i } else { b.near[i][5] }
+            if from == NOBODY || !b.falls[from] || (b.falls[i] && !is_open) { continue }
+            found.push(Fall { at: math.Vec3.new(c.x.to_f32() + 0.5, c.y.to_f32() + if is_open { 0.0 } else { 1.0 - t.grid.sunk(c.x, c.y, c.z) }, c.z.to_f32() + 0.5), high: b.fell(from).to_f32(), voxel: b.voxel, is_open })
+        }
+    }
+    for f in t.falls {
+        let c = Cell { x: f.at.x.floor().to_i32(), y: (f.at.y - if f.is_open { 0.0 } else { 0.01 }).floor().to_i32(), z: f.at.z.floor().to_i32() }
+        if !seen.contains(c) && t.liquid_at(c) is .Some(_) { found.push(f) }
+    }
+    t.falls = move found
+}
+
+// ---- Tests ----
+
+/// Stone at y = -1, with water to pour on it.
+priv fn table(half: i32) -> Terrain {
+    let t = Terrain.new()
+    let _ = t.palette.define("stone", bve.voxel.Material { color: 0x808080 })
+    let _ = t.palette.define("water", bve.voxel.Material { color: 0x3E9FDB, kind: .Water })
+    for z in -half..half + 1 { for x in -half..half + 1 { t.set(x, -1, z, 1) } }
+    t
+}
+
+test "a spring goes on over flat ground so far, and runs dry without it" {
+    let t = table(12)
+    t.set(0, 0, 0, 2)
+    for _ in 0..200 { t.flow(0.1) }
+    assert t.at(7, 0, 0) == 2 && t.at(8, 0, 0) == 0 && t.at(4, 0, 3) == 2 && t.at(4, 0, 4) == 0 && t.at(0, 1, 0) == 0
+    let .Some(p) = t.pool(math.Vec3.new(3.5, 0.1, 0.5)) else { assert false }
+    assert p.flow.x > 1.0 && p.flow.z.abs() < 0.1 && p.deep > 0.2 && p.deep < 0.6
+    t.set(0, 0, 0, 0)
+    for _ in 0..200 { t.flow(0.1) }
+    assert t.pool(math.Vec3.new(3.5, 0.1, 0.5)) is .None && t.pool(math.Vec3.new(0.5, 0.1, 0.5)) is .None
+}
+
+test "it falls over an edge and out of the world, and through a hole that is dug" {
+    let t = table(4)
+    // A channel to one side.
+    for x in -4i32..5 { for z in [-1i32, 1] { t.set(x, 0, z, 1) } }
+    t.set(-4, 0, 0, 1)
+    t.set(-3, 0, 0, 2)
+    for _ in 0..400 { t.flow(0.1) }
+    assert t.at(5, 0, 0) == 0 && t.at(4, 0, 0) == 2
+    t.set(0, 0, 0, 2)
+    for _ in 0..400 { t.flow(0.1) }
+    assert t.at(5, 0, 0) == 2 && t.at(5, -64, 0) == 2 && t.at(5, -65, 0) == 0
+    let .Some(f) = t.falls().to_vec().get_cloned(0) else { assert false }
+    assert t.falls().len() == 1 && f.is_open && f.high == 65.0 && f.at.x == 5.5
+    let .Some(p) = t.pool(math.Vec3.new(2.5, 0.1, 0.5)) else { assert false }
+    assert p.flow.x > 1.0 && !p.is_fall
+    // Now there is a nearer way down.
+    t.set(2, -1, 0, 0)
+    for _ in 0..400 { t.flow(0.1) }
+    assert t.at(2, -10, 0) == 2 && t.at(5, 0, 0) == 0 && t.falls().len() == 1
+}
+
+test "what is there at first is settled at once" {
+    let t = table(6)
+    let g = t.grid.clone()
+    g.set(0, 5, 0, 2)
+    let p = bve.voxel.Palette.new()
+    let _ = p.define("stone", bve.voxel.Material { color: 0x808080 })
+    let _ = p.define("water", bve.voxel.Material { color: 0x3E9FDB, kind: .Water })
+    t.set_ground(move g, move p)
+    assert t.at(0, 1, 0) == 2 && t.at(5, 0, 0) == 2
+    let .Some(w) = t.pool(math.Vec3.new(0.5, 3.5, 0.5)) else { assert false }
+    assert w.is_fall && w.flow.y < -5.0
+}

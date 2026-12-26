@@ -1,0 +1,205 @@
+/// Waves on liquids, near whoever the terrain follows. They go out in rings, come back from the banks, and run into each other.
+namespace bve.terrain
+
+priv const N: i32 = bve.render.RIPPLES
+priv const SMALL: f32 = bve.render.SMALL.to_f32()
+/// Blocks along each side of what they are worked out for.
+priv const WIDE: i32 = N / bve.render.SMALL
+/// Each turn takes so long, in seconds.
+priv const TURN: f32 = 1.0 / 60.0
+/// How much of the difference to its neighbors a small voxel makes up for in each turn, which is how fast waves go; and how much of
+/// them is left after it.
+priv const PULL: f32 = 0.09
+priv const KEEP: f32 = 0.982
+
+/// By small voxels, four to a block. The place of each in the lists stays the same wherever the middle is, as they wrap around.
+struct Waves {
+    /// How high each is, and how fast it goes up.
+    high: Vec<f32> = []
+    rise: Vec<f32> = []
+    /// To which of its sides the liquid goes on: 1, 2, 4 and 8, or 0 where there is none.
+    open: Vec<u8> = []
+    /// How high the surface is in each block, or `DRY`.
+    level: Vec<f32> = []
+    /// The lowest corner, in blocks, and about which height surfaces are looked for.
+    x: i32 = 0
+    z: i32 = 0
+    y: i32 = 0
+    is_new: bool = true
+    /// Whether nothing moves.
+    is_calm: bool = true
+    wait: f32 = 0.0
+}
+priv const DRY: f32 = -1.0e9
+
+@inline priv fn wave_index(x: i32, z: i32) -> u64 { ((z & (N - 1)) * N + (x & (N - 1))).to_u64() }
+@inline priv fn level_index(x: i32, z: i32) -> u64 { ((z & (WIDE - 1)) * WIDE + (x & (WIDE - 1))).to_u64() }
+
+/// Presses a liquid down at a place, so that waves go out from there, or pulls it up if `power` is less than 0. A power of 1 is as much
+/// as there can be, and `wide` is how far from the middle it reaches. Nothing happens where there is no surface nearby.
+pub fn Terrain.splash(mut t: Terrain, at: math.Vec3, power: f32, wide: f32 = 0.6) {
+    if t.waves.high.is_empty() { return }
+    let (x, z) = (at.x.floor().to_i32(), at.z.floor().to_i32())
+    if x < t.waves.x || z < t.waves.z || x >= t.waves.x + WIDE || z >= t.waves.z + WIDE || (t.waves.level[level_index(x, z)] - at.y).abs() > 1.6 { return }
+    let r = (wide * SMALL).ceil().to_i32()
+    let (cx, cz) = (at.x * SMALL, at.z * SMALL)
+    for j in cz.floor().to_i32() - r..cz.floor().to_i32() + r + 1 {
+        for i in cx.floor().to_i32() - r..cx.floor().to_i32() + r + 1 {
+            let (dx, dz) = ((i.to_f32() + 0.5 - cx) / SMALL, (j.to_f32() + 0.5 - cz) / SMALL)
+            let much = 1.0 - (dx * dx + dz * dz) / (wide * wide)
+            let k = wave_index(i, j)
+            if much > 0.0 && t.waves.open[k] != 0 { t.waves.high[k] = (t.waves.high[k] - power * much).clamp(-1.0, 1.0) }
+        }
+    }
+    t.waves.is_calm = false
+}
+
+/// Whether waves at a height go on in a block. They do not go down a step.
+priv fn Waves.goes_on(w: Waves, x: i32, z: i32, level: f32) -> bool { x >= w.x && z >= w.z && x < w.x + WIDE && z < w.z + WIDE && (w.level[level_index(x, z)] - level).abs() < 0.5 }
+
+/// Looks again where liquids are.
+priv fn Terrain.find_levels(mut t: Terrain) {
+    let w = std.mem.replace(mut t.waves, Waves {})
+    if w.high.is_empty() {
+        let all = (N * N).to_u64()
+        w.high = Vec.filled(all, 0.0f32)
+        w.rise = Vec.filled(all, 0.0f32)
+        w.open = Vec.filled(all, 0u8)
+        w.level = Vec.filled((WIDE * WIDE).to_u64(), DRY)
+    }
+    for z in w.z..w.z + WIDE {
+        for x in w.x..w.x + WIDE {
+            let level = DRY
+            let was_wet = false
+            for y in w.y - 14..w.y + 7 {
+                let voxel = t.at(x, y, z)
+                let is_wet = voxel != bve.voxel.AIR && t.palette.is_liquid(voxel)
+                if was_wet && !is_wet { level = y.to_f32() - t.grid.sunk(x, y - 1, z) }
+                was_wet = is_wet
+            }
+            w.level[level_index(x, z)] = level
+        }
+    }
+    for z in w.z..w.z + WIDE {
+        for x in w.x..w.x + WIDE {
+            let own = w.level[level_index(x, z)]
+            let sides: [bool; 4] = [w.goes_on(x - 1, z, own), w.goes_on(x + 1, z, own), w.goes_on(x, z - 1, own), w.goes_on(x, z + 1, own)]
+            for j in 0i32..4 { for i in 0i32..4 {
+                let open: u8 = 0
+                if i > 0 || sides[0] { open |= 1 }
+                if i < 3 || sides[1] { open |= 2 }
+                if j > 0 || sides[2] { open |= 4 }
+                if j < 3 || sides[3] { open |= 8 }
+                let k = wave_index(x * 4 + i, z * 4 + j)
+                w.open[k] = if own == DRY { 0 } else { open }
+                if own == DRY {
+                    w.high[k] = 0.0
+                    w.rise[k] = 0.0
+                }
+            } }
+        }
+    }
+    t.waves = move w
+}
+
+/// Has the waves around another place from now on.
+priv fn Terrain.move_waves(mut t: Terrain, at: math.Vec3) {
+    // By a few blocks at once, so that it is not done in each step.
+    let (x, z) = ((at.x / 4.0).round().to_i32() * 4 - WIDE / 2, (at.z / 4.0).round().to_i32() * 4 - WIDE / 2)
+    let y = (at.y / 4.0).round().to_i32() * 4
+    if !t.waves.is_new && x == t.waves.x && z == t.waves.z && y == t.waves.y { return }
+    let (was_x, was_z) = (t.waves.x, t.waves.z)
+    t.waves.x = x
+    t.waves.z = z
+    t.waves.y = y
+    t.waves.is_new = false
+    t.find_levels()
+    // What comes in on one side has the place of what went out on the other.
+    for j in z * 4..z * 4 + N {
+        for i in x * 4..x * 4 + N {
+            if i >= was_x * 4 && i < was_x * 4 + N && j >= was_z * 4 && j < was_z * 4 + N { continue }
+            t.waves.high[wave_index(i, j)] = 0.0
+            t.waves.rise[wave_index(i, j)] = 0.0
+        }
+    }
+}
+
+/// Goes on with the waves around a place.
+fn Terrain.wave(mut t: Terrain, at: math.Vec3, dt: f32) {
+    t.move_waves(at)
+    t.waves.wait += dt
+    while t.waves.wait >= TURN {
+        t.waves.wait -= TURN
+        if !t.waves.is_calm { t.waves.turn() }
+    }
+}
+
+priv fn Waves.turn(mut w: Waves) {
+    let most: f32 = 0.0
+    let wide = N.to_u64()
+    for k in 0..w.high.len() {
+        let open = w.open[k]
+        if open == 0 { continue }
+        let (own, col) = (w.high[k], k % wide)
+        let row = k - col
+        let sum: f32 = 0.0
+        if open & 1 != 0 { sum += w.high[row + (col + wide - 1) % wide] - own }
+        if open & 2 != 0 { sum += w.high[row + (col + 1) % wide] - own }
+        if open & 4 != 0 { sum += w.high[(k + w.high.len() - wide) % w.high.len()] - own }
+        if open & 8 != 0 { sum += w.high[(k + wide) % w.high.len()] - own }
+        // It also goes back to where it was by itself.
+        w.rise[k] = (w.rise[k] + sum * PULL * 2.0 - own * 0.004) * KEEP
+    }
+    for k in 0..w.high.len() {
+        if w.open[k] == 0 { continue }
+        w.high[k] += w.rise[k]
+        most = most.max(w.high[k].abs()).max(w.rise[k].abs())
+    }
+    if most < 0.004 {
+        w.is_calm = true
+        for k in 0..w.high.len() {
+            w.high[k] = 0.0
+            w.rise[k] = 0.0
+        }
+    }
+}
+
+/// What the renderer needs of them.
+fn Waves.seen(w: Waves) -> Option<bve.render.Ripples> {
+    if w.is_calm { return .None }
+    let bytes: Vec<u8> = Vec.with_capacity(w.high.len())
+    for h in w.high { bytes.push((h.clamp(-1.0, 1.0) * 127.0 + 128.0).to_u8()) }
+    .Some(bve.render.Ripples { x: w.x * bve.render.SMALL, z: w.z * bve.render.SMALL, high: bytes })
+}
+
+/// How high the waves are at a place, from -1 to 1.
+pub fn Terrain.wave_at(t: Terrain, at: math.Vec3) -> f32 {
+    if t.waves.high.is_empty() { return 0.0 }
+    let (x, z) = ((at.x * SMALL).floor().to_i32(), (at.z * SMALL).floor().to_i32())
+    let (dx, dz) = (x - t.waves.x * 4, z - t.waves.z * 4)
+    if dx < 0 || dz < 0 || dx >= N || dz >= N { 0.0 } else { t.waves.high[wave_index(x, z)] }
+}
+
+test "a wave goes out over water, not over land, and is gone in the end" {
+    let t = Terrain.new()
+    let _ = t.palette.define("stone", bve.voxel.Material { color: 0x808080 })
+    let _ = t.palette.define("water", bve.voxel.Material { color: 0x3E9FDB, kind: .Water })
+    for z in -9i32..10 { for x in -9i32..10 {
+        t.set(x, -2, z, 1)
+        t.set(x, -1, z, if x.abs() == 9 || z.abs() == 9 || x == 3 { 1 } else { 2 })
+    } }
+    t.follow(math.Vec3.ZERO)
+    for _ in 0..4 { t.flow(0.1) }
+    assert t.flood.due.is_empty()
+    t.splash(math.Vec3.new(0.5, 0.0, 0.5), 0.8)
+    assert t.wave_at(math.Vec3.new(0.5, 0.0, 0.5)) < -0.5 && t.waves.seen() is .Some(_)
+    let (near, behind): (f32, f32) = (0.0, 0.0)
+    for _ in 0..90 {
+        t.flow(TURN)
+        near = near.max(t.wave_at(math.Vec3.new(-4.5, 0.0, 0.5)).abs())
+        behind = behind.max(t.wave_at(math.Vec3.new(5.5, 0.0, 0.5)).abs())
+    }
+    assert near > 0.01 && behind == 0.0
+    for _ in 0..900 { t.flow(TURN) }
+    assert t.waves.seen() is .None
+}

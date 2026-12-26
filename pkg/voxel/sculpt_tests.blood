@@ -122,3 +122,22 @@ test "a model that cannot be used is told" {
         assert (try sculpt(text, mut p, post())) is .Err(e) && e.text() == wrong
     }
 }
+
+test "a stream has a bed, goes down with the ground, and is never above its banks" {
+    let p = Palette.new()
+    let s = sculpt("
+        color stone 808080
+        color sand E0D090
+        color water 3E9FDB water
+        box -20 -9 -9  40 10 18 stone
+        box -20 1 -9  20 1 18 stone
+        stream -9 0  9 0  3 3 water sand", mut p)?
+    let (water, sand) = (p.find("water") ?? 0, p.find("sand") ?? 0)
+    // Where the step is, it is as low as below it.
+    assert s.grid.at(-6, 1, 0) == water && s.grid.at(-1, 1, 0) == AIR && s.grid.at(-1, 0, 0) == water && s.grid.at(6, 0, 0) == water
+    assert s.grid.at(6, -2, 0) == water && s.grid.at(6, -3, 0) == sand
+    s.grid.each() { c, voxel =>
+        if voxel == water { for (dx, dz) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] { assert s.grid.at(c[0] + dx, c[1], c[2] + dz) != AIR || c[0] == -2 } }
+    }
+    assert (try sculpt("color stone 808080\nstream 0 0 1 1 2 2 stone stone", mut p)) is .Err(e) && e.text() == "line 2: `stone` is no liquid: a stream takes one, and then what its bed is made of"
+}
