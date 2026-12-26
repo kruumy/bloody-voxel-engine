@@ -108,7 +108,7 @@ fn Files.pack(f: Files, s: Setup, from: str, to: str, is_single: bool) needs { s
         let runtime = "vcruntime140.dll"
         copy("${(std.sys.Env.var("SystemRoot") ?? "C:/Windows").replace("\\", "/")}/System32/$runtime", "$to/$runtime")?
     }
-    print("$to is ready")
+    print("$to is ready. Before you give it to anyone, put the licenses into it: of the game, the engine, bgpu and Blood, with their third-party notices")
 }
 priv fn copy(from: str, to: str) needs { std.sys.Fs } fails { Trouble } {
     try {
