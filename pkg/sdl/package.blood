@@ -5,7 +5,7 @@ Package {
         symbols: ["SDL_*"]
         common: Link {
             include_dirs: ["config", "SDL/include", "SDL/include/build_config", "SDL/src"]
-            c_flags: ["-DSDL_STATIC_LIB", "-fno-strict-aliasing", "-w"]
+            c_flags: ["-DSDL_STATIC_LIB", "-fno-strict-aliasing"]
             c_sources: [
                 "SDL/src/SDL.c", "SDL/src/SDL_assert.c", "SDL/src/SDL_error.c", "SDL/src/SDL_guid.c", "SDL/src/SDL_hashtable.c", "SDL/src/SDL_hints.c", "SDL/src/SDL_log.c", "SDL/src/SDL_properties.c",
                 "SDL/src/SDL_utils.c", "SDL/src/atomic/SDL_atomic.c", "SDL/src/atomic/SDL_spinlock.c", "SDL/src/audio/SDL_audio.c", "SDL/src/audio/SDL_audiocvt.c", "SDL/src/audio/SDL_audioqueue.c",
