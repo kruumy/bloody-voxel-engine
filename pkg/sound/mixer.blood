@@ -29,7 +29,8 @@ pub const EFFECTS: u64 = 0
 pub const MUSIC: u64 = 1
 priv const BUSES: u64 = 8
 
-@derive(Copy) priv struct Playing { voice: Voice, sound: u64, at: f64 = 0.0, how: How, left: f32, right: f32, rate: f32, is_ending: bool = false }
+/// `one` is how far its two sides are made one, up to 1, if it is in stereo.
+@derive(Copy) priv struct Playing { voice: Voice, sound: u64, at: f64 = 0.0, how: How, left: f32, right: f32, rate: f32, one: f32, is_ending: bool = false }
 
 pub struct Mixer {
     priv sounds: Vec<Wave> = []
@@ -101,9 +102,12 @@ pub fn Mixer.play(mut m: Mixer, s: Sound, how: How = How {}) -> Voice {
     let (left, right) = m.sides(how)
     // What goes on for long comes in softly.
     let start: f32 = if how.is_loop { 0.0 } else { 1.0 }
-    m.playing.push(Playing { voice, sound: s.index, how, left: left * start, right: right * start, rate: how.rate })
+    m.playing.push(Playing { voice, sound: s.index, how, left: left * start, right: right * start, rate: how.rate, one: how.oneness() })
     voice
 }
+
+/// Two sides are made one for a sound that comes from a place.
+priv fn How.oneness(h: How) -> f32 { if h.at is .Some(_) { 1.0 } else { 0.0 } }
 
 /// The last one takes its place.
 priv fn Mixer.drop_at(mut m: Mixer, i: u64) {
@@ -160,7 +164,7 @@ pub fn Mixer.mix(mut m: Mixer, frames: u64) -> Vec<f32> {
 priv fn add_voice(mut p: Playing, w: Wave, to: (f32, f32), mut out: [f32]) -> bool {
     let samples = w.samples.view_of()
     let n = if w.is_stereo { samples.len() / 2 } else { samples.len() }
-    let is_placed = p.how.at is .Some(_)
+    let one = p.how.oneness()
     if n < 2 { return true }
     let (left, right) = to
     let end = (n - 1).to_f64()
@@ -175,10 +179,10 @@ priv fn add_voice(mut p: Playing, w: Wave, to: (f32, f32), mut out: [f32]) -> bo
         if w.is_stereo {
             l = samples[j * 2] * (1.0 - part) + samples[j * 2 + 2] * part
             r = samples[j * 2 + 1] * (1.0 - part) + samples[j * 2 + 3] * part
-            if is_placed {
-                l = (l + r) * 0.5
-                r = l
-            }
+            let middle = (l + r) * 0.5
+            l += (middle - l) * p.one
+            r += (middle - r) * p.one
+            p.one += (one - p.one) * 0.0015
         } else {
             l = samples[j] * (1.0 - part) + samples[j + 1] * part
             r = l
@@ -253,6 +257,26 @@ test "a sound in stereo keeps its sides, unless it comes from a place" {
     // Straight ahead.
     let (l, r) = sides_of(How { at: .Some(math.Vec3.new(0.0, 0.0, -1.0)) })
     assert l > 0.05 && (r - l).abs() < 0.001
+}
+
+test "a sound in stereo gets a place, and loses it, without a crack" {
+    let m = Mixer.new()
+    m.listen(math.Vec3.ZERO, math.Vec3.NEG_Z)
+    let s = m.add_wave(lopsided())
+    let v = m.play(s, How { is_loop: true })
+    let there = How { is_loop: true, at: .Some(math.Vec3.new(0.0, 0.0, -1.0)) }
+    let last = m.mix(480)
+    for how in [there, How { is_loop: true }] {
+        m.change(v, how)
+        let next = m.mix(4800)
+        for side in 0..2u64 {
+            assert (next[side] - last[958 + side]).abs() < 0.01
+            for i in 1..4800u64 { assert (next[i * 2 + side] - next[i * 2 - 2 + side]).abs() < 0.01 }
+        }
+        // By then it is all there.
+        assert ((next[9598] - next[9599]).abs() < 0.01) == (how.at is .Some(_))
+        last = next[8640..9600].to_vec()
+    }
 }
 
 test "a sound in stereo is as long as each of its sides" {

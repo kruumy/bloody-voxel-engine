@@ -5,7 +5,8 @@ namespace bve.sound
 pub struct Wave { pub samples: Vec<f32>, pub is_stereo: bool = false }
 
 /// Reads a WAV file for [[Mixer.add_wave]]: whole numbers of 8 to 32 bits or 32-bit floats, at any rate. Two channels stay two; of
-/// more it is what they have in common. The file has to say how long it is, which it may not if a program wrote it into a pipe.
+/// more it is what they have in common. It is strict: a file that was cut short, or that is wrong about how long it or a part of it is,
+/// is refused. Some programs write such files, mostly into a pipe: saving the sound again with another one helps.
 pub fn read_wav(bytes: [u8]) -> Wave fails { NoWave } {
     try { decoded(bytes)? } catch { e => fail NoWave { message: e.detail } }
 }
