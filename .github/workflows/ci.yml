@@ -14,6 +14,8 @@ concurrency:
 
 env:
   BLOOD_VERSION: 0.0.23
+  # Or Blood builds SDL again for each program on Windows, as its headers may ask for the date.
+  SOURCE_DATE_EPOCH: 0
 
 jobs:
   test:
@@ -48,9 +50,55 @@ jobs:
       - run: blood pkg fetch
       - run: blood check
       # bgpu has its own tests.
-      - run: BLOOD_TEST_PROFILE=1 blood test pkg 2>&1 | grep -vE 'emit_receipt|clang_stage' | while read -r l; do echo "$(date +%T) $l"; done
-        timeout-minutes: 16
-      # TEMPORARY: how often SDL is built.
-      - run: BLOOD_NO_VERDICT_CACHE=1 BLOOD_TEST_PROFILE=1 blood test pkg 2>&1 | grep -E 'native_stage|picked' | while read -r l; do echo "$(date +%T) $l"; done
-        if: runner.os == 'Windows' && !cancelled()
-        timeout-minutes: 12
+      - run: blood test pkg
+        timeout-minutes: 20
+      # TEMPORARY: whether SDL is built again.
+      - name: Once more
+        if: runner.os == 'Windows'
+        timeout-minutes: 8
+        run: time BLOOD_NO_VERDICT_CACHE=1 blood test pkg
+
+  # TEMPORARY: how it goes with SDL as a static library that was built before.
+  prebuilt:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      BLOOD_SHA256: 5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - run: sh vendor/bgpu/tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - run: blood pkg fetch
+      - name: Which headers may silence the check for dates
+        continue-on-error: true
+        run: |
+          cd "/c/Program Files (x86)/Windows Kits/10/Include" && grep -rlI ignored . | xargs -d '\n' grep -lI diagnostic | head -20
+          cd "/c/Program Files/Microsoft Visual Studio/2022/Enterprise/VC/Tools/MSVC" && grep -rlI ignored --include=*.h . | xargs -d '\n' grep -lI diagnostic | head -20
+      - name: Build SDL
+        working-directory: pkg/sdl
+        run: |
+          clang --version
+          mkdir -p lib/windows-x64 "$RUNNER_TEMP/o"
+          python - <<'P'
+          import re, os
+          s = open('package.blood').read(); w = s.index('windows: Link')
+          block = r'c_sources: \[.*?\n\s*\]\n'
+          names = re.findall(r'"([^"]+\.c)"', s[:s.index('linux: Link')]) + re.findall(r'"([^"]+\.c)"', s[w:])
+          open(os.environ['RUNNER_TEMP'] + '/names', 'w', newline='\n').write('\n'.join(names) + '\n')
+          tail = re.sub(block, 'lib_dirs: ["lib/windows-x64"]\n', s[w:], count=1, flags=re.S).replace('libs: [', 'libs: ["SDL3", ', 1)
+          head = re.sub(block, '', s[:w], count=1, flags=re.S)
+          open('package.blood', 'w', newline='\n').write(head + tail)
+          P
+          wc -l "$RUNNER_TEMP/names"
+          time xargs -a "$RUNNER_TEMP/names" -P 4 -I{} sh -c 'clang -c -O2 -w -fms-runtime-lib=dll -Iconfig -ISDL/include -ISDL/include/build_config -ISDL/src -DSDL_STATIC_LIB -fno-strict-aliasing "$1" -o "$RUNNER_TEMP/o/$(echo "$1" | tr / _).o"' _ {}
+          llvm-ar --format=coff rcs lib/windows-x64/SDL3.lib "$RUNNER_TEMP"/o/*.o
+          ls -la lib/windows-x64
+          git diff package.blood | tail -40
+      - run: time blood test pkg/platform --show-output
+        timeout-minutes: 8
+      - run: time blood test pkg
+        timeout-minutes: 10
