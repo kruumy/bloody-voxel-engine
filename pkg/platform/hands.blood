@@ -39,7 +39,7 @@ pub fn Hands.take(mut h: Hands, e: Event) {
             h.pads = [p for p in h.pads if p != id]
             if is_there { h.pads.push(id) }
         }
-        .Resized { .. } => (),
+        .Resized { .. } | .Speaker => (),
     }
 }
 

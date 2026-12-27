@@ -60,8 +60,22 @@ test "a window, a pad and speakers are used from start to end" {
         s.feed(mut m)
         assert if s.at is .Some(at) { bve.sdl.Sdl.waiting(at) > 0 } else { false }
 
+        // Without speakers a sound ends all the same, and those that come later are used.
+        let none = Speaker {}
+        defer none.close()
+        let voice = m.play(m.add(Vec.filled(100, 0.5)))
+        none.feed(mut m)
+        assert none.at is .None && !m.is_playing(voice)
+        none.feed(mut m)
+        none.take(.Speaker)
+        for _ in 0..60 { none.feed(mut m) }
+        assert if none.at is .Some(at) { bve.sdl.Sdl.waiting(at) > 0 } else { false }
+
         let _ = Virtual.send(mut bve.sdl.Event { kind: 0x210 })
-        assert w.next_event() is .None && !w.is_open()
+        // SDL has told of the speakers that were there from the start too.
+        let is_told = false
+        while w.next_event() is .Some(e) { if e is .Speaker { is_told = true } }
+        assert is_told && !w.is_open()
     }
 }
 
@@ -73,5 +87,7 @@ test "events are told as games know them" {
     assert event_of(bve.sdl.Event { kind: 0x402, words }, 1.0) == .Some(.Button { i: 1, is_down: false })
     for (i, x) in [(2u64, 10.0f32), (3, 20.0), (4, 1.5), (5, -2.0)] { words[i] = x.to_bits() }
     assert event_of(bve.sdl.Event { kind: 0x400, words }, 2.0) == .Some(.Mouse { x: 20.0, y: 40.0, by_x: 3.0, by_y: -4.0 })
+    words[0] = 1
+    assert event_of(bve.sdl.Event { kind: 0x1100, words }, 1.0) is .None && event_of(bve.sdl.Event { kind: 0x1100 }, 1.0) == .Some(.Speaker)
     assert event_of(bve.sdl.Event { kind: 0x9999 }, 1.0) is .None
 }

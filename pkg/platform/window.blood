@@ -19,6 +19,8 @@ pub bundle Native = { bve.sdl.Sdl }
     Wheel(f32),
     /// A pad came or went.
     Pad { id: u32, is_there: bool },
+    /// Speakers came.
+    Speaker,
 }
 
 pub linear struct Window {
@@ -117,6 +119,8 @@ priv fn event_of(e: bve.sdl.Event, density: f32) -> Option<Event> {
         },
         0x403 => .Some(.Wheel(e.f32_at(2))),
         0x653 | 0x654 => .Some(.Pad { id: e.of, is_there: e.kind == 0x653 }),
+        // `SDL_EVENT_AUDIO_DEVICE_ADDED`, which is told of microphones too.
+        0x1100 => if e.words[0] & 0xFF == 0 { .Some(.Speaker) } else { .None },
         _ => .None,
     }
 }

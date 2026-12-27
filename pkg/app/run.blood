@@ -91,6 +91,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mu
     while window.is_open() && !script.is_ended {
         while window.next_event() is .Some(e) {
             hands.take(e)
+            speaker.take(e)
             if e is .Resized { width, height } && width > 0 && height > 0 {
                 config.width = width
                 config.height = height

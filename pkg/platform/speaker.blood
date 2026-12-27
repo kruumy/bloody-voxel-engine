@@ -1,27 +1,54 @@
 /// The speakers.
 namespace bve.platform
 
-/// Frames in a block, and the bytes of them.
+/// Frames in a block, the bytes of them, and how long they are heard, in nanoseconds.
 priv const BLOCK: u64 = 480
 priv const BYTES: u64 = BLOCK * 8
+priv const LENGTH: u64 = BLOCK * 1_000_000_000 / bve.sound.RATE.to_u64()
 
-/// The speakers, if there are any.
-pub linear struct Speaker { priv at: Option<bve.sdl.AudioStreamPtr> }
+/// The speakers. While there are none, the sounds go on as if there were, so that those from before do not all come at once later.
+pub linear struct Speaker {
+    at: Option<bve.sdl.AudioStreamPtr> = .None
+    /// Until when nobody hears what was mixed for no speakers.
+    priv until: u64 = 0
+    /// How often to feed it until it looks for speakers, or zero if it does not.
+    priv wait: u32 = 0
+}
 
-pub fn Speaker.open() -> Speaker needs { Native } {
-    let at: Option<bve.sdl.AudioStreamPtr> = if bve.sdl.Sdl.init(bve.sdl.AUDIO) { bve.sdl.Sdl.open_speaker(bve.sdl.DEFAULT_PLAYBACK, bve.sdl.AudioSpec { channels: 2, rate: bve.sound.RATE.to_i32() }, 0, 0) } else { .None }
+pub fn Speaker.open() -> Speaker needs { Native } { Speaker { at: if bve.sdl.Sdl.init(bve.sdl.AUDIO) { usual() } else { .None } } }
+/// Those that the person has chosen for the system. SDL goes on with others when they change.
+priv fn usual() -> Option<bve.sdl.AudioStreamPtr> needs { Native } {
+    let at = bve.sdl.Sdl.open_speaker(bve.sdl.DEFAULT_PLAYBACK, bve.sdl.AudioSpec { channels: 2, rate: bve.sound.RATE.to_i32() }, 0, 0)
     if at is .Some(s) { let _ = bve.sdl.Sdl.start_speaker(s) }
-    Speaker { at }
+    at
+}
+
+/// Takes in an event of the window.
+pub fn Speaker.take(mut s: Speaker, e: Event) {
+    // The system may need a moment to choose the new ones.
+    if e is .Speaker && s.at is .None { s.wait = 60 }
 }
 
 /// Goes on with what the mixer has, until so many hundredths of a second wait to be heard.
-pub fn Speaker.feed(s: Speaker, mut m: bve.sound.Mixer, ahead: u64 = 5) needs { Native } {
-    let .Some(at) = s.at else { return }
+pub fn Speaker.feed(mut s: Speaker, mut m: bve.sound.Mixer, ahead: u64 = 5) needs { Native } {
+    if s.wait > 0 {
+        s.wait -= 1
+        if s.wait == 0 { s.at = usual() }
+    }
+    let .Some(at) = s.at else {
+        let now = bve.sdl.Sdl.now()
+        s.until = std.num.max(s.until, now)
+        while s.until < now + ahead * LENGTH {
+            let _ = m.mix(BLOCK)
+            s.until += LENGTH
+        }
+        return
+    }
     let waiting = (std.num.max(bve.sdl.Sdl.waiting(at), 0).to_u64() + BYTES - 1) / BYTES
     for _ in waiting..std.num.max(ahead, waiting) { let _ = bve.sdl.Sdl.play(at, m.mix(BLOCK), BYTES.to_i32()) }
 }
 
 pub fn Speaker.close(move s: Speaker) needs { Native } {
-    let Speaker { at } = move s
+    let Speaker { at, .. } = move s
     if at is .Some(x) { bve.sdl.Sdl.close_speaker(x) }
 }
