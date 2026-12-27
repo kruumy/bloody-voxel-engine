@@ -47,5 +47,36 @@ jobs:
       # `audio`, `math` and `noise` come from the repository of Blood.
       - run: blood pkg fetch
       - run: blood check
+      # TEMPORARY: says where the tests of Windows hang.
+      - name: Watch the tests of the platform
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $env:BLOOD_TEST_PROFILE = "1"
+          $t = Start-Process blood -ArgumentList "test","pkg/platform","--show-output" -PassThru -NoNewWindow -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+          $cdb = "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe"
+          "cdb: $(Test-Path $cdb)"
+          $began = Get-Date
+          foreach ($i in 1..16) {
+            if ($t.WaitForExit(15000)) { break }
+            "=== after $([int]((Get-Date) - $began).TotalSeconds) s"
+            $all = Get-CimInstance Win32_Process
+            $ours = @($t.Id)
+            foreach ($n in 1..5) { $ours += ($all | Where-Object { $_.ParentProcessId -in $ours -and $_.ProcessId -notin $ours }).ProcessId }
+            foreach ($p in $all | Where-Object { $_.ProcessId -in $ours }) {
+              $c = "$($p.CommandLine)"
+              "$($p.ProcessId) of $($p.ParentProcessId) $($p.Name) cpu $([int](($p.KernelModeTime + $p.UserModeTime) / 1e7)) s threads $($p.ThreadCount): ...$($c.Substring([Math]::Max(0, $c.Length - 200)))"
+            }
+            if ($i -in 9, 15 -and (Test-Path $cdb)) {
+              foreach ($p in $all | Where-Object { $_.ProcessId -in $ours -and $_.Name -notmatch 'conhost|clang' }) {
+                "--- stacks of $($p.Name) $($p.ProcessId)"
+                & $cdb -pv -p $p.ProcessId -c "~*kn 25; qd" 2>&1 | Select-Object -Last 160
+              }
+            }
+          }
+          "exit: $($t.HasExited) $($t.ExitCode)"
+          Get-Content out.txt, err.txt | Select-Object -Last 80
+          if (!$t.HasExited) { exit 1 }
       # bgpu has its own tests.
       - run: blood test pkg
