@@ -21,7 +21,7 @@ pub fn derive_world(s: std.meta.Schema) -> std.meta.DerivePlan {
             let .Named { def, args } = std.meta.ty_node(s, f.ty) else { continue }
             match std.meta.def_info(s, def).path {
                 "bve.ecs.Entities" => {
-                    if all is .Some(_) { fail std.meta.Refused { field: f.name, reason: "a world has only one `Entities`" } }
+                    if all is .Some(_) { fail std.meta.Refused { field: f.name.clone(), reason: "a world has only one `Entities`" } }
                     all = .Some(f.name.clone())
                 }
                 "bve.ecs.Pool" => {
