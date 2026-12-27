@@ -10,6 +10,8 @@ pub struct Store {
     /// How many faces there is room for. It grows when it is needed, up to `most`: 128 MB is what every GPU can bind.
     room: u32
     most: u32 = ANY_FACES
+    /// How many it took in so far.
+    taken: u64 = 0
     /// Meshes that found no room.
     left_out: u64 = 0
 }
@@ -27,13 +29,14 @@ pub fn Store.new() -> Store {
 }
 
 /// The faces of a mesh as the GPU takes them. Making it of many is slow, and can be done on another core.
-pub struct Packed { bytes: Vec<u8>, solid: u32, water: u32, ends: [u32; 6] = [0; 6], low: math.Vec3 = math.Vec3 { x: 32.0, y: 32.0, z: 32.0 }, high: math.Vec3 = math.Vec3.ZERO }
+pub struct Packed { bytes: Vec<u8>, solid: u32, water: u32, ends: [u32; 6] = [0; 6], sways: bool = false, low: math.Vec3 = math.Vec3 { x: 32.0, y: 32.0, z: 32.0 }, high: math.Vec3 = math.Vec3.ZERO }
 pub fn Packed.is_empty(p: Packed) -> bool { p.solid + p.water == 0 }
 pub fn pack(m: bve.voxel.Mesh) -> Packed {
     let out = Packed { bytes: Vec.with_capacity((m.solid.len() + m.water.len()) * 8), solid: m.solid.len().to_u32(), water: m.water.len().to_u32() }
     for f in m.solid {
         out.push(f)
         out.ends[f.side()] += 1
+        out.sways = out.sways || f.is_leaf()
     }
     for k in 1..6u64 { out.ends[k] += out.ends[k - 1] }
     for f in m.water { out.push(f) }
@@ -62,10 +65,11 @@ pub fn Store.take(mut s: Store, move p: Packed, pivot: math.Vec3 = math.Vec3.ZER
         s.left_out += 1
         return Mesh {}
     }
-    let Packed { bytes, solid, water, ends, low, high } = move p
+    let Packed { bytes, solid, water, ends, sways, low, high } = move p
     s.loads.push(Load { first, bytes: move bytes })
+    s.taken += 1
     // Leaves sway a little beyond.
-    Mesh { first, solid, water, ends, pivot, middle: low.lerp(high, 0.5), radius: low.distance(high) * 0.5 + 0.12, half: high.sub(low).scale(0.5) }
+    Mesh { first, id: s.taken, sways, solid, water, ends, pivot, middle: low.lerp(high, 0.5), radius: low.distance(high) * 0.5 + 0.12, half: high.sub(low).scale(0.5) }
 }
 
 /// Takes in all pieces of a model, as they are to be drawn at one place.

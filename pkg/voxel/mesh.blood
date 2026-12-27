@@ -18,6 +18,8 @@ priv const SLOPED: u32 = 1 << 31
 
 /// Which way it looks, in the order -x +x -y +y -z +z. Those of a mesh that are solid come in this order.
 @inline pub fn Face.side(f: Face) -> u64 { (f.place >> 15 & 7).to_u64() }
+/// Whether the wind moves it.
+@inline pub fn Face.is_leaf(f: Face) -> bool { f.place >> 28 & 3 == 2 }
 /// Its lowest corner and its highest.
 pub fn Face.bounds(f: Face) -> (math.Vec3, math.Vec3) {
     let (x, y, z) = ((f.place & 31).to_f32(), (f.place >> 5 & 31).to_f32(), (f.place >> 10 & 31).to_f32())

@@ -25,9 +25,14 @@ pub fn needs_of(a: bgpu.Adapter, is_timed: bool = true) -> bgpu_types.DeviceDesc
 const DEPTH: bgpu_types.TextureFormat = .Depth32Float
 const LIGHT: bgpu_types.TextureFormat = .Rgba16Float
 const TONED: bgpu_types.TextureFormat = .Rgba8Unorm
-/// Up to the lights, which follow with a place, a reach and a color each.
-priv const PLAIN_SIZE: u64 = 656
-priv const WORLD_SIZE: u64 = PLAIN_SIZE + LIGHTS * 32
+/// The three of the sun, and those of lamps.
+priv const SHADOWS: u64 = 3 + LAMP_PICTURES
+/// Where the way of each is that they are drawn from, and up to the lights, which follow.
+priv const SHADOWS_AT: u64 = 128
+priv const PLAIN_SIZE: u64 = 464 + SHADOWS * 64
+priv const WORLD_SIZE: u64 = PLAIN_SIZE + LIGHTS * 64
+/// How far apart what a pass is told has to be.
+priv const WHICH_STEP: u64 = 256
 priv const BLOOMS: u64 = 7
 /// What a GPU binds at most if it is not asked for more, which is 1398101 things or 2796202 marks.
 priv const MOST: u64 = 1 << 27
@@ -74,10 +79,17 @@ priv fn Grown.fit(mut r: Grown, d: bgpu.Device, size: u64, keeps: bool) -> bool 
     pub shadows: u32 = 2048
     /// How many of these pixels each square gets at least, as far as there are enough. With 0 all are used, whatever the squares need.
     pub shadow_fit: f32 = 1.25
+    /// How many pixels each picture is wide that a lamp with [[Light.shadows]] has, from 16 to 1024.
+    pub lamp_shadows: u32 = 512
+    /// How many of these there can be, up to [[LAMP_PICTURES]]. The nearest lamps have them, up to six each: all others shine without
+    /// shadows, and with 0 all do.
+    pub lamp_pictures: u32 = 32
     /// How many pixels the world is drawn with for one of the picture, each way. What is flat is always as sharp as the screen.
     pub scale: f32 = 1.0
 }
 
+/// How wide the pictures of lamps are, and how many there can be.
+fn Quality.lamp_sizes(q: Quality) -> (u32, u32) { (std.num.clamp(q.lamp_shadows, 16, 1024), std.num.min(q.lamp_pictures, LAMP_PICTURES.to_u32())) }
 /// How wide the pictures of the sun are for a look, on a picture of this size: all that `shadows` allows if they are smooth, and half
 /// of that, or half of the half, if it is enough for each square that can be seen.
 pub fn Quality.shadow_width(q: Quality, l: Look, width: f32, height: f32) -> u32 {
@@ -95,9 +107,9 @@ pub fn Quality.shadow_width(q: Quality, l: Look, width: f32, height: f32) -> u32
     out
 }
 
-/// What the last frame had in it: things in the scene, those that are in the picture, lights, and what was too much for the GPU:
+/// What the last frame had in it: things in the scene, those that are in the picture, lights, pictures of lamps that were drawn anew, and what was too much for the GPU:
 /// things and marks, and lights.
-@derive(Copy, bve.inspect.Inspect) pub struct Shown { pub things: u64 = 0, pub seen: u64 = 0, pub lights: u64 = 0, pub left_out: u64 = 0, pub unlit: u64 = 0 }
+@derive(Copy, bve.inspect.Inspect) pub struct Shown { pub things: u64 = 0, pub seen: u64 = 0, pub lights: u64 = 0, pub redrawn: u64 = 0, pub left_out: u64 = 0, pub unlit: u64 = 0 }
 
 /// What depends on the size of the picture.
 @derive(Copy) priv struct Targets {
@@ -115,11 +127,13 @@ pub fn Quality.shadow_width(q: Quality, l: Look, width: f32, height: f32) -> u32
     smooth: bgpu.BindGroup
 }
 
-/// What the sun sees.
-@derive(Copy) priv struct Shadows { width: u32, all: bgpu.TextureView, views: [bgpu.TextureView; 3], group: bgpu.BindGroup }
+/// Pictures of how far away things are, one above another.
+priv struct Shadows { width: u32, height: u32, all: bgpu.TextureView, views: Vec<bgpu.TextureView> }
+/// Pictures of lamps in a row. All of them are side by side in one, which one pass can draw.
+priv const ROW: u32 = 8
 
 /// The pipelines that a shader of the game has a part in.
-@derive(Copy) priv struct Worldly { shadow: bgpu.RenderPipeline, solid: bgpu.RenderPipeline, water: bgpu.RenderPipeline, puff: bgpu.RenderPipeline, sky: bgpu.RenderPipeline, tone: bgpu.RenderPipeline }
+@derive(Copy) priv struct Worldly { shadow: bgpu.RenderPipeline, wipe: bgpu.RenderPipeline, solid: bgpu.RenderPipeline, water: bgpu.RenderPipeline, puff: bgpu.RenderPipeline, sky: bgpu.RenderPipeline, tone: bgpu.RenderPipeline }
 
 pub struct Renderer {
     priv faces: Grown
@@ -135,9 +149,13 @@ pub struct Renderer {
     priv world_layout: bgpu.BindGroupLayout
     priv world_group: bgpu.BindGroup
     priv which_layout: bgpu.BindGroupLayout
-    priv which: [bgpu.BindGroup; 3]
+    priv which: bgpu.BindGroup
     priv shadow_layout: bgpu.BindGroupLayout
+    /// What the sun sees, what lamps see, and both for whoever is in their light.
     priv shadows: Shadows
+    priv lamps: Shadows
+    priv shadow_group: bgpu.BindGroup
+    priv shadow_sampler: bgpu.Sampler
     priv flat_layout: bgpu.BindGroupLayout
     priv flat_group: bgpu.BindGroup
     priv picture_layout: bgpu.BindGroupLayout
@@ -166,7 +184,7 @@ pub struct Renderer {
 /// more frames later.
 pub fn Renderer.read_times(mut r: Renderer, d: bgpu.Device) -> bool needs { Gpu } { if r.watch is .Some(w) { w.read(d, mut r.took) } else { false } }
 
-priv fn uniform(size: u64) -> bgpu_types.BindingType { .Buffer { ty: .Uniform, has_dynamic_offset: false, min_binding_size: .Some(size) } }
+priv fn uniform(size: u64, is_one_of: bool = false) -> bgpu_types.BindingType { .Buffer { ty: .Uniform, has_dynamic_offset: is_one_of, min_binding_size: .Some(size) } }
 priv fn storage() -> bgpu_types.BindingType { .Buffer { ty: .Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: .None } }
 priv fn picture() -> bgpu_types.BindingType { .Texture { sample_type: .Float { filterable: true }, view_dimension: .D2, multisampled: false } }
 
@@ -204,12 +222,14 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
         .{ binding: 2, visibility: vertex | fragment, ty: storage() },
     ])
 
-    let which_layout = d.create_bind_group_layout(label: "which shadow", entries: [.{ binding: 0, visibility: vertex, ty: uniform(16) }])
-    let which = [which_group(d, which_layout, 0), which_group(d, which_layout, 1), which_group(d, which_layout, 2)]
+    let which_layout = d.create_bind_group_layout(label: "which shadow", entries: [.{ binding: 0, visibility: vertex, ty: uniform(16, true) }])
     let shadow_layout = d.create_bind_group_layout(label: "shadows", entries: [
         .{ binding: 0, visibility: fragment, ty: .Texture { sample_type: .Depth, view_dimension: .D2Array, multisampled: false } },
         .{ binding: 1, visibility: fragment, ty: .Sampler(.Comparison) },
+        .{ binding: 2, visibility: fragment, ty: .Texture { sample_type: .Depth, view_dimension: .D2Array, multisampled: false } },
     ])
+    let shadow_sampler = d.create_sampler(mag_filter: .Linear, min_filter: .Linear, compare: .Some(.LessEqual))
+    let (shadows, lamps) = (make_shadows(d, quality.shadows, quality.shadows, 3), make_shadows(d, 1, 1, 1))
 
     let picture_layout = d.create_bind_group_layout(label: "picture", entries: [
         .{ binding: 0, visibility: fragment, ty: picture() }, .{ binding: 1, visibility: fragment, ty: .Sampler(.Filtering) },
@@ -244,7 +264,7 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
     Renderer {
         faces, objects, corners: if has_corners(d) { .Some(new_corners(d)) } else { .None },
         draws: if has_corners(d) && d.features().contains(bgpu_types.Features.INDIRECT_FIRST_INSTANCE) { .Some(new_grown(d, "draws", 4096 * DRAW_SIZE, bgpu_types.BufferUsages.INDIRECT)) } else { .None }, world, marks, marks_size, world_layout, world_group: world_group(d, world_layout, world, faces, objects),
-        which_layout, which, shadow_layout, shadows: make_shadows(d, shadow_layout, quality.shadows), flat_layout, flat_group: flat_group(d, flat_layout, marks, marks_size), picture_layout, tone_layout, water_layout, ripples, smooth_sampler,
+        which_layout, which: which_group(d, which_layout), shadow_layout, shadow_group: shadow_group(d, shadow_layout, shadows, lamps, shadow_sampler), shadow_sampler, shadows: move shadows, lamps: move lamps, flat_layout, flat_group: flat_group(d, flat_layout, marks, marks_size), picture_layout, tone_layout, water_layout, ripples, smooth_sampler,
         flat_pipeline, worldly: make_worldly(d, world_layout, which_layout, shadow_layout, water_layout, tone_layout, ""),
         bright_pipeline: cover(d, "bright", "$COMMON$COVER$BRIGHT", "fs", [.Some(world_layout), .Some(picture_layout)], LIGHT, .None),
         down_pipeline: cover(d, "down", bloom_code, "fs_down", [.Some(picture_layout)], LIGHT, .None),
@@ -265,6 +285,12 @@ priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_l
     let shadow = d.create_render_pipeline(
         label: "shadow", layout: .Some(d.create_pipeline_layout(bind_group_layouts: [.Some(world_layout), .Some(which_layout)])),
         vertex: .{ module: shadow_module, entry_point: "vs" }, depth_stencil: .Some(to_shadow),
+    )
+
+    let over_all = bgpu_types.DepthStencilState { format: DEPTH, depth_write_enabled: .Some(true), depth_compare: .Some(.Always) }
+    let wipe = d.create_render_pipeline(
+        label: "wipe", layout: .Some(d.create_pipeline_layout(bind_group_layouts: [])),
+        vertex: .{ module: d.create_shader_module(label: "wipe", source: .Wgsl(WIPE)), entry_point: "vs" }, depth_stencil: .Some(over_all),
     )
 
     let module_code = "$COMMON$own$FACES$SOLID$WATER"
@@ -297,7 +323,7 @@ priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_l
         fragment: .Some(.{ module: sky_module, entry_point: "fs", targets: [.Some(.{ format: LIGHT })] }),
         depth_stencil: .Some(.{ format: DEPTH, depth_write_enabled: .Some(false), depth_compare: .Some(.GreaterEqual) }),
     )
-    Worldly { shadow, solid, water, puff, sky, tone: cover(d, "tone", "$COMMON$own$COVER$TONE", "fs", [.Some(world_layout), .Some(tone_layout)], TONED, .None) }
+    Worldly { shadow, wipe, solid, water, puff, sky, tone: cover(d, "tone", "$COMMON$own$COVER$TONE", "fs", [.Some(world_layout), .Some(tone_layout)], TONED, .None) }
 }
 
 /// Takes in a shader of the game's own, in place of the one before, and answers what is wrong with it, or nothing. Until then it
@@ -339,7 +365,7 @@ pub fn Renderer.take_shader(mut r: Renderer, d: bgpu.Device, text: str) -> str n
     let next = make_worldly(d, r.world_layout, r.which_layout, r.shadow_layout, r.water_layout, r.tone_layout, text)
     let wrong = scope.pop(d)
     let gone = if wrong is .None { std.mem.replace(mut r.worldly, next) } else { next }
-    for p in [gone.shadow, gone.solid, gone.water, gone.puff, gone.sky, gone.tone] { d.drop(p) }
+    for p in [gone.shadow, gone.wipe, gone.solid, gone.water, gone.puff, gone.sky, gone.tone] { d.drop(p) }
     if wrong is .Some(e) { e.message } else { "" }
 }
 
@@ -351,28 +377,42 @@ pub fn Renderer.set_quality(mut r: Renderer, d: bgpu.Device, q: Quality) needs {
     if q.scale != was.scale { r.retarget(d) }
 }
 
-/// Has the pictures of the sun as wide as a look needs them.
-priv fn Renderer.fit_shadows(mut r: Renderer, d: bgpu.Device, l: Look) needs { Gpu } {
-    let width = r.quality.shadow_width(l, r.width.to_f32(), r.height.to_f32())
-    if width == r.shadows.width { return }
-    d.drop(r.shadows.group)
-    for v in r.shadows.views { d.drop(v) }
-    d.drop(r.shadows.all)
-    r.shadows = make_shadows(d, r.shadow_layout, width)
+/// Has the pictures of the sun as wide as a look needs them, and those of lamps once there is one that wants any.
+priv fn Renderer.fit_shadows(mut r: Renderer, d: bgpu.Device, s: Scene) needs { Gpu } {
+    let q = r.quality
+    let width = q.shadow_width(s.look, r.width.to_f32(), r.height.to_f32())
+    let (wide, many) = q.lamp_sizes()
+    let (across, down) = (wide * std.num.min(many, ROW), wide * ((many + ROW - 1) / ROW))
+    let is_same = many == 0 || across == r.lamps.width && down == r.lamps.height || !s.has_shady_lamp()
+    if width == r.shadows.width && is_same { return }
+    if width != r.shadows.width { std.mem.replace(mut r.shadows, make_shadows(d, width, width, 3)).drop(d) }
+    if !is_same {
+        std.mem.replace(mut r.lamps, make_shadows(d, across, down, 1)).drop(d)
+        r.order.pictures.clear()
+    }
+    d.drop(r.shadow_group)
+    r.shadow_group = shadow_group(d, r.shadow_layout, r.shadows, r.lamps, r.shadow_sampler)
 }
 
-priv fn make_shadows(d: bgpu.Device, layout: bgpu.BindGroupLayout, size: u32) -> Shadows needs { Gpu } {
+priv fn make_shadows(d: bgpu.Device, width: u32, height: u32, many: u32) -> Shadows needs { Gpu } {
     let t = d.create_texture(
-        label: "shadows", size: .{ width: size, height: size, depth_or_array_layers: 3 }, format: DEPTH,
+        label: "shadows", size: .{ width: width, height: height, depth_or_array_layers: many }, format: DEPTH,
         usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.TEXTURE_BINDING,
     )
+    let views: Vec<bgpu.TextureView> = []
+    for i in 0..many { views.push(d.create_view(t, .{ dimension: .Some(.D2), base_array_layer: i, array_layer_count: .Some(1) })) }
     let all = d.create_view(t, .{ dimension: .Some(.D2Array) })
-    let views = [shadow_view(d, t, 0), shadow_view(d, t, 1), shadow_view(d, t, 2)]
     d.drop(t)
-    Shadows { width: size, all, views, group: d.create_bind_group(label: "shadows", layout: layout, entries: [
-        .{ binding: 0, resource: .TextureView(all) },
-        .{ binding: 1, resource: .Sampler(d.create_sampler(mag_filter: .Linear, min_filter: .Linear, compare: .Some(.LessEqual))) },
-    ]) }
+    Shadows { width, height, all, views: move views }
+}
+priv fn Shadows.drop(move s: Shadows, d: bgpu.Device) needs { Gpu } {
+    for v in s.views { d.drop(v) }
+    d.drop(s.all)
+}
+priv fn shadow_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, sun: Shadows, lamps: Shadows, s: bgpu.Sampler) -> bgpu.BindGroup needs { Gpu } {
+    d.create_bind_group(label: "shadows", layout: layout, entries: [
+        .{ binding: 0, resource: .TextureView(sun.all) }, .{ binding: 1, resource: .Sampler(s) }, .{ binding: 2, resource: .TextureView(lamps.all) },
+    ])
 }
 
 priv fn world_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, world: bgpu.Buffer, faces: Grown, objects: Grown) -> bgpu.BindGroup needs { Gpu } {
@@ -387,10 +427,12 @@ priv fn flat_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, marks: Grown, s
         .{ binding: 0, resource: marks.buffer.as_entire_binding() }, .{ binding: 1, resource: size.as_entire_binding() },
     ])
 }
-priv fn shadow_view(d: bgpu.Device, t: bgpu.Texture, i: u32) -> bgpu.TextureView needs { Gpu } { d.create_view(t, .{ dimension: .Some(.D2), base_array_layer: i, array_layer_count: .Some(1) }) }
-priv fn which_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, i: u32) -> bgpu.BindGroup needs { Gpu } {
-    let b = d.create_buffer_init(label: "which shadow", contents: bgpu.bytes_of([i, 0, 0, 0]), usage: bgpu_types.BufferUsages.UNIFORM)
-    d.create_bind_group(layout: layout, entries: [.{ binding: 0, resource: b.as_entire_binding() }])
+/// Which picture a pass draws, for each of them.
+priv fn which_group(d: bgpu.Device, layout: bgpu.BindGroupLayout) -> bgpu.BindGroup needs { Gpu } {
+    let all: Vec<u32> = Vec.filled(SHADOWS * WHICH_STEP / 4, 0u32)
+    for i in 0..SHADOWS { all[i * WHICH_STEP / 4] = i.to_u32() }
+    let b = d.create_buffer_init(label: "which shadow", contents: bgpu.bytes_of(all), usage: bgpu_types.BufferUsages.UNIFORM)
+    d.create_bind_group(layout: layout, entries: [.{ binding: 0, resource: .Buffer(.{ buffer: b, size: .Some(16) }) }])
 }
 
 priv fn picture_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, v: bgpu.TextureView, s: bgpu.Sampler) -> bgpu.BindGroup needs { Gpu } {
@@ -466,7 +508,7 @@ priv fn sun_proj(c: Camera, sun: math.Vec3, near: f32, far: f32, aspect: f32, si
 }
 
 priv fn push_mat(mut out: Vec<u8>, m: math.Mat4) { for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis] { push_vec(mut out, c.x, c.y, c.z, c.w) } }
-priv fn push_vec(mut out: Vec<u8>, x: f32, y: f32, z: f32, w: f32) { for v in [x, y, z, w] { out.push_u32_le(v.to_bits()) } }
+fn push_vec(mut out: Vec<u8>, x: f32, y: f32, z: f32, w: f32) { for v in [x, y, z, w] { out.push_u32_le(v.to_bits()) } }
 
 priv fn Renderer.suns(r: Renderer, s: Scene) -> [math.Mat4; 3] {
     let out = [math.Mat4.IDENTITY; 3]
@@ -486,6 +528,8 @@ priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec
     push_mat(mut out, view_proj)
     push_mat(mut out, view_proj.try_inverse() ?? math.Mat4.IDENTITY)
     for m in suns { push_mat(mut out, m) }
+    for p in r.order.pictures { push_mat(mut out, p.proj) }
+    out.push_bytes(Vec.filled(SHADOWS_AT + SHADOWS * 64 - out.len(), 0u8))
     push_vec(mut out, c.eye.x, c.eye.y, c.eye.z, s.time)
     push_vec(mut out, l.sun.x, l.sun.y, l.sun.z, l.ambient)
     push_vec(mut out, l.sun_color.x, l.sun_color.y, l.sun_color.z, l.bloom)
@@ -498,7 +542,7 @@ priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec
     push_vec(mut out, l.shine, l.glow, l.grain, l.ground_grain)
     push_vec(mut out, l.edge_light, l.edge_dark, l.rim, l.shadow_squares)
     push_vec(mut out, l.outline_color.x, l.outline_color.y, l.outline_color.z, 0.0)
-    push_vec(mut out, l.wind.x, l.wind.y, l.wind.z, 0.0)
+    push_vec(mut out, l.wind.x, l.wind.y, l.wind.z, r.quality.lamp_sizes().0.to_f32())
     push_vec(mut out, l.water_dense, l.water_mirror, l.water_foam, 0.0)
     push_vec(mut out, l.bloom_from, l.bloom_full, 0.0, 0.0)
     push_vec(mut out, l.own.x, l.own.y, l.own.z, l.own.w)
@@ -508,10 +552,7 @@ priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec
     push_vec(mut out, d.at.x, d.at.y, d.at.z, d.radius)
     push_vec(mut out, d.floor, d.depth, d.dark, d.squares)
     push_vec(mut out, d.rim.x, d.rim.y, d.rim.z, d.rim.w)
-    for x in r.order.lights {
-        push_vec(mut out, x.at.x, x.at.y, x.at.z, x.reach)
-        push_vec(mut out, x.color.x, x.color.y, x.color.z, 0.0)
-    }
+    for i in 0..r.order.lights.len() { push_lamp(mut out, r.order.lights[i], r.order.shades[i]) }
     out
 }
 
@@ -542,11 +583,11 @@ priv fn Renderer.regroup(mut r: Renderer, d: bgpu.Device) needs { Gpu } {
 
 /// Draws a scene on `to`, which has the size and the format that the renderer was told.
 pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.TextureView) needs { Gpu } {
-    r.fit_shadows(d, s.look)
+    r.fit_shadows(d, s)
     let suns = r.suns(s)
-    s.arrange(MOST / OBJECT_SIZE, mut r.order)
+    s.arrange(MOST / OBJECT_SIZE, mut r.order, r.quality)
     let marks = std.num.min(s.ui.count(), MOST / MARK_SIZE)
-    r.shown = Shown { things: s.count(), seen: r.order.seen, lights: r.order.lights.len(), left_out: r.order.left_out + (s.ui.count() - marks), unlit: r.order.unlit }
+    r.shown = Shown { things: s.count(), seen: r.order.seen, lights: r.order.lights.len(), redrawn: r.order.redraws.len(), left_out: r.order.left_out + (s.ui.count() - marks), unlit: r.order.unlit }
     d.write_buffer(r.world, 0, r.world_bytes(s, suns))
     if s.ripples is .Some(p) { d.write_buffer(r.ripples, 0, p.high) }
     let size = r.order.count * OBJECT_SIZE
@@ -554,7 +595,8 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
     if r.order.count > 0 { d.write_buffer(r.objects.buffer, 0, r.order.objects[0..size]) }
     if r.draws is .Some(was) {
         r.told.clear()
-        for all in r.order.draws { for a in all { for x in [a.index_count, a.instance_count, a.first_index, a.base_vertex.to_u32(), a.first_instance] { r.told.push_u32_le(x) } } }
+        for all in r.order.draws { tell(mut r.told, all) }
+        for x in r.order.redraws { tell(mut r.told, x.draws) }
         let draws = was
         if draws.fit(d, r.told.len(), false) { r.draws = .Some(draws) }
         if !r.told.is_empty() { d.write_buffer(draws.buffer, 0, r.told) }
@@ -570,12 +612,32 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
     let watch = begin_watch(r.watch, d, mut r.took)
     let t = r.targets
     let e = d.create_command_encoder("frame")
+    let has_new = !r.order.redraws.is_empty()
     for i in 0..3 {
-        let pass = e.begin_render_pass(label: "shadow", timestamp_writes: stamps(watch, 0, i == 0, i == 2), color_attachments: [], depth_stencil_attachment: .Some(.{ view: r.shadows.views[i], depth_ops: .Some(.{ load: .Clear(1.0) }) }))
+        let pass = e.begin_render_pass(label: "shadow", timestamp_writes: stamps(watch, 0, i == 0, i == 2 && !has_new), color_attachments: [], depth_stencil_attachment: .Some(.{ view: r.shadows.views[i], depth_ops: .Some(.{ load: .Clear(1.0) }) }))
         pass.set_pipeline(r.worldly.shadow)
         pass.set_bind_group(0, r.world_group)
-        pass.set_bind_group(1, r.which[i])
+        pass.set_bind_group(1, r.which, [(i * WHICH_STEP).to_u32()])
         r.draw_pass(mut pass, i)
+        pass.end(mut e)
+    }
+    if has_new {
+        // The others stay as they are.
+        let pass = e.begin_render_pass(label: "shadows of lamps", timestamp_writes: stamps(watch, 0, false, true), color_attachments: [], depth_stencil_attachment: .Some(.{ view: r.lamps.views[0], depth_ops: .Some(.{ load: .Load }) }))
+        let wide = r.quality.lamp_sizes().0
+        let before: u64 = 0
+        for all in r.order.draws { before += all.len() }
+        for x in r.order.redraws {
+            let k = x.picture.to_u32()
+            pass.set_viewport((k % ROW * wide).to_f32(), (k / ROW * wide).to_f32(), wide.to_f32(), wide.to_f32(), 0.0, 1.0)
+            pass.set_pipeline(r.worldly.wipe)
+            pass.draw(0..3)
+            pass.set_pipeline(r.worldly.shadow)
+            pass.set_bind_group(0, r.world_group)
+            pass.set_bind_group(1, r.which, [(3 + k) * WHICH_STEP.to_u32()])
+            r.draw_all(mut pass, x.draws, before)
+            before += x.draws.len()
+        }
         pass.end(mut e)
     }
     let pass = e.begin_render_pass(
@@ -583,7 +645,7 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
         depth_stencil_attachment: .Some(.{ view: t.depth, depth_ops: .Some(.{ load: .Clear(0.0) }) }),
     )
     pass.set_bind_group(0, r.world_group)
-    pass.set_bind_group(1, r.shadows.group)
+    pass.set_bind_group(1, r.shadow_group)
     pass.set_pipeline(r.worldly.solid)
     r.draw_pass(mut pass, SOLID_PASS)
     pass.set_pipeline(r.worldly.sky)
@@ -600,7 +662,7 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
         depth_stencil_attachment: .Some(.{ view: t.depth, depth_ops: .Some(.{ load: .Load }) }),
     )
     over.set_bind_group(0, r.world_group)
-    over.set_bind_group(1, r.shadows.group)
+    over.set_bind_group(1, r.shadow_group)
     if has_water {
         over.set_pipeline(r.worldly.water)
         over.set_bind_group(2, t.water)
@@ -635,16 +697,25 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
     let _ = d.submit([e.finish()])
 }
 
+priv fn tell(mut told: Vec<u8>, all: [bgpu_types.DrawIndexedIndirectArgs]) {
+    for a in all {
+        told.push_u64_le(a.index_count.to_u64() | a.instance_count.to_u64() << 32)
+        told.push_u64_le(a.first_index.to_u64() | a.base_vertex.to_u32().to_u64() << 32)
+        told.push_u32_le(a.first_instance)
+    }
+}
+
 /// Draws what a pass has of the scene.
 priv fn Renderer.draw_pass(r: Renderer, mut pass: bgpu.RenderPass, which: u64) {
-    let all = r.order.draws[which]
+    let before: u64 = 0
+    for i in 0..which { before += r.order.draws[i].len() }
+    r.draw_all(mut pass, r.order.draws[which], before)
+}
+/// Draws all of these, which are on the GPU behind so many others.
+priv fn Renderer.draw_all(r: Renderer, mut pass: bgpu.RenderPass, all: [bgpu_types.DrawIndexedIndirectArgs], before: u64) {
     if all.is_empty() { return }
     if r.corners is .Some(corners) { pass.set_index_buffer(corners, .Uint32) }
-    if r.draws is .Some(draws) {
-        let before: u64 = 0
-        for i in 0..which { before += r.order.draws[i].len() }
-        return pass.multi_draw_indexed_indirect(draws.buffer, before * DRAW_SIZE, all.len().to_u32())
-    }
+    if r.draws is .Some(draws) { return pass.multi_draw_indexed_indirect(draws.buffer, before * DRAW_SIZE, all.len().to_u32()) }
     for a in all {
         let (things, from) = (a.first_instance.to_u64()..(a.first_instance + a.instance_count).to_u64(), a.base_vertex.to_u64() / 4 * 6)
         if r.corners is .Some(_) { pass.draw_indexed(0..a.index_count.to_u64(), a.base_vertex, things) } else { pass.draw(from..from + a.index_count.to_u64(), things) }

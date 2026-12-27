@@ -1,0 +1,350 @@
+/// Lights in the world, and the pictures that those with shadows have of it.
+namespace bve.render
+
+/// The light of a lamp, a fire or whatever glows: all around, or in a cone.
+@derive(Copy, bve.inspect.Inspect) pub struct Light {
+    pub at: math.Vec3
+    /// Linear, and as strong as the light is: that of the sun is about 1.
+    pub color: math.Vec3 = math.Vec3.ONE
+    /// How far it shines. It gets weaker all the way, and is gone there.
+    pub reach: f32 = 8.0
+    /// How wide its cone is from one side to the other, in radians and up to [[Light.WIDEST]]. With 0 it shines all around.
+    pub cone: f32 = 0.0
+    /// Where the cone goes, with length 1.
+    pub way: math.Vec3 = math.Vec3.NEG_Y
+    /// How much of the cone gets weaker toward its edge, from 0 to 1.
+    pub soft: f32 = 0.3
+    /// Whether things throw shadows in it. Without them it goes through walls: keep its reach small indoors.
+    ///
+    /// With them it takes one of [[Quality.lamp_pictures]] if it has a cone, and else one for each of six sides that has anything to
+    /// show. A picture is only drawn anew when something in it moves, or the light does: a flame that flickers should do so with its
+    /// color.
+    pub shadows: bool = false
+    /// What is nearer to it than this throws no shadow, such as the glass of a lamp.
+    pub clear: f32 = 0.1
+}
+pub const Light.WIDEST: f32 = 2.4
+
+/// Puts a light somewhere. Of those that can be seen, the nearest [[LIGHTS]] shine.
+pub fn Scene.light(mut s: Scene, l: Light) { if l.reach > 0.0 { s.lights.push(Light { cone: l.cone.clamp(0.0, Light.WIDEST), ..l }) } }
+
+fn Scene.has_shady_lamp(s: Scene) -> bool { s.lights.any({ l => l.shadows }) }
+
+/// How many lights shine at once. Each thing has a bit for each of them.
+pub const LIGHTS: u64 = 128
+/// How many pictures lights can have at most.
+pub const LAMP_PICTURES: u64 = 64
+
+/// A ball around what a cone lights, by the cosine of half its angle.
+priv fn cone_ball(at: math.Vec3, way: math.Vec3, reach: f32, cos: f32) -> (math.Vec3, f32) {
+    if cos * cos > 0.5 {
+        let r = reach * 0.5 / cos
+        return (at.add(way.scale(r)), r)
+    }
+    (at.add(way.scale(reach * cos)), reach * (1.0 - cos * cos).sqrt())
+}
+/// A ball around all that it lights.
+fn Light.ball(l: Light) -> (math.Vec3, f32) { if l.cone > 0.0 { cone_ball(l.at, l.way, l.reach, (l.cone * 0.5).cos()) } else { (l.at, l.reach) } }
+/// How far it is from the eye, for its size: those where this is less matter more.
+fn Light.rank(l: Light, eye: math.Vec3) -> f32 { l.at.distance(eye) / l.reach }
+
+/// The balls of all lights by number, to be asked eight at once.
+struct Balls { x: Vec<f32> = [], y: Vec<f32> = [], z: Vec<f32> = [], r: Vec<f32> = [], count: u64 = 0 }
+fn Balls.take(mut b: Balls, lights: [Light]) {
+    b.count = lights.len()
+    b.x.clear()
+    b.y.clear()
+    b.z.clear()
+    b.r.clear()
+    for i in 0..(b.count + 7) / 8 * 8 {
+        let (at, r) = if i < b.count { lights[i].ball() } else { (math.Vec3.ZERO, 0.0f32) }
+        b.x.push(at.x)
+        b.y.push(at.y)
+        b.z.push(at.z)
+        b.r.push(r)
+    }
+}
+/// A bit for each that another ball touches.
+@inline fn Balls.touch(b: Balls, middle: math.Vec3, radius: f32) -> [u32; 4] {
+    let out: [u32; 4] = [0; 4]
+    let (x, y, z, r) = (std.simd.f32x8.splat(middle.x), std.simd.f32x8.splat(middle.y), std.simd.f32x8.splat(middle.z), std.simd.f32x8.splat(radius))
+    let i: u64 = 0
+    while i < b.count {
+        let (dx, dy, dz, near) = (std.simd.f32x8.load_slice(b.x, i).sub(x), std.simd.f32x8.load_slice(b.y, i).sub(y), std.simd.f32x8.load_slice(b.z, i).sub(z), std.simd.f32x8.load_slice(b.r, i).add(r))
+        out[i / 32] |= (dx.fma(dx, dy.fma(dy, dz.mul(dz))) < near.mul(near)).bitmask() << (i % 32).to_u32()
+        i += 8
+    }
+    // Those behind the last are no lights.
+    if b.count % 32 != 0 { out[b.count / 32] &= (1u32 << (b.count % 32).to_u32()) - 1 }
+    out
+}
+
+/// In the order in which the shader counts them.
+priv const SIDES: [(math.Vec3, math.Vec3); 6] = [(math.Vec3.X, math.Vec3.Y), (math.Vec3.NEG_X, math.Vec3.Y), (math.Vec3.Y, math.Vec3.Z), (math.Vec3.NEG_Y, math.Vec3.Z), (math.Vec3.Z, math.Vec3.Y), (math.Vec3.NEG_Z, math.Vec3.Y)]
+/// The cosine of the way from the middle of a cube to a corner and to the middle of a side.
+priv const CORNER: f32 = 0.57735
+/// So many pixels at each edge of a picture are seen by the one beside it too, so that soft edges go on across.
+priv const SHARED: f32 = 2.0
+/// For a side without a picture, on which nothing throws a shadow.
+const BARE: u32 = 255
+
+/// What a light sees to one side, or all of it if it has a cone.
+struct Side { lamp: u64, nth: u64, space: Space, proj: math.Mat4, mark: u64, casters: Vec<Caster> = [] }
+/// A thing in the scene that throws a shadow, and which of its sides look at the light.
+@derive(Copy) struct Caster { thing: u64, sides: [bool; 6] }
+/// A picture that has to be drawn, with all that is in it.
+struct Redraw { picture: u64, casters: Vec<Caster>, draws: Vec<bgpu_types.DrawIndexedIndirectArgs> = [] }
+const WANTED: u32 = 0xFFFFFFFF
+/// A picture that is on the GPU. Two with the same mark show the same.
+@derive(Copy) struct Picture { mark: u64 = 0, proj: math.Mat4 = math.Mat4.IDENTITY, used: u64 = 0 }
+/// How the shadows of a light look: how much of them there is, which picture each side has, and how wide a pixel of these is at a
+/// distance of 1. While things are asked what they shade it also has how far a side goes to the left for one ahead, where its sides begin
+/// and end in [[Order.sides]], and which beat of the leaves it shows.
+@derive(Copy) struct Shade { much: f32 = 0.0, pictures: [u32; 2] = [0xFFFFFFFF; 2], texel: f32 = 0.0, spread: f32 = 1.0, first: u64 = 0, end: u64 = 0, beat: u64 = 0 }
+/// How often in a second the shadows of leaves move in the light of a lamp: they do so by less than a pixel or a square each time.
+priv const BEATS: f32 = 15.0
+
+priv fn mixed(mark: u64, x: u64) -> u64 {
+    let h = (mark ^ x).wrapping_mul(0x9E3779B97F4A7C15)
+    h ^ h >> 29
+}
+priv fn mixed_all(mark: u64, all: [f32]) -> u64 {
+    let out = mark
+    for x in all { out = mixed(out, x.to_bits().to_u64()) }
+    out
+}
+
+/// How wide half of a picture is at a distance of 1.
+priv fn Light.spread(l: Light, q: Quality) -> f32 {
+    let size = q.lamp_sizes().0.to_f32()
+    (if l.cone > 0.0 { (l.cone * 0.5).tan() } else { 1.0 }) * size / (size - SHARED * 2.0)
+}
+/// The sides of all lights with shadows that can be seen, for as many lights as there may be pictures, and the rank of the next one.
+priv fn Order.look_around(mut o: Order, s: Scene, view: Space, q: Quality) -> f32 {
+    o.sides.clear()
+    o.shades.clear()
+    o.shady = [0; 4]
+    let lamps: u64 = 0
+    let next = f32.INFINITY
+    for i in 0..o.lights.len() {
+        let l = o.lights[i]
+        let spread = l.spread(q)
+        o.shades.push(Shade { spread, texel: spread * 2.0 / q.lamp_sizes().0.to_f32() })
+        if !l.shadows || l.at.distance(s.camera.eye) - l.reach > s.look.shadow_reach.z { continue }
+        if lamps == q.lamp_sizes().1.to_u64() {
+            next = next.min(l.rank(s.camera.eye))
+            continue
+        }
+        lamps += 1
+        o.shady[i / 32] |= 1u32 << (i % 32).to_u32()
+        o.shades[i].first = o.sides.len()
+        // Not all at once, so that no frame has to draw them all.
+        o.shades[i].beat = (s.time * BEATS + (l.at.x + l.at.z).abs() * 0.37).to_u64()
+        let angle = spread.atan() * 2.0
+        for k in 0..if l.cone > 0.0 { 1u64 } else { 6 } {
+            let (way, up) = if l.cone > 0.0 { (l.way, if l.way.y.abs() > 0.98 { math.Vec3.X } else { math.Vec3.Y }) } else { SIDES[k] }
+            let (middle, radius) = if l.cone > 0.0 { l.ball() } else { cone_ball(l.at, way, l.reach, CORNER) }
+            if !view.holds(middle, radius) { continue }
+            let c = Camera { eye: l.at, way, up, angle }
+            // Whole blocks, so that it does not change with every little change of the reach.
+            let (near, far) = (l.clear.clamp(0.01, l.reach * 0.5), l.reach.ceil())
+            let proj = math.Mat4.perspective_rh_zo(angle, 1.0, near, far).mul(math.Mat4.look_to_rh(l.at, way, up))
+            let mark = mixed_all(1, [l.at.x, l.at.y, l.at.z, way.x, way.y, way.z, angle, near, far])
+            o.sides.push(Side { lamp: i, nth: k, space: c.space(1.0), proj, mark })
+        }
+        o.shades[i].end = o.sides.len()
+    }
+    next
+}
+
+/// Half of the box around a thing that goes along the axes of the world.
+@inline priv fn Thing.half(t: Thing) -> math.Vec3 {
+    let (x, y, z, h) = (t.at.x_axis, t.at.y_axis, t.at.z_axis, t.mesh.half)
+    math.Vec3.new(x.x.abs() * h.x + y.x.abs() * h.y + z.x.abs() * h.z, x.y.abs() * h.x + y.y.abs() * h.y + z.y.abs() * h.z, x.z.abs() * h.x + y.z.abs() * h.y + z.z.abs() * h.z)
+}
+/// Whether some of a box can be in a space.
+priv fn Space.holds_box(s: Space, middle: math.Vec3, half: math.Vec3) -> bool {
+    for i in 0..s.count { if s.x[i] * middle.x + s.y[i] * middle.y + s.z[i] * middle.z + s.x[i].abs() * half.x + s.y[i].abs() * half.y + s.z[i].abs() * half.z + s.inside[i] < 0.0 { return false } }
+    true
+}
+/// The same for one of [[SIDES]], of a light that is at 0. `spread` is how far it goes to each side for one ahead.
+@inline priv fn is_beside(nth: u64, middle: math.Vec3, half: math.Vec3, spread: f32) -> bool {
+    let (d, h) = ([middle.x, middle.y, middle.z], [half.x, half.y, half.z])
+    let (a, b, c) = (nth / 2, (nth / 2 + 1) % 3, (nth / 2 + 2) % 3)
+    let ahead = (if nth % 2 == 0 { d[a] } else { -d[a] }) + h[a]
+    ahead > 0.0 && d[b].abs() - h[b] < ahead * spread && d[c].abs() - h[c] < ahead * spread
+}
+
+/// Finds out which pictures of lamps have to be drawn, and what is in them.
+fn Order.shade(mut o: Order, s: Scene, view: Space, q: Quality) {
+    o.redraws.clear()
+    let next = o.look_around(s, view, q)
+    if !o.sides.is_empty() { for i in 0..s.things.len() {
+        let t = s.things[i]
+        if !t.paint.casts || t.mesh.solid == 0 || s.is_too_far(t) { continue }
+        let radius = s.radius_of(t)
+        let lit = o.balls.touch(t.middle, radius)
+        if lit[0] & o.shady[0] | lit[1] & o.shady[1] | lit[2] & o.shady[2] | lit[3] & o.shady[3] != 0 { o.note(s, t, i, radius, lit) }
+    } }
+    o.settle(s.camera.eye, next, q)
+    if o.redraws.is_empty() { return }
+    o.wanted.clear()
+    for _ in 0..s.things.len() { o.wanted.push(0) }
+    for r in o.redraws { for c in r.casters { o.wanted[c.thing] = WANTED } }
+}
+/// Notes a thing for all sides of lamps, of those that touch it, that it can be seen from.
+priv fn Order.note(mut o: Order, s: Scene, t: Thing, thing: u64, radius: f32, lit: [u32; 4]) {
+    // Leaves go a little beyond their box.
+    let slack = radius - t.radius + if t.mesh.sways { SOFT } else { 0.0 }
+    let half = t.half().add(math.Vec3.splat(slack))
+    for w in 0..4u64 {
+        let left = lit[w] & o.shady[w]
+        while left != 0 {
+            let i = w * 32 + left.trailing_zeros().to_u64()
+            left &= left - 1
+            let (at, reach) = (o.lights[i].at, o.lights[i].reach)
+            let from = t.middle.sub(at)
+            let far = from.abs().sub(half).max(math.Vec3.ZERO).length_sq()
+            if far >= reach * reach { continue }
+            let own = t.mark(s, o.shades[i].texel * far.sqrt().max(o.lights[i].clear))
+            let sides = toward(from.neg(), half)
+            for k in o.shades[i].first..o.shades[i].end {
+                if !(if o.lights[i].cone > 0.0 { o.sides[k].space.holds_box(t.middle, half) } else { is_beside(o.sides[k].nth, from, half, o.shades[i].spread) }) { continue }
+                let mark = mixed(o.sides[k].mark, own)
+                o.sides[k].mark = if t.mesh.sways && s.look.wind.length_sq() > 0.0 { mixed(mark, o.shades[i].beat) } else { mark }
+                o.sides[k].casters.push(Caster { thing, sides })
+            }
+        }
+    }
+}
+/// Another number for whatever throws another shadow: one that a pixel shows, which is as wide as `texel` where the thing is.
+priv fn Thing.mark(t: Thing, s: Scene, texel: f32) -> u64 {
+    // It has to be the same for as long as the thing is about as far away.
+    let steps = 1.0 / f32.from_bits(texel.max(1.0e-4).to_bits() & 0x7F800000)
+    let out = mixed(t.mesh.id, t.mesh.first.to_u64())
+    for p in [t.middle, t.at.x_axis.scale(t.mesh.half.x), t.at.y_axis.scale(t.mesh.half.y), t.at.z_axis.scale(t.mesh.half.z)] {
+        let q = p.scale(steps)
+        out = mixed_all(out, [q.x.floor(), q.y.floor(), q.z.floor()])
+    }
+    // The shader of the game moves it from frame to frame.
+    if t.paint.is_ground && s.look.loose > 0.0 { mixed(out, s.time.to_bits().to_u64()) } else { out }
+}
+
+/// Finds a picture for each side that something throws a shadow on: the one it had, if it still shows the same, or one to draw. `next` is
+/// the rank of the first light that was not looked at.
+priv fn Order.settle(mut o: Order, eye: math.Vec3, next: f32, q: Quality) {
+    let most = q.lamp_sizes().1.to_u64()
+    let sides = std.mem.replace(mut o.sides, []).filter { x => !x.casters.is_empty() }
+    while o.pictures.len() < most { o.pictures.push(Picture {}) }
+    let (end, last) = (0u64, next)
+    while end < sides.len() {
+        let to = end
+        while to < sides.len() && sides[to].lamp == sides[end].lamp { to += 1 }
+        if to > most {
+            last = o.lights[sides[end].lamp].rank(eye)
+            break
+        }
+        end = to
+    }
+    o.frame += 1
+    let is_new: Vec<u64> = []
+    for i in 0..end {
+        let found = for k in 0..most {
+            if o.pictures[k].mark == sides[i].mark && o.pictures[k].used != o.frame { break k }
+        } else { most }
+        if found < most { o.give(sides[i], found) } else { is_new.push(i) }
+    }
+    for i in is_new {
+        // The one that nobody looked at for longest: whoever looks back finds the others as they were.
+        let k: u64 = 0
+        for j in 1..most { if o.pictures[j].used < o.pictures[k].used { k = j } }
+        o.give(sides[i], k)
+        o.pictures[k].mark = sides[i].mark
+        o.pictures[k].proj = sides[i].proj
+        o.redraws.push(Redraw { picture: k, casters: std.mem.replace(mut sides[i].casters, []) })
+    }
+    // Shadows of a light are gone before it has to do without a picture.
+    for i in 0..o.lights.len() { o.shades[i].much = if last == f32.INFINITY { 1.0 } else { ((last - o.lights[i].rank(eye)) / (last * 0.2).max(0.001)).clamp(0.0, 1.0) } }
+}
+priv fn Order.give(mut o: Order, x: Side, picture: u64) {
+    o.pictures[picture].used = o.frame
+    // A cone has the same one wherever the shader looks.
+    let of = o.shades[x.lamp].pictures
+    if o.lights[x.lamp].cone > 0.0 { of = [picture.to_u32() * 0x01010101; 2] } else {
+        let (word, bit) = (x.nth / 4, (x.nth % 4 * 8).to_u32())
+        of[word] = of[word] & ~(BARE << bit) | picture.to_u32() << bit
+    }
+    o.shades[x.lamp].pictures = of
+}
+
+/// A light as the shader wants it.
+fn push_lamp(mut out: Vec<u8>, l: Light, shade: Shade) {
+    push_vec(mut out, l.at.x, l.at.y, l.at.z, l.reach)
+    push_vec(mut out, l.color.x, l.color.y, l.color.z, 0.0)
+    if l.cone > 0.0 {
+        let edge = (l.cone * 0.5).cos()
+        let k = 1.0 / ((l.cone * 0.5 * (1.0 - l.soft.clamp(0.0, 1.0))).cos() - edge).max(0.0001)
+        push_vec(mut out, l.way.x * k, l.way.y * k, l.way.z * k, -edge * k)
+    } else { push_vec(mut out, 0.0, 0.0, 0.0, 1.0) }
+    for x in shade.pictures { out.push_u32_le(x) }
+    out.push_u32_le(shade.much.to_bits())
+    out.push_u32_le(shade.texel.to_bits())
+}
+
+test "a lamp has a picture for each side that something throws a shadow on, and keeps it for as long as nothing moves" {
+    let (s, o) = (Scene {}, Order {})
+    for at in [math.Vec3.new(3.0, 0.0, -10.0), math.Vec3.new(0.0, -3.0, -10.0)] { s.cube(math.Transform.from_translation(at)) }
+    s.light(Light { at: math.Vec3.new(0.0, 0.0, -10.0), shadows: true })
+    s.arrange(100, mut o)
+    // To the right and below.
+    assert o.redraws.len() == 2 && o.redraws.all({ r => r.casters.len() == 1 && r.draws.len() == 1 })
+    assert o.shades[0].much == 1.0 && o.shades[0].pictures == [0x01FFFF00, 0xFFFFFFFF]
+    s.arrange(100, mut o)
+    assert o.redraws.is_empty() && o.shades[0].pictures == [0x01FFFF00, 0xFFFFFFFF]
+    // Another one to the right: the picture of what is below stays.
+    s.cube(math.Transform.from_translation(math.Vec3.new(5.0, 0.0, -10.0)))
+    s.arrange(100, mut o)
+    assert o.redraws.len() == 1 && o.redraws[0].casters.len() == 2
+    s.arrange(100, mut o, Quality { lamp_pictures: 1 })
+    assert o.shades[0].much == 0.0 && o.shades[0].pictures == [0xFFFFFFFF; 2]
+}
+
+test "a cone has one picture and lights only what is in it, and what throws no shadow is in none" {
+    let (s, o) = (Scene {}, Order {})
+    for x in [0.0f32, 9.0] { s.cube(math.Transform.from_translation(math.Vec3.new(x, 0.0, -10.0))) }
+    s.light(Light { at: math.Vec3.new(0.0, 5.0, -10.0), reach: 10.0, cone: 0.6, shadows: true })
+    s.arrange(100, mut o)
+    assert o.redraws.len() == 1 && o.redraws[0].casters.len() == 1 && o.shades[0].pictures == [0; 2]
+    assert std.bytes.load_u32_le(o.objects, 80) == 1 && std.bytes.load_u32_le(o.objects, OBJECT_SIZE + 80) == 0
+    s.clear()
+    s.cube(math.Transform.from_translation(math.Vec3.new(0.0, 0.0, -10.0)), Paint { casts: false })
+    s.light(Light { at: math.Vec3.new(0.0, 5.0, -10.0), reach: 10.0, shadows: true })
+    s.arrange(100, mut o)
+    assert o.redraws.is_empty() && o.shades[0].pictures == [0xFFFFFFFF; 2]
+}
+
+test "the nearest lamps have shadows, and those of the next are weaker the nearer it is to having none" {
+    let (s, o) = (Scene {}, Order {})
+    for i in 0..8u64 {
+        let z = -10.0 - i.to_f32()
+        s.cube(math.Transform.from_scale_rotation_translation(math.Vec3.splat(0.2), math.Quat.IDENTITY, math.Vec3.new(0.0, 0.0, z)))
+        s.light(Light { at: math.Vec3.new(0.0, 1.0, z), reach: 2.0, cone: 0.5, shadows: true })
+    }
+    s.arrange(100, mut o, Quality { lamp_pictures: 4 })
+    assert o.redraws.len() == 4 && o.shades[0].much == 1.0 && o.shades[3].much > 0.0 && o.shades[3].much < 0.5 && o.shades[4].much == 0.0
+}
+
+test "lights are found eight at once as they are one by one" {
+    let lights: Vec<Light> = []
+    for i in 0..43u64 { lights.push(Light { at: math.Vec3.new((i * 37 % 19).to_f32(), (i * 11 % 7).to_f32(), (i * 5 % 23).to_f32()), reach: 1.0 + (i % 5).to_f32(), cone: if i % 3 == 0 { 1.0 } else { 0.0 } }) }
+    let b = Balls {}
+    b.take(lights)
+    for k in 0..60u64 {
+        let p = math.Vec3.new((k * 7 % 20).to_f32(), (k % 9).to_f32(), (k * 13 % 24).to_f32())
+        let found = b.touch(p, 0.5)
+        for i in 0..128u64 {
+            let is_near = i < lights.len() && lights[i].ball().0.distance_sq(p) < (lights[i].ball().1 + 0.5) * (lights[i].ball().1 + 0.5)
+            assert (found[i / 32] >> (i % 32).to_u32() & 1 == 1) == is_near
+        }
+    }
+}

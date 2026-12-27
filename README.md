@@ -67,7 +67,9 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
 - **Liquids**: a material of the kind `water` in a `.sculpt` file is a spring wherever it is put, and `stream` digs a bed for it.
   `Terrain.pool` tells how deep a place is in it and where its current goes, `Terrain.splash` makes waves, and `Terrain.falls` has
   where it lands, for mist and sound. What a column has from the start goes in with `Column.pour`.
-- **Lamps**: `Scene.light` puts a `bve.render.Light` into a frame. There can be 128 near the camera, and they throw no shadows.
+- **Lamps**: `Scene.light` puts a `bve.render.Light` into a frame, which shines all around, or in a `cone`. There can be 128 near the
+  camera. Those with `shadows` throw some: a cone takes one picture for that, and a light all around up to six, of which only those
+  are drawn that show something new. `Quality.lamp_pictures` is how many there can be, and `Quality.lamp_shadows` how exact they are.
 - **Shadows** are smooth, or made of `Look.shadow_squares` along each side of a block. `Look.shadow_reach` says how far they go, and
   `Look.with_shadows` takes that nearer or farther, for a setting of the player. `Quality.shadows` is how exact they are: smooth
   ones are just so, and squares take no more of it than they need, unless `Quality.shadow_fit` is 0.

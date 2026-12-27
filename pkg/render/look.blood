@@ -69,7 +69,8 @@ namespace bve.render
     pub rush: f32 = 0.0
     /// For the shader of the game, which knows it as `w.own`: see [[Renderer.take_shader]].
     pub own: math.Vec4 = math.Vec4.ZERO
-    /// How far that shader moves pieces of the ground at most, or they would be left out too early.
+    /// How far that shader moves pieces of the ground at most, or they would be left out too early. While it is 0 their shadows in the
+    /// light of lamps stay where they are.
     pub loose: f32 = 0.0
 }
 
