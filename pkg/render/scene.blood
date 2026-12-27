@@ -88,6 +88,8 @@ pub struct Ripples {
     pub radius: f32 = 0.7
     /// How much light it takes away, from 0 to 1.
     pub dark: f32 = 0.5
+    /// How many small squares it is made of along each side of a block. 0 is smooth.
+    pub squares: f32 = 0.0
     /// The color of a line around it, for where it is dark anyway, and how much of that there is.
     pub rim: math.Vec4 = math.Vec4.ZERO
 }

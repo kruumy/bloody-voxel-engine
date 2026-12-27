@@ -468,7 +468,7 @@ priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec
     push_vec(mut out, scaled(r.width, r.quality).to_f32(), scaled(r.height, r.quality).to_f32(), l.exposure, l.outline)
     push_vec(mut out, l.saturation, l.vignette, l.flash, l.rush)
     push_vec(mut out, l.shine, l.glow, l.grain, l.ground_grain)
-    push_vec(mut out, l.edge_light, l.edge_dark, l.rim, 0.0)
+    push_vec(mut out, l.edge_light, l.edge_dark, l.rim, l.shadow_squares)
     push_vec(mut out, l.outline_color.x, l.outline_color.y, l.outline_color.z, 0.0)
     push_vec(mut out, l.wind.x, l.wind.y, l.wind.z, 0.0)
     push_vec(mut out, l.water_dense, l.water_mirror, l.water_foam, 0.0)
@@ -478,7 +478,7 @@ priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec
     if s.under is .Some(c) { push_vec(mut out, c.x * 0.8, c.y * 0.8, c.z * 0.8, 0.12) } else { push_vec(mut out, 0.0, 0.0, 0.0, 0.0) }
     let d = s.drop_shadow ?? DropShadow { at: math.Vec3.ZERO, floor: 0.0, radius: 0.0 }
     push_vec(mut out, d.at.x, d.at.y, d.at.z, d.radius)
-    push_vec(mut out, d.floor, d.depth, d.dark, 0.0)
+    push_vec(mut out, d.floor, d.depth, d.dark, d.squares)
     push_vec(mut out, d.rim.x, d.rim.y, d.rim.z, d.rim.w)
     for x in r.order.lights {
         push_vec(mut out, x.at.x, x.at.y, x.at.z, x.reach)

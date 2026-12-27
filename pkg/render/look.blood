@@ -27,6 +27,9 @@ namespace bve.render
     pub air: f32 = 0.0018
     /// How far each of the three pictures reaches that the sun has. Shadows are sharp in the first, and there are none behind the last.
     pub shadow_reach: math.Vec3 = math.Vec3 { x: 16.0, y: 52.0, z: 170.0 }
+    /// How many small squares the shadows on the ground and on liquids are made of along each side of a block, as far away as these can
+    /// be seen. 0 is smooth.
+    pub shadow_squares: f32 = 0.0
     /// Where the wind blows, and how strong. Leaves feel it, and so does what asks [[Scene.wind]].
     pub wind: math.Vec3 = math.Vec3 { x: 0.10, y: 0.0, z: 0.06 }
     pub exposure: f32 = 1.0
@@ -71,12 +74,12 @@ namespace bve.render
 }
 
 /// What a look has, by name, and how many numbers each is.
-priv const PARTS: [(str, u64); 34] = [
+priv const PARTS: [(str, u64); 35] = [
     ("sun", 3), ("sun_color", 3), ("ambient", 1), ("sky_high", 3), ("sky_low", 3), ("mist", 3), ("mist_height", 1), ("air", 1),
     ("shadow_reach", 3), ("wind", 3), ("exposure", 1), ("saturation", 1), ("vignette", 1), ("bloom", 1), ("bloom_width", 1),
     ("bloom_from", 1), ("bloom_full", 1), ("shine", 1), ("glow", 1), ("grain", 1), ("ground_grain", 1), ("edge_light", 1), ("edge_dark", 1),
     ("outline", 1), ("outline_color", 3), ("rim", 1), ("water_dense", 1), ("water_mirror", 1), ("water_foam", 1), ("fringe", 1),
-    ("flash", 1), ("rush", 1), ("own", 4), ("loose", 1),
+    ("flash", 1), ("rush", 1), ("own", 4), ("loose", 1), ("shadow_squares", 1),
 ]
 priv fn one(x: f32) -> math.Vec4 { math.Vec4 { x, y: 0.0, z: 0.0, w: 0.0 } }
 priv fn three(v: math.Vec3) -> math.Vec4 { math.Vec4 { x: v.x, y: v.y, z: v.z, w: 0.0 } }
@@ -88,7 +91,7 @@ priv fn Look.part(l: Look, i: u64) -> math.Vec4 {
         12 => one(l.vignette), 13 => one(l.bloom), 14 => one(l.bloom_width), 15 => one(l.bloom_from), 16 => one(l.bloom_full), 17 => one(l.shine),
         18 => one(l.glow), 19 => one(l.grain), 20 => one(l.ground_grain), 21 => one(l.edge_light), 22 => one(l.edge_dark), 23 => one(l.outline),
         24 => three(l.outline_color), 25 => one(l.rim), 26 => one(l.water_dense), 27 => one(l.water_mirror), 28 => one(l.water_foam),
-        29 => one(l.fringe), 30 => one(l.flash), 31 => one(l.rush), 32 => l.own, _ => one(l.loose),
+        29 => one(l.fringe), 30 => one(l.flash), 31 => one(l.rush), 32 => l.own, 33 => one(l.loose), _ => one(l.shadow_squares),
     }
 }
 priv fn Look.set_part(mut l: Look, i: u64, v: math.Vec4) {
@@ -99,7 +102,7 @@ priv fn Look.set_part(mut l: Look, i: u64, v: math.Vec4) {
         15 => l.bloom_from = v.x, 16 => l.bloom_full = v.x, 17 => l.shine = v.x, 18 => l.glow = v.x, 19 => l.grain = v.x, 20 => l.ground_grain = v.x,
         21 => l.edge_light = v.x, 22 => l.edge_dark = v.x, 23 => l.outline = v.x, 24 => l.outline_color = first_three(v), 25 => l.rim = v.x,
         26 => l.water_dense = v.x, 27 => l.water_mirror = v.x, 28 => l.water_foam = v.x, 29 => l.fringe = v.x, 30 => l.flash = v.x,
-        31 => l.rush = v.x, 32 => l.own = v, _ => l.loose = v.x,
+        31 => l.rush = v.x, 32 => l.own = v, 33 => l.loose = v.x, _ => l.shadow_squares = v.x,
     }
 }
 
