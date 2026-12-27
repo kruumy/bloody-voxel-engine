@@ -1,3 +1,7 @@
 [submodule "vendor/bgpu"]
 	path = vendor/bgpu
 	url = https://github.com/Joseluk/bgpu
+[submodule "pkg/sdl/SDL"]
+	path = pkg/sdl/SDL
+	url = https://github.com/libsdl-org/SDL
+	shallow = true

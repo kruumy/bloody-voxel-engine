@@ -96,7 +96,7 @@ pub fn run_dev<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setup) -
         bve.voxel.SculptError { line, message } => "line $line: $message"
         bve.voxel.VoxError { message } => message
         bgpu.Error { message, .. } => message
-        bgpu_window.Error { message } => message
+        bve.platform.Error { message } => message
     }
     std.sys.Stdio.eprintln(trouble)
     1

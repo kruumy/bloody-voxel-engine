@@ -41,6 +41,9 @@ jobs:
           submodules: true
       - name: Install Blood
         run: sh vendor/bgpu/tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - name: Install the headers that SDL needs
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -qy libasound2-dev libx11-dev libxext-dev libxfixes-dev libxi-dev libxrandr-dev
       # `audio`, `math` and `noise` come from the repository of Blood.
       - run: blood pkg fetch
       - run: blood check

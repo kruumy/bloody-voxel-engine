@@ -1,0 +1,79 @@
+/// `bve.sdl`: what the engine calls of SDL3, which is built with it from its sources. `config` says what is left out.
+Package {
+    name: "bve.sdl"
+    ffi: Ffi {
+        symbols: ["SDL_*"]
+        common: Link {
+            include_dirs: ["config", "SDL/include", "SDL/include/build_config", "SDL/src"]
+            c_flags: ["-DSDL_STATIC_LIB", "-fno-strict-aliasing", "-w"]
+            c_sources: [
+                "SDL/src/SDL.c", "SDL/src/SDL_assert.c", "SDL/src/SDL_error.c", "SDL/src/SDL_guid.c", "SDL/src/SDL_hashtable.c", "SDL/src/SDL_hints.c", "SDL/src/SDL_log.c", "SDL/src/SDL_properties.c",
+                "SDL/src/SDL_utils.c", "SDL/src/atomic/SDL_atomic.c", "SDL/src/atomic/SDL_spinlock.c", "SDL/src/audio/SDL_audio.c", "SDL/src/audio/SDL_audiocvt.c", "SDL/src/audio/SDL_audioqueue.c",
+                "SDL/src/audio/SDL_audioresample.c", "SDL/src/audio/SDL_audiotypecvt.c", "SDL/src/audio/SDL_mixer.c", "SDL/src/audio/dummy/SDL_dummyaudio.c", "SDL/src/cpuinfo/SDL_cpuinfo.c",
+                "SDL/src/events/SDL_clipboardevents.c", "SDL/src/events/SDL_displayevents.c", "SDL/src/events/SDL_dropevents.c", "SDL/src/events/SDL_events.c", "SDL/src/events/SDL_eventwatch.c",
+                "SDL/src/events/SDL_keyboard.c", "SDL/src/events/SDL_keymap.c", "SDL/src/events/SDL_mouse.c", "SDL/src/events/SDL_pen.c", "SDL/src/events/SDL_quit.c", "SDL/src/events/SDL_touch.c",
+                "SDL/src/events/SDL_windowevents.c", "SDL/src/filesystem/SDL_filesystem.c", "SDL/src/io/SDL_asyncio.c", "SDL/src/io/SDL_iostream.c", "SDL/src/io/generic/SDL_asyncio_generic.c",
+                "SDL/src/joystick/SDL_gamepad.c", "SDL/src/joystick/SDL_joystick.c", "SDL/src/joystick/SDL_steam_virtual_gamepad.c", "SDL/src/joystick/controller_type.c",
+                "SDL/src/joystick/virtual/SDL_virtualjoystick.c", "SDL/src/libm/s_modf.c", "SDL/src/main/SDL_main_callbacks.c", "SDL/src/render/SDL_render.c", "SDL/src/render/SDL_yuv_sw.c",
+                "SDL/src/sensor/SDL_sensor.c", "SDL/src/sensor/dummy/SDL_dummysensor.c", "SDL/src/stdlib/SDL_crc16.c", "SDL/src/stdlib/SDL_getenv.c", "SDL/src/stdlib/SDL_iconv.c", "SDL/src/stdlib/SDL_malloc.c",
+                "SDL/src/stdlib/SDL_memset.c", "SDL/src/stdlib/SDL_murmur3.c", "SDL/src/stdlib/SDL_qsort.c", "SDL/src/stdlib/SDL_stdlib.c", "SDL/src/stdlib/SDL_string.c", "SDL/src/stdlib/SDL_strtokr.c",
+                "SDL/src/thread/SDL_thread.c", "SDL/src/timer/SDL_timer.c", "SDL/src/tray/SDL_tray_utils.c", "SDL/src/tray/dummy/SDL_tray.c", "SDL/src/video/SDL_RLEaccel.c", "SDL/src/video/SDL_blit.c",
+                "SDL/src/video/SDL_blit_0.c", "SDL/src/video/SDL_blit_1.c", "SDL/src/video/SDL_blit_A.c", "SDL/src/video/SDL_blit_N.c", "SDL/src/video/SDL_blit_auto.c", "SDL/src/video/SDL_blit_copy.c",
+                "SDL/src/video/SDL_blit_slow.c", "SDL/src/video/SDL_bmp.c", "SDL/src/video/SDL_clipboard.c", "SDL/src/video/SDL_fillrect.c", "SDL/src/video/SDL_pixels.c", "SDL/src/video/SDL_rect.c",
+                "SDL/src/video/SDL_rotate.c", "SDL/src/video/SDL_stb.c", "SDL/src/video/SDL_stretch.c", "SDL/src/video/SDL_surface.c", "SDL/src/video/SDL_video.c", "SDL/src/video/SDL_yuv.c",
+                "SDL/src/video/dummy/SDL_nullevents.c", "SDL/src/video/dummy/SDL_nullframebuffer.c", "SDL/src/video/dummy/SDL_nullvideo.c", "SDL/src/video/yuv2rgb/yuv_rgb_sse.c",
+                "SDL/src/video/yuv2rgb/yuv_rgb_std.c",
+            ]
+        }
+        // Needs the headers of X11 and ALSA to build, and looks for both while it runs.
+        linux: Link {
+            c_flags: ["-pthread"]
+            c_sources: [
+                "SDL/src/SDL_list.c", "SDL/src/audio/alsa/SDL_alsa_audio.c", "SDL/src/core/linux/SDL_evdev.c", "SDL/src/core/linux/SDL_evdev_capabilities.c", "SDL/src/core/linux/SDL_evdev_kbd.c",
+                "SDL/src/core/linux/SDL_threadprio.c", "SDL/src/core/unix/SDL_appid.c", "SDL/src/core/unix/SDL_gtk.c", "SDL/src/core/unix/SDL_poll.c", "SDL/src/dialog/unix/SDL_zenitymessagebox.c",
+                "SDL/src/events/SDL_keysym_to_keycode.c", "SDL/src/events/SDL_keysym_to_scancode.c", "SDL/src/events/SDL_scancode_tables.c", "SDL/src/events/imKStoUCS.c",
+                "SDL/src/filesystem/posix/SDL_sysfsops.c", "SDL/src/filesystem/unix/SDL_sysfilesystem.c", "SDL/src/joystick/linux/SDL_sysjoystick.c", "SDL/src/loadso/dlopen/SDL_sysloadso.c",
+                "SDL/src/locale/SDL_locale.c", "SDL/src/locale/unix/SDL_syslocale.c", "SDL/src/misc/SDL_url.c", "SDL/src/misc/unix/SDL_sysurl.c", "SDL/src/process/SDL_process.c",
+                "SDL/src/process/dummy/SDL_dummyprocess.c", "SDL/src/thread/pthread/SDL_syscond.c", "SDL/src/thread/pthread/SDL_sysmutex.c", "SDL/src/thread/pthread/SDL_sysrwlock.c",
+                "SDL/src/thread/pthread/SDL_syssem.c", "SDL/src/thread/pthread/SDL_systhread.c", "SDL/src/thread/pthread/SDL_systls.c", "SDL/src/timer/unix/SDL_systimer.c", "SDL/src/video/x11/SDL_x11clipboard.c",
+                "SDL/src/video/x11/SDL_x11dyn.c", "SDL/src/video/x11/SDL_x11events.c", "SDL/src/video/x11/SDL_x11framebuffer.c", "SDL/src/video/x11/SDL_x11keyboard.c", "SDL/src/video/x11/SDL_x11messagebox.c",
+                "SDL/src/video/x11/SDL_x11modes.c", "SDL/src/video/x11/SDL_x11mouse.c", "SDL/src/video/x11/SDL_x11pen.c", "SDL/src/video/x11/SDL_x11settings.c", "SDL/src/video/x11/SDL_x11shape.c",
+                "SDL/src/video/x11/SDL_x11toolkit.c", "SDL/src/video/x11/SDL_x11touch.c", "SDL/src/video/x11/SDL_x11video.c", "SDL/src/video/x11/SDL_x11window.c", "SDL/src/video/x11/SDL_x11xfixes.c",
+                "SDL/src/video/x11/SDL_x11xinput2.c", "SDL/src/video/x11/SDL_x11xtest.c", "SDL/src/video/x11/edid-parse.c", "SDL/src/video/x11/xsettings-client.c",
+            ]
+            libs: ["m"]
+        }
+        macos: Link {
+            c_flags: ["-fobjc-arc"]
+            c_sources: [
+                "SDL/src/SDL_list.c", "SDL/src/audio/coreaudio/SDL_coreaudio.m", "SDL/src/core/unix/SDL_poll.c", "SDL/src/filesystem/cocoa/SDL_sysfilesystem.m", "SDL/src/filesystem/posix/SDL_sysfsops.c",
+                "SDL/src/joystick/apple/SDL_mfijoystick.m", "SDL/src/joystick/darwin/SDL_iokitjoystick.c", "SDL/src/loadso/dlopen/SDL_sysloadso.c", "SDL/src/locale/SDL_locale.c",
+                "SDL/src/locale/macos/SDL_syslocale.m", "SDL/src/misc/SDL_url.c", "SDL/src/misc/macos/SDL_sysurl.m", "SDL/src/process/SDL_process.c", "SDL/src/process/dummy/SDL_dummyprocess.c",
+                "SDL/src/thread/pthread/SDL_syscond.c", "SDL/src/thread/pthread/SDL_sysmutex.c", "SDL/src/thread/pthread/SDL_sysrwlock.c", "SDL/src/thread/pthread/SDL_syssem.c",
+                "SDL/src/thread/pthread/SDL_systhread.c", "SDL/src/thread/pthread/SDL_systls.c", "SDL/src/timer/unix/SDL_systimer.c", "SDL/src/video/cocoa/SDL_cocoaclipboard.m",
+                "SDL/src/video/cocoa/SDL_cocoaevents.m", "SDL/src/video/cocoa/SDL_cocoakeyboard.m", "SDL/src/video/cocoa/SDL_cocoamessagebox.m", "SDL/src/video/cocoa/SDL_cocoametalview.m",
+                "SDL/src/video/cocoa/SDL_cocoamodes.m", "SDL/src/video/cocoa/SDL_cocoamouse.m", "SDL/src/video/cocoa/SDL_cocoaopengl.m", "SDL/src/video/cocoa/SDL_cocoaopengles.m",
+                "SDL/src/video/cocoa/SDL_cocoapen.m", "SDL/src/video/cocoa/SDL_cocoashape.m", "SDL/src/video/cocoa/SDL_cocoavideo.m", "SDL/src/video/cocoa/SDL_cocoavulkan.m",
+                "SDL/src/video/cocoa/SDL_cocoawindow.m",
+            ]
+            frameworks: [
+                "AudioToolbox", "AVFoundation", "Carbon", "Cocoa", "CoreAudio", "CoreHaptics", "CoreMedia", "CoreVideo", "ForceFeedback", "Foundation", "GameController", "IOKit", "Metal", "QuartzCore",
+                "UniformTypeIdentifiers",
+            ]
+        }
+        windows: Link {
+            c_sources: [
+                "config/no_gameinput.c",
+                "SDL/src/audio/directsound/SDL_directsound.c", "SDL/src/audio/wasapi/SDL_wasapi.c", "SDL/src/core/windows/SDL_hid.c", "SDL/src/core/windows/SDL_immdevice.c", "SDL/src/core/windows/SDL_windows.c",
+                "SDL/src/core/windows/SDL_xinput.c", "SDL/src/filesystem/windows/SDL_sysfilesystem.c", "SDL/src/filesystem/windows/SDL_sysfsops.c", "SDL/src/joystick/windows/SDL_dinputjoystick.c",
+                "SDL/src/joystick/windows/SDL_windowsjoystick.c", "SDL/src/joystick/windows/SDL_xinputjoystick.c", "SDL/src/loadso/windows/SDL_sysloadso.c", "SDL/src/thread/generic/SDL_syscond.c",
+                "SDL/src/thread/generic/SDL_sysrwlock.c", "SDL/src/thread/windows/SDL_syscond_cv.c", "SDL/src/thread/windows/SDL_sysmutex.c", "SDL/src/thread/windows/SDL_sysrwlock_srw.c",
+                "SDL/src/thread/windows/SDL_syssem.c", "SDL/src/thread/windows/SDL_systhread.c", "SDL/src/thread/windows/SDL_systls.c", "SDL/src/time/SDL_time.c", "SDL/src/time/windows/SDL_systime.c",
+                "SDL/src/timer/windows/SDL_systimer.c", "SDL/src/video/windows/SDL_windowsclipboard.c", "SDL/src/video/windows/SDL_windowsevents.c", "SDL/src/video/windows/SDL_windowsframebuffer.c",
+                "SDL/src/video/windows/SDL_windowskeyboard.c", "SDL/src/video/windows/SDL_windowsmessagebox.c", "SDL/src/video/windows/SDL_windowsmodes.c", "SDL/src/video/windows/SDL_windowsmouse.c",
+                "SDL/src/video/windows/SDL_windowsrawinput.c", "SDL/src/video/windows/SDL_windowsshape.c", "SDL/src/video/windows/SDL_windowsvideo.c", "SDL/src/video/windows/SDL_windowswindow.c",
+            ]
+            libs: ["advapi32", "gdi32", "imm32", "ole32", "oleaut32", "setupapi", "shell32", "user32", "uuid", "version", "winmm"]
+        }
+    }
+}

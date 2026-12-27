@@ -2,7 +2,7 @@
 namespace bve.app
 
 /// What it takes to run a game.
-pub bundle System = { bve.render.Gpu, bgpu_window.System, bve.platform.Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
+pub bundle System = { bve.render.Gpu, bve.platform.Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
 
 /// Runs a game for players, and gives the exit status. To work on a game there is [[run_dev]].
 pub fn run<G: Game>(move g: G, s: Setup) -> u8 needs { System } {
@@ -13,7 +13,7 @@ pub fn run<G: Game>(move g: G, s: Setup) -> u8 needs { System } {
     } catch {
         Trouble { message } => message
         bgpu.Error { message, .. } => message
-        bgpu_window.Error { message } => message
+        bve.platform.Error { message } => message
     }
     // Whoever clicked on the game sees nothing of what it prints.
     std.sys.Stdio.eprintln(trouble)
@@ -44,7 +44,7 @@ priv fn reload<G: Game>(mut g: Running<G>, mut taken: Map<str, Vec<u8>>, mut r: 
 }
 
 /// Runs it until the window is closed, and says whether all was as the script expects, if there is one.
-fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mut tools: T) -> bool needs { System } fails { Trouble, bgpu.Error, bgpu_window.Error } {
+fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mut tools: T) -> bool needs { System } fails { Trouble, bgpu.Error, bve.platform.Error } {
     let s = g.setup.clone()
     let is_dev = tools.are_here()
     let taken: Map<str, Vec<u8>> = Map.new()
@@ -55,7 +55,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mu
     let is_fresh = is_scripted || tools.is_fresh()
     let (saves, notice) = if is_fresh { (Saves {}, "") } else { Saves.open(mut g) }
 
-    let window = bve.platform.open_window(s.title, s.width, s.height)?
+    let window = bve.platform.Window.open(s.title, s.width, s.height)?
     defer window.close()
     let instance = bve.render.instance_for(window.handle().display)
     defer instance.close()
@@ -76,8 +76,8 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mu
     let scene = bve.render.Scene.new()
     let speaker = bve.platform.Speaker.open()
     defer speaker.close()
-    let hands = bve.platform.Hands.new(window)
-    let screen = bve.platform.Screen.new()
+    let hands = bve.platform.Hands.new()
+    defer hands.close(window)
 
     let step: u64 = 0
     let length = 1.0 / STEPS.to_f64()
@@ -106,7 +106,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mu
             surface.configure(device, config)
         }
         r.set_quality(device, wishes.quality)
-        screen.fill(window, wishes.is_full)
+        window.fill_screen(wishes.is_full)
         hands.look(window, tools.mouse(wishes.mouse))
         let now = std.sys.Clock.now()
         let passed = ((now - last).to_f64() / 1000000000.0).min(0.1)
@@ -181,7 +181,6 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mu
     let seconds = (std.sys.Clock.now() - began).to_f64() / 1000000000.0
     let wrong = saves.keep(mut g.engine, std.u64.MAX)
     if !wrong.is_empty() { bve.platform.tell(s.title, wrong) }
-    hands.close(window)
     !is_scripted || script.finish(step, "$step steps and $frames frames in ${short(seconds.to_f32())} s, the slowest of ${short((slowest * 1000.0).to_f32())} ms; on average one took, in ms: ${all.over(frames.saturating_sub(FIRST_FRAMES + 1)).to_text()}")
 }
 

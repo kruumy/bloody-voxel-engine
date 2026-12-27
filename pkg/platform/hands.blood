@@ -6,208 +6,106 @@ pub struct Hands {
     pub devices: bve.input.Devices = bve.input.Devices {}
     priv is_captured: bool = false
     priv is_hidden: bool = false
-    /// Where the mouse was: see [[Sight]].
+    /// Where the mouse is, and how far it went since the last look.
     priv x: f32 = 0.0
     priv y: f32 = 0.0
-    /// Where the window last told that it is, which is all there is with Wayland.
-    priv told_x: f32 = 0.0
-    priv told_y: f32 = 0.0
-    /// A cursor with nothing on it, which X11 wants.
-    priv blank: u64 = 0
-    priv pad: Option<PadAt> = .None
-    /// Looks until it searches for pads again, which is slow.
-    priv wait: u32 = 0
-    priv slow: f32 = 0.0
-    priv quick: f32 = 0.0
+    priv by_x: f32 = 0.0
+    priv by_y: f32 = 0.0
+    /// All pads that are there. The first is played with.
+    pads: Vec<u32> = []
+    pad: Option<Pad> = .None
 }
+@derive(Copy) struct Pad { id: u32, at: bve.sdl.GamepadPtr, slow: u16 = 0, quick: u16 = 0 }
 
-/// How things are for a window: whether the keyboard is its own, and where the mouse is, from the middle of it in pixels.
-@derive(Copy) struct Sight { is_front: bool = false, x: f32 = 0.0, y: f32 = 0.0 }
-
-pub fn Hands.new(w: bgpu_window.Window) -> Hands needs { Native } {
-    if std.os.target() is std.os.Os.Windows { let _ = Native.tick_begin(1) }
-    if std.os.target() is std.os.Os.Linux {
-        // Or a key that is held would seem to be let go again and again.
-        if X11.of(w) is .Some(x) {
-            let can: [i32; 1] = [0]
-            let _ = Native.x11_repeat(symbol(x.library, c"XkbSetDetectableAutoRepeat"), x.display, 1, mut can)
-        }
-    }
+/// The window has to be open.
+pub fn Hands.new() -> Hands needs { Native } {
+    let _ = bve.sdl.Sdl.init(bve.sdl.GAMEPAD)
     Hands {}
 }
 
 /// Takes in an event of the window.
-pub fn Hands.take(mut h: Hands, e: bgpu_window.Event) {
+pub fn Hands.take(mut h: Hands, e: Event) {
     match e {
-        .Key { key, pressed } => { if key_of(key) is .Some(k) { h.devices.set_key(k, pressed) } }
-        .MouseButton { button, pressed } => h.devices.set_button(match button { .Left => 0, .Right => 1, .Middle => 2 }, pressed),
-        .MouseMoved { x, y } => {
-            h.told_x = x
-            h.told_y = y
+        .Key { key, is_down } => h.devices.set_key(key, is_down),
+        .Button { i, is_down } => h.devices.set_button(i, is_down),
+        .Mouse { x, y, by_x, by_y } => {
+            h.x = x
+            h.y = y
+            h.by_x += by_x
+            h.by_y += by_y
         }
-        .Scrolled(lines) => h.devices.wheel += lines,
-        _ => (),
+        .Wheel(lines) => h.devices.wheel += lines,
+        .Pad { id, is_there } => {
+            h.pads = [p for p in h.pads if p != id]
+            if is_there { h.pads.push(id) }
+        }
+        .Resized { .. } => (),
     }
 }
 
-/// Looks at the mouse and the pads. While the mouse is captured it is hidden and stays in the window; only Wayland, where there is
-/// no X11 beside it, lets no program do that. It is hidden too while a pad is used.
-pub fn Hands.look(mut h: Hands, w: bgpu_window.Window, wants_mouse: bool) needs { Native } {
-    let (width, height) = w.size()
-    let s = h.sight(w)
-    if !s.is_front { h.devices.release() }
-    let is_captured = wants_mouse && s.is_front && width > 0 && height > 0
-    let is_hidden = s.is_front && (is_captured || h.devices.is_pad_last)
-    if is_hidden != h.is_hidden {
-        h.is_hidden = is_hidden
-        h.hide(w, is_hidden)
+/// Looks at the mouse and the pads. While the mouse is captured it is hidden and stays in the window. It is hidden too while a pad is
+/// used.
+pub fn Hands.look(mut h: Hands, w: Window, wants_mouse: bool) needs { Native } {
+    let ((width, height), is_front) = (w.size(), w.is_front())
+    if is_front { h.devices.move_mouse(h.by_x, h.by_y) } else { h.devices.release() }
+    h.by_x = 0.0
+    h.by_y = 0.0
+    h.hold(w, wants_mouse && is_front && width > 0 && height > 0, is_front && h.devices.is_pad_last)
+    if !h.is_captured && is_front && height > 0 {
+        h.devices.at_x = (h.x - width.to_f32() * 0.5) / height.to_f32()
+        h.devices.at_y = (h.y - height.to_f32() * 0.5) / height.to_f32()
     }
-    // How it got to where it was captured does not count.
-    if s.is_front && is_captured == h.is_captured { h.devices.move_mouse(s.x - h.x, s.y - h.y) }
+    h.look_at_pads(is_front)
+}
+
+priv fn Hands.hold(mut h: Hands, w: Window, is_captured: bool, is_hidden: bool) needs { Native } {
+    if is_captured != h.is_captured { let _ = bve.sdl.Sdl.capture_mouse(w.at, is_captured) }
+    if is_hidden != h.is_hidden { let _ = if is_hidden { bve.sdl.Sdl.hide_cursor() } else { bve.sdl.Sdl.show_cursor() } }
     h.is_captured = is_captured
-    h.x = s.x
-    h.y = s.y
-    if is_captured {
-        // It has to have room to go on.
-        if s.x.abs().max(s.y.abs()) > height.to_f32() * 0.2 {
-            center(w)
-            let now = h.sight(w)
-            h.x = now.x
-            h.y = now.y
-        }
-    } else if s.is_front && height > 0 {
-        h.devices.at_x = s.x / height.to_f32()
-        h.devices.at_y = s.y / height.to_f32()
-    }
-    h.look_at_pads(s.is_front)
-}
-
-priv fn Hands.sight(h: Hands, w: bgpu_window.Window) -> Sight needs { Native } {
-    let (width, height) = w.size()
-    if std.os.target() is std.os.Os.Windows {
-        let hwnd = hwnd_of(w)
-        let (middle, p) = (middle_of(w), Point {})
-        if Native.cursor(mut p) == 0 { return Sight {} }
-        return Sight { is_front: Native.front_window() == hwnd, x: (p.x - middle.x).to_f32(), y: (p.y - middle.y).to_f32() }
-    }
-    if std.os.target() is std.os.Os.Linux { if X11.of(w) is .Some(x) {
-        let (root, child, focus): ([u64; 1], [u64; 1], [u64; 1]) = ([0], [0], [0])
-        let (root_x, root_y, at_x, at_y, revert): ([i32; 1], [i32; 1], [i32; 1], [i32; 1], [i32; 1]) = ([0], [0], [0], [0], [0])
-        let mask: [u32; 1] = [0]
-        let _ = Native.x11_focus(symbol(x.library, c"XGetInputFocus"), x.display, mut focus, mut revert)
-        let _ = Native.x11_pointer(symbol(x.library, c"XQueryPointer"), x.display, x.window, mut root, mut child, mut root_x, mut root_y, mut at_x, mut at_y, mut mask)
-        return Sight { is_front: focus[0] == x.window, x: (at_x[0] - (width / 2).to_i32()).to_f32(), y: (at_y[0] - (height / 2).to_i32()).to_f32() }
-    } }
-    if std.os.target() is std.os.Os.MacOs {
-        let (m, g) = (Mac.open(), graphics())
-        let window = m.window(w)
-        let app = m.get(m.class_of(c"NSApplication"), c"sharedApplication")
-        let (x, y) = m.middle(window)
-        let event = Native.call1(symbol(g, c"CGEventCreate"), 0)
-        let p = Native.mac_place(symbol(g, c"CGEventGetLocation"), event)
-        let _ = Native.call1(symbol(g, c"CFRelease"), event)
-        let scale = Native.mac_f64(m.send, window, m.selector(c"backingScaleFactor"))
-        let s = Sight { is_front: m.is(window, c"isKeyWindow") && m.is(app, c"isActive"), x: ((p.x - x) * scale).to_f32(), y: ((p.y - y) * scale).to_f32() }
-        m.close()
-        return s
-    }
-    Sight { is_front: true, x: h.told_x - width.to_f32() * 0.5, y: h.told_y - height.to_f32() * 0.5 }
-}
-
-fn hwnd_of(w: bgpu_window.Window) -> u64 { if w.handle().window is .Win32 { hwnd, .. } { hwnd } else { 0 } }
-/// The middle of a window on the screen of Windows.
-priv fn middle_of(w: bgpu_window.Window) -> Point needs { Native } {
-    let (width, height) = w.size()
-    let p = Point { x: (width / 2).to_i32(), y: (height / 2).to_i32() }
-    if std.os.target() is std.os.Os.Windows { let _ = Native.to_screen(hwnd_of(w), mut p) }
-    p
-}
-/// The middle of what is drawn in a window of macOS, in points from the upper left of the first screen.
-priv fn Mac.middle(m: Mac, window: u64) -> (f64, f64) needs { Native } {
-    let a = Native.mac_area(m.send, m.get(window, c"contentView"), m.selector(c"frame"))
-    let b = Native.mac_area_of(m.send, window, m.selector(c"convertRectToScreen:"), a.x, a.y, a.width, a.height)
-    let g = graphics()
-    let screen = Native.mac_bounds(symbol(g, c"CGDisplayBounds"), Native.call(symbol(g, c"CGMainDisplayID")).to_u32())
-    // Windows count from the lower left.
-    (b.x + b.width * 0.5, screen.height - b.y - b.height * 0.5)
-}
-
-/// Puts the mouse in the middle of the window.
-priv fn center(w: bgpu_window.Window) needs { Native } {
-    let (width, height) = w.size()
-    if std.os.target() is std.os.Os.Windows {
-        let p = middle_of(w)
-        let _ = Native.set_cursor(p.x, p.y)
-    }
-    if std.os.target() is std.os.Os.Linux { if X11.of(w) is .Some(x) { let _ = Native.x11_warp(symbol(x.library, c"XWarpPointer"), x.display, 0, x.window, 0, 0, 0, 0, (width / 2).to_i32(), (height / 2).to_i32()) } }
-    if std.os.target() is std.os.Os.MacOs {
-        let (m, g) = (Mac.open(), graphics())
-        let (x, y) = m.middle(m.window(w))
-        let _ = Native.mac_warp(symbol(g, c"CGWarpMouseCursorPosition"), x, y)
-        // Or it would stand still for a moment.
-        let _ = Native.call1(symbol(g, c"CGAssociateMouseAndMouseCursorPosition"), 1)
-        m.close()
-    }
-}
-
-priv fn Hands.hide(mut h: Hands, w: bgpu_window.Window, is_hidden: bool) needs { Native } {
-    if std.os.target() is std.os.Os.Windows { let _ = Native.show_cursor(if is_hidden { 0 } else { 1 }) }
-    if std.os.target() is std.os.Os.Linux { if X11.of(w) is .Some(x) {
-        if h.blank == 0 {
-            let dots = Native.x11_bitmap(symbol(x.library, c"XCreateBitmapFromData"), x.display, x.window, [0u8; 8], 8, 8)
-            let (front, back): ([u32; 4], [u32; 4]) = ([0; 4], [0; 4])
-            h.blank = Native.x11_cursor(symbol(x.library, c"XCreatePixmapCursor"), x.display, dots, dots, mut front, mut back, 0, 0)
-            let _ = Native.call2(symbol(x.library, c"XFreePixmap"), x.display, dots)
-        }
-        // None is that of whatever is behind the window.
-        let _ = Native.call3(symbol(x.library, c"XDefineCursor"), x.display, x.window, if is_hidden { h.blank } else { 0 })
-        x.flush()
-    } }
-    if std.os.target() is std.os.Os.MacOs {
-        let m = Mac.open()
-        let _ = m.get(m.class_of(c"NSCursor"), if is_hidden { c"hide" } else { c"unhide" })
-        m.close()
-    }
+    h.is_hidden = is_hidden
 }
 
 priv fn Hands.look_at_pads(mut h: Hands, is_front: bool) needs { Native } {
-    if h.pad is .None {
-        if h.wait > 0 {
-            h.wait -= 1
-            return
-        }
-        h.wait = 90
-        h.pad = find_pad()
-    }
-    let .Some(p) = h.pad else { return }
-    if p.read() is .Some(now) {
-        // It is the pad of whoever is in front.
-        if is_front { h.devices.set_pad(now) }
-    } else {
-        p.close()
+    if h.pad is .Some(p) && !h.pads.contains(p.id) {
+        bve.sdl.Sdl.close_pad(p.at)
         h.pad = .None
         h.devices.pad = bve.input.Pad {}
     }
+    if h.pad is .None && h.pads.len() > 0 {
+        let id = h.pads[0]
+        if bve.sdl.Sdl.open_pad(id) is .Some(at) { h.pad = .Some(Pad { id, at }) } else { h.pads = [p for p in h.pads if p != id] }
+    }
+    // It is the pad of whoever is in front.
+    if is_front && h.pad is .Some(p) { h.devices.set_pad(p.read()) }
 }
 
-/// Shakes the pad, up to 1: `slow` is the heavy motor, and `quick` the light one. Not on macOS.
+/// Where SDL has the buttons that `bve.input` numbers from 0 on.
+priv const BUTTONS: [(i32, u32); 15] = [(11, 0), (12, 1), (13, 2), (14, 3), (6, 4), (4, 5), (7, 6), (8, 7), (9, 8), (10, 9), (5, 10), (0, 12), (1, 13), (2, 14), (3, 15)]
+
+fn Pad.read(p: Pad) -> bve.input.Pad needs { Native } {
+    let buttons: u32 = 0
+    for (i, bit) in BUTTONS { if bve.sdl.Sdl.button(p.at, i) { buttons |= 1u32 << bit } }
+    bve.input.Pad {
+        is_there: true, buttons, left_x: p.axis(0), left_y: -p.axis(1), right_x: p.axis(2), right_y: -p.axis(3), left_trigger: p.axis(4), right_trigger: p.axis(5),
+    }
+}
+/// From -1 to 1.
+priv fn Pad.axis(p: Pad, i: i32) -> f32 needs { Native } { (bve.sdl.Sdl.axis(p.at, i).to_f32() / 32767.0).max(-1.0) }
+
+/// Shakes the pad, up to 1: `slow` is the heavy motor, and `quick` the light one.
 pub fn Hands.shake(mut h: Hands, slow: f32, quick: f32) needs { Native } {
     let .Some(p) = h.pad else { return }
-    let (a, b) = (slow.clamp(0.0, 1.0), quick.clamp(0.0, 1.0))
-    if a == h.slow && b == h.quick { return }
-    h.slow = a
-    h.quick = b
-    p.shake((a * 65535.0).to_u16(), (b * 65535.0).to_u16())
-    h.pad = .Some(p)
+    let (a, b) = ((slow.clamp(0.0, 1.0) * 65535.0).to_u16(), (quick.clamp(0.0, 1.0) * 65535.0).to_u16())
+    if a == p.slow && b == p.quick { return }
+    // For a minute, or until there is another.
+    let _ = bve.sdl.Sdl.shake(p.at, a, b, 60000)
+    h.pad = .Some(Pad { slow: a, quick: b, ..p })
 }
 
 /// Lets everything go again.
-pub fn Hands.close(mut h: Hands, w: bgpu_window.Window) needs { Native } {
+pub fn Hands.close(mut h: Hands, w: Window) needs { Native } {
     h.shake(0.0, 0.0)
-    if h.pad is .Some(p) { p.close() }
-    if h.is_hidden { h.hide(w, false) }
-    if std.os.target() is std.os.Os.Windows { let _ = Native.tick_end(1) }
+    h.hold(w, false, false)
+    if h.pad is .Some(p) { bve.sdl.Sdl.close_pad(p.at) }
     h.pad = .None
-    h.is_hidden = false
-    h.is_captured = false
 }
