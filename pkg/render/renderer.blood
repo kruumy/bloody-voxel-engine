@@ -29,7 +29,7 @@ const TONED: bgpu_types.TextureFormat = .Rgba8Unorm
 priv const SHADOWS: u64 = 3 + LAMP_PICTURES
 /// Where the way of each is that they are drawn from, and up to the lights, which follow.
 priv const SHADOWS_AT: u64 = 128
-priv const PLAIN_SIZE: u64 = 464 + SHADOWS * 64
+priv const PLAIN_SIZE: u64 = 560 + SHADOWS * 64
 priv const WORLD_SIZE: u64 = PLAIN_SIZE + LIGHTS * 64
 /// How far apart what a pass is told has to be.
 priv const WHICH_STEP: u64 = 256
@@ -513,16 +513,16 @@ fn push_vec(mut out: Vec<u8>, x: f32, y: f32, z: f32, w: f32) { for v in [x, y, 
 priv fn Renderer.suns(r: Renderer, s: Scene) -> [math.Mat4; 3] {
     let out = [math.Mat4.IDENTITY; 3]
     let near: f32 = 0.0
-    let reach = s.look.shadow_reach
+    let (reach, light) = (s.look.shadow_reach, s.look.light().0)
     for (i, far) in [(0u64, reach.x), (1, reach.y), (2, reach.z)] {
-        out[i] = sun_proj(s.camera, s.look.sun, near, far, r.aspect(), r.shadows.width)
+        out[i] = sun_proj(s.camera, light, near, far, r.aspect(), r.shadows.width)
         near = far
     }
     out
 }
 
 priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec<u8> {
-    let (c, l) = (s.camera, s.look)
+    let (c, l, light) = (s.camera, s.look, s.look.light())
     let view_proj = math.Mat4.perspective_infinite_reverse_rh(c.angle, r.aspect(), 0.08).mul(math.Mat4.look_to_rh(c.eye, c.way, c.up))
     let out: Vec<u8> = Vec.with_capacity(WORLD_SIZE)
     push_mat(mut out, view_proj)
@@ -531,8 +531,8 @@ priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec
     for p in r.order.pictures { push_mat(mut out, p.proj) }
     out.push_bytes(Vec.filled(SHADOWS_AT + SHADOWS * 64 - out.len(), 0u8))
     push_vec(mut out, c.eye.x, c.eye.y, c.eye.z, s.time)
-    push_vec(mut out, l.sun.x, l.sun.y, l.sun.z, l.ambient)
-    push_vec(mut out, l.sun_color.x, l.sun_color.y, l.sun_color.z, l.bloom)
+    push_vec(mut out, light.0.x, light.0.y, light.0.z, l.ambient)
+    push_vec(mut out, light.1.x, light.1.y, light.1.z, l.bloom)
     push_vec(mut out, l.sky_high.x, l.sky_high.y, l.sky_high.z, l.fringe)
     push_vec(mut out, l.sky_low.x, l.sky_low.y, l.sky_low.z, l.air)
     push_vec(mut out, l.mist.x, l.mist.y, l.mist.z, l.mist_height)
@@ -552,6 +552,13 @@ priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec
     push_vec(mut out, d.at.x, d.at.y, d.at.z, d.radius)
     push_vec(mut out, d.floor, d.depth, d.dark, d.squares)
     push_vec(mut out, d.rim.x, d.rim.y, d.rim.z, d.rim.w)
+    push_vec(mut out, l.sun.x, l.sun.y, l.sun.z, l.moon_phase)
+    push_vec(mut out, l.sun_color.x, l.sun_color.y, l.sun_color.z, l.stars)
+    push_vec(mut out, l.moon.x, l.moon.y, l.moon.z, 0.0)
+    push_vec(mut out, l.moon_color.x, l.moon_color.y, l.moon_color.z, 0.0)
+    push_vec(mut out, l.twilight.x, l.twilight.y, l.twilight.z, 0.0)
+    let turn = math.Quat.from_axis_angle(POLE, l.stars_turn)
+    push_vec(mut out, turn.x, turn.y, turn.z, turn.w)
     for i in 0..r.order.lights.len() { push_lamp(mut out, r.order.lights[i], r.order.shades[i]) }
     out
 }

@@ -292,10 +292,10 @@ priv fn Space.bound(mut s: Space, points: [math.Vec3; 8], normal: math.Vec3, on:
 pub struct Sight { view: Space, shaded: [Space; 3], lamps: Vec<Light>, loose: f32, sees_all: bool }
 /// To be asked once the camera and the look are as they will be drawn, and lights with shadows are in the scene.
 pub fn Scene.sight(s: Scene) -> Sight {
-    let shaded = [Space {}, Space {}, Space {}]
+    let (shaded, light) = ([Space {}, Space {}, Space {}], s.look.light().0)
     let near: f32 = 0.0
     for (i, far) in [(0u64, s.look.shadow_reach.x), (1, s.look.shadow_reach.y), (2, s.look.shadow_reach.z)] {
-        shaded[i] = s.camera.shaded(s.aspect(), near, far, s.look.sun)
+        shaded[i] = s.camera.shaded(s.aspect(), near, far, light)
         near = far
     }
     let view = s.camera.space(s.aspect())
@@ -364,7 +364,7 @@ fn Scene.arrange(s: Scene, most: u64, mut o: Order, q: Quality = Quality {}) {
 }
 /// Takes in all things that matter to a picture.
 priv fn Order.fill(mut o: Order, s: Scene, sight: Sight, most: u64) {
-    let lit = toward(s.look.sun, math.Vec3.ZERO)
+    let lit = toward(s.look.light().0, math.Vec3.ZERO)
     let has_wanted = !o.redraws.is_empty()
     for i in 0..s.things.len() {
         let t = s.things[i]

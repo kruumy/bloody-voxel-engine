@@ -74,8 +74,9 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
   `Look.with_shadows` takes that nearer or farther, for a setting of the player. `Quality.shadows` is how exact they are: smooth
   ones are just so, and squares take no more of it than they need, unless `Quality.shadow_fit` is 0.
 - **How the world looks** is a `bve.render.Look`: light, sky, mist, bloom, wind, grain, outlines, water. A game can keep its looks
-  in a JSON file (`read_looks`), and blend them (`Look.lerp`). What a look cannot do, a shader of its own can: `Setup.shader` names a
-  `.wgsl` file with any of the functions `own_place`, `own_color`, `own_sky`, `own_uv` and `own_picture`.
+  in a JSON file (`read_looks`), and blend them (`Look.lerp`), or lay a mood over any of them (`Look.moved`). `look_at` has the look
+  for each hour of a day, with sun, moon and stars where they are then; how fast time goes is up to the game. What a look cannot do, a shader of
+  its own can: `Setup.shader` names a `.wgsl` file with any of the functions `own_place`, `own_color`, `own_sky`, `own_uv` and `own_picture`.
 - **What it wishes for** it says each frame with `bve.app.Wishes`: the mouse, fullscreen, v-sync, quality, and shaking.
 - **Saving**: a game gives its text to `Engine.save` once. If the file cannot be written, the engine tells the player, keeps the text,
   and tries again until it can. `Game.load` gets it back the next time.

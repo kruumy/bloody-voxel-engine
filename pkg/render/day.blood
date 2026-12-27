@@ -1,0 +1,60 @@
+/// The hours of a day, for games in which it goes by: where the sun, the moon and the stars are, and how the world looks then.
+namespace bve.render
+
+/// What the sky turns around, which is why the sun stands higher at noon than at dusk. It rises along x and is highest toward z.
+const POLE: math.Vec3 = math.Vec3 { x: 0.0, y: 0.7833, z: -0.6216 }
+/// How far from the middle between the poles the sun and the moon go around, as a sine and a cosine. It is always summer: the days are
+/// longer than the nights.
+priv const SUMMER: (f32, f32) = (0.3429, 0.9394)
+/// How many days it takes the moon to be full again.
+pub const MONTH: f64 = 8.0
+
+priv fn part_of_day(days: f64) -> f32 { (days - days.floor()).to_f32() }
+/// The way to the sun at an hour, from 0 to 24. It rises a little after 4, and sets a little before 20.
+pub fn sun_at(hour: f32) -> math.Vec3 {
+    let a = (hour / 24.0 - 0.5) * 6.2831855
+    POLE.scale(SUMMER.0).add(math.Vec3.new(-a.sin(), a.cos() * -POLE.z, a.cos() * POLE.y).scale(SUMMER.1))
+}
+/// The hour that it is after so many days, from 0 to 24.
+pub fn hour_of(days: f64) -> f32 { part_of_day(days) * 24.0 }
+
+/// How the world looks after so many days, which can be a part of one. `hours` has a look for each of some hours, from the first to the
+/// last, and between two of them one goes over into the other. The sky moves by itself, wherever they have the sun.
+pub fn look_at(hours: [(f32, Look)], days: f64) -> Look {
+    if hours.is_empty() { return Look {} }
+    let (hour, n) = (hour_of(days), hours.len())
+    let next: u64 = 0
+    while next < n && hours[next].0 <= hour { next += 1 }
+    // Before the first of them it is still the night of the last.
+    let (a, b) = (hours[(next + n - 1) % n], hours[next % n])
+    let (gone, long) = (since(a.0, hour), since(a.0, b.0))
+    let u = if long > 0.0 { gone / long } else { 0.0 }
+    let out = a.1.lerp(b.1, u * u * (3.0 - 2.0 * u))
+    out.sun = sun_at(hour)
+    out.moon = sun_at((hour + 12.0) % 24.0)
+    // From one noon to the next it is the same moon.
+    let month = ((days - 0.5).floor() / MONTH)
+    out.moon_phase = (month - month.floor()).to_f32()
+    out.stars_turn = hour / 24.0 * 6.2831855
+    out
+}
+priv fn since(from: f32, to: f32) -> f32 { if to < from { to + 24.0 - from } else { to - from } }
+
+test "the sun rises, is highest at noon and sets, and the moon is there when it is not" {
+    assert (POLE.length() - 1.0).abs() < 0.001 && (sun_at(9.3).length() - 1.0).abs() < 0.001
+    assert sun_at(12.0).y > 0.8 && sun_at(12.0).y > sun_at(11.0).y && sun_at(12.0).y > sun_at(13.0).y
+    assert sun_at(4.0).y < 0.0 && sun_at(5.0).y > 0.0 && sun_at(5.0).x > 0.5 && sun_at(19.0).y > 0.0 && sun_at(20.0).y < 0.0 && sun_at(19.0).x < -0.5
+    for i in 0..240u64 {
+        let l = look_at([(12.0, Look {})], i.to_f64() / 240.0)
+        assert l.sun.y > 0.1 || l.moon.y > 0.1
+    }
+}
+
+test "looks go over into each other, through midnight too, and it is full moon every month" {
+    let hours = [(6.0f32, Look { air: 1.0 }), (18.0f32, Look { air: 3.0 })]
+    assert look_at(hours, 0.25).air == 1.0 && look_at(hours, 0.75).air == 3.0 && look_at(hours, 0.5).air == 2.0 && look_at(hours, 5.0).air == 2.0
+    assert look_at(hours, 0.9).moon_phase == 0.0 && look_at(hours, 1.1).moon_phase == 0.0 && look_at(hours, 4.9).moon_phase == 0.5 && look_at(hours, 8.9).moon_phase == 0.0
+    // Small steps are not lost after years.
+    let later = 4000.25f64 + 1.0 / 172800.0
+    assert hour_of(later) > 6.0 && hour_of(later) < 6.001
+}

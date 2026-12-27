@@ -13,9 +13,19 @@ namespace bve.render
 
 /// How the world is seen. All colors are linear.
 @derive(Copy, Eq, bve.inspect.Inspect) pub struct Look {
-    /// The way to the sun, with length 1.
+    /// The way to the sun, with length 1. [[look_at]] knows where it is at each hour of a day.
     pub sun: math.Vec3 = math.Vec3 { x: 0.48, y: 0.72, z: 0.5 }
     pub sun_color: math.Vec3 = math.Vec3 { x: 1.12, y: 1.0, z: 0.82 }
+    /// The way to the moon, which gives light once the sun is down: see [[Look.light]].
+    pub moon: math.Vec3 = math.Vec3.NEG_Y
+    pub moon_color: math.Vec3 = math.Vec3 { x: 0.20, y: 0.28, z: 0.48 }
+    /// Which part of a month it is: the moon is full at 0, and new at 0.5.
+    pub moon_phase: f32 = 0.0
+    /// What the sky has low above the sun, as at dawn and at dusk.
+    pub twilight: math.Vec3 = math.Vec3.ZERO
+    /// How bright the stars are, and how far they have turned, in radians.
+    pub stars: f32 = 0.0
+    pub stars_turn: f32 = 0.0
     /// How strong the light of the sky is.
     pub ambient: f32 = 0.72
     pub sky_high: math.Vec3 = math.Vec3 { x: 0.10, y: 0.33, z: 0.86 }
@@ -75,13 +85,16 @@ namespace bve.render
 }
 
 /// What a look has, by name, and how many numbers each is.
-priv const PARTS: [(str, u64); 35] = [
+priv const PARTS: [(str, u64); 41] = [
     ("sun", 3), ("sun_color", 3), ("ambient", 1), ("sky_high", 3), ("sky_low", 3), ("mist", 3), ("mist_height", 1), ("air", 1),
     ("shadow_reach", 3), ("wind", 3), ("exposure", 1), ("saturation", 1), ("vignette", 1), ("bloom", 1), ("bloom_width", 1),
     ("bloom_from", 1), ("bloom_full", 1), ("shine", 1), ("glow", 1), ("grain", 1), ("ground_grain", 1), ("edge_light", 1), ("edge_dark", 1),
     ("outline", 1), ("outline_color", 3), ("rim", 1), ("water_dense", 1), ("water_mirror", 1), ("water_foam", 1), ("fringe", 1),
     ("flash", 1), ("rush", 1), ("own", 4), ("loose", 1), ("shadow_squares", 1),
+    ("moon", 3), ("moon_color", 3), ("moon_phase", 1), ("twilight", 3), ("stars", 1), ("stars_turn", 1),
 ]
+/// Whether a part is light, of which twice as much is twice as bright.
+priv fn is_light(part: u64) -> bool { (part >= 1 && part <= 5) || part == 36 || part == 38 || part == 39 }
 priv fn one(x: f32) -> math.Vec4 { math.Vec4 { x, y: 0.0, z: 0.0, w: 0.0 } }
 priv fn three(v: math.Vec3) -> math.Vec4 { math.Vec4 { x: v.x, y: v.y, z: v.z, w: 0.0 } }
 priv fn first_three(v: math.Vec4) -> math.Vec3 { math.Vec3.new(v.x, v.y, v.z) }
@@ -92,7 +105,8 @@ priv fn Look.part(l: Look, i: u64) -> math.Vec4 {
         12 => one(l.vignette), 13 => one(l.bloom), 14 => one(l.bloom_width), 15 => one(l.bloom_from), 16 => one(l.bloom_full), 17 => one(l.shine),
         18 => one(l.glow), 19 => one(l.grain), 20 => one(l.ground_grain), 21 => one(l.edge_light), 22 => one(l.edge_dark), 23 => one(l.outline),
         24 => three(l.outline_color), 25 => one(l.rim), 26 => one(l.water_dense), 27 => one(l.water_mirror), 28 => one(l.water_foam),
-        29 => one(l.fringe), 30 => one(l.flash), 31 => one(l.rush), 32 => l.own, 33 => one(l.loose), _ => one(l.shadow_squares),
+        29 => one(l.fringe), 30 => one(l.flash), 31 => one(l.rush), 32 => l.own, 33 => one(l.loose), 34 => one(l.shadow_squares),
+        35 => three(l.moon), 36 => three(l.moon_color), 37 => one(l.moon_phase), 38 => three(l.twilight), 39 => one(l.stars), _ => one(l.stars_turn),
     }
 }
 priv fn Look.set_part(mut l: Look, i: u64, v: math.Vec4) {
@@ -103,7 +117,9 @@ priv fn Look.set_part(mut l: Look, i: u64, v: math.Vec4) {
         15 => l.bloom_from = v.x, 16 => l.bloom_full = v.x, 17 => l.shine = v.x, 18 => l.glow = v.x, 19 => l.grain = v.x, 20 => l.ground_grain = v.x,
         21 => l.edge_light = v.x, 22 => l.edge_dark = v.x, 23 => l.outline = v.x, 24 => l.outline_color = first_three(v), 25 => l.rim = v.x,
         26 => l.water_dense = v.x, 27 => l.water_mirror = v.x, 28 => l.water_foam = v.x, 29 => l.fringe = v.x, 30 => l.flash = v.x,
-        31 => l.rush = v.x, 32 => l.own = v, 33 => l.loose = v.x, _ => l.shadow_squares = v.x,
+        31 => l.rush = v.x, 32 => l.own = v, 33 => l.loose = v.x, 34 => l.shadow_squares = v.x,
+        35 => l.moon = first_three(v), 36 => l.moon_color = first_three(v), 37 => l.moon_phase = v.x, 38 => l.twilight = first_three(v), 39 => l.stars = v.x,
+        _ => l.stars_turn = v.x,
     }
 }
 
@@ -117,8 +133,43 @@ pub fn Look.lerp(a: Look, b: Look, much: f32) -> Look {
         out.set_part(i, from.add(to.sub(from).scale(much)))
     }
     out.sun = out.sun.normalize_or_zero()
+    out.moon = out.moon.normalize_or_zero()
     out
 }
+/// What a mood does to a look at any hour. Both `usual` and `mood` are looks of one hour, and what is different between them is changed
+/// here in the same way, as far as `much` says: light by as many times, and all else by as much.
+pub fn Look.moved(l: Look, usual: Look, mood: Look, much: f32) -> Look {
+    let out = l
+    if much <= 0.0 { return out }
+    let part = much.min(1.0)
+    for i in 0..PARTS.len() {
+        let (is, from, to) = (l.part(i), usual.part(i), mood.part(i))
+        if from == to { continue }
+        let by = to.sub(from).scale(part)
+        if is_light(i) { by = math.Vec4 { x: by.x * times(is.x, from.x), y: by.y * times(is.y, from.y), z: by.z * times(is.z, from.z), w: 0.0 } }
+        out.set_part(i, is.add(by))
+    }
+    out.sun = out.sun.normalize_or_zero()
+    out.moon = out.moon.normalize_or_zero()
+    out
+}
+
+priv fn times(is: f32, of: f32) -> f32 { if of > 0.0 { is / of } else { 1.0 } }
+
+/// How much of its light comes from something in the sky that is so high: none at the horizon.
+priv fn risen(high: f32) -> f32 {
+    let u = (high / 0.14).clamp(0.0, 1.0)
+    u * u * (3.0 - 2.0 * u)
+}
+/// The way to what throws the shadows, and its light: the sun, or the moon once there is nothing left of the light of the sun.
+///
+/// It goes in steps too small to see. The edges of shadows would tremble if it turned a little with each frame.
+pub fn Look.light(l: Look) -> (math.Vec3, math.Vec3) {
+    let (way, color) = if l.sun.y > 0.0 { (l.sun, l.sun_color.scale(risen(l.sun.y))) } else { (l.moon, l.moon_color.scale(risen(l.moon.y) * risen(-l.sun.y))) }
+    let whole = way.scale(STEPS)
+    (math.Vec3.new(whole.x.round(), whole.y.round(), whole.z.round()).normalize_or_zero(), color)
+}
+priv const STEPS: f32 = 256.0
 
 /// The same with shadows that end `much` times as far away: for players to choose, as farther ones take longer to draw. The second
 /// picture of the sun has some of that way, or the third would have to be too coarse.
@@ -210,6 +261,23 @@ test "looks have all their parts, and go over into each other" {
     assert a.lerp(b, 0.0) == a && a.lerp(b, 1.0) == b && (a.lerp(b, 0.5).air - 1.5009).abs() < 0.001 && a.lerp(b, 0.5).own.x == 1.5
     b.sun = math.Vec3.Y
     assert (a.lerp(b, 0.5).sun.length() - 1.0).abs() < 0.0001
+}
+
+test "a mood changes light by as many times and all else by as much, and what it does not have stays" {
+    let (day, night) = (Look {}, Look { ambient: 0.36, air: 0.004, sun: math.Vec3.NEG_Y, stars: 1.0 })
+    let mood = Look { ambient: day.ambient * 0.5, air: day.air + 0.001, ..day }
+    assert day.moved(day, mood, 0.0) == day && (day.moved(day, mood, 1.0).ambient - mood.ambient).abs() < 0.0001
+    let out = night.moved(day, mood, 1.0)
+    assert (out.ambient - 0.18).abs() < 0.0001 && (out.air - 0.005).abs() < 0.00001 && out.sun == night.sun && out.stars == 1.0
+}
+
+test "the light is that of the sun, and that of the moon only when none of the other is left" {
+    let l = Look { sun: math.Vec3.Y, moon: math.Vec3.new(0.6, 0.8, 0.0) }
+    assert l.light() == (math.Vec3.Y, l.sun_color)
+    l.sun = math.Vec3.X
+    assert l.light().1 == math.Vec3.ZERO
+    l.sun = math.Vec3.NEG_Y
+    assert l.light().0.distance(l.moon) < 0.005 && l.light().1 == l.moon_color
 }
 
 test "a file of looks says what differs, and what is wrong with it" {
