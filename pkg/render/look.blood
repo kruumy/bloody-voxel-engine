@@ -119,6 +119,14 @@ pub fn Look.lerp(a: Look, b: Look, much: f32) -> Look {
     out
 }
 
+/// The same with shadows that end `much` times as far away: for players to choose, as farther ones take longer to draw. The second
+/// picture of the sun has some of that way, or the third would have to be too coarse.
+pub fn Look.with_shadows(l: Look, much: f32) -> Look {
+    let r = l.shadow_reach
+    let near = (r.y * much.sqrt()).max(r.x)
+    Look { shadow_reach: math.Vec3.new(r.x, near, (r.z * much).max(near)), ..l }
+}
+
 /// Which line of a file of looks is wrong, and why.
 @derive(Eq) pub struct LookMistake { pub line: u64, pub message: str }
 pub fn LookMistake.text(e: LookMistake) -> str { "line ${e.line}: ${e.message}" }

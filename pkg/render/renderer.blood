@@ -69,10 +69,30 @@ priv fn Grown.fit(mut r: Grown, d: bgpu.Device, size: u64, keeps: bool) -> bool 
 
 /// How exact the picture is, which costs time.
 @derive(Copy, Eq, bve.inspect.Inspect) pub struct Quality {
-    /// How many pixels each of the three pictures of the sun is wide. Fewer make softer shadows.
+    /// How many pixels each of the three pictures of the sun is wide. Fewer make softer shadows. If those are made of squares, this is
+    /// only the most there can be: see [[Quality.shadow_width]].
     pub shadows: u32 = 2048
+    /// How many of these pixels each square gets at least, as far as there are enough. With 0 all are used, whatever the squares need.
+    pub shadow_fit: f32 = 1.25
     /// How many pixels the world is drawn with for one of the picture, each way. What is flat is always as sharp as the screen.
     pub scale: f32 = 1.0
+}
+
+/// How wide the pictures of the sun are for a look, on a picture of this size: all that `shadows` allows if they are smooth, and half
+/// of that, or half of the half, if it is enough for each square that can be seen.
+pub fn Quality.shadow_width(q: Quality, l: Look, width: f32, height: f32) -> u32 {
+    if l.shadow_squares <= 0.0 || q.shadow_fit <= 0.0 { return q.shadows }
+    // From about here on the shader has them smooth.
+    let seen = height * q.scale / (l.shadow_squares * 2.25)
+    let (near, need): (f32, f32) = (0.0, 0.0)
+    for far in [l.shadow_reach.x, l.shadow_reach.y, l.shadow_reach.z] {
+        // For a camera as it usually is: one that is only wider for a moment should not have them all made anew.
+        if near < seen { need = need.max(sunny_ball(near, far, Camera.USUAL, width / height.max(1.0)).1 * 2.0 * l.shadow_squares * q.shadow_fit) }
+        near = far
+    }
+    let out = q.shadows
+    while out > 256 && (out / 2).to_f32() >= need { out /= 2 }
+    out
 }
 
 /// What the last frame had in it: things in the scene, those that are in the picture, lights, and what was too much for the GPU:
@@ -96,7 +116,7 @@ priv fn Grown.fit(mut r: Grown, d: bgpu.Device, size: u64, keeps: bool) -> bool 
 }
 
 /// What the sun sees.
-@derive(Copy) priv struct Shadows { all: bgpu.TextureView, views: [bgpu.TextureView; 3], group: bgpu.BindGroup }
+@derive(Copy) priv struct Shadows { width: u32, all: bgpu.TextureView, views: [bgpu.TextureView; 3], group: bgpu.BindGroup }
 
 /// The pipelines that a shader of the game has a part in.
 @derive(Copy) priv struct Worldly { shadow: bgpu.RenderPipeline, solid: bgpu.RenderPipeline, water: bgpu.RenderPipeline, puff: bgpu.RenderPipeline, sky: bgpu.RenderPipeline, tone: bgpu.RenderPipeline }
@@ -328,13 +348,17 @@ priv fn scaled(x: u32, q: Quality) -> u32 { (x.to_f32() * q.scale).round().max(1
 /// Takes effect with the next frame.
 pub fn Renderer.set_quality(mut r: Renderer, d: bgpu.Device, q: Quality) needs { Gpu } {
     let was = std.mem.replace(mut r.quality, q)
-    if q.shadows != was.shadows {
-        d.drop(r.shadows.group)
-        for v in r.shadows.views { d.drop(v) }
-        d.drop(r.shadows.all)
-        r.shadows = make_shadows(d, r.shadow_layout, q.shadows)
-    }
     if q.scale != was.scale { r.retarget(d) }
+}
+
+/// Has the pictures of the sun as wide as a look needs them.
+priv fn Renderer.fit_shadows(mut r: Renderer, d: bgpu.Device, l: Look) needs { Gpu } {
+    let width = r.quality.shadow_width(l, r.width.to_f32(), r.height.to_f32())
+    if width == r.shadows.width { return }
+    d.drop(r.shadows.group)
+    for v in r.shadows.views { d.drop(v) }
+    d.drop(r.shadows.all)
+    r.shadows = make_shadows(d, r.shadow_layout, width)
 }
 
 priv fn make_shadows(d: bgpu.Device, layout: bgpu.BindGroupLayout, size: u32) -> Shadows needs { Gpu } {
@@ -345,7 +369,7 @@ priv fn make_shadows(d: bgpu.Device, layout: bgpu.BindGroupLayout, size: u32) ->
     let all = d.create_view(t, .{ dimension: .Some(.D2Array) })
     let views = [shadow_view(d, t, 0), shadow_view(d, t, 1), shadow_view(d, t, 2)]
     d.drop(t)
-    Shadows { all, views, group: d.create_bind_group(label: "shadows", layout: layout, entries: [
+    Shadows { width: size, all, views, group: d.create_bind_group(label: "shadows", layout: layout, entries: [
         .{ binding: 0, resource: .TextureView(all) },
         .{ binding: 1, resource: .Sampler(d.create_sampler(mag_filter: .Linear, min_filter: .Linear, compare: .Some(.LessEqual))) },
     ]) }
@@ -423,12 +447,16 @@ priv fn Renderer.retarget(mut r: Renderer, d: bgpu.Device) needs { Gpu } {
 
 pub fn Renderer.aspect(r: Renderer) -> f32 { r.width.to_f32() / std.num.max(r.height, 1).to_f32() }
 
+/// The smallest ball around what a camera sees from `near` to `far`: how far away its middle is, and its radius.
+priv fn sunny_ball(near: f32, far: f32, angle: f32, aspect: f32) -> (f32, f32) {
+    let t = (angle * 0.5).tan() * (1.0 + aspect * aspect).sqrt()
+    let middle = std.num.min((near + far) * 0.5 * (1.0 + t * t), far)
+    (middle, ((far - middle) * (far - middle) + far * far * t * t).sqrt().ceil())
+}
+
 /// The picture that the sun has of what is near the eye.
 priv fn sun_proj(c: Camera, sun: math.Vec3, near: f32, far: f32, aspect: f32, size: u32) -> math.Mat4 {
-    let t = (c.angle * 0.5).tan() * (1.0 + aspect * aspect).sqrt()
-    // The smallest ball around that part of what the camera sees.
-    let middle = std.num.min((near + far) * 0.5 * (1.0 + t * t), far)
-    let radius = ((far - middle) * (far - middle) + far * far * t * t).sqrt().ceil()
+    let (middle, radius) = sunny_ball(near, far, c.angle, aspect)
     let to = math.Mat4.look_to_rh(math.Vec3.ZERO, sun.neg(), if sun.y.abs() > 0.98 { math.Vec3.X } else { math.Vec3.Y })
     let p = to.transform_point3(c.eye.add(c.way.scale(middle)))
     // Moved by whole texels only, so that edges of shadows do not crawl.
@@ -445,7 +473,7 @@ priv fn Renderer.suns(r: Renderer, s: Scene) -> [math.Mat4; 3] {
     let near: f32 = 0.0
     let reach = s.look.shadow_reach
     for (i, far) in [(0u64, reach.x), (1, reach.y), (2, reach.z)] {
-        out[i] = sun_proj(s.camera, s.look.sun, near, far, r.aspect(), r.quality.shadows)
+        out[i] = sun_proj(s.camera, s.look.sun, near, far, r.aspect(), r.shadows.width)
         near = far
     }
     out
@@ -464,7 +492,7 @@ priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec
     push_vec(mut out, l.sky_high.x, l.sky_high.y, l.sky_high.z, l.fringe)
     push_vec(mut out, l.sky_low.x, l.sky_low.y, l.sky_low.z, l.air)
     push_vec(mut out, l.mist.x, l.mist.y, l.mist.z, l.mist_height)
-    push_vec(mut out, l.shadow_reach.x, l.shadow_reach.y, l.shadow_reach.z, 1.0 / r.quality.shadows.to_f32())
+    push_vec(mut out, l.shadow_reach.x, l.shadow_reach.y, l.shadow_reach.z, 1.0 / r.shadows.width.to_f32())
     push_vec(mut out, scaled(r.width, r.quality).to_f32(), scaled(r.height, r.quality).to_f32(), l.exposure, l.outline)
     push_vec(mut out, l.saturation, l.vignette, l.flash, l.rush)
     push_vec(mut out, l.shine, l.glow, l.grain, l.ground_grain)
@@ -514,6 +542,7 @@ priv fn Renderer.regroup(mut r: Renderer, d: bgpu.Device) needs { Gpu } {
 
 /// Draws a scene on `to`, which has the size and the format that the renderer was told.
 pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.TextureView) needs { Gpu } {
+    r.fit_shadows(d, s.look)
     let suns = r.suns(s)
     s.arrange(MOST / OBJECT_SIZE, mut r.order)
     let marks = std.num.min(s.ui.count(), MOST / MARK_SIZE)
@@ -620,4 +649,15 @@ priv fn Renderer.draw_pass(r: Renderer, mut pass: bgpu.RenderPass, which: u64) {
         let (things, from) = (a.first_instance.to_u64()..(a.first_instance + a.instance_count).to_u64(), a.base_vertex.to_u64() / 4 * 6)
         if r.corners is .Some(_) { pass.draw_indexed(0..a.index_count.to_u64(), a.base_vertex, things) } else { pass.draw(from..from + a.index_count.to_u64(), things) }
     }
+}
+
+test "the pictures of the sun are no wider than squares need, and as wide as they are told to be without any" {
+    let (q, l) = (Quality { shadows: 4096 }, Look {})
+    assert q.shadow_width(l, 1920.0, 1080.0) == 4096
+    l.shadow_squares = 10.0
+    assert q.shadow_width(l, 1920.0, 1080.0) == 2048 && Quality { shadows: 1024 }.shadow_width(l, 1920.0, 1080.0) == 1024
+    assert Quality { shadow_fit: 0.0, ..q }.shadow_width(l, 1920.0, 1080.0) == 4096
+    // Fewer squares need fewer pixels, and so do nearer shadows.
+    l.shadow_squares = 5.0
+    assert q.shadow_width(l, 960.0, 540.0) == 1024 && q.shadow_width(l.with_shadows(0.1), 960.0, 540.0) == 256
 }

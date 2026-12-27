@@ -68,6 +68,9 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
   `Terrain.pool` tells how deep a place is in it and where its current goes, `Terrain.splash` makes waves, and `Terrain.falls` has
   where it lands, for mist and sound. What a column has from the start goes in with `Column.pour`.
 - **Lamps**: `Scene.light` puts a `bve.render.Light` into a frame. There can be 128 near the camera, and they throw no shadows.
+- **Shadows** are smooth, or made of `Look.shadow_squares` along each side of a block. `Look.shadow_reach` says how far they go, and
+  `Look.with_shadows` takes that nearer or farther, for a setting of the player. `Quality.shadows` is how exact they are: smooth
+  ones are just so, and squares take no more of it than they need, unless `Quality.shadow_fit` is 0.
 - **How the world looks** is a `bve.render.Look`: light, sky, mist, bloom, wind, grain, outlines, water. A game can keep its looks
   in a JSON file (`read_looks`), and blend them (`Look.lerp`). What a look cannot do, a shader of its own can: `Setup.shader` names a
   `.wgsl` file with any of the functions `own_place`, `own_color`, `own_sky`, `own_uv` and `own_picture`.

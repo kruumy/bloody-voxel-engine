@@ -49,8 +49,9 @@ pub fn Mesh.is_empty(m: Mesh) -> bool { m.count() == 0 }
     pub way: math.Vec3
     pub up: math.Vec3 = math.Vec3.Y
     /// From the lower edge of the picture to the upper one, in radians.
-    pub angle: f32 = 1.0
+    pub angle: f32 = Camera.USUAL
 }
+pub const Camera.USUAL: f32 = 1.0
 
 /// The light of a lamp, a fire or whatever glows. It throws no shadows, and goes through walls: keep its reach small indoors.
 @derive(Copy, bve.inspect.Inspect) pub struct Light {
