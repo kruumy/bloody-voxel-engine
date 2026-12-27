@@ -12,14 +12,15 @@ pub const RATE: u32 = 48000
 /// How to play a sound.
 @derive(Copy, bve.inspect.Inspect) pub struct How {
     pub gain: f32 = 1.0
-    /// From -1, on the left, to 1.
+    /// From -1, on the left, to 1. Of a sound in stereo it takes the other side away.
     pub pan: f32 = 0.0
     /// How fast, and so how high.
     pub rate: f32 = 1.0
     pub is_loop: bool = false
     /// What it belongs to: `EFFECTS`, `MUSIC`, or any other up to 7. Each has a loudness: see [[Mixer.set_loudness]].
     pub bus: u64 = EFFECTS
-    /// Where it is in the world: it is quieter farther from the ears, and comes from there. See [[Mixer.listen]].
+    /// Where it is in the world: it is quieter farther from the ears, and comes from there. See [[Mixer.listen]]. A sound in stereo
+    /// comes from one place as well then, with both of its sides in one.
     pub at: Option<math.Vec3> = .None
     /// Farther than this from the ears it is not heard.
     pub reach: f32 = 30.0
@@ -31,7 +32,7 @@ priv const BUSES: u64 = 8
 @derive(Copy) priv struct Playing { voice: Voice, sound: u64, at: f64 = 0.0, how: How, left: f32, right: f32, rate: f32, is_ending: bool = false }
 
 pub struct Mixer {
-    priv sounds: Vec<Vec<f32>> = []
+    priv sounds: Vec<Wave> = []
     priv playing: Vec<Playing> = []
     priv count: u64 = 0
     /// How many voices are heard at once at most.
@@ -57,9 +58,11 @@ priv const RING: u64 = 19200
 
 pub fn Mixer.new() -> Mixer { Mixer { ring: Vec.filled(RING, 0.0) } }
 
-/// Takes a sound, as samples from -1 to 1.
-pub fn Mixer.add(mut m: Mixer, move samples: Vec<f32>) -> Sound {
-    m.sounds.push(move samples)
+/// Takes a sound of one channel, as samples from -1 to 1.
+pub fn Mixer.add(mut m: Mixer, move samples: Vec<f32>) -> Sound { m.add_wave(Wave { samples }) }
+/// Takes a sound that may be in stereo, as [[read_wav]] gives it.
+pub fn Mixer.add_wave(mut m: Mixer, move w: Wave) -> Sound {
+    m.sounds.push(move w)
     Sound { index: m.sounds.len() - 1 }
 }
 
@@ -154,8 +157,10 @@ pub fn Mixer.mix(mut m: Mixer, frames: u64) -> Vec<f32> {
 
 /// Adds a voice, and says whether it is over.
 /// `to` is how loud it should be on each side.
-priv fn add_voice(mut p: Playing, samples: [f32], to: (f32, f32), mut out: [f32]) -> bool {
-    let n = samples.len()
+priv fn add_voice(mut p: Playing, w: Wave, to: (f32, f32), mut out: [f32]) -> bool {
+    let samples = w.samples.view_of()
+    let n = if w.is_stereo { samples.len() / 2 } else { samples.len() }
+    let is_placed = p.how.at is .Some(_)
     if n < 2 { return true }
     let (left, right) = to
     let end = (n - 1).to_f64()
@@ -166,9 +171,20 @@ priv fn add_voice(mut p: Playing, samples: [f32], to: (f32, f32), mut out: [f32]
         }
         let j = p.at.to_u64()
         let part = (p.at - j.to_f64()).to_f32()
-        let x = samples[j] * (1.0 - part) + samples[j + 1] * part
-        out[i * 2] += x * p.left
-        out[i * 2 + 1] += x * p.right
+        let (l, r): (f32, f32) = (0.0, 0.0)
+        if w.is_stereo {
+            l = samples[j * 2] * (1.0 - part) + samples[j * 2 + 2] * part
+            r = samples[j * 2 + 1] * (1.0 - part) + samples[j * 2 + 3] * part
+            if is_placed {
+                l = (l + r) * 0.5
+                r = l
+            }
+        } else {
+            l = samples[j] * (1.0 - part) + samples[j + 1] * part
+            r = l
+        }
+        out[i * 2] += l * p.left
+        out[i * 2 + 1] += r * p.right
         p.left += (left - p.left) * 0.0015
         p.right += (right - p.right) * 0.0015
         p.rate += (p.how.rate - p.rate) * 0.002
@@ -211,6 +227,42 @@ test "a sound comes from where it is, and is as loud as its bus" {
     let _ = quiet.play(s, How { bus: MUSIC })
     let _ = quiet.play(s, How { at: .Some(math.Vec3.new(0.0, 99.0, 0.0)) })
     for x in quiet.mix(480) { assert x == 0.0 }
+}
+
+/// A sound that is loud on the left, and half as loud and the other way up on the right.
+priv fn lopsided() -> Wave {
+    let samples: Vec<f32> = []
+    for _ in 0..9600u64 { for x in [0.5f32, -0.25] { samples.push(x) } }
+    Wave { samples, is_stereo: true }
+}
+/// What is heard of it on either side.
+priv fn sides_of(how: How) -> (f32, f32) {
+    let m = Mixer.new()
+    m.listen(math.Vec3.ZERO, math.Vec3.NEG_Z)
+    let s = m.add_wave(lopsided())
+    let _ = m.play(s, how)
+    let out = m.mix(480)
+    (out[100], out[101])
+}
+
+test "a sound in stereo keeps its sides, unless it comes from a place" {
+    let (l, r) = sides_of(How {})
+    assert l > 0.2 && (r + l * 0.5).abs() < 0.001
+    let (l, r) = sides_of(How { pan: 1.0 })
+    assert l.abs() < 0.001 && r < -0.15
+    // Straight ahead.
+    let (l, r) = sides_of(How { at: .Some(math.Vec3.new(0.0, 0.0, -1.0)) })
+    assert l > 0.05 && (r - l).abs() < 0.001
+}
+
+test "a sound in stereo is as long as each of its sides" {
+    let m = Mixer.new()
+    let s = m.add_wave(lopsided())
+    let v = m.play(s)
+    let _ = m.mix(9500)
+    assert m.is_playing(v)
+    let _ = m.mix(200)
+    assert !m.is_playing(v)
 }
 
 test "when there are too many, the quietest goes" {

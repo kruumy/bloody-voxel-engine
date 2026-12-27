@@ -4,6 +4,8 @@ Package {
     deps: [
         Dep { name: "bve.inspect" }
         Dep { name: "math", source: .Blood }
+        // It can write files, which is not used here, but it has to be let.
+        Dep { name: "audio", source: .Blood, caps: [.Fs] }
     ]
-    caps: []
+    caps: [.Fs]
 }

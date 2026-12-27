@@ -4,12 +4,12 @@ Package {
     name: "bve.platform"
     deps: [
         Dep { name: "bve.input" }
-        Dep { name: "bve.sound" }
+        Dep { name: "bve.sound", caps: [.Fs] }
         Dep { name: "bgpu_window", allow_ffi: true, caps: [.Env] }
         Dep { name: "bgpu_types", caps: [.Env] }
         Dep { name: "bgpu_core", allow_ffi: true, caps: [.Env] }
     ]
-    caps: [.Env]
+    caps: [.Env, .Fs]
     ffi: Ffi {
         symbols: [
             "GetCursorPos", "SetCursorPos", "ShowCursor", "GetForegroundWindow", "ClientToScreen", "SetProcessDPIAware", "GetWindowLongPtrW", "SetWindowLongPtrW", "GetWindowRect", "SetWindowPos",

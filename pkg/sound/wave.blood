@@ -1,70 +1,34 @@
 /// WAV files.
 namespace bve.sound
 
-/// Reads a WAV file for [[Mixer.add]]: whole numbers of 8 to 32 bits or floats, at any rate. Sounds have one channel here, as it is
-/// the mixer that puts them on a side: of several it is what they have in common.
-pub fn read_wav(bytes: [u8]) -> Vec<f32> fails { NoWave } {
-    if !has(bytes, 0, "RIFF") || !has(bytes, 8, "WAVE") { fail NoWave { message: "it is no WAV file" } }
-    let (kind, channels, rate, bits): (u16, u64, u32, u64) = (0, 0, 0, 0)
-    let at: u64 = 12
-    while at + 8 <= bytes.len() {
-        let long = std.bytes.load_u32_le(bytes, at + 4).to_u64()
-        // Some programs do not know how long it is when they begin to write it.
-        let body = bytes[at + 8..std.num.min(at + 8 + long, bytes.len())]
-        if has(bytes, at, "fmt ") && body.len() >= 16 {
-            kind = std.bytes.load_u16_le(body, 0)
-            channels = std.bytes.load_u16_le(body, 2).to_u64()
-            rate = std.bytes.load_u32_le(body, 4)
-            bits = std.bytes.load_u16_le(body, 14).to_u64()
-            // The kind is farther behind if there is more to say.
-            if kind == 0xFFFE && body.len() >= 26 { kind = std.bytes.load_u16_le(body, 24) }
-        }
-        if has(bytes, at, "data") {
-            if channels == 0 || rate == 0 || !(kind == 1 && (bits == 8 || bits == 16 || bits == 24 || bits == 32) || kind == 3 && bits == 32) {
-                fail NoWave { message: "it should have whole numbers of 8, 16, 24 or 32 bits, or floats of 32, and not kind $kind with $bits bits" }
-            }
-            return at_our_rate(one_channel(body, kind == 3, channels, bits / 8), rate)
-        }
-        at += 8 + long + long % 2
-    }
-    fail NoWave { message: "there is no sound in it" }
+/// Samples from -1 to 1 at [[RATE]]: of one channel, or left, right, left, right if it is stereo.
+pub struct Wave { pub samples: Vec<f32>, pub is_stereo: bool = false }
+
+/// Reads a WAV file for [[Mixer.add_wave]]: whole numbers of 8 to 32 bits or 32-bit floats, at any rate. Two channels stay two; of
+/// more it is what they have in common. The file has to say how long it is, which it may not if a program wrote it into a pipe.
+pub fn read_wav(bytes: [u8]) -> Wave fails { NoWave } {
+    try { decoded(bytes)? } catch { e => fail NoWave { message: e.detail } }
 }
 pub struct NoWave { pub message: str }
 
-priv fn has(bytes: [u8], at: u64, name: str) -> bool {
-    if bytes.len() < at + name.len() { return false }
-    for i in 0..name.len() { if bytes[at + i] != name.byte(i) { return false } }
-    true
-}
-
-priv fn one_channel(body: [u8], is_float: bool, channels: u64, wide: u64) -> Vec<f32> {
-    let n = body.len() / (channels * wide)
-    let out: Vec<f32> = Vec.with_capacity(n)
+priv fn decoded(bytes: [u8]) -> Wave fails { audio.Error } {
+    let one = audio.decode_wav_mono(bytes)?
+    let (rate, is_stereo) = (one.sample_rate, one.source_channels == 2)
+    if !is_stereo && rate == RATE { return Wave { samples: one.samples } }
+    let both: Vec<f32> = if is_stereo { audio.decode_wav(bytes)?.samples } else { [] }
+    if rate == RATE { return Wave { samples: both, is_stereo } }
+    // What changes the rate wants two sides: here they are the same.
+    if !is_stereo { for x in one.samples { for _ in 0..2u64 { both.push(x) } } }
+    let frames = both.len() / 2
+    let n = audio.resampled_frames(frames, rate, RATE)
+    let to_ours = audio.PolyphaseResampler.new(rate, RATE)
+    let samples: Vec<f32> = Vec.with_capacity(if is_stereo { n * 2 } else { n })
     for i in 0..n {
-        let sum: f32 = 0.0
-        for c in 0..channels {
-            let at = (i * channels + c) * wide
-            // As the highest bits of 32, whose highest one is the sign.
-            let x: u32 = 0
-            for k in 0..wide { x |= body[at + k].to_u32() << ((4 - wide + k) * 8).to_u32() }
-            sum += if is_float { f32.from_bits(x) } else { (if wide == 1 { x ^ 0x8000_0000 } else { x }).to_i32().to_f32() / 2147483648.0 }
-        }
-        out.push(sum / channels.to_f32())
+        let (left, right) = to_ours.sample_stereo(both, 0, frames, i)
+        samples.push(left)
+        if is_stereo { samples.push(right) }
     }
-    out
-}
-
-priv fn at_our_rate(move s: Vec<f32>, rate: u32) -> Vec<f32> {
-    if rate == RATE || s.len() < 2 { return s }
-    let n = s.len() * RATE.to_u64() / rate.to_u64()
-    let out: Vec<f32> = Vec.with_capacity(n)
-    for i in 0..n {
-        let at = i.to_f64() * rate.to_f64() / RATE.to_f64()
-        let j = std.num.min(at.to_u64(), s.len() - 2)
-        let u = (at - j.to_f64()).to_f32().min(1.0)
-        out.push(s[j] * (1.0 - u) + s[j + 1] * u)
-    }
-    out
+    Wave { samples, is_stereo }
 }
 
 /// A WAV file with two channels.
@@ -82,22 +46,52 @@ pub fn wav(samples: [f32]) -> Vec<u8> {
 /// The bits of a sample of 16.
 pub fn sample16(x: f32) -> u16 { (x.clamp(-1.0, 1.0) * 32767.0).to_i16().to_u16() }
 
-test "what was written is read again, at any rate" {
+/// A WAV file with whole numbers, of which `bits` says how long each is.
+priv fn file_of(channels: u16, rate: u32, bits: u16, body: [u8]) -> Vec<u8> {
+    let out = std.bytes.of_str("RIFF")
+    let (long, frame) = (body.len().to_u32(), channels * (bits / 8))
+    out.push_u32_le(36 + long + long % 2)
+    for b in std.bytes.of_str("WAVEfmt ") { out.push(b) }
+    out.push_u32_le(16)
+    for x in [1u16, channels] { out.push_u16_le(x) }
+    for x in [rate, rate * frame.to_u32()] { out.push_u32_le(x) }
+    for x in [frame, bits] { out.push_u16_le(x) }
+    for b in std.bytes.of_str("data") { out.push(b) }
+    out.push_u32_le(long)
+    for b in body { out.push(b) }
+    if long % 2 == 1 { out.push(0) }
+    out
+}
+
+test "what was written is read again, with both of its sides" {
     let s: Vec<f32> = []
     for i in 0..100u64 { for side in [0.5f32, -0.25] { s.push(side * i.to_f32() / 100.0) } }
-    let file = wav(s)
-    let back = read_wav(file)?
-    assert back.len() == 100 && (back[80] - 0.1).abs() < 0.001
-    // Half as many a second are twice as long.
-    file[24] = 0xC0
-    file[25] = 0x5D
-    let slow = read_wav(file)?
-    assert slow.len() == 200 && (slow[161] - 0.100625).abs() < 0.001
-    let small = std.bytes.of_str("RIFF....WAVEfmt ")
-    for x in [16u32, 0x0001_0001, RATE, RATE, 0x0008_0001] { small.push_u32_le(x) }
-    for b in std.bytes.of_str("data") { small.push(b) }
-    small.push_u32_le(3)
-    for b in [128u8, 192, 0] { small.push(b) }
-    assert read_wav(small)? == [0.0, 0.5, -1.0]
+    let back = read_wav(wav(s))?
+    assert back.is_stereo && back.samples.len() == 200
+    assert (back.samples[160] - 0.4).abs() < 0.001 && (back.samples[161] + 0.2).abs() < 0.001
+}
+
+test "a file of another rate is as long and as high as it was" {
+    for (channels, rate) in [(1u16, 24000u32), (2, 24000), (2, 44100), (1, 96000), (6, 44100)] {
+        // A tenth of a second at 440 Hz: the last channel has it the other way up, if there are two.
+        let body: Vec<u8> = []
+        for i in 0..rate.to_u64() / 10 {
+            let x = sine(i.to_f32() / rate.to_f32(), 440.0) * 0.5
+            for c in 0..channels { body.push_u16_le(sample16(if channels == 2 && c == 1 { -x } else { x })) }
+        }
+        let w = read_wav(file_of(channels, rate, 16, body))?
+        let wide: u64 = if w.is_stereo { 2 } else { 1 }
+        assert w.is_stereo == (channels == 2) && w.samples.len() == 4800 * wide
+        // At its ends there is nothing to go by.
+        for i in 100..4700u64 {
+            let x = sine(i.to_f32() / RATE.to_f32(), 440.0) * 0.5
+            assert (w.samples[i * wide] - x).abs() < 0.002 && (!w.is_stereo || (w.samples[i * wide + 1] + x).abs() < 0.002)
+        }
+    }
+}
+
+test "small numbers are read, and what is no file is refused" {
+    let small = read_wav(file_of(1, RATE, 8, [128u8, 192, 0]))?
+    assert !small.is_stereo && small.samples == [0.0, 0.5, -1.0]
     assert (try read_wav(std.bytes.of_str("no wave"))) is .Err(_)
 }

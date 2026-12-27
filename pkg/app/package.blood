@@ -4,11 +4,11 @@ Package {
     deps: [
         Dep { name: "bve.inspect" }
         Dep { name: "bve.input" }
-        Dep { name: "bve.sound" }
+        Dep { name: "bve.sound", caps: [.Fs] }
         Dep { name: "bve.voxel" }
         Dep { name: "bve.terrain", allow_ffi: true, caps: [.Env] }
         Dep { name: "bve.render", allow_ffi: true, caps: [.Env] }
-        Dep { name: "bve.platform", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bve.platform", allow_ffi: true, caps: [.Env, .Fs] }
         Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
         Dep { name: "bgpu_core", allow_ffi: true, caps: [.Env] }
         Dep { name: "bgpu_types", caps: [.Env] }
