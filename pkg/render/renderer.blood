@@ -29,7 +29,7 @@ const TONED: bgpu_types.TextureFormat = .Rgba8Unorm
 priv const SHADOWS: u64 = 3 + LAMP_PICTURES
 /// Where the way of each is that they are drawn from, and up to the lights, which follow.
 priv const SHADOWS_AT: u64 = 128
-priv const PLAIN_SIZE: u64 = 560 + SHADOWS * 64
+priv const PLAIN_SIZE: u64 = 576 + SHADOWS * 64
 priv const WORLD_SIZE: u64 = PLAIN_SIZE + LIGHTS * 64
 /// How far apart what a pass is told has to be.
 priv const WHICH_STEP: u64 = 256
@@ -274,10 +274,16 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
     }
 }
 
+/// The shader of the game, with the usual ones of those functions that it does not have.
+priv fn with_usual(text: str) -> str {
+    let all = "$text\n$HEAVENS"
+    for (name, usual) in HOOKS { if !text.contains(name) { all.push("\n$name$usual") } }
+    all
+}
+
 /// `text` is the shader of the game.
 priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_layout: bgpu.BindGroupLayout, shadow_layout: bgpu.BindGroupLayout, water_layout: bgpu.BindGroupLayout, tone_layout: bgpu.BindGroupLayout, text: str) -> Worldly needs { Gpu } {
-    let own = "$text\n${if has_corners(d) { INDEXED } else { PLAIN }}"
-    for (name, usual) in HOOKS { if !text.contains(name) { own.push("\n$name$usual") } }
+    let own = "${with_usual(text)}\n${if has_corners(d) { INDEXED } else { PLAIN }}"
     let shadow_module_code = "$COMMON$own$FACES$SHADOW"
     let shadow_module = d.create_shader_module(label: "shadow", source: .Wgsl(shadow_module_code))
     let to_shadow = bgpu_types.DepthStencilState { format: DEPTH, depth_write_enabled: .Some(true), depth_compare: .Some(.Less) }
@@ -335,8 +341,10 @@ priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_l
 /// fn own_place(p: vec3<f32>, is_ground: bool) -> vec3<f32>
 /// // Colors a voxel before light falls on it. `cell` is which one it is, and `at` the very place.
 /// fn own_color(color: vec3<f32>, cell: vec3<f32>, at: vec3<f32>, is_ground: bool) -> vec3<f32>
-/// // Colors the sky.
-/// fn own_sky(color: vec3<f32>, way: vec3<f32>) -> vec3<f32>
+/// // The light of the air that way, without anything in it. What is far away fades into it, and the usual sky has it behind all else.
+/// fn own_air(way: vec3<f32>) -> vec3<f32>
+/// // All that is seen of the sky, or of its image in a liquid, which has a glint of the sun already.
+/// fn own_sky(way: vec3<f32>, is_mirrored: bool) -> vec3<f32>
 /// // Moves the picture: where in it to look for what is at `uv`.
 /// fn own_uv(uv: vec2<f32>) -> vec2<f32>
 /// // Colors the picture last of all.
@@ -344,10 +352,11 @@ priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_l
 /// ```
 ///
 /// They can use `w.own`, which is `Look.own`, `w.eye`, which is where the camera is, and in `w` the time, `w.sun.xyz`, and
-/// `hash3(p)`, a number from 0 to 1 that is always the same for the same `p`.
+/// `hash3(p)`, a number from 0 to 1 that is always the same for the same `p`. For a sky there are `usual_air(way)` and
+/// `usual_sky(way, is_mirrored)`, and the parts of these: `sky_sun(way)`, `sky_moon(way)`, `sky_stars(way)` and `sky_fall(way)`.
 pub fn Renderer.take_shader(mut r: Renderer, d: bgpu.Device, text: str) -> str needs { Gpu } {
     let alone = d.push_error_scope(.Validation)
-    let code = "$COMMON$text"
+    let code = "$COMMON${with_usual(text)}"
     let module = d.create_shader_module(label: "the shader of the game", source: .Wgsl(code))
     let is_wrong = alone.pop(d) is .Some(_)
     let info = d.get_compilation_info(module)
@@ -356,7 +365,10 @@ pub fn Renderer.take_shader(mut r: Renderer, d: bgpu.Device, text: str) -> str n
         for m in info.messages { if m.location is .Some(at) {
             // The rest of the message shows the line as if it was where it is not.
             let why = m.message.trim().replace("parsing error: ", "\n").lines()
-            return "line ${at.line_number.to_u64().saturating_sub(COMMON.lines().len())}: ${if why.len() > 1 { why[1].clone() } else { m.message.clone() }}"
+            let what = if why.len() > 1 { why[1].clone() } else { m.message.clone() }
+            let line = at.line_number.to_u64().saturating_sub(COMMON.lines().len())
+            // Elsewhere it is about how the engine calls one of them.
+            return if line >= 1 && line <= text.lines().len() { "line $line: $what" } else { "a function is not as it should be: $what" }
         } }
         return "it is no shader"
     }
@@ -513,7 +525,7 @@ fn push_vec(mut out: Vec<u8>, x: f32, y: f32, z: f32, w: f32) { for v in [x, y, 
 priv fn Renderer.suns(r: Renderer, s: Scene) -> [math.Mat4; 3] {
     let out = [math.Mat4.IDENTITY; 3]
     let near: f32 = 0.0
-    let (reach, light) = (s.look.shadow_reach, s.look.light().0)
+    let (reach, light) = (s.look.shadow_reach, s.shining().0)
     for (i, far) in [(0u64, reach.x), (1, reach.y), (2, reach.z)] {
         out[i] = sun_proj(s.camera, light, near, far, r.aspect(), r.shadows.width)
         near = far
@@ -522,7 +534,7 @@ priv fn Renderer.suns(r: Renderer, s: Scene) -> [math.Mat4; 3] {
 }
 
 priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec<u8> {
-    let (c, l, light) = (s.camera, s.look, s.look.light())
+    let (c, l, light) = (s.camera, s.look, s.shining())
     let view_proj = math.Mat4.perspective_infinite_reverse_rh(c.angle, r.aspect(), 0.08).mul(math.Mat4.look_to_rh(c.eye, c.way, c.up))
     let out: Vec<u8> = Vec.with_capacity(WORLD_SIZE)
     push_mat(mut out, view_proj)
@@ -552,12 +564,13 @@ priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec
     push_vec(mut out, d.at.x, d.at.y, d.at.z, d.radius)
     push_vec(mut out, d.floor, d.depth, d.dark, d.squares)
     push_vec(mut out, d.rim.x, d.rim.y, d.rim.z, d.rim.w)
-    push_vec(mut out, l.sun.x, l.sun.y, l.sun.z, l.moon_phase)
-    push_vec(mut out, l.sun_color.x, l.sun_color.y, l.sun_color.z, l.stars)
-    push_vec(mut out, l.moon.x, l.moon.y, l.moon.z, 0.0)
-    push_vec(mut out, l.moon_color.x, l.moon_color.y, l.moon_color.z, 0.0)
+    push_vec(mut out, l.sun.x, l.sun.y, l.sun.z, l.sun_size)
+    push_vec(mut out, l.sun_color.x, l.sun_color.y, l.sun_color.z, 0.0)
+    push_vec(mut out, l.moon.x, l.moon.y, l.moon.z, l.moon_size)
+    push_vec(mut out, l.moon_color.x, l.moon_color.y, l.moon_color.z, l.moon_phase)
     push_vec(mut out, l.twilight.x, l.twilight.y, l.twilight.z, 0.0)
-    let turn = math.Quat.from_axis_angle(POLE, l.stars_turn)
+    push_vec(mut out, l.stars, l.stars_river, l.stars_fall, 0.0)
+    let turn = math.Quat.from_axis_angle(l.stars_pole, l.stars_turn)
     push_vec(mut out, turn.x, turn.y, turn.z, turn.w)
     for i in 0..r.order.lights.len() { push_lamp(mut out, r.order.lights[i], r.order.shades[i]) }
     out

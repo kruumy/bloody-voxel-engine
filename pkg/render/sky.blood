@@ -1,0 +1,104 @@
+/// The sky that the engine brings along. All of it is as the [[Look]] says, and a game can put its own in place of any of it.
+namespace bve.render
+
+/// `usual_air` and `usual_sky` are what is seen without a shader of the game. One with `own_air` or `own_sky` can still use them, or
+/// only some of what they are made of: `sky_sun`, `sky_moon`, `sky_stars` and `sky_fall`, which are light to be added.
+const HEAVENS: str = "
+// How much there is of something in the sky that is so high: it sinks into the mist.
+fn sky_clear(high: f32) -> f32 { return smoothstep(-0.14, 0.04, high); }
+
+// The light of the air itself, which is also what all things far away fade into.
+fn usual_air(way: vec3<f32>) -> vec3<f32> {
+    let up = clamp(way.y, 0.0, 1.0);
+    var c = mix(w.sky_low.rgb, w.sky_high.rgb, pow(up, 0.55));
+    c = mix(c, w.mist.rgb, smoothstep(0.02, -0.25, way.y));
+    let near_sun = max(dot(way, w.sun_at.xyz), 0.0);
+    let near_moon = max(dot(way, w.moon.xyz), 0.0);
+    c += w.sun_face.rgb * (pow(near_sun, 6.0) * 0.06 + pow(near_sun, 40.0) * 0.10) * sky_clear(w.sun_at.y);
+    c += w.moon_face.rgb * (pow(near_moon, 8.0) * 0.08 + pow(near_moon, 90.0) * 0.22) * sky_clear(w.moon.y);
+    // Dawn and dusk lie along the horizon, most of all where the sun is.
+    let beside = dot(way.xz, w.sun_at.xz) / max(length(way.xz) * length(w.sun_at.xz), 0.0001) * 0.5 + 0.5;
+    return c + w.twilight.rgb * exp(-abs(way.y) * 5.5) * (0.12 + 0.88 * beside * beside);
+}
+
+// Where a way meets a square in the sky that is so wide: from -1 to 1 each way is on it.
+fn sky_square(way: vec3<f32>, middle: vec3<f32>, wide: f32) -> vec2<f32> {
+    let ahead = dot(way, middle);
+    if (ahead <= 0.0 || wide <= 0.0) { return vec2<f32>(9.0); }
+    var side = vec3<f32>(1.0, 0.0, 0.0);
+    if (abs(middle.y) < 0.9999) { side = normalize(cross(middle, vec3<f32>(0.0, 1.0, 0.0))); }
+    return vec2<f32>(dot(way, side), dot(way, cross(side, middle))) / (ahead * wide * 0.5);
+}
+
+// The sun is a square, as all things are here.
+fn sky_sun(way: vec3<f32>) -> vec3<f32> {
+    let q = abs(sky_square(way, w.sun_at.xyz, w.sun_at.w));
+    let far = max(q.x, q.y);
+    return w.sun_face.rgb * (step(far, 1.0) * 2.2 + step(far, 1.44) * 0.35) * sky_clear(way.y);
+}
+
+// So is the moon, and `w` says whether it is there: no stars are seen through its dark side.
+fn sky_moon(way: vec3<f32>) -> vec4<f32> {
+    let q = sky_square(way, w.moon.xyz, w.moon.w);
+    if (max(abs(q.x), abs(q.y)) >= 1.0) { return vec4<f32>(0.0); }
+    // Eight dots each way, of which those are dark that the light of the sun does not come to.
+    let dot_ = floor((q + 1.0) * 4.0);
+    let x = (dot_.x + 0.5) / 4.0 - 1.0;
+    let phase = w.moon_face.w * 4.0;
+    let is_lit = select(x > 3.0 - phase, x < 1.0 - phase, phase < 2.0);
+    let spot = 1.0 - 0.45 * step(0.70, hash3(vec3<f32>(dot_, 11.0)));
+    let grey = dot(w.moon_face.rgb, vec3<f32>(0.3, 0.6, 0.1));
+    return vec4<f32>(mix(vec3<f32>(grey), w.moon_face.rgb, 0.35) * select(0.12, 2.7 * spot, is_lit) * sky_clear(way.y), 1.0);
+}
+
+const SKY_DOTS = 60.0; // so many squares with a star or none are along each side of a cube around the eye
+fn sky_stars(way: vec3<f32>) -> vec3<f32> {
+    let much = w.stars.x * sky_clear(way.y);
+    if (much <= 0.0) { return vec3<f32>(0.0); }
+    let v = way + 2.0 * cross(w.turn.xyz, cross(w.turn.xyz, way) + w.turn.w * way);
+    let a = abs(v);
+    var p = v.xy / a.z;
+    var side = select(1.0, 2.0, v.z < 0.0);
+    if (a.x >= a.y && a.x >= a.z) { p = v.zy / a.x; side = select(3.0, 4.0, v.x < 0.0); } else if (a.y >= a.z) { p = v.xz / a.y; side = select(5.0, 6.0, v.y < 0.0); }
+    let at = (p * 0.5 + 0.5) * SKY_DOTS;
+    // A river of them goes across.
+    let off = dot(v, vec3<f32>(0.48, 0.36, 0.80)) * 3.6;
+    let river = exp(-off * off) * w.stars.y;
+    let h = hash3(vec3<f32>(floor(at), side * 13.0));
+    let large = fract(h * 91.7);
+    let place = 0.2 + 0.6 * vec2<f32>(fract(h * 377.3), fract(h * 1731.1));
+    let far = abs(fract(at) - place);
+    let is_star = step(0.945 - 0.09 * river, h) * step(max(far.x, far.y), 0.055 + 0.11 * large * large * large * large);
+    let color = mix(vec3<f32>(0.62, 0.78, 1.25), vec3<f32>(1.25, 0.92, 0.62), smoothstep(0.35, 0.95, fract(h * 53.9)));
+    var c = color * is_star * (0.35 + 1.5 * large * large) * (0.78 + 0.22 * sin(w.eye.w * (1.0 + 3.0 * large) + h * 900.0));
+    if (river > 0.03) {
+        let q = floor(v * SKY_DOTS) / SKY_DOTS * 6.0 + 20.0;
+        let cloud = billow(q) * 0.6 + billow(q * 2.7) * 0.4;
+        c += vec3<f32>(0.075, 0.070, 0.15) * river * smoothstep(0.30, 0.85, cloud);
+    }
+    return c * much;
+}
+
+// Every seven seconds one can fall.
+fn sky_fall(way: vec3<f32>) -> vec3<f32> {
+    let much = w.stars.x * sky_clear(way.y);
+    let turn = floor(w.eye.w / 7.0);
+    let since = fract(w.eye.w / 7.0) * 7.0;
+    if (much <= 0.0 || since > 0.7 || hash3(vec3<f32>(turn, 9.0, 10.0)) >= w.stars.z) { return vec3<f32>(0.0); }
+    let from_ = normalize(vec3<f32>(hash3(vec3<f32>(turn, 1.0, 2.0)) - 0.5, 0.25 + 0.5 * hash3(vec3<f32>(turn, 3.0, 4.0)), hash3(vec3<f32>(turn, 5.0, 6.0)) - 0.5));
+    let down = normalize(cross(from_, vec3<f32>(0.3, 1.0, hash3(vec3<f32>(turn, 7.0, 8.0)) - 0.5)) - vec3<f32>(0.0, 0.5, 0.0));
+    let ahead = dot(way, from_);
+    let behind = since * 1.1 - dot(way, down) / max(ahead, 0.01);
+    if (ahead <= 0.5 || behind <= 0.0 || behind >= 0.22 || abs(dot(way, cross(from_, down))) >= 0.0022) { return vec3<f32>(0.0); }
+    return vec3<f32>(1.4, 1.5, 1.8) * pow(1.0 - behind / 0.22, 2.0) * much;
+}
+
+// All that is seen in the sky. Liquids have a glint of what shines already, so the sun is not in what they mirror.
+fn usual_sky(way: vec3<f32>, is_mirrored: bool) -> vec3<f32> {
+    let moon = sky_moon(way);
+    var c = own_air(way) + moon.rgb;
+    if (moon.w == 0.0) { c += sky_stars(way) + sky_fall(way); }
+    if (!is_mirrored) { c += sky_sun(way); }
+    return c;
+}
+"

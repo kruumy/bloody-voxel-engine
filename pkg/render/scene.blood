@@ -98,6 +98,7 @@ pub struct Ripples {
 pub struct Scene {
     pub camera: Camera = Camera { eye: math.Vec3.ZERO, way: math.Vec3.NEG_Z }
     pub look: Look = Look {}
+    pub sunlight: Sunlight = .Sun
     pub time: f32 = 0.0
     /// Of the picture, in pixels: `ui` is drawn on these.
     pub width: f32 = 1280.0
@@ -114,9 +115,20 @@ pub struct Scene {
     priv outlines: u32 = 0
 }
 
+/// What the one light comes from that falls on the whole world and throws its shadows. What is seen in the sky is up to the look.
+@derive(Copy, Eq) pub enum Sunlight {
+    /// The sun of the look, however low it is.
+    Sun,
+    /// The sun, or the moon while that is down. They have all of their light once they are as high as `full`, which is a sine, and less
+    /// below that, so that nobody sees one take over from the other.
+    SunOrMoon { full: f32 },
+    /// Whatever a game likes. `way` leads to it, with length 1.
+    Other { way: math.Vec3, color: math.Vec3 },
+}
+
 pub fn Scene.new() -> Scene { Scene {} }
 
-/// Takes everything out but the camera and the look.
+/// Takes everything out but the camera, the look, and where its light comes from.
 pub fn Scene.clear(mut s: Scene) {
     s.things.clear()
     s.lights.clear()
@@ -126,6 +138,21 @@ pub fn Scene.clear(mut s: Scene) {
     s.drop_shadow = .None
     s.ui.clear()
 }
+/// The way to what throws the shadows, and its light.
+///
+/// It goes in steps too small to see. The edges of shadows would tremble if it turned a little with each frame.
+fn Scene.shining(s: Scene) -> (math.Vec3, math.Vec3) {
+    let l = s.look
+    let (way, color) = match s.sunlight {
+        .Sun => (l.sun, l.sun_color),
+        .SunOrMoon { full } => l.sun_or_moon(full),
+        .Other { way, color } => (way, color),
+    }
+    let whole = way.scale(STEPS)
+    (math.Vec3.new(whole.x.round(), whole.y.round(), whole.z.round()).normalize_or_zero(), color)
+}
+priv const STEPS: f32 = 256.0
+
 /// How many things are in it, seen or not.
 pub fn Scene.count(s: Scene) -> u64 { s.things.len() }
 
@@ -292,7 +319,7 @@ priv fn Space.bound(mut s: Space, points: [math.Vec3; 8], normal: math.Vec3, on:
 pub struct Sight { view: Space, shaded: [Space; 3], lamps: Vec<Light>, loose: f32, sees_all: bool }
 /// To be asked once the camera and the look are as they will be drawn, and lights with shadows are in the scene.
 pub fn Scene.sight(s: Scene) -> Sight {
-    let (shaded, light) = ([Space {}, Space {}, Space {}], s.look.light().0)
+    let (shaded, light) = ([Space {}, Space {}, Space {}], s.shining().0)
     let near: f32 = 0.0
     for (i, far) in [(0u64, s.look.shadow_reach.x), (1, s.look.shadow_reach.y), (2, s.look.shadow_reach.z)] {
         shaded[i] = s.camera.shaded(s.aspect(), near, far, light)
@@ -364,7 +391,7 @@ fn Scene.arrange(s: Scene, most: u64, mut o: Order, q: Quality = Quality {}) {
 }
 /// Takes in all things that matter to a picture.
 priv fn Order.fill(mut o: Order, s: Scene, sight: Sight, most: u64) {
-    let lit = toward(s.look.light().0, math.Vec3.ZERO)
+    let lit = toward(s.shining().0, math.Vec3.ZERO)
     let has_wanted = !o.redraws.is_empty()
     for i in 0..s.things.len() {
         let t = s.things[i]
@@ -567,4 +594,18 @@ test "what is ahead is marked where it is, and all else at the edge that is near
         let (p, way) = c.mark(math.Vec3.new(x, 10.0, z), 1600.0, 900.0, 60.0)
         assert way is .Some(to) && to.x * x > 0.0 && (p.x - 800.0) * x > 0.0 && p.x > 59.0 && p.x < 1541.0 && p.y > 59.0 && p.y < 841.0
     }
+}
+
+test "the light is that of the sun, that of the moon when none of the other is left, or what a game likes" {
+    let s = Scene {}
+    s.look = Look { sun: math.Vec3.X, moon: math.Vec3.new(0.6, 0.8, 0.0) }
+    assert s.shining() == (math.Vec3.X, s.look.sun_color)
+    s.sunlight = .SunOrMoon { full: 0.14 }
+    assert s.shining().1 == math.Vec3.ZERO
+    s.look.sun = math.Vec3.Y
+    assert s.shining() == (math.Vec3.Y, s.look.sun_color)
+    s.look.sun = math.Vec3.NEG_Y
+    assert s.shining().0.distance(s.look.moon) < 0.005 && s.shining().1 == s.look.moon_color
+    s.sunlight = .Other { way: math.Vec3.Z, color: math.Vec3.X }
+    assert s.shining() == (math.Vec3.Z, math.Vec3.X)
 }
