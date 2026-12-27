@@ -7,3 +7,4 @@ out/
 *.exp
 *.o
 *.obj
+!pkg/sdl/lib/windows/SDL3-static.lib

@@ -36,12 +36,8 @@ It is designed for games that an AI agent develops together with a person, provi
 | Sound | WASAPI | ALSA, for which PipeWire and PulseAudio stand in | Core Audio |
 | Gamepads | XInput, DirectInput | `/dev/input` | Game Controller |
 
-SDL3 does all of these. `blood build` compiles it from the submodule `pkg/sdl/SDL` into the program, so there is nothing to install or
-to ship with a game. Only Linux needs some headers to build:
-
-```sh
-sudo apt-get install libasound2-dev libx11-dev libxext-dev libxfixes-dev libxi-dev libxrandr-dev
-```
+SDL3 does all of these. It is in `pkg/sdl/lib`, built for x86-64 Windows and Linux and for macOS, and becomes part of the program: there is
+nothing to install, or to ship with a game. `.github/workflows/sdl.yml` builds it, and says how to change it.
 
 ## Making a game
 
