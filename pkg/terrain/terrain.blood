@@ -103,6 +103,24 @@ pub fn Terrain.color(t: Terrain, voxel: u16) -> math.Vec3 { bve.render.hex(t.pal
 pub fn Terrain.cast(t: Terrain, from: math.Vec3, way: math.Vec3, reach: f32) -> Option<bve.voxel.Hit> { t.grid.cast(t.palette, from, way, reach) }
 /// See [[bve.voxel.Grid.ground]].
 pub fn Terrain.ground(t: Terrain, feet: math.Vec3, up: f32, down: f32) -> Option<bve.voxel.Ground> { t.grid.ground(t.palette, feet, up, down) }
+/// Where somebody would land who falls from here: on the ground, or on a liquid that rests on it.
+pub fn Terrain.below(t: Terrain, feet: math.Vec3, reach: f32) -> Option<bve.voxel.Ground> {
+    let .Some(g) = t.ground(feet, 0.72, reach) else { return .None }
+    let (x, z) = (feet.x.floor().to_i32(), feet.z.floor().to_i32())
+    let (y, low) = (feet.y.floor().to_i32(), g.y.floor().to_i32())
+    let was = t.at(x, y + 1, z)
+    while y >= low {
+        let voxel = t.at(x, y, z)
+        // Whoever is in it already goes on to its bed, and nobody stands on what falls.
+        if voxel != was && t.palette.is_liquid(voxel) && t.grid.wet_at(x, y, z).pace() != 3 {
+            let top = (y + 1).to_f32() - t.grid.sunk(x, y, z, feet.x - x.to_f32(), feet.z - z.to_f32())
+            if top <= feet.y { return .Some(bve.voxel.Ground { y: top, normal: math.Vec3.Y, voxel }) }
+        }
+        was = voxel
+        y -= 1
+    }
+    .Some(g)
+}
 /// See [[bve.voxel.Grid.slope]].
 pub fn Terrain.slope(t: Terrain, feet: math.Vec3, reach: i32) -> math.Vec2 { t.grid.slope(t.palette, feet, reach) }
 /// See [[bve.voxel.Grid.move_body]].

@@ -26,7 +26,7 @@ const DEPTH: bgpu_types.TextureFormat = .Depth32Float
 const LIGHT: bgpu_types.TextureFormat = .Rgba16Float
 const TONED: bgpu_types.TextureFormat = .Rgba8Unorm
 /// Up to the lights, which follow with a place, a reach and a color each.
-priv const PLAIN_SIZE: u64 = 608
+priv const PLAIN_SIZE: u64 = 656
 priv const WORLD_SIZE: u64 = PLAIN_SIZE + LIGHTS * 32
 priv const BLOOMS: u64 = 7
 /// What a GPU binds at most if it is not asked for more, which is 1398101 things or 2796202 marks.
@@ -476,6 +476,10 @@ priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec
     push_vec(mut out, l.own.x, l.own.y, l.own.z, l.own.w)
     if s.ripples is .Some(p) { push_vec(mut out, p.x.to_f32(), p.z.to_f32(), 1.0, 0.0) } else { push_vec(mut out, 0.0, 0.0, 0.0, 0.0) }
     if s.under is .Some(c) { push_vec(mut out, c.x * 0.8, c.y * 0.8, c.z * 0.8, 0.12) } else { push_vec(mut out, 0.0, 0.0, 0.0, 0.0) }
+    let d = s.drop_shadow ?? DropShadow { at: math.Vec3.ZERO, floor: 0.0, radius: 0.0 }
+    push_vec(mut out, d.at.x, d.at.y, d.at.z, d.radius)
+    push_vec(mut out, d.floor, d.depth, d.dark, 0.0)
+    push_vec(mut out, d.rim.x, d.rim.y, d.rim.z, d.rim.w)
     for x in r.order.lights {
         push_vec(mut out, x.at.x, x.at.y, x.at.z, x.reach)
         push_vec(mut out, x.color.x, x.color.y, x.color.z, 0.0)

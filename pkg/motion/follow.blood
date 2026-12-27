@@ -6,6 +6,8 @@ namespace bve.motion
 @derive(bve.inspect.Inspect) pub struct Follow {
     pub yaw: f32 = 0.0
     pub pitch: f32 = -0.32
+    /// How much farther down it looks for now, whatever the player asks: see [[Follow.lean_to]].
+    pub lean: f32 = 0.0
     /// How far away it stands if there is room, and how much it sees, in radians.
     pub far: f32 = 9.0
     pub angle: f32 = 1.0
@@ -43,6 +45,7 @@ pub fn Follow.punch(mut e: Follow, much: f32) { e.kick.speed += much }
 pub fn Follow.jump_to(mut e: Follow, yaw: f32, pitch: f32 = -0.32) {
     e.yaw = yaw
     e.pitch = pitch
+    e.lean = 0.0
     e.is_new = true
 }
 /// Has it stand still where it is.
@@ -53,6 +56,15 @@ pub fn Follow.turn(mut e: Follow, turn: f32, tilt: f32, dt: f32) {
     e.since_look = if turn.abs() + tilt.abs() > 0.02 { 0.0 } else { e.since_look + dt }
     e.yaw -= turn * e.turn_rate * dt
     e.pitch = (e.pitch + tilt * e.tilt_rate * dt).clamp(e.lowest, e.highest)
+}
+
+/// How far it has to lean to have a place in the picture that is so far straight below what it follows. `edge` is how far that stays
+/// from the lower edge, in radians.
+pub fn Follow.lean_to(e: Follow, below: f32, edge: f32 = 0.15) -> f32 {
+    let down = e.angle * 0.5 - edge
+    // Seen from the eye, the place is `down` under the middle of the picture when it looks this far down.
+    let pitch = (e.far * down.sin() / below.max(0.01)).min(1.0).acos() - down
+    (pitch + e.pitch).max(0.0)
 }
 
 /// How far it can stand back when it looks that way.
@@ -71,7 +83,7 @@ pub fn Follow.step(mut e: Follow, to: math.Vec3, rates: math.Vec3, t: bve.terrai
     if e.is_new { e.focus = to }
     e.focus = math.Vec3.new(ease(e.focus.x, to.x, rates.x, dt), ease(e.focus.y, to.y, rates.y, dt), ease(e.focus.z, to.z, rates.z, dt))
     e.kick.step(0.0, 3.0, 0.5, dt)
-    let way = look_of(e.yaw, e.pitch)
+    let way = look_of(e.yaw, (e.pitch - e.lean).max(e.lowest))
     // What is in between pushes it nearer at once, and lets it out again slowly.
     let room = e.room(way, t)
     e.clear = if e.is_new { room } else { ease(e.clear, room, if room < e.clear { 26.0 } else { 3.0 }, dt) }
@@ -100,4 +112,17 @@ test "the camera follows, but not into a wall" {
     assert e.now.eye.z < 5.0 && e.now.eye.z > 4.0
     e.turn(-1.0, 0.0, 0.5)
     assert e.yaw > 1.5 && e.since_look == 0.0
+}
+
+test "a camera that leans has what is below in the picture, just above its edge" {
+    let (t, e) = (bve.terrain.Terrain.new(), Follow {})
+    assert e.lean_to(1.0) == 0.0
+    for below in [12.0f32, 25.0, 70.0] {
+        e.jump_to(0.4)
+        e.lean = e.lean_to(below, 0.1)
+        e.step(math.Vec3.ZERO, math.Vec3.ONE, t, 0.01)
+        let .Some(p) = e.now.project(math.Vec3.new(0.0, -below, 0.0), 1000.0, 1000.0) else { assert false }
+        let under = ((p.y / 500.0 - 1.0) * (e.angle * 0.5).tan()).atan()
+        assert (under - e.angle * 0.5 + 0.1).abs() < 0.001 && (p.x - 500.0).abs() < 0.1
+    }
 }

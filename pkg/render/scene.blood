@@ -39,6 +39,8 @@ pub fn Mesh.is_empty(m: Mesh) -> bool { m.count() == 0 }
     pub far: f32 = 0.0
     /// Whether it is a piece of the ground: its voxels differ by where they are in the world.
     pub is_ground: bool = false
+    /// Whether it is part of who has the [[DropShadow]], which does not fall on itself.
+    pub drops: bool = false
 }
 
 @derive(Copy, bve.inspect.Inspect) pub struct Camera {
@@ -75,6 +77,21 @@ pub struct Ripples {
     pub high: Vec<u8>
 }
 
+/// A round shadow straight below somebody, wherever the sun is, to tell where that would land. It lies on all that looks up there,
+/// be it ground, things or water.
+@derive(Copy, bve.inspect.Inspect) pub struct DropShadow {
+    /// The feet of whoever has it.
+    pub at: math.Vec3
+    /// How high the place is where they would land, and how far below it something still has some of the shadow.
+    pub floor: f32
+    pub depth: f32 = 3.0
+    pub radius: f32 = 0.7
+    /// How much light it takes away, from 0 to 1.
+    pub dark: f32 = 0.5
+    /// The color of a line around it, for where it is dark anyway, and how much of that there is.
+    pub rim: math.Vec4 = math.Vec4.ZERO
+}
+
 /// One thing, as it was put into the scene.
 @derive(Copy) priv struct Thing { mesh: Mesh, at: math.Transform, paint: Paint, middle: math.Vec3, radius: f32 }
 
@@ -93,6 +110,7 @@ pub struct Scene {
     pub ripples: Option<Ripples> = .None
     /// The color of the liquid that the eye is in, if it is in one.
     pub under: Option<math.Vec3> = .None
+    pub drop_shadow: Option<DropShadow> = .None
     priv things: Vec<Thing> = []
     priv lights: Vec<Light> = []
     priv outlines: u32 = 0
@@ -107,6 +125,7 @@ pub fn Scene.clear(mut s: Scene) {
     s.outlines = 0
     s.ripples = .None
     s.under = .None
+    s.drop_shadow = .None
     s.ui.clear()
 }
 /// How many things are in it, seen or not.
@@ -391,7 +410,7 @@ priv fn Scene.radius_of(s: Scene, t: Thing) -> f32 { t.radius + if t.paint.is_gr
 
 priv fn Order.push(mut o: Order, thing: Thing, radius: f32) {
     let (t, p) = (thing.at, thing.paint)
-    let ground: f32 = if p.is_ground { 1.0 } else { 0.0 }
+    let ground: f32 = if p.is_ground { 1.0 } else if p.drops { -1.0 } else { 0.0 }
     let lit: [u32; 4] = [0; 4]
     for i in 0..o.lights.len() {
         let near = o.lights[i].reach + radius

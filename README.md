@@ -17,8 +17,8 @@ It is designed for games that an AI agent develops together with a person, provi
 - `bve.voxel`: chunks, materials, greedy meshing, sculpting worlds from text, models from and for MagicaVoxel, rays and collision.
 - `bve.terrain`: ground to walk on, which can go on without an end: pieces of it are made and meshed on other threads.
   Liquids flow over it: they fall, run on, and find a new way when it changes, with currents, and waves of whatever moves in them.
-- `bve.render`: a voxel renderer with shadows, soft light, lamps, outlines, bloom, wind and water, text, and hooks for shaders of the
-  game.
+- `bve.render`: a voxel renderer with shadows, soft light, lamps, outlines, bloom, wind and water, text, a shadow that tells where
+  somebody would land, and hooks for shaders of the game.
 - `bve.input`: actions that are bound to pads, keys and the mouse alike, that players can bind anew, and tracks that play them.
 - `bve.motion`: springs, paths, rigs of voxel parts, bits that fly about, and a camera that follows and never goes into a wall.
 - `bve.sound`: makes sounds or reads WAV files, and mixes them, on buses and from places in the world.

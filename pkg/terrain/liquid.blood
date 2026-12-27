@@ -465,3 +465,19 @@ test "what is there at first is settled at once" {
     let .Some(w) = t.pool(math.Vec3.new(0.5, 3.5, 0.5)) else { assert false }
     assert w.is_fall && w.flow.y < -5.0
 }
+
+test "whoever falls lands on water, but not on what falls, and goes to the bed of what they are in" {
+    let t = table(6)
+    for y in 0i32..2 { t.set(0, y, 0, 2) }
+    let from = math.Vec3.new(0.5, 9.0, 0.5)
+    let .Some(top) = t.below(from, 20.0) else { assert false }
+    assert top.voxel == 2 && top.y > 1.0 && top.y <= 2.0
+    let .Some(bed) = t.below(math.Vec3.new(0.5, 0.5, 0.5), 20.0) else { assert false }
+    assert bed.voxel == 1 && bed.y == 0.0
+    let .Some(dry) = t.below(math.Vec3.new(4.5, 9.0, 0.5), 20.0) else { assert false }
+    assert dry.voxel == 1 && dry.y == 0.0
+    assert t.below(from, 3.0) is .None && t.below(math.Vec3.new(9.5, 9.0, 0.5), 20.0) is .None
+    t.grid.pour(4, 3, 0, 2, bve.voxel.Wet.falling())
+    let .Some(through) = t.below(math.Vec3.new(4.5, 9.0, 0.5), 20.0) else { assert false }
+    assert through.voxel == 1 && through.y == 0.0
+}
