@@ -291,6 +291,8 @@ priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_l
     let shadow = d.create_render_pipeline(
         label: "shadow", layout: .Some(d.create_pipeline_layout(bind_group_layouts: [.Some(world_layout), .Some(which_layout)])),
         vertex: .{ module: shadow_module, entry_point: "vs" }, depth_stencil: .Some(to_shadow),
+        // Metal then takes many draws as one. It would not for the others, which read textures or are few.
+        support_indirect_command_buffers: true,
     )
 
     let over_all = bgpu_types.DepthStencilState { format: DEPTH, depth_write_enabled: .Some(true), depth_compare: .Some(.Always) }

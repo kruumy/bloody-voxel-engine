@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  BLOOD_VERSION: 0.0.23
+  BLOOD_VERSION: 0.0.25
 
 jobs:
   test:
@@ -25,11 +25,11 @@ jobs:
       matrix:
         include:
           - on: ubuntu-24.04
-            sha256: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
+            sha256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
           - on: windows-2025
-            sha256: 5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc
+            sha256: 5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914
           - on: macos-15
-            sha256: f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355
+            sha256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
     env:
       BLOOD_SHA256: ${{ matrix.sha256 }}
     defaults:
