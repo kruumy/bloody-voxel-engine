@@ -59,7 +59,15 @@ pub fn Hands.look(mut h: Hands, w: Window, wants_mouse: bool) needs { Native } {
 }
 
 priv fn Hands.hold(mut h: Hands, w: Window, is_captured: bool, is_hidden: bool) needs { Native } {
-    if is_captured != h.is_captured { let _ = bve.sdl.Sdl.capture_mouse(w.at, is_captured) }
+    if is_captured != h.is_captured {
+        let _ = bve.sdl.Sdl.capture_mouse(w.at, is_captured)
+        // SDL would put it where all it went while captured adds up to, which is often an edge.
+        if !is_captured && w.is_front() {
+            let (x, y) = w.center_mouse()
+            h.x = x
+            h.y = y
+        }
+    }
     if is_hidden != h.is_hidden { let _ = if is_hidden { bve.sdl.Sdl.hide_cursor() } else { bve.sdl.Sdl.show_cursor() } }
     h.is_captured = is_captured
     h.is_hidden = is_hidden

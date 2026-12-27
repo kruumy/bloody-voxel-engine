@@ -39,6 +39,7 @@ pub const DEFAULT_PLAYBACK: u32 = 0xFFFF_FFFF
 pub const ERROR: u32 = 0x10
 
 pub extern service Sdl {
+    fn set_hint(name: std.ffi.CStr, value: std.ffi.CStr) -> bool = "SDL_SetHint"
     fn init(what: u32) -> bool = "SDL_InitSubSystem"
     fn quit() = "SDL_Quit"
     fn error() -> std.ffi.CStr = "SDL_GetError"
@@ -60,6 +61,8 @@ pub extern service Sdl {
     fn close_view(v: MetalViewPtr) = "SDL_Metal_DestroyView"
 
     fn capture_mouse(w: WindowPtr, is_captured: bool) -> bool = "SDL_SetWindowRelativeMouseMode"
+    /// From the upper left, in what the system measures windows with.
+    fn put_mouse(w: WindowPtr, x: f32, y: f32) = "SDL_WarpMouseInWindow"
     fn show_cursor() -> bool = "SDL_ShowCursor"
     fn hide_cursor() -> bool = "SDL_HideCursor"
 

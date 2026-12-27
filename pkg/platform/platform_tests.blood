@@ -3,11 +3,10 @@ namespace bve.platform
 
 /// `SDL_VirtualJoystickDesc`.
 @derive(Copy) @repr(C) priv struct VirtualPad {
-    version: u32 = 136, kind: u16 = 1, padding: u16 = 0, maker: u16 = 0, product: u16 = 0, axes: u16 = 6, buttons: u16 = 15, balls: u16 = 0, hats: u16 = 0, touchpads: u16 = 0, sensors: u16 = 0,
+    version: u32 = 136, kind: u16 = 1, padding: u16 = 0, maker: u16 = 0x1234, product: u16 = 0x5678, axes: u16 = 6, buttons: u16 = 15, balls: u16 = 0, hats: u16 = 0, touchpads: u16 = 0, sensors: u16 = 0,
     more: [u16; 2] = [0; 2], button_mask: u32 = 0, axis_mask: u32 = 0, name: u64 = 0, calls: [u64; 11] = [0; 11],
 }
 priv extern service Virtual {
-    fn set_hint(name: std.ffi.CStr, value: std.ffi.CStr) -> bool = "SDL_SetHint"
     fn send(mut e: bve.sdl.Event) -> bool = "SDL_PushEvent"
     fn attach(p: VirtualPad) -> u32 = "SDL_AttachVirtualJoystick"
     fn detach(id: u32) -> bool = "SDL_DetachVirtualJoystick"
@@ -22,7 +21,8 @@ priv fn see(mut h: Hands, mut w: Window) needs { Native } {
 
 test "a window, a pad and speakers are used from start to end" {
     provide { Native, Virtual } {
-        for (name, value) in [(c"SDL_VIDEO_DRIVER", c"dummy"), (c"SDL_AUDIO_DRIVER", c"dummy"), (c"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", c"1")] { assert Virtual.set_hint(name, value) }
+        // Whatever pads are really there do not count.
+        for (name, value) in [(c"SDL_VIDEO_DRIVER", c"dummy"), (c"SDL_AUDIO_DRIVER", c"dummy"), (c"SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT", c"0x1234/0x5678")] { assert bve.sdl.Sdl.set_hint(name, value) }
         let w = Window.open("a panda \u{1F43C}", 320, 200)?
         defer w.close()
         assert w.size() == (320, 200) && w.is_open()
@@ -35,6 +35,11 @@ test "a window, a pad and speakers are used from start to end" {
         while w.next_event() is .Some(e) { if e is .Resized { width, height } { size = (width, height) } }
         assert size == (400, 300) && w.size() == (400, 300)
 
+        h.look(w, true)
+        assert h.is_captured
+        h.look(w, false)
+        assert !h.is_captured && (h.x, h.y) == (200.0, 150.0) && h.devices.at_x == 0.0
+
         let id = Virtual.attach(VirtualPad {})
         see(mut h, mut w)
         assert h.pads.len() == 1
@@ -43,8 +48,6 @@ test "a window, a pad and speakers are used from start to end" {
         let _ = Virtual.press(joystick, 1, true)
         let _ = Virtual.push(joystick, 1, -32768)
         see(mut h, mut w)
-        let .Some(held) = h.pad else { fail Error { message: "the pad was not taken" } }
-        h.devices.set_pad(held.read())
         let p = h.devices.pad
         assert p.buttons == 0x2000 && p.left_y == 1.0 && p.right_x == 0.0 && h.devices.is_pad_last
         h.shake(0.5, 0.0)

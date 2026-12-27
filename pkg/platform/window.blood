@@ -31,6 +31,8 @@ pub linear struct Window {
 
 /// Opens a window with so many pixels to draw in, or fewer if the screen is smaller.
 pub fn Window.open(title: str, width: u32, height: u32) -> Window needs { Native } fails { Error } {
+    // Or a game that hangs could not be stopped with Ctrl+C or `timeout`: SDL would only tell it that somebody wants to quit.
+    let _ = bve.sdl.Sdl.set_hint(c"SDL_NO_SIGNAL_HANDLERS", c"1")
     if !bve.sdl.Sdl.init(bve.sdl.VIDEO) { fail trouble() }
     let .Some(at) = bve.sdl.Sdl.open_window(zero_ended(title), width.to_i32(), height.to_i32(), bve.sdl.HIDDEN | bve.sdl.RESIZABLE | bve.sdl.HIGH_PIXEL_DENSITY) else { fail trouble() }
     // On macOS a window is measured in points, which can be several pixels.
@@ -58,6 +60,14 @@ pub fn Window.size(w: Window) -> (u32, u32) needs { Native } {
     let (width, height): (i32, i32) = (0, 0)
     if bve.sdl.Sdl.flags(w.at) & bve.sdl.MINIMIZED != 0 || !bve.sdl.Sdl.pixels(w.at, mut width, mut height) { return (0, 0) }
     (width.to_u32(), height.to_u32())
+}
+
+/// Puts the mouse in the middle, and says where that is in pixels.
+fn Window.center_mouse(w: Window) -> (f32, f32) needs { Native } {
+    let (width, height) = w.size()
+    let (x, y, density) = (width.to_f32() * 0.5, height.to_f32() * 0.5, bve.sdl.Sdl.density(w.at).max(0.1))
+    bve.sdl.Sdl.put_mouse(w.at, x / density, y / density)
+    (x, y)
 }
 
 /// Fills the screen that it is on, or goes back to a window. It does so when `is_full` changes, so that what the person does with the
