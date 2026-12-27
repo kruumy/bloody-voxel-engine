@@ -21,7 +21,7 @@ It is designed for games that an AI agent develops together with a person, provi
   somebody would land, and hooks for shaders of the game.
 - `bve.input`: actions that are bound to pads, keys and the mouse alike, that players can bind anew, and tracks that play them.
 - `bve.motion`: springs, paths, rigs of voxel parts, bits that fly about, and a camera that follows and never goes into a wall.
-- `bve.sound`: makes sounds or reads WAV files, and mixes them, on buses and from places in the world.
+- `bve.sound`: makes sounds or reads WAV files, also in stereo, and mixes them, on buses and from places in the world.
 - `bve.ui`: menus for pads, keys and the mouse: pages, sliders, switches, and rows to bind buttons with.
 - `bve.platform`: what the system has to give: the window, the whole screen, the mouse, pads, and speakers.
 - `bve.app`: runs a game, in a window or from a script, keeps what is saved, and has the inspector.

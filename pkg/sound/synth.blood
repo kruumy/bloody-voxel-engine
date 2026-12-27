@@ -1,4 +1,5 @@
-/// Makes sounds out of nothing, for games without files of them.
+/// Makes sounds out of nothing, for games without files of them. They have one channel, and what changes a sound here wants one that
+/// has one as well: not the samples of a [[Wave]] in stereo.
 ///
 /// ```text
 /// bve.sound.make(0.4, |t: f32, n: f32| -> f32 { bve.sound.bell(t, 880.0, 9.0) + n * bve.sound.fade(t, 90.0) * 0.2 })
