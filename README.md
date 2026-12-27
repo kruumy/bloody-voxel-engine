@@ -24,6 +24,7 @@ It is designed for games that an AI agent develops together with a person, provi
 - `bve.sound`: makes sounds or reads WAV files, also in stereo, and mixes them, on buses and from places in the world.
 - `bve.ui`: menus for pads, keys and the mouse: pages, sliders, switches, and rows to bind buttons with.
 - `bve.platform`: what the system has to give: the window, the whole screen, the mouse, pads, and speakers.
+- `bve.sdl`: the part of [SDL3](https://github.com/libsdl-org/SDL) that `bve.platform` stands on. It needs nothing else of the engine.
 - `bve.app`: runs a game, in a window or from a script, keeps what is saved, and has the inspector.
 - `bve.inspect`: goes through all that a game is, by name: what the inspector and scripts see it with.
 
@@ -31,10 +32,12 @@ It is designed for games that an AI agent develops together with a person, provi
 
 | | Windows | Linux | macOS |
 |---|---|---|---|
-| Window | Win32 | X11, or else Wayland | AppKit |
-| Sound | `waveOut` | ALSA, for which PipeWire and PulseAudio stand in | Audio Queue |
-| Gamepads | XInput | `/dev/input` | Game Controller |
+| Window | Win32 | X11, which Wayland has too with XWayland | AppKit |
+| Sound | WASAPI | ALSA, for which PipeWire and PulseAudio stand in | Core Audio |
+| Gamepads | XInput, DirectInput | `/dev/input` | Game Controller |
 
+SDL3 does all of these. It is in `pkg/sdl/lib`, built for x86-64 Windows and Linux and for macOS, and becomes part of the program: there is
+nothing to install, or to ship with a game. `.github/workflows/sdl.yml` builds it, and says how to change it.
 
 ## Making a game
 

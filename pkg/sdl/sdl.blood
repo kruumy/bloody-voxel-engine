@@ -1,0 +1,83 @@
+/// SDL3 as it is in C. Whatever may not be there is an `Option`. `bve.platform` makes it easy to use.
+namespace bve.sdl
+
+@derive(Copy) @repr(transparent) pub struct WindowPtr { priv raw: u64 }
+@derive(Copy) @repr(transparent) pub struct MetalViewPtr { priv raw: u64 }
+@derive(Copy) @repr(transparent) pub struct GamepadPtr { priv raw: u64 }
+@derive(Copy) @repr(transparent) pub struct AudioStreamPtr { priv raw: u64 }
+/// What the system has for a view on macOS.
+pub fn MetalViewPtr.address(v: MetalViewPtr) -> u64 { v.raw }
+
+/// `SDL_AudioSpec`.
+@derive(Copy) @repr(C) pub struct AudioSpec { pub format: u32 = F32, pub channels: i32, pub rate: i32 }
+
+/// `SDL_Event`: how each of them begins, and the words after that, which are its own.
+@derive(Copy) @repr(C) pub struct Event {
+    pub kind: u32 = 0
+    pub reserved: u32 = 0
+    pub time: u64 = 0
+    /// The window, or the pad if it is of one.
+    pub of: u32 = 0
+    pub words: [u32; 27] = [0; 27]
+}
+pub fn Event.f32_at(e: Event, i: u64) -> f32 { f32.from_bits(e.words[i]) }
+
+pub const AUDIO: u32 = 0x10
+pub const VIDEO: u32 = 0x20
+pub const GAMEPAD: u32 = 0x2000
+
+pub const HIDDEN: u64 = 0x8
+pub const RESIZABLE: u64 = 0x20
+pub const MINIMIZED: u64 = 0x40
+pub const INPUT_FOCUS: u64 = 0x200
+pub const HIGH_PIXEL_DENSITY: u64 = 0x2000
+
+/// `SDL_AUDIO_F32LE`, and `SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK`.
+pub const F32: u32 = 0x8120
+pub const DEFAULT_PLAYBACK: u32 = 0xFFFF_FFFF
+/// `SDL_MESSAGEBOX_ERROR`.
+pub const ERROR: u32 = 0x10
+
+pub extern service Sdl {
+    fn set_hint(name: std.ffi.CStr, value: std.ffi.CStr) -> bool = "SDL_SetHint"
+    fn init(what: u32) -> bool = "SDL_InitSubSystem"
+    fn quit() = "SDL_Quit"
+    fn error() -> std.ffi.CStr = "SDL_GetError"
+    fn tell(kind: u32, @ptr title: [u8], @ptr text: [u8], over: Option<WindowPtr>) -> bool = "SDL_ShowSimpleMessageBox"
+    fn next_event(mut e: Event) -> bool = "SDL_PollEvent"
+    /// Nanoseconds since the start.
+    fn now() -> u64 = "SDL_GetTicksNS"
+
+    fn open_window(@ptr title: [u8], width: i32, height: i32, flags: u64) -> Option<WindowPtr> = "SDL_CreateWindow"
+    fn close_window(w: WindowPtr) = "SDL_DestroyWindow"
+    fn show_window(w: WindowPtr) -> bool = "SDL_ShowWindow"
+    fn flags(w: WindowPtr) -> u64 = "SDL_GetWindowFlags"
+    fn density(w: WindowPtr) -> f32 = "SDL_GetWindowPixelDensity"
+    fn pixels(w: WindowPtr, mut width: i32, mut height: i32) -> bool = "SDL_GetWindowSizeInPixels"
+    fn resize(w: WindowPtr, width: i32, height: i32) -> bool = "SDL_SetWindowSize"
+    fn fill_screen(w: WindowPtr, is_full: bool) -> bool = "SDL_SetWindowFullscreen"
+    fn properties(w: WindowPtr) -> u32 = "SDL_GetWindowProperties"
+    fn pointer(properties: u32, name: std.ffi.CStr, otherwise: u64) -> u64 = "SDL_GetPointerProperty"
+    fn number(properties: u32, name: std.ffi.CStr, otherwise: i64) -> i64 = "SDL_GetNumberProperty"
+    fn open_view(w: WindowPtr) -> Option<MetalViewPtr> = "SDL_Metal_CreateView"
+    fn close_view(v: MetalViewPtr) = "SDL_Metal_DestroyView"
+
+    fn capture_mouse(w: WindowPtr, is_captured: bool) -> bool = "SDL_SetWindowRelativeMouseMode"
+    /// From the upper left, in what the system measures windows with.
+    fn put_mouse(w: WindowPtr, x: f32, y: f32) = "SDL_WarpMouseInWindow"
+    fn show_cursor() -> bool = "SDL_ShowCursor"
+    fn hide_cursor() -> bool = "SDL_HideCursor"
+
+    fn open_pad(id: u32) -> Option<GamepadPtr> = "SDL_OpenGamepad"
+    fn close_pad(p: GamepadPtr) = "SDL_CloseGamepad"
+    fn button(p: GamepadPtr, i: i32) -> bool = "SDL_GetGamepadButton"
+    fn axis(p: GamepadPtr, i: i32) -> i16 = "SDL_GetGamepadAxis"
+    fn shake(p: GamepadPtr, slow: u16, quick: u16, ms: u32) -> bool = "SDL_RumbleGamepad"
+
+    fn open_speaker(device: u32, spec: AudioSpec, call: u64, user: u64) -> Option<AudioStreamPtr> = "SDL_OpenAudioDeviceStream"
+    fn close_speaker(s: AudioStreamPtr) = "SDL_DestroyAudioStream"
+    fn start_speaker(s: AudioStreamPtr) -> bool = "SDL_ResumeAudioStreamDevice"
+    /// In bytes, as in [[play]].
+    fn waiting(s: AudioStreamPtr) -> i32 = "SDL_GetAudioStreamQueued"
+    fn play(s: AudioStreamPtr, @ptr samples: [f32], bytes: i32) -> bool = "SDL_PutAudioStreamData"
+}

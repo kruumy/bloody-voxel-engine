@@ -10,7 +10,6 @@ Workspace {
         "vendor/bgpu/pkg/bgpu-d3d12"
         "vendor/bgpu/pkg/bgpu-metal"
         "vendor/bgpu/pkg/bgpu-gl"
-        "vendor/bgpu/pkg/bgpu-window"
         "vendor/bgpu/pkg/bnaga"
     ]
     toolchain: "0.0.23"

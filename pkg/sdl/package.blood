@@ -1,0 +1,18 @@
+/// `bve.sdl`: what the engine calls of SDL3. `lib` has it built for each system, by `.github/workflows/sdl.yml`.
+Package {
+    name: "bve.sdl"
+    ffi: Ffi {
+        symbols: ["SDL_*"]
+        // Looks for X11 and ALSA while it runs.
+        linux: Link { lib_dirs: ["lib/linux"], libs: ["SDL3", "m"], ld_flags: ["-pthread"] }
+        macos: Link {
+            lib_dirs: ["lib/macos"]
+            libs: ["SDL3"]
+            frameworks: ["AudioToolbox", "AVFoundation", "Carbon", "Cocoa", "CoreAudio", "CoreHaptics", "CoreMedia", "CoreVideo", "ForceFeedback", "Foundation", "GameController", "IOKit", "Metal", "QuartzCore", "UniformTypeIdentifiers"]
+        }
+        windows: Link {
+            lib_dirs: ["lib/windows"]
+            libs: ["SDL3-static", "advapi32", "gdi32", "imm32", "ole32", "oleaut32", "setupapi", "shell32", "user32", "uuid", "version", "winmm"]
+        }
+    }
+}

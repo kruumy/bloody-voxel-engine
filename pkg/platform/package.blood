@@ -1,21 +1,14 @@
-/// `bve.platform`: what a game needs of the system besides a picture: keys, mouse, pads, speakers, the whole screen and messages, on
-/// Windows, Linux and macOS. What a system may lack is looked for while the program runs, so that without it the game still starts.
+/// `bve.platform`: what a game needs of the system besides a picture: a window, keys, mouse, pads, speakers and messages, from SDL3.
 Package {
     name: "bve.platform"
     deps: [
         Dep { name: "bve.input" }
+        Dep { name: "bve.sdl", allow_ffi: true }
         Dep { name: "bve.sound", caps: [.Fs] }
-        Dep { name: "bgpu_window", allow_ffi: true, caps: [.Env] }
         Dep { name: "bgpu_types", caps: [.Env] }
         Dep { name: "bgpu_core", allow_ffi: true, caps: [.Env] }
     ]
     caps: [.Env, .Fs]
-    ffi: Ffi {
-        symbols: [
-            "GetCursorPos", "SetCursorPos", "ShowCursor", "GetForegroundWindow", "ClientToScreen", "SetProcessDPIAware", "GetWindowLongPtrW", "SetWindowLongPtrW", "GetWindowRect", "SetWindowPos",
-            "MonitorFromWindow", "GetMonitorInfoW", "MessageBoxW", "XInputGetState", "XInputSetState", "waveOutOpen", "waveOutPrepareHeader", "waveOutWrite", "waveOutReset", "waveOutClose",
-            "waveOutGetPosition", "timeBeginPeriod", "timeEndPeriod", "calloc", "memcpy", "memmove", "dlopen", "dlsym", "@indirect", "open", "close", "ioctl", "write", "bve_platform_*",
-        ]
-        windows: Link { libs: ["user32", "xinput", "winmm"] }
-    }
+    // Only for its tests, which hold a pad that is not there.
+    ffi: Ffi { symbols: ["SDL_*"] }
 }

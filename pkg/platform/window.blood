@@ -1,0 +1,136 @@
+/// The window, and messages.
+namespace bve.platform
+
+/// What is asked of the system.
+pub bundle Native = { bve.sdl.Sdl }
+
+/// Why there is no window.
+@derive(Eq) pub struct Error { pub message: str }
+
+/// Something that happened to the window. The mouse is told in pixels.
+@derive(Copy, Eq) pub enum Event {
+    Resized { width: u32, height: u32 },
+    Key { key: bve.input.Key, is_down: bool },
+    /// Left, right, middle.
+    Button { i: u64, is_down: bool },
+    /// Where it is, from the upper left, and how far it went, which goes on while it is captured.
+    Mouse { x: f32, y: f32, by_x: f32, by_y: f32 },
+    /// In lines, up or away from the person if positive.
+    Wheel(f32),
+    /// A pad came or went.
+    Pad { id: u32, is_there: bool },
+    /// Speakers came.
+    Speaker,
+}
+
+pub linear struct Window {
+    at: bve.sdl.WindowPtr
+    /// What Metal draws in.
+    priv view_: Option<bve.sdl.MetalViewPtr>
+    priv is_open: bool = true
+    priv is_full: bool = false
+}
+
+/// Opens a window with so many pixels to draw in, or fewer if the screen is smaller.
+pub fn Window.open(title: str, width: u32, height: u32) -> Window needs { Native } fails { Error } {
+    // Or a game that hangs could not be stopped with Ctrl+C or `timeout`: SDL would only tell it that somebody wants to quit.
+    let _ = bve.sdl.Sdl.set_hint(c"SDL_NO_SIGNAL_HANDLERS", c"1")
+    if !bve.sdl.Sdl.init(bve.sdl.VIDEO) { fail trouble() }
+    let .Some(at) = bve.sdl.Sdl.open_window(zero_ended(title), width.to_i32(), height.to_i32(), bve.sdl.HIDDEN | bve.sdl.RESIZABLE | bve.sdl.HIGH_PIXEL_DENSITY) else { fail trouble() }
+    // On macOS a window is measured in points, which can be several pixels.
+    let density = bve.sdl.Sdl.density(at)
+    if density > 1.0 { let _ = bve.sdl.Sdl.resize(at, (width.to_f32() / density).to_i32(), (height.to_f32() / density).to_i32()) }
+    let _ = bve.sdl.Sdl.show_window(at)
+    Window { at, view_: if std.os.target() is std.os.Os.MacOs { bve.sdl.Sdl.open_view(at) } else { .None } }
+}
+priv fn trouble() -> Error needs { Native } { Error { message: bve.sdl.Sdl.error().to_str() ?? "there is no window" } }
+
+/// Close the surface that is on it first, and speakers.
+pub fn Window.close(move w: Window) needs { Native } {
+    let Window { at, view_, .. } = move w
+    if view_ is .Some(v) { bve.sdl.Sdl.close_view(v) }
+    bve.sdl.Sdl.close_window(at)
+    bve.sdl.Sdl.quit()
+}
+
+/// Whether nobody asked to close it.
+pub fn Window.is_open(w: Window) -> bool { w.is_open }
+fn Window.is_front(w: Window) -> bool needs { Native } { bve.sdl.Sdl.flags(w.at) & bve.sdl.INPUT_FOCUS != 0 }
+
+/// The size of what is drawn in, in pixels, which is zero while it is minimized.
+pub fn Window.size(w: Window) -> (u32, u32) needs { Native } {
+    let (width, height): (i32, i32) = (0, 0)
+    if bve.sdl.Sdl.flags(w.at) & bve.sdl.MINIMIZED != 0 || !bve.sdl.Sdl.pixels(w.at, mut width, mut height) { return (0, 0) }
+    (width.to_u32(), height.to_u32())
+}
+
+/// Puts the mouse in the middle, and says where that is in pixels.
+fn Window.center_mouse(w: Window) -> (f32, f32) needs { Native } {
+    let (width, height) = w.size()
+    let (x, y, density) = (width.to_f32() * 0.5, height.to_f32() * 0.5, bve.sdl.Sdl.density(w.at).max(0.1))
+    bve.sdl.Sdl.put_mouse(w.at, x / density, y / density)
+    (x, y)
+}
+
+/// Fills the screen that it is on, or goes back to a window. It does so when `is_full` changes, so that what the person does with the
+/// system's own buttons stays.
+pub fn Window.fill_screen(mut w: Window, is_full: bool) needs { Native } {
+    if w.is_full == is_full { return }
+    w.is_full = is_full
+    let _ = bve.sdl.Sdl.fill_screen(w.at, is_full)
+}
+
+/// What `bgpu.Instance.create_surface` takes.
+pub fn Window.handle(w: Window) -> bgpu_core.WindowHandle needs { Native } {
+    let p = bve.sdl.Sdl.properties(w.at)
+    let (display, window): (bgpu_types.RawDisplayHandle, bgpu_types.RawWindowHandle) = match std.os.target() {
+        .Windows => (.Windows, .Win32 { hwnd: bve.sdl.Sdl.pointer(p, c"SDL.window.win32.hwnd", 0), hinstance: bve.sdl.Sdl.pointer(p, c"SDL.window.win32.instance", 0) }),
+        .MacOs => (.AppKit, .AppKit { ns_view: if w.view_ is .Some(v) { v.address() } else { 0 } }),
+        _ => (
+            .Xlib { display: bve.sdl.Sdl.pointer(p, c"SDL.window.x11.display", 0), screen: bve.sdl.Sdl.number(p, c"SDL.window.x11.screen", 0).to_i32() },
+            .Xlib { window: bve.sdl.Sdl.number(p, c"SDL.window.x11.window", 0).to_u64() },
+        ),
+    }
+    bgpu_core.WindowHandle { display: .Some(display), window }
+}
+
+/// What happened, one thing at a time, or `.None` if nothing else did. It does not wait.
+pub fn Window.next_event(mut w: Window) -> Option<Event> needs { Native } {
+    let e = bve.sdl.Event {}
+    while bve.sdl.Sdl.next_event(mut e) {
+        // `SDL_EVENT_QUIT`, `SDL_EVENT_WINDOW_CLOSE_REQUESTED`.
+        if e.kind == 0x100 || e.kind == 0x210 { w.is_open = false }
+        if event_of(e, bve.sdl.Sdl.density(w.at)) is .Some(ours) { return .Some(ours) }
+    }
+    .None
+}
+/// `density` is how many pixels there are to what the system measures windows with.
+priv fn event_of(e: bve.sdl.Event, density: f32) -> Option<Event> {
+    match e.kind {
+        // `SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED`.
+        0x207 => .Some(.Resized { width: e.words[0], height: e.words[1] }),
+        0x300 | 0x301 => if key_of(e.words[2]) is .Some(key) { .Some(.Key { key, is_down: e.kind == 0x300 }) } else { .None },
+        0x400 => .Some(.Mouse { x: e.f32_at(2) * density, y: e.f32_at(3) * density, by_x: e.f32_at(4) * density, by_y: e.f32_at(5) * density }),
+        0x401 | 0x402 => match e.words[1] & 0xFF {
+            1 => .Some(.Button { i: 0, is_down: e.kind == 0x401 }),
+            2 => .Some(.Button { i: 2, is_down: e.kind == 0x401 }),
+            3 => .Some(.Button { i: 1, is_down: e.kind == 0x401 }),
+            _ => .None,
+        },
+        0x403 => .Some(.Wheel(e.f32_at(2))),
+        0x653 | 0x654 => .Some(.Pad { id: e.of, is_there: e.kind == 0x653 }),
+        // `SDL_EVENT_AUDIO_DEVICE_ADDED`, which is told of microphones too.
+        0x1100 => if e.words[0] & 0xFF == 0 { .Some(.Speaker) } else { .None },
+        _ => .None,
+    }
+}
+
+/// Shows a message, and waits until it was read.
+pub fn tell(title: str, text: str) needs { Native } { let _ = bve.sdl.Sdl.tell(bve.sdl.ERROR, zero_ended(title), zero_ended(text), .None) }
+
+/// A text as C wants it.
+priv fn zero_ended(text: str) -> Vec<u8> {
+    let out = std.bytes.of_str(text)
+    out.push(0)
+    out
+}

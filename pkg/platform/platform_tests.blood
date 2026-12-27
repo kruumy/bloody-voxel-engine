@@ -1,0 +1,93 @@
+/// SDL itself, with a screen and speakers that are not there, and a pad that this holds.
+namespace bve.platform
+
+/// `SDL_VirtualJoystickDesc`.
+@derive(Copy) @repr(C) priv struct VirtualPad {
+    version: u32 = 136, kind: u16 = 1, padding: u16 = 0, maker: u16 = 0x1234, product: u16 = 0x5678, axes: u16 = 6, buttons: u16 = 15, balls: u16 = 0, hats: u16 = 0, touchpads: u16 = 0, sensors: u16 = 0,
+    more: [u16; 2] = [0; 2], button_mask: u32 = 0, axis_mask: u32 = 0, name: u64 = 0, calls: [u64; 11] = [0; 11],
+}
+priv extern service Virtual {
+    fn send(mut e: bve.sdl.Event) -> bool = "SDL_PushEvent"
+    fn attach(p: VirtualPad) -> u32 = "SDL_AttachVirtualJoystick"
+    fn detach(id: u32) -> bool = "SDL_DetachVirtualJoystick"
+    fn open(id: u32) -> u64 = "SDL_OpenJoystick"
+    fn press(joystick: u64, i: i32, is_down: bool) -> bool = "SDL_SetJoystickVirtualButton"
+    fn push(joystick: u64, i: i32, to: i16) -> bool = "SDL_SetJoystickVirtualAxis"
+}
+priv fn see(mut h: Hands, mut w: Window) needs { Native } {
+    while w.next_event() is .Some(e) { h.take(e) }
+    h.look(w, false)
+}
+
+test "a window, a pad and speakers are used from start to end" {
+    provide { Native, Virtual } {
+        // Whatever pads are really there do not count.
+        for (name, value) in [(c"SDL_VIDEO_DRIVER", c"dummy"), (c"SDL_AUDIO_DRIVER", c"dummy"), (c"SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT", c"0x1234/0x5678")] { assert bve.sdl.Sdl.set_hint(name, value) }
+        let w = Window.open("a panda \u{1F43C}", 320, 200)?
+        defer w.close()
+        assert w.size() == (320, 200) && w.is_open()
+        let h = Hands.new()
+        defer h.close(w)
+
+        // What SDL says of itself is where it is looked for.
+        let _ = bve.sdl.Sdl.resize(w.at, 400, 300)
+        let size = (0u32, 0u32)
+        while w.next_event() is .Some(e) { if e is .Resized { width, height } { size = (width, height) } }
+        assert size == (400, 300) && w.size() == (400, 300)
+
+        h.look(w, true)
+        assert h.is_captured
+        h.look(w, false)
+        assert !h.is_captured && (h.x, h.y) == (200.0, 150.0) && h.devices.at_x == 0.0
+
+        let id = Virtual.attach(VirtualPad {})
+        see(mut h, mut w)
+        assert h.pads.len() == 1
+        let joystick = Virtual.open(id)
+        // The button to the right, and the left stick up.
+        let _ = Virtual.press(joystick, 1, true)
+        let _ = Virtual.push(joystick, 1, -32768)
+        see(mut h, mut w)
+        let p = h.devices.pad
+        assert p.buttons == 0x2000 && p.left_y == 1.0 && p.right_x == 0.0 && h.devices.is_pad_last
+        h.shake(0.5, 0.0)
+        let _ = Virtual.detach(id)
+        see(mut h, mut w)
+        assert h.pad is .None && !h.devices.pad.is_there
+
+        let (s, m) = (Speaker.open(), bve.sound.Mixer.new())
+        defer s.close()
+        s.feed(mut m)
+        assert if s.at is .Some(at) { bve.sdl.Sdl.waiting(at) > 0 } else { false }
+
+        // Without speakers a sound ends all the same, and those that come later are used.
+        let none = Speaker {}
+        defer none.close()
+        let voice = m.play(m.add(Vec.filled(100, 0.5)))
+        none.feed(mut m)
+        assert none.at is .None && !m.is_playing(voice)
+        none.feed(mut m)
+        none.take(.Speaker)
+        for _ in 0..60 { none.feed(mut m) }
+        assert if none.at is .Some(at) { bve.sdl.Sdl.waiting(at) > 0 } else { false }
+
+        let _ = Virtual.send(mut bve.sdl.Event { kind: 0x210 })
+        // SDL has told of the speakers that were there from the start too.
+        let is_told = false
+        while w.next_event() is .Some(e) { if e is .Speaker { is_told = true } }
+        assert is_told && !w.is_open()
+    }
+}
+
+test "events are told as games know them" {
+    let words: [u32; 27] = [0; 27]
+    words[2] = 0x61
+    assert event_of(bve.sdl.Event { kind: 0x300, words }, 1.0) == .Some(.Key { key: .Char('A'), is_down: true })
+    words[1] = 0x0103
+    assert event_of(bve.sdl.Event { kind: 0x402, words }, 1.0) == .Some(.Button { i: 1, is_down: false })
+    for (i, x) in [(2u64, 10.0f32), (3, 20.0), (4, 1.5), (5, -2.0)] { words[i] = x.to_bits() }
+    assert event_of(bve.sdl.Event { kind: 0x400, words }, 2.0) == .Some(.Mouse { x: 20.0, y: 40.0, by_x: 3.0, by_y: -4.0 })
+    words[0] = 1
+    assert event_of(bve.sdl.Event { kind: 0x1100, words }, 1.0) is .None && event_of(bve.sdl.Event { kind: 0x1100 }, 1.0) == .Some(.Speaker)
+    assert event_of(bve.sdl.Event { kind: 0x9999 }, 1.0) is .None
+}

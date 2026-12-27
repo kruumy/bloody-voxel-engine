@@ -12,7 +12,6 @@ Package {
         Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
         Dep { name: "bgpu_core", allow_ffi: true, caps: [.Env] }
         Dep { name: "bgpu_types", caps: [.Env] }
-        Dep { name: "bgpu_window", allow_ffi: true, caps: [.Env] }
         Dep { name: "math", source: .Blood }
     ]
     caps: [.Stdio, .Env, .Fs, .Process, .Clock, .Scheduler]

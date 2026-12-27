@@ -1,0 +1,48 @@
+# Builds what is in `pkg/sdl/lib`. For another SDL, change `ref`, run this, and put what it made there:
+# gh run download RUN --dir pkg/sdl/lib
+name: SDL
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/sdl.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: SDL for ${{ matrix.system }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        include:
+          # An old one, so that games run on old ones too.
+          - { system: linux, on: ubuntu-22.04, file: libSDL3.a }
+          - { system: macos, on: macos-15, file: libSDL3.a, more: '"-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0' }
+          - { system: windows, on: windows-2025, file: Release/SDL3-static.lib }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: libsdl-org/SDL
+          ref: 4efb4a0d95e8187a77f2574d197e6843e483c5bf # release-3.4.22
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -qy libasound2-dev libx11-dev libxext-dev libxfixes-dev libxi-dev libxrandr-dev
+      # Windows, input and sound. bgpu draws, and has no window of Wayland from here.
+      - run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+          -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF -DSDL_INSTALL=OFF
+          -DSDL_CAMERA=OFF -DSDL_DIALOG=OFF -DSDL_GPU=OFF -DSDL_HAPTIC=OFF -DSDL_POWER=OFF -DSDL_RENDER=OFF -DSDL_SENSOR=OFF -DSDL_TRAY=OFF
+          -DSDL_KMSDRM=OFF -DSDL_OFFSCREEN=OFF -DSDL_OPENGL=OFF -DSDL_OPENGLES=OFF -DSDL_VULKAN=OFF -DSDL_WAYLAND=OFF
+          -DSDL_X11_XCURSOR=OFF -DSDL_X11_XSCRNSAVER=OFF -DSDL_X11_XTEST=OFF ${{ matrix.more }}
+      - run: cmake --build build --config Release --parallel 4
+      - run: ls -l "build/${{ matrix.file }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.system }}
+          path: build/${{ matrix.file }}
+          if-no-files-found: error
