@@ -1,0 +1,13 @@
+namespace bve.ecs
+
+test "whoever is gone is gone from all pools" {
+    let w = Small {}
+    let (a, b) = (w.all.spawn(), w.all.spawn())
+    for e in [a, b] {
+        w.names.set(e, "x")
+        w.ages.set(e, e.slot)
+    }
+    w.all.despawn(a)
+    w.tidy()
+    assert w.names.len() == 1 && w.ages.items == [1] && !w.all.is_alive(a) && w.ages.has(b)
+}

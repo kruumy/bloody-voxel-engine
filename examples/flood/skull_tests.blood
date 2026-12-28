@@ -1,0 +1,23 @@
+namespace flood
+
+priv fn played(mut g: Skull, mut e: bve.app.Engine, seconds: u64) { for _ in 0..seconds * 120 {
+    g.step(mut e)
+    e.terrain.flow(bve.app.DT)
+} }
+/// Bone, two voxels of blood behind it, and a clot.
+priv const SCRAP: str = "color bone FFFFFF\ncolor clot 300000\ncolor blood A00000 water\nbox -20 0 -20 40 1 40 clot\nbox -8 1 -8 16 12 9 bone\nbox -7 2 -7 14 10 7 blood\nbox -6 3 -6 12 8 4 clot"
+
+test "what is punched bleeds, and heals" {
+    let (g, e) = (Skull.new(), bve.app.Engine.new(setup())?)
+    g.hand.rest = 0.0
+    assert g.take(mut e, "data/island.sculpt", std.bytes.of_str(SCRAP)) == ""
+    let hit = e.terrain.cast(math.Vec3.new(0.5, 7.5, 30.0), math.Vec3.NEG_Z, 80.0)
+    assert hit is .Some(_)
+    if hit is .Some(x) { g.punch(mut e, x) }
+    for _ in 0..240 { e.terrain.flow(bve.app.DT) }
+    assert e.terrain.at(0, 7, 0) == bve.voxel.AIR || e.terrain.palette.is_liquid(e.terrain.at(0, 7, 0))
+    assert e.terrain.falls().len() > 3
+    g.heal(mut e.terrain, HEALS * 2.0)
+    for _ in 0..600 { e.terrain.flow(bve.app.DT) }
+    assert g.wounds.is_empty() && e.terrain.at(0, 7, 0) == 1 && e.terrain.falls().is_empty()
+}

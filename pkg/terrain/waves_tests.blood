@@ -1,0 +1,25 @@
+namespace bve.terrain
+
+test "a wave goes out over water, not over land, and is gone in the end" {
+    let t = Terrain.new()
+    let _ = t.palette.define("stone", bve.voxel.Material { color: 0x808080 })
+    let _ = t.palette.define("water", bve.voxel.Material { color: 0x3E9FDB, kind: .Water })
+    for z in -9i32..10 { for x in -9i32..10 {
+        t.set(x, -2, z, 1)
+        t.set(x, -1, z, if x.abs() == 9 || z.abs() == 9 || x == 3 { 1 } else { 2 })
+    } }
+    t.follow(math.Vec3.ZERO)
+    for _ in 0..4 { t.flow(0.1) }
+    assert t.flood.due.is_empty()
+    t.splash(math.Vec3.new(0.5, 0.0, 0.5), 0.8)
+    assert t.wave_at(math.Vec3.new(0.5, 0.0, 0.5)) < -0.5 && t.waves.seen() is .Some(_)
+    let (near, behind): (f32, f32) = (0.0, 0.0)
+    for _ in 0..90 {
+        t.flow(TURN)
+        near = near.max(t.wave_at(math.Vec3.new(-4.5, 0.0, 0.5)).abs())
+        behind = behind.max(t.wave_at(math.Vec3.new(5.5, 0.0, 0.5)).abs())
+    }
+    assert near > 0.01 && behind == 0.0
+    for _ in 0..900 { t.flow(TURN) }
+    assert t.waves.seen() is .None
+}

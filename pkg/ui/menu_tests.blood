@@ -1,0 +1,56 @@
+namespace bve.ui
+
+/// Two pages, as a game would have them.
+priv fn some_rows(name: str, music: f32, is_full: bool, a: bve.input.Actions) -> Vec<Row> {
+    if name == "controls" { return [control("jump", "Jump", a), back("Back")] }
+    [back("Go on"), slider("music", "Music", music), toggle("full", "Fullscreen", is_full), choice("size", "Size", 2, ["small", "wide", "huge"]), page("controls", "Controls"), button("quit", "Quit")]
+}
+priv fn some_actions() -> bve.input.Actions fails { bve.input.Unbound } {
+    let all = ACTIONS.to_vec()
+    all.push(bve.input.Action { name: "jump" })
+    bve.input.Actions.new(all)?
+}
+/// Does something for one step, and then nothing for another.
+priv fn does(mut m: Menu, mut a: bve.input.Actions, what: [(u64, f32)]) -> Said {
+    let values: Vec<f32> = Vec.filled(ACTIONS.len() + 1, 0.0)
+    for (i, x) in what { values[i] = x }
+    a.step_to(values)
+    let rows = some_rows(m.page(), 0.5, false, a)
+    let said = m.step(rows, mut a, 0.01)
+    // The pointer stays.
+    for i in 0..values.len() { if i != 4 && i != 5 { values[i] = 0.0 } }
+    a.step_to(values)
+    let _ = m.step(some_rows(m.page(), 0.5, false, a), mut a, 0.01)
+    said
+}
+
+test "a menu is moved through with keys" {
+    let a = some_actions()?
+    let m = Menu.open(a, "main")
+    let down = [(1u64, -1.0f32)]
+    assert does(mut m, mut a, down) is .Moved && does(mut m, mut a, [(0, -1.0)]) is .Set(id, x) && id == "music" && (x - 0.45).abs() < 0.001
+    assert does(mut m, mut a, down) is .Moved && does(mut m, mut a, [(2, 1.0)]) == Said.Set("full", 1.0)
+    assert does(mut m, mut a, down) is .Moved && does(mut m, mut a, [(0, 1.0)]) == Said.Set("size", 0.0)
+    assert does(mut m, mut a, down) is .Moved && does(mut m, mut a, [(2, 1.0)]) is .Turned && m.page() == "controls" && m.at() == 0
+    assert does(mut m, mut a, [(3, 1.0)]) is .Turned && m.page() == "main" && m.at() == 4
+    assert does(mut m, mut a, down) is .Moved && does(mut m, mut a, [(2, 1.0)]) == Said.Chosen("quit")
+    assert does(mut m, mut a, down) is .Moved && m.at() == 0 && does(mut m, mut a, [(2, 1.0)]) is .Left && !m.is_open()
+}
+
+test "a menu is pointed at with a mouse, and sliders are dragged" {
+    let a = some_actions()?
+    let m = Menu.open(a, "main")
+    let y = m.middle(1.0, 6)
+    assert does(mut m, mut a, [(4, 0.05), (5, y)]) is .Moved && m.at() == 1
+    assert does(mut m, mut a, [(4, m.from + m.long * 0.8), (5, y), (6, 1.0)]) is .Set(_, x) && (x - 0.8).abs() < 0.001
+    // Where nothing is, nothing happens.
+    assert does(mut m, mut a, [(4, 0.7), (5, y), (6, 1.0)]) is .Nothing
+    assert does(mut m, mut a, [(4, 0.0), (5, m.middle(5.0, 6)), (6, 1.0)]) == Said.Chosen("quit")
+}
+
+test "a menu can be drawn" {
+    let a = some_actions()?
+    let (m, ui) = (Menu.open(a, "main"), bve.render.Ui.new())
+    m.draw(mut ui, some_rows("main", 0.5, true, a), 640.0, 360.0, 1.0)
+    assert ui.count() > 60
+}

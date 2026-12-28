@@ -1,0 +1,39 @@
+namespace bve.motion
+
+test "a part may be larger than a chunk, and a name that is not there is not found" {
+    let p = bve.voxel.Palette.new()
+    let s = bve.voxel.sculpt("
+        color a FFFFFF
+        part long - 0 0 0
+        box 0 0 0  49 1 1  a", mut p)?
+    let store = bve.render.Store.new()
+    let r = Rig.new(s, p, mut store)
+    let scene = bve.render.Scene.new()
+    r.part("long")?.draw(mut scene, math.Transform.IDENTITY)
+    assert scene.count() == 3
+    assert (try r.part("short")) is .Err(e) && e.message == "it has no part `short`"
+}
+
+test "parts go where the model has them go, and a game can add to that" {
+    let p = bve.voxel.Palette.new()
+    let s = bve.voxel.sculpt("
+        color a FFFFFF
+        loop 10
+        part _spark - 0 0 0
+        box 0 0 0  1 1 1  a
+        part arm - 0 4 0
+        move 0  0 4 0
+        move 5  0 4 0  0 0 1 90
+        box 0 0 0  3 1 1  a
+        part hand arm 3 0 0
+        box 0 0 0  1 1 1  a", mut p)?
+    let store = bve.render.Store.new()
+    let r = Rig.new(s, p, mut store)
+    assert r.parts.len() == 2 && r.parts[1].name == "hand" && r.parts[1].parent == .Some(0)
+    let bends = r.bends(0.5)
+    assert r.pose(math.Transform.IDENTITY, bends)[1].translation.distance(math.Vec3.new(0.0, 7.0, 0.0)) < 0.001
+    bends[1].by = math.Vec3.X
+    assert r.pose(math.Transform.IDENTITY, bends)[1].translation.distance(math.Vec3.new(0.0, 8.0, 0.0)) < 0.001
+    // After a second it begins again.
+    assert r.pose(math.Transform.IDENTITY, r.bends(1.0))[1].translation.distance(math.Vec3.new(3.0, 4.0, 0.0)) < 0.001
+}
