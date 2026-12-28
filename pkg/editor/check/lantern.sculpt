@@ -1,0 +1,40 @@
+// A lantern on a post, to try the editor with.
+color stone 8F98A3
+color moss  6E8F4E
+color iron  3B414D
+color brass C9973F
+color fire  FF9A3C glow
+color leaf  4F9A48 leaf
+
+define foot
+box 0 0 0  2 1 2  stone|moss
+box 0 1 0  1 1 1  moss     // a tuft
+end
+
+box -4 -1 -4  9 1 9  stone|moss   // the ground that it stands on
+stamp foot -4 0 -4
+stamp foot 4 0 4 2
+cone 0.5 0 0.5  2.5 1.2 3  stone
+box 0 3 0  1 9 1  iron       // the post
+line 0.5 11.5 0.5  5.5 12.5 0.5  0.5  iron
+ball -2.5 1 2.5  2 1.5 2  leaf
+carve ball -2.5 2.5 2.5  1 0.8 1
+mark light 5.5 8 0.5 reach=9
+
+part lamp - 5.5 12 0.5
+box -0.5 -1 -0.5  1 1 1  iron
+box -1.5 -2 -1.5  3 1 3  brass
+box -1.5 -5 -1.5  3 1 3  brass
+move 0 5.5 12 0.5  0 0 1 -8
+move 8 5.5 12 0.5  0 0 1 8
+move 16 5.5 12 0.5  0 0 1 -8
+loop 16 12
+
+part _flame lamp 0 -4 0
+ball 0 0.5 0  1 1.5 1  fire
+frame 4
+ball 0 0.8 0  1 1.8 1  fire
+frame 8
+ball 0 0.4 0  1 1.3 1  fire
+frame 12
+ball 0 0.8 0  1 1.8 1  fire

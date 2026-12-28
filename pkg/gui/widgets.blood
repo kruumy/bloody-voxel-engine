@@ -1,0 +1,205 @@
+/// Buttons, choices, lists and colors.
+namespace bve.gui
+
+/// How a button looks: as most do, as the one that is meant, as one with nothing around it, or as one that does harm.
+@derive(Copy, Eq) pub enum Look { Usual, Strong, Bare, Harmful }
+
+/// What a button has besides a text.
+pub struct Button { pub icon: Option<bve.render.Icon> = .None, pub look: Look = .Usual, pub is_on: bool = false, pub is_off: bool = false, pub hint: str = "" }
+/// A button with a text, an icon before that, or an icon alone.
+pub fn Gui.button(mut g: Gui, a: Area, text: str, b: Button = Button {}) -> bool {
+    let (icon, look, is_on, is_off) = (b.icon, b.look, b.is_on, b.is_off)
+    let is_over = !is_off && g.is_over(a)
+    let (ground, ink) = match look {
+        .Strong => (if is_over { BLUE } else { BLUE.scale(0.86) }, NIGHT),
+        .Harmful => (if is_over { RED } else { RED.scale(0.8) }, NIGHT),
+        .Usual => (if is_on { CHOSEN } else if is_over { LIT } else { RAISED }, if is_on { BLUE } else { INK }),
+        .Bare => (if is_on { CHOSEN } else if is_over { LIT } else { math.Vec4.ZERO }, if is_on { BLUE } else if is_over { INK } else { FAINT }),
+    }
+    let color = if is_off { math.Vec4 { w: 0.5, ..DIM } } else { ink }
+    if ground.w > 0.0 { g.fill(a, math.Vec4 { w: if is_off { 0.35 } else { 1.0 }, ..ground }, 6.0) }
+    let left = a
+    if icon is .Some(x) {
+        if text.is_empty() { g.icon(a, x, color) } else {
+            left = a.within(8.0, 0.0)
+            g.icon(left.cut_left(16.0, 6.0), x, color)
+        }
+    }
+    if !text.is_empty() { g.label(left, text, color: color, side: if icon is .Some(_) { .Left } else { .Middle }) }
+    g.hint(a, b.hint)
+    if is_over { g.cursor = .Hand }
+    !is_off && g.takes_click(a)
+}
+/// How wide a button has to be for its text, and maybe an icon.
+pub fn Gui.room(g: Gui, text: str, has_icon: bool = false) -> f32 { g.wide(text) + if has_icon { 40.0 } else { 24.0 } }
+/// An icon alone.
+pub fn Gui.pick(mut g: Gui, a: Area, icon: bve.render.Icon, hint: str, is_on: bool = false, is_off: bool = false) -> bool { g.button(a, "", icon: .Some(icon), look: .Bare, is_on: is_on, is_off: is_off, hint: hint.clone()) }
+
+/// One of several, all of which are seen. Answers which was clicked.
+pub fn Gui.choice(mut g: Gui, a: Area, all: [str], now: u64) -> Option<u64> {
+    g.fill(a, SUNK, 6.0)
+    let out: Option<u64> = .None
+    for i in 0..all.len() {
+        let one = a.within(2.0, 2.0).share(i, all.len(), 2.0)
+        let is_over = g.is_over(one)
+        if i == now { g.fill(one, LIT, 5.0) }
+        g.label(one, all[i], color: if i == now { INK } else if is_over { FAINT } else { DIM }, size: 12.0, side: .Middle)
+        if g.takes_click(one) { out = .Some(i) }
+    }
+    out
+}
+
+/// A switch. Answers whether it was clicked.
+pub fn Gui.switch(mut g: Gui, a: Area, is_on: bool) -> bool {
+    let body = Area { x: a.x, y: a.y + (a.h - 16.0) * 0.5, w: 28.0, h: 16.0 }
+    g.fill(body, if is_on { BLUE } else { LIT }, 8.0)
+    g.fill(Area { x: body.x + if is_on { 14.0 } else { 2.0 }, y: body.y + 2.0, w: 12.0, h: 12.0 }, if is_on { NIGHT } else { FAINT }, 6.0)
+    if g.is_over(body) { g.cursor = .Hand }
+    g.takes_click(body)
+}
+
+/// One of many, in a list that opens below. Answers which was chosen.
+pub fn Gui.menu(mut g: Gui, a: Area, id: str, all: [str], now: str, icon: Option<bve.render.Icon> = .None) -> Option<u64> {
+    let is_open = g.menu == id
+    g.fill(a, if is_open || g.is_over(a) { LIT } else { RAISED }, 6.0)
+    let inner = a.within(8.0, 0.0)
+    g.icon(inner.cut_right(12.0, 4.0), bve.render.Icon.DOWN, FAINT, 12.0)
+    if icon is .Some(x) { g.icon(inner.cut_left(16.0, 6.0), x, FAINT) }
+    g.label(inner, now)
+    if g.takes_click(a) {
+        g.menu = if is_open { "" } else { id.clone() }
+        return .None
+    }
+    if !is_open { return .None }
+    g.list(Area { x: a.x, y: a.bottom() + 4.0, w: a.w, h: 0.0 }, id, all, now)
+}
+/// The list of a menu alone, from the upper left of an area on: for what opens by itself, as with the right button.
+pub fn Gui.list(mut g: Gui, a: Area, id: str, all: [str], now: str = "") -> Option<u64> {
+    let (w, h) = (a.w, all.len().to_f32() * ROW + 8.0)
+    for text in all { w = w.max(g.wide(text) + 32.0) }
+    let seen = h.min(g.height - 16.0)
+    let body = Area { x: a.x.min(g.width - w - 8.0), y: if a.y + seen + 8.0 < g.height { a.y } else { (g.height - seen - 8.0).max(8.0) }, w, h: seen }
+    let (was, out): (Option<Area>, Option<u64>) = (g.window, .None)
+    g.look_through(.None)
+    g.above(body)
+    g.panel(body, 8.0)
+    let y = body.y + 4.0 - g.scroll("menu $id", body, h)
+    for i in 0..all.len() {
+        let one = Area { x: body.x + 4.0, y: y + i.to_f32() * ROW, w: w - 8.0, h: ROW }
+        if one.y < body.y || one.bottom() > body.bottom() { continue }
+        if g.is_over(one) { g.fill(one, LIT, 5.0) }
+        g.label(one.within(8.0, 0.0), all[i], color: if all[i] == now { BLUE } else { INK })
+        if g.takes_click(one) { out = .Some(i) }
+    }
+    if out is .Some(_) || g.take_tap(.Escape) { g.menu = "" }
+    // A click next to it closes it, and does nothing else.
+    if g.clicked[0] || g.clicked[1] {
+        g.menu = ""
+        g.clicked = [false; 3]
+    }
+    g.below()
+    g.look_through(was)
+    out
+}
+
+/// How far a list is scrolled down that is `high` in all and seen through an area. The wheel moves it, and so does the bar at its right.
+pub fn Gui.scroll(mut g: Gui, id: str, a: Area, high: f32) -> f32 {
+    let most = (high - a.h).max(0.0)
+    let at = g.scrolls.lookup_str(id) ?? 0.0
+    if g.wheel != 0.0 && g.is_over(a) {
+        at -= g.wheel * ROW * 2.0
+        g.wheel = 0.0
+    }
+    if most > 0.0 {
+        let long = (a.h * a.h / high).max(24.0)
+        let room = a.h - long
+        let bar = Area { x: a.right() - 7.0, y: a.y + at.clamp(0.0, most) / most * room, w: 5.0, h: long }
+        let is_near = g.is_over(Area { x: a.right() - 9.0, y: a.y, w: 9.0, h: a.h })
+        if is_near && g.clicked[0] { g.start = at }
+        let is_held = g.holds_on("scroll $id", Area { x: bar.x - 2.0, w: 9.0, ..bar })
+        if is_held { at = g.start + g.pulled().1 / room.max(1.0) * most }
+        g.fill(bar, if is_held || is_near { DIM } else { LIT }, 2.5)
+    }
+    at = at.clamp(0.0, most)
+    g.scrolls.insert(id.clone(), at)
+    at
+}
+/// Moves a list so that a line of it is seen, from `y` on in what is scrolled.
+pub fn Gui.reveal(mut g: Gui, id: str, y: f32, h: f32, seen: f32) {
+    let at = g.scrolls.lookup_str(id) ?? 0.0
+    if y < at { at = y - h }
+    if y + h > at + seen { at = y + h * 2.0 - seen }
+    g.scrolls.insert(id.clone(), at.max(0.0))
+}
+
+/// The edge between two panels, to be moved. Answers how far it goes in this frame.
+pub fn Gui.splitter(mut g: Gui, id: str, a: Area, is_upright: bool = true) -> f32 {
+    let is_over = g.is_over(a)
+    let is_held = g.holds_on(id, a)
+    if is_over || is_held {
+        g.cursor = if is_upright { .Sideways } else { .Upright }
+        g.fill(if is_upright { a.within((a.w - 2.0) * 0.5, 0.0) } else { a.within(0.0, (a.h - 2.0) * 0.5) }, math.Vec4 { w: 0.7, ..BLUE })
+    }
+    if !is_held { 0.0 } else if is_upright { g.by_x } else { g.by_y }
+}
+
+/// Hue, how full it is and how light, all from 0 to 1, as `0xRRGGBB`, and back.
+pub fn color_of(hue: f32, full: f32, light: f32) -> u32 {
+    let out: u32 = 0
+    for shift in [0.0f32, 2.0 / 3.0, 1.0 / 3.0] {
+        let part = hue + shift
+        let pure = (((part - part.floor()) * 6.0 - 3.0).abs() - 1.0).clamp(0.0, 1.0)
+        out = out << 8 | ((1.0 + (pure - 1.0) * full) * light * 255.0).round().to_u32()
+    }
+    out
+}
+pub fn parts_of(color: u32) -> (f32, f32, f32) {
+    let (r, g, b) = (((color >> 16) & 255).to_f32() / 255.0, ((color >> 8) & 255).to_f32() / 255.0, (color & 255).to_f32() / 255.0)
+    let (high, low) = (r.max(g).max(b), r.min(g).min(b))
+    let d = high - low
+    if d <= 0.0 { return (0.0, 0.0, high) }
+    let hue = if high == r { (g - b) / d } else if high == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 }
+    ((hue / 6.0) - (hue / 6.0).floor(), d / high, high)
+}
+/// `0xRRGGBB` to draw with.
+pub fn seen(color: u32) -> math.Vec4 {
+    let c = bve.render.hex(color)
+    math.Vec4 { x: c.x, y: c.y, z: c.z, w: 1.0 }
+}
+
+/// What is chosen in the fields below. The hue stays when the color has none.
+@derive(Copy) pub struct Tone { pub hue: f32 = 0.0, pub full: f32 = 0.0, pub light: f32 = 0.0 }
+pub fn Tone.of(color: u32) -> Tone {
+    let (hue, full, light) = parts_of(color)
+    Tone { hue, full, light }
+}
+pub fn Tone.color(t: Tone) -> u32 { color_of(t.hue, t.full, t.light) }
+/// A field of all shades of a hue, and below it all hues. Whether something else is chosen now.
+pub fn Gui.tones(mut g: Gui, a: Area, mut t: Tone) -> bool {
+    let shades = a
+    let hues = shades.cut_bottom(14.0, 10.0)
+    let (k, hue) = (g.k, t.hue)
+    g.draw() { ui, _ => {
+        ui.shades(shades.x * k, shades.y * k, shades.w * k, shades.h * k, hue, 6.0 * k)
+        ui.hues(hues.x * k, hues.y * k, hues.w * k, hues.h * k, 7.0 * k)
+    } }
+    let was = t
+    if g.holds_on("shades", shades) {
+        t.full = ((g.x - shades.x) / shades.w).clamp(0.0, 1.0)
+        t.light = 1.0 - ((g.y - shades.y) / shades.h).clamp(0.0, 1.0)
+    }
+    if g.holds_on("hues", hues) { t.hue = ((g.x - hues.x) / hues.w).clamp(0.0, 0.999) }
+    for (x, y, color) in [(shades.x + t.full * shades.w, shades.y + (1.0 - t.light) * shades.h, t.color()), (hues.x + t.hue * hues.w, hues.y + 7.0, color_of(t.hue, 1.0, 1.0))] {
+        let knob = Area { x: x - 7.0, y: y - 7.0, w: 14.0, h: 14.0 }
+        g.fill(knob, seen(color), 7.0)
+        g.rim(knob, INK, 7.0, 2.0)
+    }
+    was.hue != t.hue || was.full != t.full || was.light != t.light
+}
+
+test "colors have a hue, and come back as they were" {
+    for c in [0xFF0000u32, 0x5DBB3F, 0x123456, 0x808080, 0x000000, 0xFFFFFF, 0x26F7E0] {
+        let (hue, full, light) = parts_of(c)
+        assert color_of(hue, full, light) == c
+    }
+}

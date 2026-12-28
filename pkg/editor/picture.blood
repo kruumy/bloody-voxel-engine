@@ -1,0 +1,107 @@
+/// Pictures of a sculpture without a window, for agents: they see what they have made, from several sides or as it moves.
+namespace bve.editor
+
+/// How a picture is to be.
+struct Request { sides: Vec<str> = [], at: f32 = 0.0, frames: u64 = 0, lines: Vec<u64> = [], width: u32 = 640, height: u32 = 480 }
+/// The sides, and from where that is, in degrees.
+priv const SIDES: [(str, f32, f32); 7] = [("front", 0.0, 0.0), ("back", 180.0, 0.0), ("left", -90.0, 0.0), ("right", 90.0, 0.0), ("top", 0.0, 89.0), ("bottom", 0.0, -89.0), ("corner", 35.0, 28.0)]
+
+fn Request.of(words: [str]) -> Request fails { bve.app.Trouble } {
+    let out = Request {}
+    for word in words {
+        if SIDES.to_vec().any({ s => s.0 == word }) {
+            out.sides.push(word.clone())
+            continue
+        }
+        let i = word.find("=") ?? 0
+        let (name, value) = (word[..i].clone(), word[if i == 0 { 0 } else { i + 1 }..].clone())
+        let pair = value.split(if name == "size" { "x" } else { "-" })
+        let numbers: Vec<u64> = [std.num.parse_u64(x) ?? 0 for x in pair]
+        let fits = numbers.len() == 2 && numbers.all({ n => n >= 16 && n <= 4096 })
+        match name {
+            "at" => out.at = (std.num.parse_f64(value) ?? 0.0).to_f32(),
+            "frames" if numbers[0] > 0 && numbers[0] <= 64 => out.frames = numbers[0],
+            "lines" if numbers[0] > 0 => for n in numbers[0]..numbers[numbers.len() - 1] + 1 { out.lines.push(n) },
+            "size" if fits => {
+                out.width = numbers[0].to_u32()
+                out.height = numbers[1].to_u32()
+            }
+            _ => fail bve.app.Trouble { message: "`$word` says nothing about a picture: see `sculpt --help`" },
+        }
+    }
+    if out.sides.is_empty() { out.sides.push("corner") }
+    out
+}
+
+fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? () }
+/// `sculpt picture FILE OUT.png [WORD ...]`. It fails if the sculpture has mistakes, but draws all of it that has none.
+fn picture() -> u8 needs { bve.app.System } {
+    let trouble = try {
+        let (path, out) = (std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "")
+        if out.is_empty() { fail bve.app.Trouble { message: "`picture` needs a sculpture and a name for the picture" } }
+        let words: Vec<str> = []
+        let i: u64 = 3
+        while std.sys.Env.arg(i) is .Some(word) {
+            words.push(word)
+            i += 1
+        }
+        let want = Request.of(words)?
+        let (desk, shelf) = (bve.app.Desk.new(), Shelf {})
+        desk.watch(path)
+        desk.serve()
+        let text = if desk.file(path) is .Some(f) && f.is_there { std.text.from_utf8_lossy(f.bytes) } else { fail bve.app.Trouble { message: "$path cannot be read" } }
+        // A model can name others, and those more.
+        for _ in 0..10 {
+            let _ = shelf.look(path, text, mut desk)
+            desk.look_now()
+            desk.serve()
+        }
+        let (stage, meshes) = (Stage.new(), bve.render.Store.new())
+        stage.take(text, shelf.models.all, Set.new(), mut meshes)
+        let chosen: Set<u64> = Set.new()
+        for n in plan_of(split(text)).whole(want.lines) { let _ = chosen.insert(n) }
+        stage.dress(chosen, Set.new(), mut meshes)
+        let count = if want.frames > 0 { want.frames } else { want.sides.len() }
+        let pictures = bve.app.pictures(mut meshes, want.width, want.height, count) { i, mut s => {
+            let frame = if want.frames > 0 { i.to_f32() * stage.shape.length.to_f32() / want.frames.to_f32() } else { want.at }
+            let side = want.sides[if want.frames > 0 { 0 } else { i }].clone()
+            stage.pose(mut s, side, frame)
+        } }?
+        let columns: u32 = if count <= 3 { count.to_u32() } else { count.to_f32().sqrt().ceil().to_u32() }
+        bve.app.write(out, bve.app.sheet(pictures, columns).to_png())?
+        let (low, high) = stage.whole(want.at)
+        let size = high.sub(low)
+        say("$out: ${stage.count} voxels, ${bve.gui.short(size.x)} x ${bve.gui.short(size.y)} x ${bve.gui.short(size.z)}, ${stage.shape.length} frames")
+        for f in stage.trace.faults { std.sys.Stdio.eprintln("$path: ${f.text()}") }
+        for file in shelf.troubles.keys_view() { std.sys.Stdio.eprintln("$file: ${shelf.troubles.lookup_str(file) ?? ""}") }
+        return if stage.trace.faults.is_empty() && shelf.troubles.len() == 0 { 0 } else { 1 }
+    } catch {
+        bve.app.Trouble { message } => message
+        bgpu.Error { message, .. } => message
+    }
+    std.sys.Stdio.eprintln(trouble)
+    1
+}
+/// All of the sculpture from one side.
+priv fn Stage.pose(t: Stage, mut s: bve.render.Scene, side: str, frame: f32) {
+    let eye = Eye {}
+    for (name, yaw, pitch) in SIDES {
+        if name == side {
+            eye.yaw = yaw * 0.017453292
+            eye.pitch = pitch * 0.017453292
+        }
+    }
+    let (low, high) = t.whole(frame)
+    let view = bve.gui.Area { w: s.width, h: s.height }
+    eye.frame(low, high, view, s.height)
+    s.camera = eye.camera(view, s.width, s.height)
+    s.look = studio()
+    if eye.pitch >= 0.0 { draw_floor(mut s, eye) }
+    t.draw(mut s, frame, 0.0)
+}
+
+test "words say how a picture is" {
+    let r = Request.of(["front", "top", "at=3", "lines=4-6", "size=320x200"])?
+    assert r.sides == ["front", "top"] && r.at == 3.0 && r.lines == [4, 5, 6] && r.width == 320 && r.height == 200
+    assert Request.of([])?.sides == ["corner"] && (try Request.of(["sideways"])) is .Err(_)
+}

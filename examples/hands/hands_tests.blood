@@ -1,0 +1,20 @@
+namespace hands
+
+priv fn go(mut a: bve.input.Actions, mut h: Hand, x: f32, is_down: bool) {
+    a.step_to([x, 0.0, 0.0, 0.0, 0.0, 0.0, if is_down { 1.0 } else { 0.0 }, 0.0, 0.0])
+    h.step(a, 0.01)
+}
+
+test "a click is quick and stays where it is, and all else is a drag" {
+    let (a, h) = (bve.input.Actions.new(actions())?, Hand {})
+    assert h.is_away()
+    go(mut a, mut h, 0.1, true)
+    assert !h.is_away()
+    go(mut a, mut h, 0.1, false)
+    assert h.clicked
+    go(mut a, mut h, 0.1, true)
+    go(mut a, mut h, 0.3, true)
+    assert (h.drag.x - 0.2).abs() < 0.001
+    go(mut a, mut h, 0.3, false)
+    assert !h.clicked
+}

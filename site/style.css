@@ -119,6 +119,8 @@ h2 { margin: 0 0 0.75em; color: var(--white); font: 500 1.3em/1.25 "OpenMono Con
 .story b { display: block; color: var(--red-text); font-weight: 500; }
 .story img, .frame img { display: block; width: 100%; height: auto; }
 .frame img { max-height: 320px; object-fit: cover; }
+.frame.whole img { max-height: none; }
+.show .rail p + p { margin-top: 1.4em; }
 .pair { display: grid; grid-template-columns: minmax(0, 12fr) minmax(0, 13fr); gap: 0 51px; }
 .pair section { grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0.6em; }
 

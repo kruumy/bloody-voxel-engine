@@ -1,0 +1,51 @@
+/// Fields, with keys and a mouse that are made up.
+namespace bve.gui
+
+test "numbers are written as they are, or as what changes them" {
+    assert number_in("2.5", 1.0) == .Some(2.5) && number_in("+2", 1.0) == .Some(3.0) && number_in("*4", 1.5) == .Some(6.0) && number_in("-3", 1.0) == .Some(-3.0) && number_in("x", 1.0) is .None
+    assert short(1.5) == "1.5" && short(-0.00000001) == "0" && short(0.0018123) == "0.001812" && short(0.3) == "0.3" && short(-12.03) == "-12.03" && short(3.0) == "3"
+}
+
+/// A frame with these keys, in which a field of 200 by 26 at the upper left is asked.
+priv fn typed_into(mut g: Gui, mut d: bve.input.Devices, keys: [bve.input.Key]) -> Option<str> {
+    for k in keys { d.set_key(k, true) }
+    g.take(d, 1600.0, 900.0, 0.01)
+    let out = g.edited(Area { w: 200.0, h: 26.0 }, "a", "one two")
+    g.settle()
+    d.settle()
+    for k in keys { d.set_key(k, false) }
+    out
+}
+test "a field takes what is typed, moves its caret, and says it once" {
+    let (g, d) = (Gui.new(), bve.input.Devices { at_x: -0.8, at_y: -0.48 })
+    d.set_button(0, true)
+    assert typed_into(mut g, mut d, []) is .None && g.field == "a"
+    d.set_button(0, false)
+    for keys in [[bve.input.Key.End], [.Backspace], [.Char('X')]] { assert typed_into(mut g, mut d, keys) is .None }
+    assert g.text == "one twx"
+    let _ = typed_into(mut g, mut d, [.Control, .Left])
+    let _ = typed_into(mut g, mut d, [.Shift, .Home])
+    let _ = typed_into(mut g, mut d, [.Control, .Char('X')])
+    assert g.text == "twx" && g.clip == "one "
+    assert typed_into(mut g, mut d, [.Enter]) == .Some("twx") && g.field.is_empty()
+    // Left with a click elsewhere it says it too.
+    g.write_in("a", "thre")
+    assert typed_into(mut g, mut d, [.End]) is .None && typed_into(mut g, mut d, [.Char('E')]) is .None
+    d.at_x = 0.5
+    d.set_button(0, true)
+    // That comes first, and the click a look later.
+    assert typed_into(mut g, mut d, []) == .Some("three") && g.late[0] && typed_into(mut g, mut d, []) is .None && !g.late[0]
+    // Where nothing was written there is nothing to say, even if what is shown has changed meanwhile.
+    g.write_in("a", "two")
+    assert typed_into(mut g, mut d, [.Enter]) is .None && g.field.is_empty()
+}
+
+test "keys go together that were let go within one frame" {
+    let (g, d) = (Gui.new(), bve.input.Devices {})
+    d.set_key(.Control, true)
+    d.settle()
+    d.set_key(.Char('S'), true)
+    for k in [bve.input.Key.Control, .Char('S')] { d.set_key(k, false) }
+    g.take(d, 1600.0, 900.0, 0.3)
+    assert !g.tap(.Char('S')) && g.tap(.Char('S'), true)
+}

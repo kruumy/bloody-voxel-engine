@@ -15,6 +15,10 @@ trait Tools<G> {
     /// What the devices say to the game, and whether the mouse steers it if it wants that.
     fn left_of(t: Self, d: bve.input.Devices) -> bve.input.Devices { d.clone() }
     fn mouse(t: Self, is_wanted: bool) -> bool { is_wanted }
+    /// Whether a text is being written.
+    fn writes(t: Self) -> bool { false }
+    /// Whether it wants to be drawn after each step, even if nobody looks: a GUI knows only then what was clicked.
+    fn is_asked(t: Self) -> bool { false }
     /// Before a step of the game, with what is to be written down before it, and after it.
     fn acted(mut t: Self, e: Engine) -> Option<Note> { .None }
     fn stepped(mut t: Self, mut g: Running<G>) {}

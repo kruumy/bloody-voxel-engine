@@ -126,7 +126,7 @@ priv fn Flight.floor(g: Flight) -> f32 {
 }
 
 /// Goes on by a step. What it flies over it knows without the ground being there.
-priv fn Flight.fly(mut g: Flight, a: bve.input.Actions, dt: f32) {
+fn Flight.fly(mut g: Flight, a: bve.input.Actions, dt: f32) {
     g.clock += dt
     g.day += dt.to_f64() / DAY
     g.hand.step(a, dt)
@@ -283,13 +283,4 @@ priv fn Sounds.flap(s: Sounds, mut m: bve.sound.Mixer, much: f32) { if s.wings i
 priv fn Sounds.step(s: Sounds, mut m: bve.sound.Mixer, much: f32, night: f32) {
     if s.wind is .Some(v) { m.change(v, bve.sound.How { gain: 0.2 + much * much * 0.9, rate: 0.7 + much * 0.7, is_loop: true }) }
     if s.choir is .Some(v) { m.change(v, bve.sound.How { gain: 0.25 + bve.motion.smooth(night * 2.0 + 0.5) * 0.45, is_loop: true, bus: bve.sound.MUSIC }) }
-}
-
-test "whoever is left alone flies through bones, and never into the land" {
-    let (g, a) = (Flight.new(), bve.input.Actions.new(hands.actions())?)
-    for _ in 0..120 * 90 {
-        g.fly(a, bve.app.DT)
-        assert g.hand.is_away() && g.at.y > height(g.at.x, g.at.z)
-    }
-    assert g.gates > 0
 }

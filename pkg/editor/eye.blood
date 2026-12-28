@@ -1,0 +1,55 @@
+/// The camera, which goes around what it looks at.
+namespace bve.editor
+
+struct Eye {
+    at: math.Vec3 = math.Vec3 { x: 0.0, y: 4.0, z: 0.0 }
+    /// Around the axis that points up, and how far down it looks, in radians.
+    yaw: f32 = 0.6
+    pitch: f32 = 0.45
+    far: f32 = 30.0
+}
+priv const ANGLE: f32 = 0.75
+
+/// The way it looks.
+fn Eye.way(e: Eye) -> math.Vec3 { math.Vec3.new(-e.yaw.sin() * e.pitch.cos(), -e.pitch.sin(), -e.yaw.cos() * e.pitch.cos()) }
+/// How many voxels a point of the picture is, as far away as what it looks at.
+priv fn Eye.scale(e: Eye, height: f32) -> f32 { 2.0 * e.far * (ANGLE * 0.5).tan() / height.max(1.0) }
+/// A camera that has what it looks at in the middle of a part of the picture.
+fn Eye.camera(e: Eye, view: bve.gui.Area, width: f32, height: f32) -> bve.render.Camera {
+    let way = e.way()
+    let c = bve.render.Camera { eye: e.at.sub(way.scale(e.far)), way, up: math.Vec3.Y, angle: ANGLE }
+    let right = way.cross(c.up).normalize_or_zero()
+    let k = e.scale(height)
+    let (dx, dy) = (view.x + view.w * 0.5 - width * 0.5, view.y + view.h * 0.5 - height * 0.5)
+    c.eye = c.eye.sub(right.scale(dx * k)).add(right.cross(way).scale(dy * k))
+    c
+}
+fn Eye.turn(mut e: Eye, x: f32, y: f32) {
+    e.yaw -= x * 0.008
+    // Not quite up and down, where there is no side any more.
+    e.pitch = (e.pitch + y * 0.008).clamp(-1.55, 1.55)
+}
+fn Eye.slide(mut e: Eye, x: f32, y: f32, height: f32) {
+    let way = e.way()
+    let right = way.cross(math.Vec3.Y).normalize_or_zero()
+    let k = e.scale(height)
+    e.at = e.at.sub(right.scale(x * k)).add(right.cross(way).scale(y * k))
+}
+/// Goes nearer to a place, or away from it.
+fn Eye.near(mut e: Eye, lines: f32, to: math.Vec3) {
+    let was = e.far
+    e.far = (e.far * (lines * -0.128).exp()).clamp(2.0, 1500.0)
+    if e.far < was { e.at = e.at.lerp(to, 1.0 - e.far / was) }
+}
+/// Has all of a box in sight.
+fn Eye.frame(mut e: Eye, low: math.Vec3, high: math.Vec3, view: bve.gui.Area, height: f32) {
+    e.at = low.add(high).scale(0.5)
+    let least = view.h.min(view.w).max(50.0) / height.max(1.0)
+    e.far = (high.distance(low) * 0.5 / (ANGLE * 0.5).tan() / least * 1.12).clamp(4.0, 1500.0)
+}
+
+test "what it looks at is in the middle of the view" {
+    let (e, view) = (Eye {}, bve.gui.Area { x: 300.0, y: 40.0, w: 800.0, h: 600.0 })
+    let c = e.camera(view, 1600.0, 900.0)
+    assert c.project(e.at, 1600.0, 900.0) is .Some(p) && (p.x - 700.0).abs() < 0.5 && (p.y - 340.0).abs() < 0.5
+}

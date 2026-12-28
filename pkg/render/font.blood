@@ -31,8 +31,14 @@ fn glyph(c: u8) -> (u32, u32) {
     (GLYPHS[at].to_u32() | GLYPHS[at + 1].to_u32() << 8 | GLYPHS[at + 2].to_u32() << 16 | GLYPHS[at + 3].to_u32() << 24, GLYPHS[at + 4].to_u32())
 }
 
-/// Flat things over the picture: text, and rectangles with round corners. Lengths are in pixels from the upper left.
-pub struct Ui { priv bytes: Vec<u8> = [], priv marks: u32 = 0 }
+/// Flat things over the picture: text, icons, lines, and rectangles with round corners. Lengths are in pixels from the upper left.
+pub struct Ui {
+    /// Only what is within these edges is drawn, from now on: left, top, right and bottom.
+    pub clip: [f32; 4] = ALL
+    priv bytes: Vec<u8> = []
+    priv marks: u32 = 0
+}
+priv const ALL: [f32; 4] = [-1.0e6, -1.0e6, 1.0e6, 1.0e6]
 
 pub fn Ui.new() -> Ui { Ui {} }
 /// How many letters and rectangles there are.
@@ -40,15 +46,39 @@ pub fn Ui.count(u: Ui) -> u64 { u.marks.to_u64() }
 pub fn Ui.clear(mut u: Ui) {
     u.bytes.clear()
     u.marks = 0
+    u.clip = ALL
+}
+/// Puts all of another over it.
+pub fn Ui.add(mut u: Ui, over: Ui) {
+    for b in over.bytes { u.bytes.push(b) }
+    u.marks += over.marks
 }
 
-priv fn Ui.push(mut u: Ui, x: f32, y: f32, w: f32, h: f32, color: math.Vec4, data: [u32; 4]) {
-    for v in [x, y, w, h, color.x, color.y, color.z, color.w] { u.bytes.push_u32_le(v.to_bits()) }
-    for v in data { u.bytes.push_u32_le(v) }
+priv fn Ui.push(mut u: Ui, x: f32, y: f32, w: f32, h: f32, color: math.Vec4, what: [u32; 4]) {
+    for v in [x, y, w, h, color.x, color.y, color.z, color.w, u.clip[0], u.clip[1], u.clip[2], u.clip[3]] { u.bytes.push_u32_le(v.to_bits()) }
+    for v in what { u.bytes.push_u32_le(v) }
     u.marks += 1
 }
 
-pub fn Ui.rect(mut u: Ui, x: f32, y: f32, w: f32, h: f32, color: math.Vec4, radius: f32 = 0.0) { u.push(x, y, w, h, color, [0, 0, 1, radius.to_bits()]) }
+pub fn Ui.rect(mut u: Ui, x: f32, y: f32, w: f32, h: f32, color: math.Vec4, radius: f32 = 0.0) { u.push(x, y, w, h, color, [0, 0, RECT, radius.to_bits()]) }
+/// Its edge alone, so many pixels wide.
+pub fn Ui.rim(mut u: Ui, x: f32, y: f32, w: f32, h: f32, color: math.Vec4, radius: f32 = 0.0, wide: f32 = 1.0) { u.push(x, y, w, h, color, [wide.to_bits(), 0, RECT, radius.to_bits()]) }
+/// The shadow that such a rectangle throws if it lies `soft` pixels over the picture.
+pub fn Ui.shadow(mut u: Ui, x: f32, y: f32, w: f32, h: f32, color: math.Vec4, radius: f32, soft: f32) { u.push(x, y, w, h, color, [0, soft.to_bits(), RECT, radius.to_bits()]) }
+/// A line with round ends.
+pub fn Ui.line(mut u: Ui, x: f32, y: f32, to_x: f32, to_y: f32, color: math.Vec4, wide: f32 = 1.0) { u.push(x, y, to_x, to_y, color, [0, 0, LINE, (wide * 0.5).to_bits()]) }
+/// All colors that there are, from left to right.
+pub fn Ui.hues(mut u: Ui, x: f32, y: f32, w: f32, h: f32, radius: f32 = 0.0) { u.push(x, y, w, h, WHITE, [0, 0, HUES, radius.to_bits()]) }
+/// All that there is of one of them, which goes from 0 to 1: from gray to full to the right, and from dark to light upwards.
+pub fn Ui.shades(mut u: Ui, x: f32, y: f32, w: f32, h: f32, hue: f32, radius: f32 = 0.0) { u.push(x, y, w, h, math.Vec4 { x: hue, ..WHITE }, [1, 0, HUES, radius.to_bits()]) }
+
+/// The kinds of marks, as the shader knows them.
+priv const DOTS: u32 = 0
+priv const RECT: u32 = 1
+priv const OUTLINE: u32 = 2
+priv const LINE: u32 = 3
+priv const HUES: u32 = 4
+priv const WHITE: math.Vec4 = math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }
 
 /// Writes a line of text. A dot of a letter is `dot` pixels wide, and a letter takes 6 by 8 dots.
 pub fn Ui.text(mut u: Ui, x: f32, y: f32, dot: f32, color: math.Vec4, text: str) {
@@ -56,7 +86,7 @@ pub fn Ui.text(mut u: Ui, x: f32, y: f32, dot: f32, color: math.Vec4, text: str)
         let c = text.byte(i)
         if c == ' ' { continue }
         let (low, high) = glyph(c)
-        u.push(x + i.to_f32() * dot * 6.0, y, dot * 5.0, dot * 8.0, color, [low, high, 0, 0])
+        u.push(x + i.to_f32() * dot * 6.0, y, dot * 5.0, dot * 8.0, color, [low, high, DOTS, 0])
     }
 }
 /// The same with a dark edge, to read it over anything.
@@ -79,3 +109,101 @@ pub fn Ui.bar(mut u: Ui, x: f32, y: f32, long: f32, dot: f32, joints: u64, much:
 /// The same color, seen through as much.
 pub fn fainter(c: math.Vec4, a: f32) -> math.Vec4 { math.Vec4 { w: c.w * a, ..c } }
 pub fn text_width(dot: f32, text: str) -> f32 { (text.len().to_f32() * 6.0 - 1.0) * dot }
+
+/// What smooth text is written with.
+@derive(Copy, Eq) pub enum Face { Regular, Bold, Mono }
+/// A letter or an icon: how far it is to the next one in ems, where its sides begin, and the bits that the shader takes.
+@derive(Copy) priv struct Outline { advance: f32, sides: u32, box: u32 }
+
+/// All that can be written smoothly. Whoever writes makes one, and keeps it.
+pub struct Letters {
+    priv faces: Vec<Vec<Outline>> = []
+    priv icons: Vec<Outline> = []
+    /// The sides of all outlines, as places of 4 numbers in ems.
+    sides: Vec<f32> = []
+}
+
+pub fn Letters.new() -> Letters {
+    let l = Letters {}
+    for text in [REGULAR, BOLD, MONO] {
+        let face = l.read(text)
+        l.faces.push(move face)
+    }
+    l.icons = l.read(ICONS)
+    l
+}
+
+/// Reads outlines as `fonts/bake.py` writes them.
+priv fn Letters.read(mut l: Letters, text: str) -> Vec<Outline> {
+    let b = std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) ?? []
+    let out: Vec<Outline> = []
+    let at: u64 = 0
+    while at < b.len() {
+        let (advance, contours, first) = (word(b, at).to_f32() / 2048.0, b[at + 2], l.sides.len() / 4)
+        at += 3
+        let (low, high): ([f32; 2], [f32; 2]) = ([8.0, 8.0], [-8.0, -8.0])
+        for _ in 0..contours {
+            let n = b[at].to_u64()
+            for i in 0..n {
+                for end in [i, (i + 1) % n] {
+                    for k in 0..2u64 {
+                        let v = (word(b, at + 1 + end * 4 + k * 2).to_f32() - 8192.0) / 2048.0
+                        l.sides.push(v)
+                        low[k] = low[k].min(v)
+                        high[k] = high[k].max(v)
+                    }
+                }
+            }
+            at += 1 + n * 4
+        }
+        let box: u32 = 0
+        if contours > 0 { for (i, v) in [(0u32, box_part(low[0])), (8, box_part(low[1])), (16, box_part(high[0]) + 1), (24, box_part(high[1]) + 1)] { box |= (v + 32).to_u32() << i } }
+        out.push(Outline { advance, sides: first.to_u32() | (l.sides.len() / 4 - first).to_u32() << 20, box })
+    }
+    out
+}
+priv fn word(b: [u8], at: u64) -> u32 { b[at].to_u32() | b[at + 1].to_u32() << 8 }
+/// In whole parts of an em, of which there are 32.
+priv fn box_part(x: f32) -> i32 { (x * 32.0).floor().to_i32() }
+
+priv fn Letters.of(l: Letters, face: Face, c: u32) -> Outline {
+    let all = l.faces[match face { .Regular => 0u64, .Bold => 1, .Mono => 2 }].view_of()
+    if c >= 32 && c < 127 { return all[(c - 32).to_u64()] }
+    let i: u64 = 95
+    for x in MORE.chars() {
+        if x == c { return all[i] }
+        i += 1
+    }
+    all[31]
+}
+/// How wide a text is.
+pub fn Letters.width(l: Letters, text: str, size: f32, face: Face = .Regular) -> f32 {
+    let w: f32 = 0.0
+    for c in text.chars() { w += l.of(face, c).advance }
+    w * size
+}
+
+/// Writes smooth letters with an em of `size` pixels, and answers where the next one would be. `y` is the top of the line, which is as
+/// high as an em.
+pub fn Ui.write(mut u: Ui, l: Letters, x: f32, y: f32, size: f32, color: math.Vec4, text: str, face: Face = .Regular) -> f32 {
+    let at = x
+    for c in text.chars() {
+        let o = l.of(face, c)
+        if o.box != 0 && at + size > u.clip[0] && at < u.clip[2] { u.push(at, y, size, 0.0, color, [o.sides, 0, OUTLINE, o.box]) }
+        at += o.advance * size
+    }
+    at
+}
+/// Draws an icon in a square of `size` pixels.
+pub fn Ui.icon(mut u: Ui, l: Letters, x: f32, y: f32, size: f32, color: math.Vec4, icon: Icon) {
+    let o = l.icons[icon.i.to_u64()]
+    u.push(x, y, size, 0.0, color, [o.sides, 0, OUTLINE, o.box])
+}
+
+test "smooth letters have widths of their own" {
+    let l = Letters.new()
+    assert l.width("iii", 10.0) < l.width("mmm", 10.0) && (l.width("ii", 10.0, .Mono) - l.width("mm", 10.0, .Mono)).abs() < 0.01
+    let u = Ui.new()
+    let end = u.write(l, 5.0, 0.0, 16.0, WHITE, "a b…")
+    assert u.count() == 3 && (end - 5.0 - l.width("a b…", 16.0)).abs() < 0.01
+}

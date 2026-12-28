@@ -41,8 +41,10 @@ examples/lanterns/run             # or `play examples/lanterns/check.track`, or 
 - `bve.platform`: what the system has to give: the window, the whole screen, the mouse, pads, and speakers.
 - `bve.sdl`: the part of [SDL3](https://github.com/libsdl-org/SDL) that `bve.platform` stands on. It needs nothing else of the engine.
 - `bve.page`: a page in a browser, which does there what SDL3 and a disk do elsewhere.
+- `bve.gui`: panels, buttons, fields and lists for tools, which are asked as they are drawn.
 - `bve.app`: runs a game, in a window or from a script, keeps what is saved, and has the inspector.
 - `bve.inspect`: goes through all that a game is, by name: what the inspector and scripts see it with.
+- `bve.editor`: a program of its own, to edit a `.sculpt` in: see below.
 
 ## Systems
 
@@ -79,7 +81,7 @@ F9 shows all that the game is while it runs, and changes it, but never its files
 - **edits**: what was changed, to revert or hold.
 - **orders**: runs those of `Game.orders`.
 
-`reload` at the top reads the files of the game again that have changed since.
+Numbers are dragged, or clicked to write them, where `+2` and `*1.5` change what is there. `reload` at the top reads the files of the game again that have changed since.
 
 Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the models, which never change.
 
@@ -142,6 +144,26 @@ ball 0 2 0  2 2.5 2  fire
 
 All that it can have is told at the top of `pkg/voxel/sculpt.blood`. Whoever has models from MagicaVoxel can use those too: see below.
 
+### The editor
+
+`bve.editor` is a program for `.sculpt` files alone, for a person who edits them beside an agent:
+
+```sh
+blood build bve.editor.main -o sculpt --release
+./sculpt data/models/lantern.sculpt                    # without a file it lists all that are here
+./sculpt picture lantern.sculpt lantern.png front top  # without a window, for an agent; `./sculpt --help` tells more
+```
+
+- **Lines stay lines**: a click on a voxel chooses the line that made it. What is changed in the view or in the fields rewrites only
+  that line, and all others stay as they are, with their comments.
+- **Shapes and voxels**: tools for shapes and a brush for single voxels. `X` turns a shape into boxes, to change those one by one.
+- **All of the format**: parts, joints, frames and moves on a timeline, and worlds with their stamps, streams and marks.
+- **It watches the file**: what an agent writes is there at once and shines for a moment, with the camera, the choice and what can be
+  undone as they were. With changes that are not saved it asks first: to lose them, to keep them, or to merge both.
+- **In a browser** it runs too, on the [website](https://kruumy.github.io/bloody-voxel-engine/play/editor/): `?open=URL` opens a sculpture from
+  elsewhere. Chrome and Edge let it hold a file on the disk, and then it watches that as well. Others keep a copy, and download it.
+- **C** copies where the chosen line is, as `lantern.sculpt:12`, to tell an agent about it. `F1` lists all keys.
+
 ### Models in a world
 
 A block of the ground is one voxel of the world. Whatever needs smaller ones is a model that the world names and stamps:
@@ -202,6 +224,7 @@ model fire data/models/fire.vox 0.1 rate=12 snap=on
 ./dev play SCRIPT.track       # plays a script without a window, the same way each time
 ./dev watch SCRIPT.track      # plays a script in a window
 ./dev record SCRIPT.track     # writes what you do as a script, so that an agent can play a fault that you ran into
+./sculpt picture IN.sculpt OUT.png   # shows a model by itself, without a window: see "The editor"
 ./dev help                    # everything else, and all that a script can use: tell your agent to begin here
 ```
 

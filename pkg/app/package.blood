@@ -2,6 +2,7 @@
 Package {
     name: "bve.app"
     deps: [
+        Dep { name: "bve.gui", allow_ffi: true, caps: [.Env] }
         Dep { name: "bve.inspect" }
         Dep { name: "bve.input" }
         Dep { name: "bve.sound", caps: [.Fs] }

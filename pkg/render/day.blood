@@ -52,38 +52,3 @@ pub fn Almanac.look_at(a: Almanac, looks: [(f32, Look)], days: f64) -> Look {
     a.over(from.1.lerp(to.1, u * u * (3.0 - 2.0 * u)), days)
 }
 priv fn Almanac.since(a: Almanac, from: f32, to: f32) -> f32 { if to < from { to + a.hours - from } else { to - from } }
-
-test "the sun rises, is highest at noon and sets, and the moon is there when it is not" {
-    let a = Almanac {}
-    assert (a.pole.length() - 1.0).abs() < 0.001 && (a.sun_at(9.3).length() - 1.0).abs() < 0.001
-    let at = [a.sun_at(h.to_f64() / 24.0) for h in 0..24u64]
-    assert at[12].y > 0.8 && at[12].y > at[11].y && at[12].y > at[13].y
-    assert at[4].y < 0.0 && at[5].y > 0.0 && at[5].x > 0.5 && at[19].y > 0.0 && at[20].y < 0.0 && at[19].x < -0.5
-    for i in 0..240u64 {
-        let l = a.look_at([(12.0, Look {})], i.to_f64() / 240.0)
-        assert l.sun.y > 0.1 || l.moon.y > 0.1
-    }
-}
-
-test "a game can have another sky" {
-    // As long a day as a night, or a short one in winter.
-    let (even, winter) = (Almanac { summer: 0.0 }, Almanac { summer: -0.35 })
-    assert even.sun_at(0.25).y.abs() < 0.001 && even.sun_at(0.75).y.abs() < 0.001 && winter.sun_at(0.3).y < 0.0 && winter.sun_at(0.5).y > 0.0
-    // At the pole the sun goes around and stays as high.
-    let pole = Almanac { pole: math.Vec3.Y, summer: 0.2 }
-    for i in 0..8u64 { assert (pole.sun_at(i.to_f64() / 8.0).y - 0.19867).abs() < 0.001 }
-    // Ten hours, and a moon beside the sun that is always full.
-    let small = Almanac { hours: 10.0, moon_after: 0.0, month: 1.0 }
-    assert small.hour_of(3.5) == 5.0 && small.moon_at(0.4) == small.sun_at(0.4) && small.over(Look {}, 5.5).moon_phase == 0.0
-    assert small.look_at([(2.0f32, Look { air: 1.0 }), (8.0f32, Look { air: 3.0 })], 0.0).air == 2.0
-    assert small.look_at([], 0.5).sun == small.sun_at(0.5)
-}
-
-test "looks go over into each other, through midnight too, and it is full moon every month" {
-    let (a, looks) = (Almanac {}, [(6.0f32, Look { air: 1.0 }), (18.0f32, Look { air: 3.0 })])
-    assert a.look_at(looks, 0.25).air == 1.0 && a.look_at(looks, 0.75).air == 3.0 && a.look_at(looks, 0.5).air == 2.0 && a.look_at(looks, 5.0).air == 2.0
-    assert a.look_at(looks, 0.9).moon_phase == 0.0 && a.look_at(looks, 1.1).moon_phase == 0.0 && a.look_at(looks, 4.9).moon_phase == 0.5 && a.look_at(looks, 8.9).moon_phase == 0.0
-    // Small steps are not lost after years.
-    let later = 4000.25f64 + 1.0 / 172800.0
-    assert a.hour_of(later) > 6.0 && a.hour_of(later) < 6.001
-}

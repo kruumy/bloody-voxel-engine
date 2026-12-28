@@ -21,6 +21,7 @@ pub fn MetalViewPtr.address(v: MetalViewPtr) -> u64 { v.raw }
     pub words: [u32; 27] = [0; 27]
 }
 pub fn Event.f32_at(e: Event, i: u64) -> f32 { f32.from_bits(e.words[i]) }
+pub fn Event.address_at(e: Event, i: u64) -> u64 { e.words[i].to_u64() | e.words[i + 1].to_u64() << 32 }
 
 pub const AUDIO: u32 = 0x10
 pub const VIDEO: u32 = 0x20
@@ -67,6 +68,20 @@ pub extern service Sdl {
     fn put_mouse(w: WindowPtr, x: f32, y: f32) = "SDL_WarpMouseInWindow"
     fn show_cursor() -> bool = "SDL_ShowCursor"
     fn hide_cursor() -> bool = "SDL_HideCursor"
+    /// By the number that `SDL_SystemCursor` has for it.
+    fn system_cursor(which: i32) -> u64 = "SDL_CreateSystemCursor"
+    fn set_cursor(at: u64) -> bool = "SDL_SetCursor"
+
+    fn set_title(w: WindowPtr, @ptr title: [u8]) -> bool = "SDL_SetWindowTitle"
+    /// From then on there are events of what is written, on whatever keyboard.
+    fn start_text(w: WindowPtr) -> bool = "SDL_StartTextInput"
+    fn stop_text(w: WindowPtr) -> bool = "SDL_StopTextInput"
+    fn copy(@ptr text: [u8]) -> bool = "SDL_SetClipboardText"
+    /// Where the text is that was copied, to be given to [[free]].
+    fn copied() -> u64 = "SDL_GetClipboardText"
+    fn free(at: u64) = "SDL_free"
+    /// Reads as much of a text as there is room for, with a zero at the end, and answers how long all of it is.
+    fn read(@ptr mut to: [u8], from: u64, room: u64) -> u64 = "SDL_strlcpy"
 
     fn open_pad(id: u32) -> Option<GamepadPtr> = "SDL_OpenGamepad"
     fn close_pad(p: GamepadPtr) = "SDL_CloseGamepad"

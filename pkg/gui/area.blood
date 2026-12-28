@@ -1,0 +1,49 @@
+/// Where things are. A panel is laid out by cutting pieces off what is left of it.
+namespace bve.gui
+
+/// Part of the picture, in points from the upper left.
+@derive(Copy, Eq) pub struct Area { pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32 = 0.0, pub h: f32 = 0.0 }
+
+pub fn Area.has(a: Area, x: f32, y: f32) -> bool { x >= a.x && x < a.x + a.w && y >= a.y && y < a.y + a.h }
+pub fn Area.right(a: Area) -> f32 { a.x + a.w }
+pub fn Area.bottom(a: Area) -> f32 { a.y + a.h }
+/// Without so much at each side.
+pub fn Area.within(a: Area, x: f32, y: f32) -> Area { Area { x: a.x + x, y: a.y + y, w: (a.w - 2.0 * x).max(0.0), h: (a.h - 2.0 * y).max(0.0) } }
+/// One of this size in its middle.
+pub fn Area.middle(a: Area, w: f32, h: f32) -> Area { Area { x: a.x + (a.w - w) * 0.5, y: a.y + (a.h - h) * 0.5, w, h } }
+
+/// Cuts off so much, and leaves a gap behind it.
+pub fn Area.cut_top(mut a: Area, h: f32, gap: f32 = 0.0) -> Area {
+    let out = Area { h, ..a }
+    a.y += h + gap
+    a.h = (a.h - h - gap).max(0.0)
+    out
+}
+pub fn Area.cut_bottom(mut a: Area, h: f32, gap: f32 = 0.0) -> Area {
+    let out = Area { y: a.y + a.h - h, h, ..a }
+    a.h = (a.h - h - gap).max(0.0)
+    out
+}
+pub fn Area.cut_left(mut a: Area, w: f32, gap: f32 = 0.0) -> Area {
+    let out = Area { w, ..a }
+    a.x += w + gap
+    a.w = (a.w - w - gap).max(0.0)
+    out
+}
+pub fn Area.cut_right(mut a: Area, w: f32, gap: f32 = 0.0) -> Area {
+    let out = Area { x: a.x + a.w - w, w, ..a }
+    a.w = (a.w - w - gap).max(0.0)
+    out
+}
+/// One of `count` equal pieces from left to right.
+pub fn Area.share(a: Area, i: u64, count: u64, gap: f32 = 6.0) -> Area {
+    let w = (a.w - gap * (count - 1).to_f32()) / count.to_f32()
+    Area { x: a.x + (w + gap) * i.to_f32(), w, ..a }
+}
+
+test "a panel is cut to pieces" {
+    let a = Area { x: 10.0, y: 10.0, w: 100.0, h: 50.0 }
+    assert a.cut_top(10.0, 5.0) == Area { x: 10.0, y: 10.0, w: 100.0, h: 10.0 } && a == Area { x: 10.0, y: 25.0, w: 100.0, h: 35.0 }
+    assert a.cut_right(20.0) == Area { x: 90.0, y: 25.0, w: 20.0, h: 35.0 } && a.w == 80.0
+    assert a.share(1, 3, 10.0) == Area { x: 40.0, y: 25.0, w: 20.0, h: 35.0 } && a.has(10.0, 25.0) && !a.has(90.0, 25.0)
+}

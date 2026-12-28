@@ -1,0 +1,10 @@
+namespace endless
+
+test "whoever is left alone flies through bones, and never into the land" {
+    let (g, a) = (Flight.new(), bve.input.Actions.new(hands.actions())?)
+    for _ in 0..120 * 90 {
+        g.fly(a, bve.app.DT)
+        assert g.hand.is_away() && g.at.y > height(g.at.x, g.at.z)
+    }
+    assert g.gates > 0
+}

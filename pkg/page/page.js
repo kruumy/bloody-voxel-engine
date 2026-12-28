@@ -7,9 +7,9 @@ export async function run(program, Host, canvas, says) {
   if (lacks.length) {
     // Browsers that have WebGPU hide it from a page that is not secure: one that came by http, or that another program shows.
     const isHidden = !isSecureContext && WebAssembly.Suspending
-    says.textContent = !isHidden ? `This browser lacks ${lacks.join(' and ')}, which the game needs. Up-to-date versions of Chrome, Edge, Firefox and Safari have that on most computers.`
-      : location.protocol === 'http:' ? 'The game needs WebGPU, which browsers keep from pages that come by http. It has to come by https.'
-      : 'The game needs WebGPU, which is kept from pages that are shown like this. Open it in a browser of its own, such as Chrome, Edge, Firefox or Safari.'
+    says.textContent = !isHidden ? `This browser lacks ${lacks.join(' and ')}, which this needs. Up-to-date versions of Chrome, Edge, Firefox and Safari have that on most computers.`
+      : location.protocol === 'http:' ? 'This needs WebGPU, which browsers keep from pages that come by http. It has to come by https.'
+      : 'This needs WebGPU, which is kept from pages that are shown like this. Open it in a browser of its own, such as Chrome, Edge, Firefox or Safari.'
     return
   }
   const host = new Host(), page = new Page(host, program, canvas, says)
@@ -19,15 +19,15 @@ export async function run(program, Host, canvas, says) {
     exports.__wasm_call_ctors?.()
     says.textContent = ''
     await WebAssembly.promising(exports.main)(0, 0, 0)
-    if (!says.textContent) says.textContent = 'The game has ended. Reload the page to play again.'
+    if (!says.textContent) says.textContent = 'It has ended. Reload the page to begin again.'
   } catch (e) {
     console.error(e)
-    says.textContent = `The game broke, and cannot go on: ${e.message}\nReload the page to play again.`
+    says.textContent = `It broke, and cannot go on: ${e.message}\nReload the page to begin again.`
   } finally { page.end() }
 }
 
 /** The numbers that SDL gives to what happens. */
-const KEY_DOWN = 0x300, KEY_UP = 0x301, MOUSE_MOVED = 0x400, BUTTON_DOWN = 0x401, BUTTON_UP = 0x402, WHEEL = 0x403, RESIZED = 0x207, PAD_CAME = 0x653, PAD_WENT = 0x654, SPEAKER_CAME = 0x1100
+const KEY_DOWN = 0x300, KEY_UP = 0x301, MOUSE_MOVED = 0x400, BUTTON_DOWN = 0x401, BUTTON_UP = 0x402, WHEEL = 0x403, RESIZED = 0x207, TEXT_CAME = 0x303, PAD_CAME = 0x653, PAD_WENT = 0x654, SPEAKER_CAME = 0x1100, FILE_CAME = 0x1000
 const MINIMIZED = 0x40n, INPUT_FOCUS = 0x200n
 const ESCAPE = 0x1b
 
@@ -58,8 +58,144 @@ const PINCH = 24
 /** The longest that browsers let a pad shake at once, in milliseconds. */
 const SHAKE = 5000
 
+/** Those of `SDL_SystemCursor`, by number. */
+const CURSORS = ['', 'text', 'wait', 'crosshair', 'progress', 'nwse-resize', 'nesw-resize', 'ew-resize', 'ns-resize', 'move', 'not-allowed', 'pointer']
 /** Where the standard pad of browsers has the buttons that SDL numbers from 0 on. */
 const BUTTONS = [0, 1, 2, 3, 8, 16, 9, 10, 11, 4, 5, 12, 13, 14, 15]
+
+/** How often files on the disk are looked at, in milliseconds. */
+const LOOK = 300
+/** What the names of files begin with that the browser keeps. */
+const KEPT = 'file '
+
+/**
+ * Files of the person, for a program that edits some. Chrome and Edge let a page hold a file on the disk: then it is written there, and
+ * what others write into it is seen. Elsewhere the browser keeps it, and each time it is saved it is downloaded as well.
+ */
+class Desk {
+  /** Those that came, by name: the bytes, and for one on the disk its handle and when it was written last. */
+  files = new Map()
+  /** `came` is told the name of each file that the person has opened. */
+  constructor(came, gone) {
+    this.came = came
+    const timer = setInterval(() => { for (const f of this.files.values()) if (f.handle && !f.isBusy) this.busy(f, () => this.read(f)) }, LOOK)
+    gone.addEventListener('abort', () => clearInterval(timer))
+  }
+  kept(name) { try { return localStorage.getItem(KEPT + name) } catch { return null } }
+  keep(name, bytes) { try { localStorage.setItem(KEPT + name, new TextDecoder().decode(bytes)); return true } catch { return false } }
+
+  look(name) {
+    const f = this.files.get(name)
+    if (f) return f.bytes
+    const text = this.kept(name)
+    return text === null ? null : new TextEncoder().encode(text)
+  }
+  names() {
+    let kept = []
+    try { kept = Object.keys(localStorage).filter(k => k.startsWith(KEPT)).map(k => k.slice(KEPT.length)) } catch {}
+    return [...new Set([...this.files.keys(), ...kept])].sort()
+  }
+
+  /** One thing after the other with each file. */
+  async busy(f, act) {
+    f.isBusy = true
+    f.last = (f.last ?? Promise.resolve()).then(act)
+    const mine = f.last
+    try { await mine } finally { if (f.last === mine) f.isBusy = false }
+  }
+  /** Sees whether the disk has another one than before. */
+  async read(f) {
+    try {
+      const now = await f.handle.getFile()
+      if (now.lastModified === f.stamp) return false
+      const bytes = new Uint8Array(await now.arrayBuffer())
+      Object.assign(f, { bytes, stamp: now.lastModified })
+      return true
+    } catch {
+      // It is gone, or will be there again in a moment.
+      Object.assign(f, { bytes: null, stamp: undefined })
+      return false
+    }
+  }
+  async open(name, how) {
+    const f = { bytes: null, ...how }
+    if (f.handle) await this.read(f)
+    this.files.set(name, f)
+    this.came(name)
+  }
+
+  write(name, bytes) {
+    const f = this.files.get(name)
+    if (f?.handle) {
+      const was = f.bytes
+      f.bytes = bytes
+      this.busy(f, () => this.save(name, f, bytes, was))
+      return true
+    }
+    const isKept = this.keep(name, bytes)
+    if (f) f.bytes = bytes
+    if (window.showSaveFilePicker) this.place(name, bytes)
+    else {
+      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([bytes])), download: name })
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000)
+    }
+    return isKept || !!f
+  }
+  async save(name, f, bytes, was) {
+    try {
+      // What somebody else has written meanwhile is not written over: the program sees it, and asks.
+      if (was && await this.read(f)) return
+      const to = await f.handle.createWritable()
+      await to.write(bytes)
+      await to.close()
+      Object.assign(f, { bytes, stamp: (await f.handle.getFile()).lastModified })
+    } catch (e) {
+      f.handle = undefined
+      f.bytes = bytes
+      alert(`${name} cannot be written: ${e.message}${this.keep(name, bytes) ? '\nThe browser keeps what was to be in it.' : ''}`)
+    }
+  }
+  /** Asks where on the disk a file is to be. Whoever wants none has it in the browser. */
+  async place(name, bytes) {
+    try {
+      const handle = await showSaveFilePicker({ suggestedName: name })
+      const f = { handle, bytes }
+      this.files.set(name, f)
+      await this.busy(f, () => this.save(name, f, bytes, null))
+    } catch {}
+  }
+
+  async pick(ending) {
+    if (window.showOpenFilePicker) {
+      try { for (const handle of await showOpenFilePicker({ multiple: true, types: [{ description: ending, accept: { 'text/plain': [ending] } }] })) await this.open(handle.name, { handle }) } catch {}
+      return
+    }
+    const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: ending })
+    input.onchange = async () => { for (const file of input.files) await this.take(file) }
+    input.click()
+  }
+  async take(file) { await this.open(file.name, { bytes: new Uint8Array(await file.arrayBuffer()) }) }
+  /** What was dropped on the page. The browser only tells of it while it happens. */
+  async drop(items) {
+    const all = [...items].filter(x => x.kind === 'file').map(x => [x.getAsFileSystemHandle?.(), x.getAsFile()])
+    for (const [waits, file] of all) {
+      const handle = await waits?.catch?.(() => null)
+      if (handle?.kind === 'file') await this.open(handle.name, { handle })
+      else if (file) await this.take(file)
+    }
+  }
+  /** One from elsewhere, which `?open=` in the address names. What the browser keeps by that name already stays as it is. */
+  async fetch(url) {
+    const from = await fetch(url, { credentials: 'omit' })
+    if (!from.ok) throw new Error(from.statusText || from.status)
+    const bytes = new Uint8Array(await from.arrayBuffer()), text = new TextDecoder().decode(bytes)
+    const whole = decodeURIComponent(url.pathname.split('/').pop()), dot = whole.lastIndexOf('.')
+    let name = whole
+    for (let i = 2; ![null, text].includes(this.kept(name)); i++) name = `${whole.slice(0, dot)}-${i}${whole.slice(dot)}`
+    await this.open(name, { bytes })
+  }
+}
 
 class Page {
   /** What happened, until the program asks for it: the kind, the pad it is of, and a function that writes the rest. */
@@ -73,6 +209,10 @@ class Page {
   wantsScreen = false
   /** Whether a finger that drags holds the button, or only points: `Wishes.drags`. */
   drags = true
+  /** Whether something would be lost if the page were closed now: `Wishes.stays`. */
+  stays = false
+  /** What was copied last, here or elsewhere. */
+  clip = ''
   escaped = -Infinity
   /** A page that shows another one can have it out of sight. The game waits then. */
   isSeen = true
@@ -84,6 +224,7 @@ class Page {
     Object.assign(this, { host, program, canvas, says })
     // `bgpu.js` finds it by this.
     canvas.dataset.rawHandle = 1
+    this.desk = new Desk(name => this.tell(FILE_CAME, { 5: () => this.lend(name) }), this.gone.signal)
   }
 
   get memory() { return this.host.program.memory.buffer }
@@ -94,7 +235,20 @@ class Page {
     return new TextDecoder().decode(all.subarray(0, all.indexOf(0)))
   }
 
-  /** `words` are those of `Event` in `sdl.blood`, by their place: whole numbers, or `[x]` for one with a fraction. */
+  /** Puts a text into the memory of the program, with a zero at the end. */
+  give(text) {
+    const bytes = new TextEncoder().encode(text + '\0'), at = this.host.program.bve_page_alloc(bytes.length) >>> 0
+    new Uint8Array(this.memory, at, bytes.length).set(bytes)
+    return at
+  }
+  /** The same until the next one. */
+  lend(text) {
+    if (this.lent) this.host.program.bve_page_free(this.lent)
+    return this.lent = this.give(text)
+  }
+
+  /** `words` are those of `Event` in `sdl.blood`, by their place: whole numbers, `[x]` for one with a fraction, or a function that
+   * makes it once it is asked for. */
   tell(kind, words = {}, of = 0) { this.happened.push({ kind, words, of }) }
 
   press(place, down, up, words) {
@@ -151,8 +305,14 @@ class Page {
       // What goes with Cmd is for the browser, and on a Mac no page is told of what is let go meanwhile.
       if (e.metaKey) return this.letAllGo()
       const n = keyOf(e)
+      // What the person's own keyboard makes of it, if a text is written. AltGr is Control and Alt to some systems.
+      if (this.writes && [...e.key].length === 1 && (!(e.ctrlKey || e.altKey) || e.getModifierState('AltGraph'))) {
+        this.tell(TEXT_CAME, { 1: () => this.lend(e.key) })
+        e.preventDefault()
+      }
       if (n === undefined) return
-      if (!isOfBrowser(e)) e.preventDefault()
+      // The browser says what is pasted only if it can do that itself.
+      if (!isOfBrowser(e) && !(e.ctrlKey && e.code === 'KeyV')) e.preventDefault()
       if (n === ESCAPE) {
         // The page was told of it below already.
         if (e.timeStamp - this.escaped < 200) return
@@ -168,7 +328,7 @@ class Page {
     // Whatever is let go elsewhere, no one tells this page.
     on(window, 'blur', () => this.letAllGo())
     // No page can keep Ctrl+W from closing it, but it can have the person asked. Whoever leaves in another way means it.
-    on(window, 'beforeunload', e => { if (this.held.has('ControlLeft') || this.held.has('ControlRight')) e.preventDefault() })
+    on(window, 'beforeunload', e => { if (this.stays || this.held.has('ControlLeft') || this.held.has('ControlRight')) e.preventDefault() })
     // Most browsers keep the Escape that lets the mouse go to themselves, but it is how the person asks for the menu.
     on(document, 'pointerlockchange', e => {
       if (document.pointerLockElement) {
@@ -197,6 +357,11 @@ class Page {
     on(canvas, 'wheel', e => { this.tell(WHEEL, { 2: [-e.deltaY / [100, 3, 1][e.deltaMode]] }); e.preventDefault() })
     on(canvas, 'contextmenu', e => e.preventDefault())
     this.touch(on)
+    on(document, 'paste', e => { this.clip = e.clipboardData.getData('text/plain') })
+    on(window, 'dragover', e => e.preventDefault())
+    on(window, 'drop', e => { e.preventDefault(); this.desk.drop(e.dataTransfer.items) })
+    const asked = new URLSearchParams(location.search).get('open')
+    if (asked) this.desk.fetch(new URL(asked, location.href)).catch(e => alert(`${asked} cannot be opened: ${e.message}`))
 
     const pad = (p, kind) => { if (p?.mapping === 'standard') this.tell(kind, {}, p.index + 1) }
     on(window, 'gamepadconnected', e => pad(e.gamepad, PAD_CAME))
@@ -293,6 +458,17 @@ class Page {
         try { localStorage.setItem(this.text(name, n), this.text(text, length)) } catch { return 0 }
         return 1
       },
+      bve_page_look: (name, n) => {
+        const bytes = this.desk.look(this.text(name, n))
+        this.found = bytes ?? new Uint8Array()
+        return bytes ? bytes.length : -1
+      },
+      bve_page_write: (name, n, bytes, length) => (this.desk.write(this.text(name, n), new Uint8Array(this.memory, bytes >>> 0, length).slice()) ? 1 : 0),
+      bve_page_list: () => {
+        this.found = new TextEncoder().encode(this.desk.names().join('\n'))
+        return this.found.length
+      },
+      bve_page_pick: (ending, n) => { this.desk.pick(this.text(ending, n)) },
 
       __wasi_clock_time_get: (clock, _exactness, at) => {
         new DataView(this.memory).setBigUint64(at >>> 0, BigInt(Math.round((clock ? performance.now() : Date.now()) * 1e6)), true)
@@ -306,6 +482,7 @@ class Page {
 
       SDL_SetHint: (name, value) => {
         if (this.line(name) === 'BVE_FINGERS_DRAG') this.drags = this.line(value) === '1'
+        if (this.line(name) === 'BVE_STAYS') this.stays = this.line(value) === '1'
         return 1
       },
       SDL_InitSubSystem: () => 1,
@@ -320,6 +497,8 @@ class Page {
         this.measure()
         const e = this.happened.shift()
         if (!e) return 0
+        // Whatever has to be given room can move the memory.
+        for (const [i, x] of Object.entries(e.words)) if (typeof x === 'function') e.words[i] = x()
         const to = new DataView(this.memory, at >>> 0, 128)
         for (let i = 0; i < 128; i += 4) to.setUint32(i, 0, true)
         to.setUint32(0, e.kind, true)
@@ -367,6 +546,18 @@ class Page {
       SDL_WarpMouseInWindow() {},
       SDL_ShowCursor: () => { this.canvas.style.cursor = ''; return 1 },
       SDL_HideCursor: () => { this.canvas.style.cursor = 'none'; return 1 },
+      SDL_CreateSystemCursor: which => BigInt((which | 0) + 1),
+      SDL_SetCursor: which => { this.canvas.style.cursor = CURSORS[Number(which) - 1] ?? ''; return 1 },
+
+      SDL_SetWindowTitle: (_window, title) => { document.title = this.line(title); return 1 },
+      SDL_StartTextInput: () => { this.writes = true; return 1 },
+      SDL_StopTextInput: () => { this.writes = false; return 1 },
+      SDL_SetClipboardText: text => {
+        this.clip = this.line(text)
+        navigator.clipboard?.writeText(this.clip).catch(() => {})
+        return 1
+      },
+      SDL_GetClipboardText: () => BigInt(this.give(this.clip)),
 
       SDL_OpenGamepad: id => (this.pad(id) ? id : 0),
       SDL_CloseGamepad() {},

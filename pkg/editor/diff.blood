@@ -1,0 +1,119 @@
+/// What is different between texts, by lines, and how two changes of one text come together.
+namespace bve.editor
+
+/// Lines of one text, from the first to before the last, that are others in another text.
+@derive(Copy, Eq) struct Change { from: u64, to: u64, there: u64, until: u64 }
+
+/// More than so many pairs of lines are not compared: then all between the first and the last difference has changed.
+priv const MOST_PAIRS: u64 = 16_000_000
+
+/// All changes that make `b` of `a`, in order, with something that stays between any two of them.
+fn changes_of(a: [str], b: [str]) -> Vec<Change> {
+    let start: u64 = 0
+    while start < a.len() && start < b.len() && a[start] == b[start] { start += 1 }
+    let (n, m) = (a.len() - start, b.len() - start)
+    while n > 0 && m > 0 && a[start + n - 1] == b[start + m - 1] {
+        n -= 1
+        m -= 1
+    }
+    if n == 0 && m == 0 { return [] }
+    if n == 0 || m == 0 || n * m > MOST_PAIRS { return [Change { from: start, to: start + n, there: start, until: start + m }] }
+    // How many lines of the rest can stay, from each pair of places on.
+    let row = m + 1
+    let stay: Vec<u16> = Vec.filled((n + 1) * row, 0)
+    for k in 0..n {
+        let i = n - 1 - k
+        for l in 0..m {
+            let j = m - 1 - l
+            stay[i * row + j] = if a[start + i] == b[start + j] { stay[(i + 1) * row + j + 1] + 1 } else { std.num.max(stay[(i + 1) * row + j], stay[i * row + j + 1]) }
+        }
+    }
+    let out: Vec<Change> = []
+    let (i, j, open): (u64, u64, Option<(u64, u64)>) = (0, 0, .None)
+    while i < n || j < m {
+        if i < n && j < m && a[start + i] == b[start + j] {
+            if open is .Some((x, y)) { out.push(Change { from: start + x, to: start + i, there: start + y, until: start + j }) }
+            open = .None
+            i += 1
+            j += 1
+            continue
+        }
+        if open is .None { open = .Some((i, j)) }
+        if j == m || i < n && stay[(i + 1) * row + j] >= stay[i * row + j + 1] { i += 1 } else { j += 1 }
+    }
+    if open is .Some((x, y)) { out.push(Change { from: start + x, to: start + n, there: start + y, until: start + m }) }
+    out
+}
+
+/// Which line of `a` is which of `b`, both counted from 1: those that stay, and those that were changed to others at the same place.
+fn moved_lines(a: [str], b: [str]) -> Vec<(u64, u64)> {
+    let (out, i, j): (Vec<(u64, u64)>, u64, u64) = ([], 0, 0)
+    for c in changes_of(a, b) {
+        while i < c.from {
+            i += 1
+            j += 1
+            out.push((i, j))
+        }
+        for k in 0..std.num.min(c.to - c.from, c.until - c.there) { out.push((c.from + k + 1, c.there + k + 1)) }
+        i = c.to
+        j = c.until
+    }
+    while i < a.len() {
+        i += 1
+        j += 1
+        out.push((i, j))
+    }
+    out
+}
+/// The lines of `b` that are not in `a`, counted from 1.
+fn new_lines(a: [str], b: [str]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for c in changes_of(a, b) { for n in c.there..c.until { out.push(n + 1) } }
+    out
+}
+
+/// What came of putting two changes together: the lines, or those of `ours` where both changed the same.
+enum Merged { Lines(Vec<str>), Clash(Vec<u64>) }
+fn merge(base: [str], ours: [str], theirs: [str]) -> Merged {
+    let (mine, other) = (changes_of(base, ours), changes_of(base, theirs))
+    let (out, clash, at, i, j): (Vec<str>, Vec<u64>, u64, u64, u64) = ([], [], 0, 0, 0)
+    while i < mine.len() || j < other.len() {
+        let is_mine = j == other.len() || i < mine.len() && mine[i].from <= other[j].from
+        if i < mine.len() && j < other.len() && mine[i].from <= other[j].to && other[j].from <= mine[i].to {
+            let (a, b) = (mine[i], other[j])
+            if a.from != b.from || a.to != b.to || ours[a.there..a.until] != theirs[b.there..b.until] { for n in a.there..std.num.max(a.until, a.there + 1) { clash.push(n + 1) } }
+            // The one that ends first has met all that it can.
+            if a.to <= b.to { i += 1 } else { j += 1 }
+            if a.from == b.from && a.to == b.to {
+                for k in at..a.from { out.push(base[k].clone()) }
+                for k in a.there..a.until { out.push(ours[k].clone()) }
+                at = a.to
+                if a.to <= b.to { j += 1 } else { i += 1 }
+            }
+            continue
+        }
+        let c = if is_mine { mine[i] } else { other[j] }
+        for k in at..std.num.max(c.from, at) { out.push(base[k].clone()) }
+        for k in c.there..c.until { out.push(if is_mine { ours[k].clone() } else { theirs[k].clone() }) }
+        at = std.num.max(at, c.to)
+        if is_mine { i += 1 } else { j += 1 }
+    }
+    if !clash.is_empty() { return .Clash(clash) }
+    for k in at..base.len() { out.push(base[k].clone()) }
+    .Lines(out)
+}
+
+test "changes are found, and lines keep their numbers through them" {
+    let (a, b) = (["1", "2", "3", "4", "5"], ["1", "x", "3", "new", "4"])
+    assert changes_of(a, b) == [Change { from: 1, to: 2, there: 1, until: 2 }, Change { from: 3, to: 3, there: 3, until: 4 }, Change { from: 4, to: 5, there: 5, until: 5 }]
+    assert moved_lines(a, b) == [(1, 1), (2, 2), (3, 3), (4, 5)] && new_lines(a, b) == [2, 4] && changes_of(a, a).is_empty()
+}
+
+test "two changes come together unless they touch" {
+    let base = ["1", "2", "3", "4", "5"]
+    assert merge(base, ["0", "1", "2", "3", "4", "5"], ["1", "2", "3", "5"]) is .Lines(x) && x == ["0", "1", "2", "3", "5"]
+    assert merge(base, ["1", "a", "3", "4", "5"], ["1", "a", "3", "4", "b"]) is .Lines(x) && x == ["1", "a", "3", "4", "b"]
+    assert merge(base, ["1", "a", "3", "4", "5"], ["1", "b", "3", "4", "5"]) is .Clash(n) && n == [2]
+    // Next to each other nobody knows which comes first.
+    assert merge(base, ["1", "2", "x", "3", "4", "5"], ["1", "2", "y", "3", "4", "5"]) is .Clash(n) && n == [3]
+}

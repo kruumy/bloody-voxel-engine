@@ -1,0 +1,22 @@
+/// What a text comes to, and what a ray finds in it.
+namespace bve.editor
+
+priv fn made_by(text: str, n: u64) -> Vec<str> {
+    let m = boxes_of(text, n, [])
+    let out: Vec<str> = ["carved ${b.text()}" for b in m.carved]
+    for b in m.put { out.push("${m.palette.name_of(b.voxel)} ${b.text()}") }
+    out
+}
+test "a shape comes apart into boxes that make the same" {
+    let text = "color a FF0000\ncolor b 00FF00\nbox 0 0 0 3 1 1 a\npaint box 1 0 0 1 1 1 b\ncarve box 0 0 0 1 1 1\n"
+    assert made_by(text, 3) == ["a 0 0 0  3 1 1"] && made_by(text, 4) == ["b 1 0 0  1 1 1"] && made_by(text, 5) == ["carved 0 0 0  1 1 1"]
+}
+
+test "the ray finds the line, in a part too that has moved" {
+    let (t, meshes) = (Stage.new(), bve.render.Store.new())
+    t.take("color a FF0000\nbox 0 0 0 2 1 1 a\npart _b - 5 0 0\nmove 0 5 0 0\nmove 4 5 4 0\nbox 0 0 0 1 1 1 a\n", [], Set.new(), mut meshes)
+    t.dress(Set.new(), Set.new(), mut meshes)
+    assert t.cast(math.Vec3.new(1.5, 9.0, 0.5), math.Vec3.NEG_Y, 0.0) is .Some(h) && h.line == 2 && h.cell == [1, 0, 0] && (h.far - 8.0).abs() < 0.01 && h.part is .None
+    assert t.cast(math.Vec3.new(5.5, 9.0, 0.5), math.Vec3.NEG_Y, 2.0) is .Some(h) && h.line == 6 && h.part == .Some(0) && (h.far - 6.0).abs() < 0.01
+    assert t.whole(4.0).1 == math.Vec3.new(6.0, 5.0, 1.0)
+}

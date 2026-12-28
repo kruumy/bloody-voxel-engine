@@ -2,13 +2,16 @@
 namespace bve.platform
 
 /// Those that are no letters, digits or signs, by the number that SDL gives them.
-priv const NAMED: [(u32, bve.input.Key); 22] = [
+priv const NAMED: [(u32, bve.input.Key); 24] = [
     (0x08, .Backspace), (0x09, .Tab), (0x0D, .Enter), (0x1B, .Escape), (0x20, .Space), (0x7F, .Delete), (0x4000_0049, .Insert), (0x4000_004A, .Home), (0x4000_004B, .PageUp), (0x4000_004D, .End),
     (0x4000_004E, .PageDown), (0x4000_004F, .Right), (0x4000_0050, .Left), (0x4000_0051, .Down), (0x4000_0052, .Up), (0x4000_0058, .Enter), (0x4000_00E0, .Control), (0x4000_00E1, .Shift),
     (0x4000_00E2, .Alt), (0x4000_00E4, .Control), (0x4000_00E5, .Shift), (0x4000_00E6, .Alt),
+    // Command, on macOS.
+    (0x4000_00E3, .Control), (0x4000_00E7, .Control),
 ]
 
 fn key_of(n: u32) -> Option<bve.input.Key> {
+    if (n == 0x4000_00E3 || n == 0x4000_00E7) && !(std.os.target() is .MacOs) { return .None }
     for (x, key) in NAMED { if x == n { return .Some(key) } }
     if n >= 0x4000_003A && n <= 0x4000_0045 { return .Some(.F((n - 0x4000_0039).to_u8())) }
     if n >= 'a' && n <= 'z' { return .Some(.Char((n - 32).to_u8())) }

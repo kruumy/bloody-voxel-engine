@@ -35,6 +35,14 @@ fn play_script<G: Game, T: Tools<G>>(mut g: Running<G>, mut tools: T, move scrip
     let began = std.sys.Clock.now()
     while !script.is_over() {
         script.act(mut g.engine)
+        script.width = width.to_f32()
+        script.height = height.to_f32()
+        // A script has time of its own, whatever the inspector does to it.
+        let _ = tools.begin(mut script.hands, DT.to_f64(), DT.to_f64())
+        g.engine.desk.devices = tools.left_of(script.hands)
+        g.engine.desk.width = script.width
+        g.engine.desk.height = script.height
+        script.settle()
         let cost = Cost {}
         advance(mut g, mut cost)
         all.step += cost.step
@@ -44,8 +52,16 @@ fn play_script<G: Game, T: Tools<G>>(mut g: Running<G>, mut tools: T, move scrip
             slowest = took
             slowest_at = step
         }
+        g.engine.desk.serve()
         tools.stepped(mut g)
         for x in g.engine.sound.mix(frames) { heard.push(x) }
+        if tools.is_asked() {
+            scene.clear()
+            scene.width = width.to_f32()
+            scene.height = height.to_f32()
+            show(mut g, mut tools, mut scene, 1.0)
+            tools.show(mut g, mut scene, "step $step")
+        }
         while script.look(mut g, mut tools, step) is .Some(want) {
             if want is .Sound(name) {
                 script.keep_sound(name, heard, step)?

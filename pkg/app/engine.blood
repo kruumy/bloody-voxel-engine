@@ -21,6 +21,8 @@ pub struct Engine {
     pub aspect: f32 = 1.78
     /// How many seconds each of the last pictures took, or 0 without a window.
     pub pace: f32 = 0.0
+    /// For programs that are no games.
+    pub desk: Desk = Desk {}
     /// What [[Engine.save]] was given, until it is written.
     pub unsaved: Option<str> = .None
 }

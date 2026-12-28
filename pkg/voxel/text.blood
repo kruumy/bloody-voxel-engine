@@ -61,9 +61,24 @@ priv fn hex_of(color: u32) -> str {
     out
 }
 
-/// A line for each box, from below to above. A box goes on along x first, then z, then y, for as long as all of it is the same.
+/// A line for each box.
 priv fn Grid.write_boxes(g: Grid, mut colors: Map<u16, u64>, mut out: str) {
-    let .Some((low, high)) = g.bounds() else { return }
+    for b in g.boxes() {
+        let number = colors.lookup(b.voxel) ?? colors.len() + 1
+        colors.insert(b.voxel, number)
+        out.push("box ${b.text()}  c$number\n")
+    }
+}
+
+/// Voxels that are all the same.
+@derive(Copy, Eq) pub struct Box { pub from: [i32; 3], pub size: [i32; 3], pub voxel: u16 }
+/// As a sculpture has it, without its material.
+pub fn Box.text(b: Box) -> str { "${b.from[0]} ${b.from[1]} ${b.from[2]}  ${b.size[0]} ${b.size[1]} ${b.size[2]}" }
+
+/// All that is in a grid, from below to above. A box goes on along x first, then z, then y, for as long as all of it is the same.
+pub fn Grid.boxes(g: Grid) -> Vec<Box> {
+    let out: Vec<Box> = []
+    let .Some((low, high)) = g.bounds() else { return out }
     let left = g.clone()
     for y in low[1]..high[1] + 1 {
         for z in low[2]..high[2] + 1 {
@@ -82,12 +97,11 @@ priv fn Grid.write_boxes(g: Grid, mut colors: Map<u16, u64>, mut out: str) {
                     }
                 }
                 for j in y..y + size[1] { for k in z..z + size[2] { for i in x..x + size[0] { left.set(i, j, k, AIR) } } }
-                let number = colors.lookup(voxel) ?? colors.len() + 1
-                colors.insert(voxel, number)
-                out.push("box $x $y $z  ${size[0]} ${size[1]} ${size[2]}  c$number\n")
+                out.push(Box { from: [x, y, z], size, voxel })
             }
         }
     }
+    out
 }
 priv fn Grid.is_all(g: Grid, from: [i32; 3], size: [i32; 3], voxel: u16) -> bool {
     for y in from[1]..from[1] + size[1] { for z in from[2]..from[2] + size[2] { for x in from[0]..from[0] + size[0] { if g.at(x, y, z) != voxel { return false } } } }

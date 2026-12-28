@@ -1,0 +1,255 @@
+// What the editor has to be able to do. It is played with a picture of 1280 by 720, from the root of the repository:
+//   sculpt play pkg/editor/check/check.track out/editor 1280x720
+0 !copy pkg/editor/check/lantern.sculpt out/editor/lantern.sculpt
++0 !tell open out/editor/lantern.sculpt
++0 !until voxels > 0 60
++5 !expect faults = 0
++0 !expect is_dirty = 0
++0 !shot open
+
+// A click takes the line that made the voxel: the post.
++0 !tell look 35 28 30
++2 !point 618 300
++1 !tap mouse.left
++3 !expect line = box_0_3_0_1_9_1_iron
++0 !shot clicked
+
+// Its arrows move it, and nothing else of the text changes.
++0 !tell choose 20
++3 !shot grips
++0 !point 514 349
++1 !press mouse.left
++1 !point 514 335
++1 !point 514 315
++1 !release mouse.left
++3 !expect line = ball_-2.5_2.5_2.5_2_1.5_2_leaf
++0 !expect is_dirty = 1
++0 !expect undo = a_pull
++0 !tap ctrl+z
++3 !expect is_dirty = 0
+
+// A number is dragged, and another is written.
++0 !point 1060 233
++1 !press mouse.left
++1 !point 1066 233
++1 !point 1072 233
++1 !release mouse.left
++2 !expect line = ball_-2.5_1_2.5_3_1.5_2_leaf
++0 !point 1145 181
++1 !tap mouse.left
++3 !type +4
++2 !tap enter
++3 !expect line = ball_-2.5_5_2.5_3_1.5_2_leaf
++0 !tap ctrl+z
++2 !tap ctrl+z
++3 !expect is_dirty = 0
+
+// Nothing is undone while something is pulled, for the lines would be others then.
++0 !point 514 349
++1 !press mouse.left
++1 !point 514 335
++1 !tap ctrl+z
++1 !point 514 315
++1 !release mouse.left
++3 !expect undo = a_pull
++0 !expect line = ball_-2.5_2.5_2.5_2_1.5_2_leaf
++0 !tap ctrl+z
++3 !expect is_dirty = 0
+
+// What is written goes to its own line, although the click that ends it chooses another. Between the tools a click does nothing.
++0 !tell choose 22
++2 !shot mark
++0 !point 1180 129
++1 !tap mouse.left
++3 !type bush
++2 !point 120 243
++1 !tap mouse.left
++4 !expect chosen = 18
++0 !expect undo = a_value
++0 !point 405 552
++1 !tap mouse.left
++3 !expect chosen = 18
++0 !tell choose 22
++2 !expect line = mark_bush_5.5_8_0.5_reach=9
++0 !tap ctrl+z
++3 !expect is_dirty = 0
++0 !tell choose 20
+
+// It is saved as well while it is still being written.
++0 !point 1145 316
++1 !tap mouse.left
++3 !type a hedge
++2 !tap ctrl+s
++4 !expect undo = a_note
++0 !until is_dirty = 0 90
++0 !tap ctrl+z
++3 !expect is_dirty = 1
++0 !tap ctrl+s
++0 !until is_dirty = 0 90
+
+// A shape becomes voxels, and one of them is carved with the brush.
++0 !tap x
++5 !expect lines > 41
++0 !expect voxels = 216
++0 !tap e
++2 !point 500 380
++2 !shot brush
++0 !press mouse.left
++2 !point 520 385
++2 !release mouse.left
++5 !expect voxels < 216
++0 !shot carved
++0 !tap ctrl+z
++2 !tap ctrl+z
++4 !expect is_dirty = 0
+
+// Shapes are drawn: a box on the ground, and it can be pulled at once.
++0 !tap 1
++2 !point 420 490
++1 !press mouse.left
++2 !point 400 500
++2 !point 360 510
++2 !shot drawing
++0 !release mouse.left
++5 !shot drawn
++0 !expect lines = 41
++0 !expect chosen = 23
++0 !tap ctrl+z
++3 !expect is_dirty = 0
+
+// An agent changes the file. With nothing to lose it is there at once, and what is chosen stays so.
++0 !tell choose 20
++0 !copy pkg/editor/check/agent.sculpt out/editor/lantern.sculpt
++0 !until voxels != 216 90
++0 !expect is_dirty = 0
++0 !expect clash = none
++0 !expect line = ball_-2.5_1_2.5_2_1.5_2_leaf
++3 !shot followed
++0 !expect undo = a_change_from_outside
+
+// With changes that are not saved it asks. Both changed other lines, so they can be put together.
++0 !tap right
++3 !expect is_dirty = 1
++0 !copy pkg/editor/check/lantern.sculpt out/editor/lantern.sculpt
++0 !until clash = merges 90
++2 !shot asked
++0 !point 830 445
++1 !tap mouse.left
++4 !expect clash = none
++0 !expect voxels < 254
++0 !expect is_dirty = 1
++0 !tell choose 20
++2 !expect line = ball_-1.5_1_2.5_2_1.5_2_leaf
+// It is saved over what was merged, and the file is what is seen.
++0 !tap ctrl+s
++0 !until is_dirty = 0 90
+
+// Both change the same line: then one of them has to go. What is lost can still be undone.
++0 !tap right
++2 !copy pkg/editor/check/lantern.sculpt out/editor/lantern.sculpt
++0 !until clash = overlaps 90
++2 !shot overlaps
++0 !tap ctrl+s
++2 !expect clash = overlaps
++0 !tell answer reload
++3 !expect line = ball_-2.5_1_2.5_2_1.5_2_leaf
++0 !expect is_dirty = 0
++0 !tap ctrl+z
++3 !expect line = ball_-0.5_1_2.5_2_1.5_2_leaf
++0 !tap ctrl+y
++3 !expect is_dirty = 0
+
+// What is being written when the file changes goes into its line first.
++0 !tell choose 20
++1 !tap enter
++2 !type box 0 0 0 1 1 1 iron
++2 !copy pkg/editor/check/agent.sculpt out/editor/lantern.sculpt
++0 !until clash = merges 90
++0 !tell answer merge
++3 !expect line = box_0_0_0_1_1_1_iron
++0 !tap ctrl+s
++0 !until is_dirty = 0 90
++0 !copy pkg/editor/check/lantern.sculpt out/editor/lantern.sculpt
++0 !until line = ball_-2.5_1_2.5_2_1.5_2_leaf 90
++0 !expect is_dirty = 0
+
+// A line can be told to an agent.
++0 !tap c
++2 !expect copied = lantern.sculpt:20_ball_-2.5_1_2.5__2_1.5_2__leaf
+
+// Parts move: at another frame a place is written down, and then pulled along the time.
++0 !tell choose 24
++0 !tell frame 4
++2 !tap k
++3 !expect line = move_4_5.5_12_0.5
++0 !shot moved
++0 !tap ctrl+z
++2 !tap space
++30 !expect frame > 0
++0 !tap space
+
+// The text itself, a line of which is written anew.
++0 !tell choose 18
++0 !tap u
++3 !shot source
++0 !tap enter
++2 !type box 0 3 0 2 9 1 brass
++2 !tap enter
++4 !expect line = box_0_3_0_2_9_1_brass
++0 !expect faults = 0
++0 !tap enter
++2 !type wobble 1
++2 !tap enter
++4 !expect faults = 1
++0 !shot wrong
++0 !tap ctrl+z
++2 !tap ctrl+z
++2 !tap u
+
+// A color is changed, and another name of it goes to all lines.
++2 !point 1130 456
++1 !tap mouse.left
++3 !point 1110 430
++1 !press mouse.left
++1 !release mouse.left
++3 !shot tint
++0 !expect undo = a_color
++0 !point 1100 268
++1 !tap mouse.left
++2 !type flame
++2 !tap enter
++3 !expect undo = a_name
++0 !expect faults = 0
++0 !shot renamed
++0 !tap ctrl+z
++2 !tap ctrl+z
++3 !expect is_dirty = 0
++0 !point 1251 268
++1 !tap mouse.left
+
+// A piece is opened alone, and stamped.
++2 !tell choose 15
++0 !tap escape
++0 !point 62 123
++1 !tap mouse.left
++2 !tap mouse.left
++4 !expect focus = foot
++0 !expect voxels = 5
++0 !shot alone
++0 !tap escape
++2 !tap escape
++4 !expect focus = none
++0 !tap 8
++0 !tell look 35 28 30
++2 !point 420 500
++2 !tap mouse.left
++4 !shot stamped
++0 !facts
+
+// What stands before everything else.
++0 !tap ctrl+o
++30 !shot opening
++0 !tap escape
++2 !tap f1
++2 !shot keys
++0 !tap f1

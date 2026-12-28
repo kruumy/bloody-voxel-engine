@@ -48,7 +48,7 @@ pub fn wav(samples: [f32]) -> Vec<u8> {
 pub fn sample16(x: f32) -> u16 { (x.clamp(-1.0, 1.0) * 32767.0).to_i16().to_u16() }
 
 /// A WAV file with whole numbers, of which `bits` says how long each is.
-priv fn file_of(channels: u16, rate: u32, bits: u16, body: [u8]) -> Vec<u8> {
+fn file_of(channels: u16, rate: u32, bits: u16, body: [u8]) -> Vec<u8> {
     let out = std.bytes.of_str("RIFF")
     let (long, frame) = (body.len().to_u32(), channels * (bits / 8))
     out.push_u32_le(36 + long + long % 2)
@@ -62,37 +62,4 @@ priv fn file_of(channels: u16, rate: u32, bits: u16, body: [u8]) -> Vec<u8> {
     for b in body { out.push(b) }
     if long % 2 == 1 { out.push(0) }
     out
-}
-
-test "what was written is read again, with both of its sides" {
-    let s: Vec<f32> = []
-    for i in 0..100u64 { for side in [0.5f32, -0.25] { s.push(side * i.to_f32() / 100.0) } }
-    let back = read_wav(wav(s))?
-    assert back.is_stereo && back.samples.len() == 200
-    assert (back.samples[160] - 0.4).abs() < 0.001 && (back.samples[161] + 0.2).abs() < 0.001
-}
-
-test "a file of another rate is as long and as high as it was" {
-    for (channels, rate) in [(1u16, 24000u32), (2, 24000), (2, 44100), (1, 96000), (6, 44100)] {
-        // A tenth of a second at 440 Hz: the last channel has it the other way up, if there are two.
-        let body: Vec<u8> = []
-        for i in 0..rate.to_u64() / 10 {
-            let x = sine(i.to_f32() / rate.to_f32(), 440.0) * 0.5
-            for c in 0..channels { body.push_u16_le(sample16(if channels == 2 && c == 1 { -x } else { x })) }
-        }
-        let w = read_wav(file_of(channels, rate, 16, body))?
-        let wide: u64 = if w.is_stereo { 2 } else { 1 }
-        assert w.is_stereo == (channels == 2) && w.samples.len() == 4800 * wide
-        // At its ends there is nothing to go by.
-        for i in 100..4700u64 {
-            let x = sine(i.to_f32() / RATE.to_f32(), 440.0) * 0.5
-            assert (w.samples[i * wide] - x).abs() < 0.002 && (!w.is_stereo || (w.samples[i * wide + 1] + x).abs() < 0.002)
-        }
-    }
-}
-
-test "small numbers are read, and what is no file is refused" {
-    let small = read_wav(file_of(1, RATE, 8, [128u8, 192, 0]))?
-    assert !small.is_stereo && small.samples == [0.0, 0.5, -1.0]
-    assert (try read_wav(std.bytes.of_str("no wave"))) is .Err(_)
 }

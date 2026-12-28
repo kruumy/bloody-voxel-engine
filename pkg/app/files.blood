@@ -18,7 +18,8 @@ fn make_folder_of(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let folder = std.path.parent_in(std.path.host_flavor(), path) ?? ""
     if !folder.is_empty() { std.sys.Fs.make_dir_all(folder)? }
 }
-fn write(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Trouble } {
+/// Writes a file, and makes the folder that it is in.
+pub fn write(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Trouble } {
     try {
         make_folder_of(path)?
         std.sys.Fs.write(path, bytes)?
@@ -94,7 +95,7 @@ struct Saves {
 priv const PAUSE: u64 = 10000000000
 
 /// Where that is kept: on the disk, or by the browser.
-priv bundle Shelf = { std.sys.Fs, bve.page.Page }
+bundle Shelf = { std.sys.Fs, bve.page.Page }
 
 /// What was kept at a path, if anything was.
 priv fn kept(path: str) -> Option<Vec<u8>> needs { Shelf } fails { std.sys.IoError } {

@@ -90,6 +90,8 @@ fn show<G: Game, T: Tools<G>>(mut g: Running<G>, mut tools: T, mut s: bve.render
     pub is_synced: bool = true
     pub quality: bve.render.Quality = bve.render.Quality {}
     pub is_over: bool = false
+    /// Whether it stays when somebody closes the window, and asks first: see `Desk.is_closing`.
+    pub stays: bool = false
 }
 
 pub struct Setup {
