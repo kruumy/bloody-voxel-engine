@@ -5,4 +5,5 @@
 +120 !shot bleeds
 +0 !expect wounds > 8
 +0 !until wounds = 0 4000
++0 !shot heals
 +0 !expect afloat > 0

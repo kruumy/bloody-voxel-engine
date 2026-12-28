@@ -20,14 +20,3 @@ for (const list of document.querySelectorAll('[role="tablist"]')) {
   });
   show(tabs[0]);
 }
-
-for (const line of document.querySelectorAll(".command")) {
-  const button = document.createElement("button");
-  button.textContent = "copy";
-  button.addEventListener("click", async () => {
-    await navigator.clipboard.writeText(line.querySelector("code").textContent);
-    button.textContent = "copied";
-    setTimeout(() => { button.textContent = "copy"; }, 1500);
-  });
-  line.append(button);
-}
