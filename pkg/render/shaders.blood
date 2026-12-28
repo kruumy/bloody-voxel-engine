@@ -8,13 +8,13 @@ struct Lamp {
     at: vec4<f32>,       // and its reach
     color: vec4<f32>,    // and nothing
     way: vec4<f32>,      // along its cone, so long that with the last it goes from 0 at the edge to 1 where all of the light is
-    pictures: vec2<u32>, // which one each of its six sides has, 8 bits each: 255 is none
+    pictures: vec2<u32>, // which one each of its six sides has, 10 bits each, and three in each number: 1023 is none
     shade: vec2<f32>,    // how much of its shadows there is, and how wide a pixel of a picture is at a distance of 1
 };
 struct World {
     view_proj: mat4x4<f32>,
     from_clip: mat4x4<f32>,
-    shadow_proj: array<mat4x4<f32>, 67>, // of the three pictures of the sun, and then of those of lamps
+    shadow_proj: array<mat4x4<f32>, 771>, // of the three pictures of the sun, and then of those of lamps
     eye: vec4<f32>,        // and the time
     sun: vec4<f32>,        // the way to what throws the shadows, and how strong the light of the sky is
     sun_color: vec4<f32>,  // of that, and how strong the bloom is
@@ -265,11 +265,13 @@ fn lamp_shadow(k: u32, place: vec3<f32>, n: vec3<f32>, far: f32, many: f32) -> f
     let a = abs(to);
     var side = select(4u, 5u, to.z < 0.0);
     if (a.x >= a.y && a.x >= a.z) { side = select(0u, 1u, to.x < 0.0); } else if (a.y >= a.z) { side = select(2u, 3u, to.y < 0.0); }
-    let i = (w.lamps[k].pictures[side / 4u] >> (side % 4u * 8u)) & 255u;
-    if (i == 255u) { return 1.0; }
+    let i = (w.lamps[k].pictures[side / 3u] >> (side % 3u * 10u)) & 1023u;
+    if (i == 1023u) { return 1.0; }
     let p = w.shadow_proj[i + 3u] * vec4<f32>(at, 1.0);
-    let texel = 1.0 / vec2<f32>(textureDimensions(lamp_shadows));
-    let uv = (vec2<f32>(f32(i % 8u), f32(i / 8u)) + p.xy / p.w * vec2<f32>(0.5, -0.5) + 0.5) * w.wind.w * texel;
+    let size = textureDimensions(lamp_shadows);
+    let texel = 1.0 / vec2<f32>(size);
+    let row = size.x / u32(w.wind.w);
+    let uv = (vec2<f32>(f32(i % row), f32(i / row)) + p.xy / p.w * vec2<f32>(0.5, -0.5) + 0.5) * w.wind.w * texel;
     return mix(1.0, shone_on(lamp_shadows, uv, 0, p.z / p.w, texel, hard), much);
 }
 

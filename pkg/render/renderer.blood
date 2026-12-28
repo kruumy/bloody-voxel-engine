@@ -97,14 +97,19 @@ priv fn Grown.fit(mut r: Grown, d: bgpu.Device, size: u64, keeps: bool) -> bool 
     /// How many pixels each picture is wide that a lamp with [[Light.shadows]] has, from 16 to 1024.
     pub lamp_shadows: u32 = 512
     /// How many of these there can be, up to [[LAMP_PICTURES]]. The nearest lamps have them, up to six each: all others shine without
-    /// shadows, and with 0 all do.
+    /// shadows, and with 0 all do. All of them have to fit into one picture of 8192 by 8192 pixels: there is room for 256 that are 512
+    /// wide, and for all if they are 256 wide or less.
     pub lamp_pictures: u32 = 32
     /// How many pixels the world is drawn with for one of the picture, each way. What is flat is always as sharp as the screen.
     pub scale: f32 = 1.0
 }
 
 /// How wide the pictures of lamps are, and how many there can be.
-fn Quality.lamp_sizes(q: Quality) -> (u32, u32) { (std.num.clamp(q.lamp_shadows, 16, 1024), std.num.min(q.lamp_pictures, LAMP_PICTURES.to_u32())) }
+fn Quality.lamp_sizes(q: Quality) -> (u32, u32) {
+    let wide = std.num.clamp(q.lamp_shadows, 16, 1024)
+    let row = WIDEST / wide
+    (wide, std.num.min(q.lamp_pictures, std.num.min(LAMP_PICTURES.to_u32(), row * row)))
+}
 /// How wide the pictures of the sun are for a look, on a picture of this size: all that `shadows` allows if they are smooth, and half
 /// of that, or half of the half, if it is enough for each square that can be seen.
 pub fn Quality.shadow_width(q: Quality, l: Look, width: f32, height: f32) -> u32 {
@@ -146,7 +151,8 @@ pub fn Quality.shadow_width(q: Quality, l: Look, width: f32, height: f32) -> u32
 /// Pictures of how far away things are, one above another.
 priv struct Shadows { width: u32, height: u32, all: bgpu.TextureView, views: Vec<bgpu.TextureView> }
 /// Pictures of lamps in a row. All of them are side by side in one, which one pass can draw.
-priv const ROW: u32 = 8
+/// This is how wide and how high that can be on every GPU.
+priv const WIDEST: u32 = 8192
 
 /// The pipelines that a shader of the game has a part in.
 @derive(Copy) priv struct Worldly { shadow: bgpu.RenderPipeline, wipe: bgpu.RenderPipeline, solid: bgpu.RenderPipeline, water: bgpu.RenderPipeline, puff: bgpu.RenderPipeline, sky: bgpu.RenderPipeline, tone: bgpu.RenderPipeline }
@@ -417,7 +423,7 @@ priv fn Renderer.fit_shadows(mut r: Renderer, d: bgpu.Device, s: Scene) needs { 
     let q = r.quality
     let width = q.shadow_width(s.look, r.width.to_f32(), r.height.to_f32())
     let (wide, many) = q.lamp_sizes()
-    let (across, down) = (wide * std.num.min(many, ROW), wide * ((many + ROW - 1) / ROW))
+    let (across, down) = (wide * std.num.min(many, WIDEST / wide), wide * ((many + WIDEST / wide - 1) / (WIDEST / wide)))
     let is_same = many == 0 || across == r.lamps.width && down == r.lamps.height || !s.has_shady_lamp()
     if width == r.shadows.width && is_same { return }
     if width != r.shadows.width { std.mem.replace(mut r.shadows, make_shadows(d, width, width, 3)).drop(d) }
@@ -668,11 +674,12 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
         // The others stay as they are.
         let pass = e.begin_render_pass(label: "shadows of lamps", timestamp_writes: stamps(watch, 0, false, true), color_attachments: [], depth_stencil_attachment: .Some(.{ view: r.lamps.views[0], depth_ops: .Some(.{ load: .Load }) }))
         let wide = r.quality.lamp_sizes().0
+        let row = r.lamps.width / wide
         let before: u64 = 0
         for all in r.order.draws { before += all.len() }
         for x in r.order.redraws {
             let k = x.picture.to_u32()
-            pass.set_viewport((k % ROW * wide).to_f32(), (k / ROW * wide).to_f32(), wide.to_f32(), wide.to_f32(), 0.0, 1.0)
+            pass.set_viewport((k % row * wide).to_f32(), (k / row * wide).to_f32(), wide.to_f32(), wide.to_f32(), 0.0, 1.0)
             pass.set_pipeline(r.worldly.wipe)
             pass.draw(0..3)
             pass.set_pipeline(r.worldly.shadow)

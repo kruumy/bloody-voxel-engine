@@ -32,8 +32,8 @@ fn Scene.has_shady_lamp(s: Scene) -> bool { s.lights.any({ l => l.shadows }) }
 
 /// How many lights shine at once. Each thing has a bit for each of them.
 pub const LIGHTS: u64 = 128
-/// How many pictures lights can have at most.
-pub const LAMP_PICTURES: u64 = 64
+/// How many pictures lights can have at most: as many as all of them take if they shine all around.
+pub const LAMP_PICTURES: u64 = LIGHTS * 6
 
 /// A ball around what a cone lights, by the cosine of half its angle.
 priv fn cone_ball(at: math.Vec3, way: math.Vec3, reach: f32, cos: f32) -> (math.Vec3, f32) {
@@ -85,8 +85,8 @@ priv const SIDES: [(math.Vec3, math.Vec3); 6] = [(math.Vec3.X, math.Vec3.Y), (ma
 priv const CORNER: f32 = 0.57735
 /// So many pixels at each edge of a picture are seen by the one beside it too, so that soft edges go on across.
 priv const SHARED: f32 = 2.0
-/// For a side without a picture, on which nothing throws a shadow.
-const BARE: u32 = 255
+/// For a side without a picture, on which nothing throws a shadow. The number of a picture takes ten bits.
+const BARE: u32 = 1023
 
 /// What a light sees to one side, or all of it if it has a cone.
 struct Side { lamp: u64, nth: u64, space: Space, proj: math.Mat4, mark: u64, casters: Vec<Caster> = [] }
@@ -247,17 +247,15 @@ priv fn Order.settle(mut o: Order, eye: math.Vec3, next: f32, q: Quality) {
         end = to
     }
     o.frame += 1
+    let has: Map<u64, u64> = Map.new()
+    for k in 0..most { has.insert(o.pictures[k].mark, k) }
     let is_new: Vec<u64> = []
-    for i in 0..end {
-        let found = for k in 0..most {
-            if o.pictures[k].mark == sides[i].mark && o.pictures[k].used != o.frame { break k }
-        } else { most }
-        if found < most { o.give(sides[i], found) } else { is_new.push(i) }
-    }
-    for i in is_new {
-        // The one that nobody looked at for longest: whoever looks back finds the others as they were.
-        let k: u64 = 0
-        for j in 1..most { if o.pictures[j].used < o.pictures[k].used { k = j } }
+    for i in 0..end { if has.lookup(sides[i].mark) is .Some(k) { o.give(sides[i], k) } else { is_new.push(i) } }
+    // Those that nobody looked at for longest go first: whoever looks back finds the others as they were.
+    let free: Vec<u64> = if is_new.is_empty() { [] } else { [k for k in 0..most if o.pictures[k].used != o.frame] }
+    free.sort_by_key({ k => o.pictures[k].used })
+    for n in 0..is_new.len() {
+        let (i, k) = (is_new[n], free[n])
         o.give(sides[i], k)
         o.pictures[k].mark = sides[i].mark
         o.pictures[k].proj = sides[i].proj
@@ -270,8 +268,8 @@ priv fn Order.give(mut o: Order, x: Side, picture: u64) {
     o.pictures[picture].used = o.frame
     // A cone has the same one wherever the shader looks.
     let of = o.shades[x.lamp].pictures
-    if o.lights[x.lamp].cone > 0.0 { of = [picture.to_u32() * 0x01010101; 2] } else {
-        let (word, bit) = (x.nth / 4, (x.nth % 4 * 8).to_u32())
+    if o.lights[x.lamp].cone > 0.0 { of = [picture.to_u32() * 0x00100401; 2] } else {
+        let (word, bit) = (x.nth / 3, (x.nth % 3 * 10).to_u32())
         of[word] = of[word] & ~(BARE << bit) | picture.to_u32() << bit
     }
     o.shades[x.lamp].pictures = of
@@ -298,15 +296,31 @@ test "a lamp has a picture for each side that something throws a shadow on, and 
     s.arrange(100, mut o)
     // To the right and below.
     assert o.redraws.len() == 2 && o.redraws.all({ r => r.casters.len() == 1 && r.draws.len() == 1 })
-    assert o.shades[0].much == 1.0 && o.shades[0].pictures == [0x01FFFF00, 0xFFFFFFFF]
+    assert o.shades[0].much == 1.0 && o.shades[0].pictures == [0xFFFFFC00, 0xFFFFFC01]
     s.arrange(100, mut o)
-    assert o.redraws.is_empty() && o.shades[0].pictures == [0x01FFFF00, 0xFFFFFFFF]
+    assert o.redraws.is_empty() && o.shades[0].pictures == [0xFFFFFC00, 0xFFFFFC01]
     // Another one to the right: the picture of what is below stays.
     s.cube(math.Transform.from_translation(math.Vec3.new(5.0, 0.0, -10.0)))
     s.arrange(100, mut o)
     assert o.redraws.len() == 1 && o.redraws[0].casters.len() == 2
     s.arrange(100, mut o, Quality { lamp_pictures: 1 })
     assert o.shades[0].much == 0.0 && o.shades[0].pictures == [0xFFFFFFFF; 2]
+}
+
+test "all lamps there can be have shadows to all sides at once, and none is drawn again while nothing moves" {
+    let (s, o) = (Scene {}, Order {})
+    for i in 0..LIGHTS {
+        let at = math.Vec3.new((i % 16).to_f32() * 4.0 - 30.0, (i / 16).to_f32() * 4.0 - 14.0, -60.0)
+        for (way, _) in SIDES { s.cube(math.Transform.from_scale_rotation_translation(math.Vec3.splat(0.1), math.Quat.IDENTITY, at.add(way))) }
+        s.light(Light { at, reach: 1.5, shadows: true })
+    }
+    let q = Quality { lamp_shadows: 128, lamp_pictures: 768 }
+    s.arrange(1000, mut o, q)
+    assert o.redraws.len() == LAMP_PICTURES && o.shades.all({ x => x.much == 1.0 })
+    let seen: Set<u32> = Set.new()
+    for x in o.shades { for word in x.pictures { for k in 0..3u32 { assert seen.insert(word >> k * 10 & BARE) } } }
+    s.arrange(1000, mut o, q)
+    assert o.redraws.is_empty()
 }
 
 test "a cone has one picture and lights only what is in it, and what throws no shadow is in none" {
