@@ -98,6 +98,8 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mu
                 r.resize(device, width, height)
             }
         }
+        g.engine.pace = pace.to_f32()
+        g.engine.aspect = config.width.to_f32() / config.height.to_f32()
         let wishes = g.game.wishes()
         if wishes.is_over { break }
         let present_mode: bgpu_types.PresentMode = if wishes.is_synced { .AutoVsync } else { .AutoNoVsync }

@@ -28,7 +28,7 @@ export async function run(program, Host, canvas, says) {
 
 /** The numbers that SDL gives to what happens. */
 const KEY_DOWN = 0x300, KEY_UP = 0x301, MOUSE_MOVED = 0x400, BUTTON_DOWN = 0x401, BUTTON_UP = 0x402, WHEEL = 0x403, RESIZED = 0x207, PAD_CAME = 0x653, PAD_WENT = 0x654, SPEAKER_CAME = 0x1100
-const INPUT_FOCUS = 0x200n
+const MINIMIZED = 0x40n, INPUT_FOCUS = 0x200n
 const ESCAPE = 0x1b
 
 /** The numbers that SDL gives to keys, by where they are. A letter that is typed goes before that: see `keyOf`. */
@@ -48,6 +48,11 @@ const keyOf = e => (/^[a-z]$/i.test(e.key) ? e.key.toLowerCase().charCodeAt(0) :
 /** What the browser does with these is worth more than what a game could. Ctrl is a button of games like any other. */
 const isOfBrowser = e => (e.ctrlKey && (e.shiftKey || e.code === 'KeyR')) || ['F5', 'F11', 'F12'].includes(e.code)
 
+/** A finger that went no farther than this, in points, only tapped. */
+const TAP = 8
+/** How much closer or farther apart two fingers come, in points, for a line of the wheel. */
+const PINCH = 24
+
 /** The longest that browsers let a pad shake at once, in milliseconds. */
 const SHAKE = 5000
 
@@ -65,6 +70,9 @@ class Page {
   wantsMouse = false
   wantsScreen = false
   escaped = -Infinity
+  /** A page that shows another one can have it out of sight. The game waits then. */
+  isSeen = true
+  whenSeen = Promise.withResolvers()
   found = new Uint8Array()
   gone = new AbortController()
 
@@ -103,10 +111,10 @@ class Page {
     this.tell(RESIZED, { 0: width, 1: height })
   }
 
-  /** Asks for what the game wants and does not have yet. Browsers of phones may have neither. */
-  ask() {
+  /** Asks for what the game wants and does not have yet. Browsers of phones may have neither, and fingers need no mouse. */
+  ask(hasMouse = true) {
     const never = () => {}
-    if (this.wantsMouse && document.pointerLockElement !== this.canvas) {
+    if (hasMouse && this.wantsMouse && document.pointerLockElement !== this.canvas) {
       // Without the acceleration of the system, where that can be.
       Promise.resolve(this.canvas.requestPointerLock?.({ unadjustedMovement: true })).catch(e => { if (e.name === 'NotSupportedError') return this.canvas.requestPointerLock() }).catch(never)
     }
@@ -125,6 +133,13 @@ class Page {
   open() {
     const { canvas } = this, on = (at, name, f) => at.addEventListener(name, f, { signal: this.gone.signal, passive: false })
     this.measure()
+    const sight = new IntersectionObserver(all => {
+      this.isSeen = all.at(-1).isIntersecting
+      if (this.isSeen) this.whenSeen.resolve()
+      else this.whenSeen = Promise.withResolvers()
+    })
+    sight.observe(canvas)
+    this.gone.signal.addEventListener('abort', () => sight.disconnect())
 
     const key = e => {
       // What goes with Cmd is for the browser, and on a Mac no page is told of what is let go meanwhile.
@@ -146,8 +161,8 @@ class Page {
     })
     // Whatever is let go elsewhere, no one tells this page.
     on(window, 'blur', () => this.letAllGo())
-    // No page can keep Ctrl+W from closing it, but it can have the person asked.
-    on(window, 'beforeunload', e => e.preventDefault())
+    // No page can keep Ctrl+W from closing it, but it can have the person asked. Whoever leaves in another way means it.
+    on(window, 'beforeunload', e => { if (this.held.has('ControlLeft') || this.held.has('ControlRight')) e.preventDefault() })
     // Most browsers keep the Escape that lets the mouse go to themselves, but it is how the person asks for the menu.
     on(document, 'pointerlockchange', e => {
       if (document.pointerLockElement) {
@@ -164,7 +179,7 @@ class Page {
     const point = e => this.tell(MOUSE_MOVED, { 2: [e.offsetX], 3: [e.offsetY], 4: [e.movementX], 5: [e.movementY] })
     on(canvas, 'mousemove', point)
     on(canvas, 'mousedown', e => {
-      canvas.focus()
+      canvas.focus({ preventScroll: true })
       // The program takes it to be in the middle after it was captured, where no page can put it.
       point(e)
       if (e.button < 3) this.press(e.button, BUTTON_DOWN, BUTTON_UP, { 1: e.button + 1 })
@@ -175,13 +190,61 @@ class Page {
     on(window, 'mouseup', e => { this.letGo(e.button); this.ask() })
     on(canvas, 'wheel', e => { this.tell(WHEEL, { 2: [-e.deltaY / [100, 3, 1][e.deltaMode]] }); e.preventDefault() })
     on(canvas, 'contextmenu', e => e.preventDefault())
+    this.touch(on)
 
     const pad = (p, kind) => { if (p?.mapping === 'standard') this.tell(kind, {}, p.index + 1) }
     on(window, 'gamepadconnected', e => pad(e.gamepad, PAD_CAME))
     on(window, 'gamepaddisconnected', e => pad(e.gamepad, PAD_WENT))
     // Those that came while the page was loading.
     for (const p of this.pads) pad(p, PAD_CAME)
-    canvas.focus()
+    // A page that shows this one inside keeps the keys until the person comes here.
+    if (window === top) canvas.focus({ preventScroll: true })
+  }
+
+  /**
+   * Fingers do what the mouse does, so that a game need not know of them: a tap is a click, and one that goes on holds the left button,
+   * or only looks around while the game has the mouse. Two are the wheel if they come together or apart, and else the right button.
+   */
+  touch(on) {
+    const { canvas } = this, fingers = new Map()
+    canvas.style.touchAction = 'none'
+    const point = (x, y, byX = 0, byY = 0) => this.tell(MOUSE_MOVED, { 2: [x], 3: [y], 4: [byX], 5: [byY] })
+    const press = button => { if (!this.held.has(button)) this.press(button, BUTTON_DOWN, BUTTON_UP, { 1: button + 1 }) }
+    const apart = () => { const [a, b] = fingers.values(); return Math.hypot(a.x - b.x, a.y - b.y) }
+    /** The most fingers that there were since the first came down, and whether any of them went somewhere. */
+    let most = 0, went = false
+    const byFinger = f => e => { if (e.pointerType === 'touch') { f(e); e.preventDefault() } }
+    on(canvas, 'pointerdown', byFinger(e => {
+      canvas.focus({ preventScroll: true })
+      canvas.setPointerCapture(e.pointerId)
+      if (!fingers.size) {
+        [most, went] = [0, false]
+        point(e.offsetX, e.offsetY)
+      }
+      fingers.set(e.pointerId, { x: e.offsetX, y: e.offsetY, fromX: e.offsetX, fromY: e.offsetY })
+      most = Math.max(most, fingers.size)
+      if (most > 1) this.letGo(0)
+    }))
+    on(canvas, 'pointermove', byFinger(e => {
+      const f = fingers.get(e.pointerId)
+      if (!f) return
+      const was = fingers.size === 2 && apart(), [byX, byY] = [e.offsetX - f.x, e.offsetY - f.y];
+      [f.x, f.y] = [e.offsetX, e.offsetY]
+      const far = Math.hypot(f.x - f.fromX, f.y - f.fromY) > TAP
+      if (far && !went && most === 1 && !this.wantsMouse) press(0)
+      went ||= far
+      if (most === 1) point(f.x, f.y, byX, byY)
+      else if (went && was) this.tell(WHEEL, { 2: [(apart() - was) / PINCH] })
+    }))
+    const lift = isTap => byFinger(e => {
+      if (!fingers.delete(e.pointerId) || fingers.size) return
+      const button = most > 1 ? 2 : 0
+      if (isTap && !went) press(button)
+      this.letGo(button)
+      this.ask(false)
+    })
+    on(canvas, 'pointerup', lift(true))
+    on(canvas, 'pointercancel', lift(false))
   }
 
   end() {
@@ -226,7 +289,11 @@ class Page {
         new DataView(this.memory).setBigUint64(at >>> 0, BigInt(Math.round((clock ? performance.now() : Date.now()) * 1e6)), true)
         return 0
       },
-      usleep: waits(async us => { await new Promise(r => setTimeout(r, (us >>> 0) / 1000)); return 0 }),
+      usleep: waits(async us => {
+        await new Promise(r => setTimeout(r, (us >>> 0) / 1000))
+        if (!this.isSeen) await this.whenSeen.promise
+        return 0
+      }),
 
       SDL_SetHint: () => 1,
       SDL_InitSubSystem: () => 1,
@@ -255,7 +322,7 @@ class Page {
       SDL_CreateWindow: () => { this.open(); return 1 },
       SDL_DestroyWindow() {},
       SDL_ShowWindow: () => 1,
-      SDL_GetWindowFlags: () => (document.hasFocus() ? INPUT_FOCUS : 0n),
+      SDL_GetWindowFlags: () => (document.hasFocus() ? INPUT_FOCUS : 0n) | (this.isSeen ? 0n : MINIMIZED),
       SDL_GetWindowPixelDensity: () => devicePixelRatio,
       SDL_GetWindowSizeInPixels: (_window, width, height) => {
         const to = new DataView(this.memory)

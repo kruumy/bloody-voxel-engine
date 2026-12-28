@@ -15,6 +15,10 @@ pub struct Engine {
     pub sound: bve.sound.Mixer
     /// What whoever plays does.
     pub actions: bve.input.Actions
+    /// How much wider the picture is than high, for a camera that has to show as much on a phone held upright.
+    pub aspect: f32 = 1.78
+    /// How many seconds each of the last pictures took, or 0 without a window.
+    pub pace: f32 = 0.0
     /// What [[Engine.save]] was given, until it is written.
     pub unsaved: Option<str> = .None
 }
