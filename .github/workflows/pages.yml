@@ -1,0 +1,60 @@
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths: [site/**, examples/**, pkg/**, vendor/**, workspace.blood, .github/workflows/pages.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BLOOD_VERSION: 0.0.25
+      BLOOD_SHA256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - name: Install Blood
+        run: sh vendor/bgpu/tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      # It has the `wasm-ld` that makes programs for browsers.
+      - run: sudo apt-get update && sudo apt-get install -y lld
+      - run: blood pkg fetch
+      - name: Put the demos into the site
+        run: |
+          mkdir site/play
+          for demo in endless flood lanterns; do
+            blood build $demo.main -o $demo.wasm --target wasm32-unknown-unknown
+            blood build $demo.dev.main -o examples/$demo/run --dev
+            examples/$demo/run pack $demo.wasm site/play/$demo
+          done
+      - name: Put the licenses of all that is in them beside them
+        run: |
+          blood=$(dirname "$(command -v blood)") bgpu=vendor/bgpu
+          tail -n +1 LICENSE $bgpu/{LICENSE,THIRD-PARTY-NOTICES.md,pkg/bgpu-gl/gen/LICENSE-APACHE} "$blood"/{LICENSE,THIRD-PARTY-NOTICES.md,UNICODE-LICENSE.txt} site/fonts/LICENSE > site/licenses.txt
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

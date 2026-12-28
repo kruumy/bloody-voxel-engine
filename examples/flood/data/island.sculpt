@@ -1,0 +1,72 @@
+color bone EFE4CF
+color shell D9CBB0
+color clot 2E060D
+color blood A30820 water
+color grass 2B2628
+color heath 3A1D24
+color ash 4A4648
+color basalt 19181C
+color bark 1A1416
+color leaf 54121F leaf
+seed 4
+
+// The island, and a rise behind.
+island 0 0 2 46 42 44 grass|grass|heath|ash ash|basalt basalt|basalt|ash
+hill 0 1 -16 34 22 8 grass|heath|ash ash basalt
+
+// What bleeds gathers in front, and runs over the edge.
+cone 0 -2 21 14 15 3 basalt
+cone 0 -1 21 12 13 2 blood
+stream 2 31 9 50 4 2 blood basalt
+stream -11 21 -52 13 3 2 blood basalt
+carve cone 0 1 21 15 15 6
+
+// A skull: a shell of bone, two voxels of blood, and all else is a clot that holds.
+mirror on
+ball 0 23 -4 15 14 17 bone|bone|shell
+ball 0 12 6 11.5 11 10 bone|bone|shell
+ball 0 23 -4 12.6 11.6 14.6 blood
+ball 0 12 5 9 8.6 8 blood
+ball 0 23 -4 10.6 9.6 12.6 clot
+ball 0 12 4 7 6.6 6 clot
+ball 9.5 12 9 3.4 2.6 5 bone
+ball 5.5 22 11.5 5 2 4 bone
+box 0 1 5 8 4 11 bone|shell
+line 9 3 9 10 12 1 2 bone|shell
+// Teeth.
+box 0 5 14 9 3 1 clot
+box 0 5 15 1 3 1 bone
+box 2 5 15 2 3 1 bone
+box 5 5 14 2 3 2 bone
+box 0 4 15 1 1 1 bone
+box 2 4 15 2 1 1 bone
+box 5 4 14 2 1 2 bone
+// Eyes that are full to the brim, and a nose.
+ball 5.5 17.5 11.5 6 5.6 6 bone
+carve ball 5.5 17.5 14 4.4 4.2 5.4
+paint ball 5.5 17.5 13 5.2 5 6 clot
+fill box 1 13 8 9 1 6 blood
+box 1 13 13 9 1 2 bone
+box 1 14 13 2 1 2 bone
+box 8 14 13 2 1 2 bone
+carve box 5 13 13 2 1 4
+carve box 0 10 14 2 3 5
+carve box 0 13 14 1 2 5
+paint box 0 9 13 3 7 1 clot
+mirror off
+
+define tree
+box 0 0 0 1 6 1 bark
+ball 0.5 6 0.5 2.4 1.3 2.4 leaf
+ball 0.5 7.8 0.5 1.6 1.5 1.6 leaf
+end
+define grave
+box 0 0 0 3 3 1 shell
+box 1 3 0 1 1 1 shell
+end
+define bush
+ball 0.5 0.5 0.5 1.6 1.4 1.6 leaf
+end
+strew tree 40 0 2 42 38 5 grass|heath
+strew grave 16 0 8 38 30 9 grass|heath
+strew bush 26 0 2 42 38 11 grass|heath|ash

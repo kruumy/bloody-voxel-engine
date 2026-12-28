@@ -29,6 +29,7 @@ pub linear struct Window {
     priv view_: Option<bve.sdl.MetalViewPtr>
     priv is_open: bool = true
     priv is_full: bool = false
+    priv drags: bool = true
 }
 
 /// Opens a window with so many pixels to draw in, or fewer if the screen is smaller.
@@ -78,6 +79,13 @@ pub fn Window.fill_screen(mut w: Window, is_full: bool) needs { Native } {
     if w.is_full == is_full { return }
     w.is_full = is_full
     let _ = bve.sdl.Sdl.fill_screen(w.at, is_full)
+}
+
+/// Whether a finger that drags holds the left button, or only points. That is for browsers: `page.js` knows this hint, and SDL does not.
+pub fn Window.let_drag(mut w: Window, drags: bool) needs { Native } {
+    if w.drags == drags { return }
+    w.drags = drags
+    let _ = bve.sdl.Sdl.set_hint(c"BVE_FINGERS_DRAG", if drags { c"1" } else { c"0" })
 }
 
 /// What `bgpu.Instance.create_surface` takes.

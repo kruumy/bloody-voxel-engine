@@ -1,0 +1,7 @@
+// A lantern into the nave: it wakes the candles around it, and those wake others.
++1 !expect lit = 0
++0 !tell throw 0 5 -20
++0 !until lit > 5 900
++0 !until lit > 40 2400
++0 !shot lit
++0 !expect lanterns > 1

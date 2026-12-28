@@ -98,6 +98,8 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mu
                 r.resize(device, width, height)
             }
         }
+        g.engine.pace = pace.to_f32()
+        g.engine.aspect = config.width.to_f32() / config.height.to_f32()
         let wishes = g.game.wishes()
         if wishes.is_over { break }
         let present_mode: bgpu_types.PresentMode = if wishes.is_synced { .AutoVsync } else { .AutoNoVsync }
@@ -107,6 +109,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mu
         }
         r.set_quality(device, wishes.quality)
         window.fill_screen(wishes.is_full)
+        window.let_drag(wishes.drags)
         hands.look(window, tools.mouse(wishes.mouse))
         let now = std.sys.Clock.now()
         let passed = ((now - last).to_f64() / 1000000000.0).min(0.1)
@@ -120,9 +123,9 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mu
         while late >= length && !script.is_ended {
             late -= length
             let is_played = is_scripted && !script.is_over()
-            if is_played { script.act(mut g.engine.actions) } else { g.engine.actions.step(if is_dev { tools.left_of(hands.devices) } else { hands.devices }) }
+            if is_played { script.act(mut g.engine) } else { g.engine.actions.step(if is_dev { tools.left_of(hands.devices) } else { hands.devices }) }
             hands.devices.settle()
-            if tools.acted(g.engine.actions) is .Some(n) { n.write() }
+            if tools.acted(g.engine) is .Some(n) { n.write() }
             advance(mut g, mut cost)
             tools.stepped(mut g)
             if is_played {

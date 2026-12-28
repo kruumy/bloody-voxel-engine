@@ -1,0 +1,13 @@
+// Whoever is left alone flies through bones, by day and by night, and the world goes on under them.
++0 !expect chunks > 0
++240 !shot night
++0 !until gates > 0 6000
++0 !expect above > 0
++0 !until pace > 100 6000
++0 !until rate > 150 1200
++0 !shot rush
++0 !tell hour 9
++240 !shot day
++0 !tell hour 17.8
++120 !shot dusk
++0 !expect above > 0

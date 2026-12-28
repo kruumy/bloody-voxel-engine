@@ -1,0 +1,12 @@
+/// `hands`: what the examples share, which is all that a toy asks of whoever plays with it.
+Package {
+    name: "hands"
+    deps: [
+        Dep { name: "bve.input" }
+        Dep { name: "bve.inspect" }
+        Dep { name: "bve.motion", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bve.render", allow_ffi: true, caps: [.Env] }
+        Dep { name: "math", source: .Blood }
+    ]
+    ffi: Ffi {}
+}

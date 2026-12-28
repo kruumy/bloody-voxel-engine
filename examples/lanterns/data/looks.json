@@ -1,0 +1,7 @@
+{
+  "dark": {
+    "sun": [0.55, 0.6, 0.58], "sun_color": [0.3, 0.33, 0.42], "sun_size": 0, "ambient": 0.32, "sky_high": "#08080B", "sky_low": "#160A10", "mist": "#060507",
+    "mist_height": -30, "air": 0.0012, "shadow_reach": [60, 100, 180], "stars": 0.5, "stars_river": 0.5, "wind": [0, 0, 0], "vignette": 0.5, "bloom": 0.75, "exposure": 1.0,
+    "ground_grain": 0.14, "outline": 0, "water_dense": 0.96, "water_mirror": 0.95, "water_foam": 0.1, "own": [0.8, 5, 0.05, 0]
+  }
+}

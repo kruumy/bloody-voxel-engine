@@ -1,0 +1,183 @@
+/// The land: how high it is, what grows on it, and the bones that lie there. All of it follows from where it is.
+namespace endless
+
+priv const LAND: noise.Noise = noise.Noise { seed: 1897 }
+
+@derive(Copy) pub struct Stuff { rock: [u16; 3], grass: [u16; 3], ash: u16, snow: [u16; 2], blood: u16, bone: u16, bark: u16, leaf: [u16; 3], cold: u16 }
+
+pub fn Stuff.new(mut p: bve.voxel.Palette) -> Stuff {
+    Stuff {
+        rock: [p.adds("rock", 0x3B3537, .Solid), p.adds("slate", 0x463E40, .Solid), p.adds("coal", 0x2F2A2C, .Solid)],
+        grass: [p.adds("grass", 0x6E1322, .Solid), p.adds("moss", 0x7D1829, .Solid), p.adds("heath", 0x5A1220, .Solid)],
+        ash: p.adds("ash", 0x6B5F5A, .Solid),
+        snow: [p.adds("snow", 0xE9E1D4, .Solid), p.adds("old snow", 0xD8CDBE, .Solid)],
+        blood: p.adds("blood", 0x9A0F24, .Water),
+        bone: p.adds("bone", 0xE6DAC6, .Solid),
+        bark: p.adds("bark", 0x2B2022, .Solid),
+        leaf: [p.adds("leaf", 0xC31C36, .Leaf), p.adds("crown", 0xDC1F3A, .Leaf), p.adds("wilt", 0x99152B, .Leaf)],
+        cold: p.adds("cold", 0x9CC8FF, .Glow),
+    }
+}
+priv fn bve.voxel.Palette.adds(mut p: bve.voxel.Palette, name: str, color: u32, kind: bve.voxel.Kind) -> u16 { p.define(name, bve.voxel.Material { color, kind }) }
+
+/// Divides, and rounds down below 0 too.
+priv fn down(a: i32, b: i32) -> i32 { if a >= 0 { a / b } else { -((-a + b - 1) / b) } }
+/// A number from 0 to 1 that belongs to a place, another for each `n`.
+priv fn chance(x: i32, z: i32, n: i32) -> f32 { (LAND.hash(x, z, n, 7) & 0xFFFF).to_f32() / 65535.0 }
+
+/// How high the land is. The sea is at 0.
+pub fn height(x: f32, z: f32) -> f32 {
+    let wide = LAND.perlin2(x * 0.0031 + 9.5, z * 0.0031 + 3.5).value
+    let hills = LAND.perlin2(x * 0.021 + 70.0, z * 0.021).value
+    let mountains = bve.motion.part_of(wide, -0.08, 0.38)
+    let low = 5.0 + wide * 34.0 + hills * 7.0
+    if mountains <= 0.0 { return low }
+    let ridge = 1.0 - (LAND.perlin2(x * 0.0082, z * 0.0082).value * 1.7).abs().min(1.0)
+    low + ridge * ridge * ridge * mountains * 58.0 + if mountains > 0.05 { LAND.perlin2(x * 0.07, z * 0.07).value * 9.0 * mountains } else { 0.0 }
+}
+
+/// What once was an animal: a spine that goes along x or z, with ribs like a gate that one can fly through.
+@derive(Copy) pub struct Bones { pub x: i32, pub y: i32, pub z: i32, pub along_x: bool, pub ribs: i32, pub radius: i32 }
+/// How far apart they lie at least, and how far apart their ribs are.
+pub const WILD: i32 = 208
+priv const RIB: i32 = 7
+
+pub fn bones_in(cx: i32, cz: i32) -> Option<Bones> {
+    if chance(cx, cz, 1) > 0.62 { return .None }
+    let (x, z) = (cx * WILD + 60 + (chance(cx, cz, 2) * 88.0).to_i32(), cz * WILD + 60 + (chance(cx, cz, 3) * 88.0).to_i32())
+    let y = height(x.to_f32(), z.to_f32())
+    // They lie where there is room, on the land or in shallow blood.
+    if y < -7.0 || y > 24.0 { return .None }
+    .Some(Bones { x, y: y.max(0.0).to_i32(), z, along_x: chance(cx, cz, 4) < 0.5, ribs: 6 + (chance(cx, cz, 5) * 4.0).to_i32(), radius: 13 + (chance(cx, cz, 6) * 5.0).to_i32() })
+}
+/// Half of how long it is.
+pub fn Bones.half(b: Bones) -> i32 { b.ribs * RIB / 2 }
+/// The middle of the way through it, and which way that goes.
+pub fn Bones.gate(b: Bones) -> (math.Vec3, math.Vec3) { (math.Vec3.new(b.x.to_f32(), (b.y + b.radius / 2 + 1).to_f32(), b.z.to_f32()), if b.along_x { math.Vec3.X } else { math.Vec3.Z }) }
+
+/// All that lies near a place.
+pub fn bones_near(x: f32, z: f32) -> Vec<Bones> {
+    let (cx, cz) = ((x / WILD.to_f32()).floor().to_i32(), (z / WILD.to_f32()).floor().to_i32())
+    let out: Vec<Bones> = []
+    for iz in cz - 1..cz + 2 { for ix in cx - 1..cx + 2 { if bones_in(ix, iz) is .Some(b) { out.push(b) } } }
+    out
+}
+
+/// Fills a column of the land.
+pub fn fill(mut c: bve.voxel.Column, s: Stuff) {
+    // How steep it is somewhere shows two voxels farther on.
+    let (x0, z0, wide) = (c.from[0], c.from[2], c.end[0] - c.from[0] + 2)
+    let high: Vec<f32> = [height((x0 + i % wide).to_f32(), (z0 + i / wide).to_f32()) for i in 0i32..wide * wide]
+    let least = high[0]
+    for y in high { least = least.min(y) }
+    // Below all of the surface there are whole layers of rock.
+    let deep = std.num.clamp(least.floor().to_i32() - 1, c.from[1], c.end[1])
+    for k in c.from[1]..deep { for z in z0..c.end[2] {
+        let x = x0
+        while x < c.end[0] {
+            let end = std.num.min((x >> 3) + 1 << 3, c.end[0])
+            c.set_row(x, end, k, z, s.rock_at(x, k, z))
+            x = end
+        }
+    } }
+    for z in z0..c.end[2] { for x in x0..c.end[0] {
+        let i = ((z - z0) * wide + x - x0).to_u64()
+        c.ground(x, z, deep, high[i], (high[i + 2] - high[i]).abs() + (high[i + 2 * wide.to_u64()] - high[i]).abs(), s)
+    } }
+    // A tree reaches into the columns beside its own.
+    let (cx0, cz0) = (down(c.from[0] - 5, TREES), down(c.from[2] - 5, TREES))
+    let (cx1, cz1) = (down(c.end[0] + 5, TREES), down(c.end[2] + 5, TREES))
+    for cz in cz0..cz1 + 1 { for cx in cx0..cx1 + 1 { c.plant(cx, cz, s) } }
+    for b in bones_near(c.from[0].to_f32() + 17.0, c.from[2].to_f32() + 17.0) { c.lay(b, s) }
+}
+
+/// Rock in blocks of two kinds.
+@inline priv fn Stuff.rock_at(s: Stuff, x: i32, y: i32, z: i32) -> u16 { s.rock[((y + 300 + (x >> 3) + (z >> 3)) & 1).to_u64()] }
+
+/// One place of the land from `deep` on, which is `y` high there.
+priv fn bve.voxel.Column.ground(mut c: bve.voxel.Column, x: i32, z: i32, deep: i32, y: f32, steep: f32, s: Stuff) {
+    let (fx, fz) = (x.to_f32(), z.to_f32())
+    let top = std.num.min(y.floor().to_i32(), c.end[1] - 1)
+    let any = (LAND.hash(x, 0, z, 1) % 3).to_u64()
+    let patch = LAND.perlin2(fx * 0.05, fz * 0.05).value * 9.0
+    let skin = if y < 1.5 { s.ash } else if steep > 5.0 { s.rock[any] } else if y > 44.0 + patch { s.snow[any % 2] } else if y > 34.0 + patch || patch > 3.2 { s.rock[any] } else if patch < -3.4 { s.ash } else { s.grass[any] }
+    for k in deep..top - 1 { c.set(x, k, z, s.rock_at(x, k, z)) }
+    for k in std.num.max(top - 1, c.from[1])..top + 1 { c.set(x, k, z, skin) }
+    for k in std.num.max(top + 1, c.from[1])..1 { c.set(x, k, z, s.blood) }
+}
+
+/// How far apart trees are at least.
+priv const TREES: i32 = 9
+priv fn bve.voxel.Column.plant(mut c: bve.voxel.Column, cx: i32, cz: i32, s: Stuff) {
+    let (x, z) = (cx * TREES + (chance(cx, cz, 11) * 8.0).to_i32(), cz * TREES + (chance(cx, cz, 12) * 8.0).to_i32())
+    let (fx, fz) = (x.to_f32(), z.to_f32())
+    let y = height(fx, fz)
+    if y < 2.0 || y > 33.0 || chance(cx, cz, 13) > 0.18 + LAND.perlin2(fx * 0.012 + 5.0, fz * 0.012).value * 1.7 { return }
+    let base = y.floor().to_i32() + 1
+    // Now and then something cold shines there instead.
+    if chance(cx, cz, 14) < 0.07 {
+        for k in 0i32..2 + (chance(cx, cz, 15) * 3.0).to_i32() { c.dot(x, base + k, z, s.cold) }
+        return
+    }
+    let high = 4 + (chance(cx, cz, 15) * 5.0).to_i32()
+    for k in 0..high { c.dot(x, base + k, z, s.bark) }
+    let r = 2.2 + chance(cx, cz, 16) * 1.9
+    let leaf = s.leaf[(chance(cx, cz, 17) * 2.99).to_u64()]
+    let n = r.ceil().to_i32()
+    for dy in -n..n + 1 { for dz in -n..n + 1 { for dx in -n..n + 1 {
+        let far = (dx * dx + dz * dz).to_f32() + (dy * dy).to_f32() * 1.7
+        if far < r * r + chance(x + dx, z + dz, dy) * 2.0 - 1.0 { c.dot(x + dx, base + high + dy, z + dz, leaf) }
+    } } }
+}
+
+/// Lays an animal down: its ribs, its spine, and a skull at one end.
+priv fn bve.voxel.Column.lay(mut c: bve.voxel.Column, b: Bones, s: Stuff) {
+    let reach = b.half() + b.radius + 6
+    if b.x + reach < c.from[0] || b.x - reach >= c.end[0] || b.z + reach < c.from[2] || b.z - reach >= c.end[2] { return }
+    let top = b.radius
+    for along in -b.half() - 9..b.half() + 1 { for side in -1i32..2 { c.bone(b, s, along, top + 1 - (along.abs() / 9), side) } }
+    for i in 0..b.ribs {
+        let along = -b.half() + i * RIB
+        // Those at the ends are smaller.
+        let u = (i.to_f32() + 0.5) / b.ribs.to_f32() * 2.0 - 1.0
+        let r = b.radius.to_f32() * (1.0 - u * u * 0.32)
+        for k in 0i32..64 {
+            let a = k.to_f32() / 63.0 * 2.75 - 0.05
+            let (side, up) = ((a.sin() * r).round().to_i32(), (top.to_f32() - r * 0.86 + a.cos() * r * 0.86).round().to_i32())
+            for (dx, dy) in [(0i32, 0i32), (1, 0), (0, 1)] { for sign in [1i32, -1] { c.bone(b, s, along + dx, up + dy, side * sign) } }
+        }
+    }
+    // The skull looks at whoever comes.
+    let nose = b.half() + 4
+    for along in 0i32..10 { for up in 0i32..9 { for side in -5i32..6 {
+        let is_jaw = up < 3 && along > 4
+        let round = ((along - 4).to_f32() / 6.0).pow(2.0) + ((up - 4).to_f32() / 5.0).pow(2.0) + (side.to_f32() / 5.5).pow(2.0)
+        let is_eye = along > 4 && up >= 4 && up <= 6 && side.abs() >= 2 && side.abs() <= 3
+        if round < 1.0 && !is_eye && !(is_jaw && side % 2 == 0) { c.bone(b, s, nose + along, up + top / 3, side) }
+    } } }
+}
+/// One voxel of them, by how far it is along the spine, above the ground and to the side.
+priv fn bve.voxel.Column.bone(mut c: bve.voxel.Column, b: Bones, s: Stuff, along: i32, up: i32, side: i32) {
+    if b.along_x { c.dot(b.x + along, b.y + up, b.z + side, s.bone) } else { c.dot(b.x + side, b.y + up, b.z + along, s.bone) }
+}
+priv fn bve.voxel.Column.dot(mut c: bve.voxel.Column, x: i32, y: i32, z: i32, v: u16) { if c.holds(x, y, z) { c.set(x, y, z, v) } }
+
+/// The layer of a column that is at one x or z of the world.
+priv fn cut(at: bve.voxel.ColumnAt, x: i32, s: Stuff) -> Vec<u16> {
+    let (c, g) = (bve.voxel.Column.empty(at, -1, 2), bve.voxel.Grid.new())
+    fill(mut c, s)
+    for y in 0..4i32 { g.place_chunk(at.chunk(y - 1), c.chunk(y.to_u64())) }
+    [g.at(x, i / 32 - 32, at.z * 32 + i % 32) for i in 0i32..32 * 128]
+}
+
+test "the land goes on across an edge" {
+    let p = bve.voxel.Palette.new()
+    let s = Stuff.new(mut p)
+    for cx in 0i32..6 {
+        let (a, b) = (cut(bve.voxel.ColumnAt { x: cx, z: 3 }, cx * 32 + 31, s), cut(bve.voxel.ColumnAt { x: cx + 1, z: 3 }, cx * 32 + 32, s))
+        let other: u64 = 0
+        for i in 0..a.len() { if (a[i] == bve.voxel.AIR) != (b[i] == bve.voxel.AIR) { other += 1 } }
+        // It is steep, but not a wall.
+        assert other < 32 * 8
+    }
+}

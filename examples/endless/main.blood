@@ -1,0 +1,13 @@
+/// Endless: a bat flies over a world that is made ahead of it and forgotten behind it, while the days go by.
+namespace endless
+
+pub fn setup() -> bve.app.Setup {
+    bve.app.Setup {
+        title: "Endless", actions: hands.actions(), files: ["data/looks.json"],
+        reach: bve.terrain.Reach { chunks: 2, sight: 13, lowest: -1, highest: 2, fills: 2, meshes: 2, rise: 60.0, rise_rate: 0.8 },
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, bve.platform.Native, std.Log.Null, std.tasks.PoolTasks } { bve.app.run(Flight.new(), setup()) } }
+}

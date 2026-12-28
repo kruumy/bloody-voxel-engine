@@ -2,6 +2,7 @@
 Workspace {
     members: [
         "pkg/*"
+        "examples/*"
         "vendor/bgpu/pkg/bgpu"
         "vendor/bgpu/pkg/bgpu-core"
         "vendor/bgpu/pkg/bgpu-hal"

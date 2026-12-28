@@ -1,0 +1,327 @@
+/// Lanterns that are thrown, candles that they wake, and the dark around both.
+///
+/// It is all about lamps. There can be 128 at once, and none of them is baked into anything: whatever moves, or is thrown between them,
+/// is lit anew in each picture, and so are its shadows.
+namespace lanterns
+
+/// How many lanterns there are at once, how long one burns, and how long a candle does.
+priv const MOST: u64 = 14
+priv const BURNS: f32 = 48.0
+priv const GLOWS: f32 = 60.0
+/// So long after it went out a candle cannot be lit again: that is what makes the light go on in waves.
+priv const RESTS: f32 = 5.0
+/// Where censers hang from the ribs, on how long a chain.
+priv const CENSERS: [math.Vec3; 4] = [math.Vec3 { x: 0.0, y: 37.0, z: -29.5 }, math.Vec3 { x: 0.0, y: 37.0, z: -19.5 }, math.Vec3 { x: 0.0, y: 37.0, z: -9.5 }, math.Vec3 { x: 0.0, y: 37.0, z: 10.5 }]
+priv const CHAIN: f32 = 17.0
+priv const WISPS: u64 = 10
+/// How near a lantern has to be to wake a candle, or another candle that was just lit, and how long the flame takes for each voxel.
+priv const WAKES: f32 = 15.0
+priv const SPREADS: f32 = 0.07
+priv const FALLS: f32 = 26.0
+priv const BODY: bve.voxel.Body = bve.voxel.Body { radius: 0.45, height: 1.1 }
+
+@derive(Copy, bve.inspect.Inspect) pub struct Lantern {
+    pub at: math.Vec3
+    pub before: math.Vec3
+    pub speed: math.Vec3
+    pub left: f32 = BURNS
+    /// How far it swings, and how fast.
+    pub swing: bve.motion.Spring = bve.motion.Spring { at: 0.7, speed: 0.0 }
+    pub rests: bool = false
+    pub is_wet: bool = false
+}
+@derive(Copy, bve.inspect.Inspect) pub struct Candle {
+    pub at: math.Vec3
+    /// How long it still burns, and how long until it is lit, if it is about to be.
+    pub left: f32 = -100.0
+    pub wait: f32 = -1.0
+    pub floats: bool = false
+}
+
+@derive(bve.inspect.Inspect) pub struct Crypt {
+    pub hand: hands.Hand = hands.Hand.new()
+    pub orbit: hands.Orbit
+    pub lanterns: Vec<Lantern> = []
+    pub candles: Vec<Candle> = []
+    pub bits: bve.motion.Bits = bve.motion.Bits.new()
+    pub thrown: u64 = 0
+    clock: f32 = 0.0
+    @bve.inspect.Inspect(skip) look: bve.render.Look = bve.render.Look {}
+    @bve.inspect.Inspect(skip) sounds: Sounds = Sounds {}
+}
+
+pub fn Crypt.new() -> Crypt {
+    let g = Crypt { orbit: hands.Orbit.around(math.Vec3.new(0.0, 13.0, -4.0), 0.12, -0.2, 68.0, 44.0, 120.0) }
+    g.orbit.drift = 0.035
+    g
+}
+
+/// Lets a lantern go so that it comes down at a place.
+pub fn Crypt.throw(mut g: Crypt, mut e: bve.app.Engine, to: math.Vec3) {
+    let c = g.orbit.camera(1.0, e.aspect)
+    let from = c.eye.add(c.way.scale(6.0)).sub(math.Vec3.new(0.0, 3.0, 0.0))
+    let long = 0.7 + to.distance(from) / 75.0
+    let speed = to.sub(from).scale(1.0 / long).add(math.Vec3.new(0.0, FALLS * long * 0.5, 0.0))
+    if g.lanterns.len() >= MOST { g.lanterns = g.lanterns[1..].to_vec() }
+    g.lanterns.push(Lantern { at: from, before: from, speed })
+    g.thrown += 1
+    g.sounds.whoosh(mut e.sound)
+}
+
+/// What a hand does, or nobody's while there is none.
+priv fn Crypt.act(mut g: Crypt, mut e: bve.app.Engine, dt: f32) {
+    if g.hand.is_away() {
+        let every: f32 = 3.2
+        if ((g.clock + 2.4) / every).floor() == ((g.clock + 2.4 - dt) / every).floor() { return }
+        let to = math.Vec3.new(g.bits.dice() * 30.0, 4.0, g.bits.dice() * 34.0 + 6.0)
+        g.throw(mut e, to)
+    } else if g.hand.clicked {
+        let c = g.orbit.camera(1.0, e.aspect)
+        if e.terrain.cast(c.eye, g.hand.ray(c), 260.0) is .Some(hit) { g.throw(mut e, hit.at.add(hit.normal.scale(0.5))) }
+    } else if g.hand.other {
+        // All out, for whoever likes the dark.
+        for l in mut g.lanterns { l.left = l.left.min(0.6) }
+        for c in mut g.candles { c.left = c.left.min(0.4 + c.at.length() * 0.02) }
+    }
+}
+
+/// Lanterns fly, bounce, float, and wake what is near.
+priv fn Crypt.fly(mut g: Crypt, mut e: bve.app.Engine, dt: f32) {
+    for l in mut g.lanterns {
+        l.before = l.at
+        l.left -= dt
+        l.swing.step(0.0, 7.0, 0.12, dt)
+        let (pool, was_wet) = (e.terrain.pool(l.at), l.is_wet)
+        l.is_wet = pool is .Some(_)
+        if pool is .Some(p) {
+            // Only as it goes in: it is still fast for a while below the surface.
+            if !was_wet && l.speed.y < -4.0 {
+                e.terrain.splash(l.at, 1.0, 2.2)
+                g.bits.spray(16, l.at, math.Vec3.new(0.0, 6.0, 0.0), 3.0, bve.motion.Bit { color: math.Vec3.new(0.25, 0.02, 0.05), size: 0.2, left: 0.8 })
+                g.sounds.plop(mut e.sound, l.at, -l.speed.y / 30.0)
+            }
+            l.speed = bve.motion.ease3(l.speed, math.Vec3.new(p.flow.x, (p.deep - 0.3) * 6.0, p.flow.z), 5.0, dt)
+            l.rests = true
+        } else { l.speed.y -= FALLS * dt }
+        let was = l.at
+        let touch = e.terrain.move_body(BODY, mut l.at, l.speed.scale(dt))
+        if touch.wall is .Some(out) {
+            let into = l.speed.dot(out)
+            if into < -3.0 && !l.is_wet {
+                g.sounds.clank(mut e.sound, l.at, -into / 40.0)
+                g.bits.spray(8, l.at, out.scale(4.0), 4.0, bve.motion.Bit { color: math.Vec3.new(1.0, 0.55, 0.15), size: 0.09, left: 0.5, glow: 2.0 })
+                l.swing.speed += 6.0
+            }
+            if into < 0.0 { l.speed = l.speed.sub(out.scale(into * 1.45)) }
+        }
+        if e.terrain.ground(math.Vec3.new(l.at.x, was.y.max(l.at.y), l.at.z), 0.7, 0.02 + (was.y - l.at.y).max(0.0)) is .Some(floor) && l.speed.y < 0.0 && l.at.y <= floor.y {
+            l.at.y = floor.y
+            if l.speed.y < -3.0 && !l.is_wet {
+                g.sounds.clank(mut e.sound, l.at, -l.speed.y / 40.0)
+                g.bits.spray(10, l.at, math.Vec3.new(0.0, 4.0, 0.0), 4.0, bve.motion.Bit { color: math.Vec3.new(1.0, 0.55, 0.15), size: 0.09, left: 0.6, glow: 2.0 })
+                l.swing.speed += 5.0
+                l.speed = math.Vec3.new(l.speed.x * 0.45, l.speed.y * -0.38, l.speed.z * 0.45)
+            } else {
+                l.speed = math.Vec3.new(l.speed.x * (1.0 - 6.0 * dt), 0.0, l.speed.z * (1.0 - 6.0 * dt))
+                l.rests = true
+            }
+        }
+    }
+    g.lanterns = g.lanterns.filter { l => l.left > 0.0 && l.at.y > -40.0 }
+}
+
+/// Candles near a lantern catch fire one after the other, each with its own note, and hand it on to those near them.
+priv fn Crypt.wake(mut g: Crypt, mut e: bve.app.Engine, dt: f32) {
+    let flames: Vec<math.Vec3> = [l.at for l in g.lanterns if l.left > 1.0]
+    for c in g.candles { if c.left > GLOWS - 1.5 { flames.push(c.at) } }
+    for i in 0..g.candles.len() {
+        let c = g.candles[i]
+        c.left -= dt
+        if c.wait < 0.0 && c.left < -RESTS {
+            let far = WAKES
+            for f in flames { far = far.min(f.distance(c.at)) }
+            if far < WAKES { c.wait = far * SPREADS }
+        } else if c.wait >= 0.0 {
+            c.wait -= dt
+            if c.wait < 0.0 {
+                c.left = GLOWS
+                g.sounds.chime(mut e.sound, c.at, i)
+                g.bits.spray(3, c.at.add(math.Vec3.new(0.0, 1.0, 0.0)), math.Vec3.new(0.0, 2.0, 0.0), 1.0, bve.motion.Bit { color: math.Vec3.new(1.0, 0.6, 0.2), size: 0.08, left: 0.7, weight: 0.0501, glow: 2.0 })
+            }
+        }
+        g.candles[i] = c
+    }
+}
+
+impl bve.app.Game for Crypt {
+    fn take(mut g: Crypt, mut e: bve.app.Engine, path: str, bytes: [u8]) -> str {
+        let text = std.text.from_utf8_lossy(bytes)
+        if path.ends_with(".json") {
+            let .Some(look) = (try { bve.render.read_looks(text)? } catch { x => return x.text() }).lookup_str("dark") else { return "there is no look `dark`" }
+            g.look = look
+            return ""
+        }
+        let p = bve.voxel.Palette.new()
+        let place = try { bve.voxel.sculpt(text, mut p)? } catch { x => return x.text() }
+        g.candles = []
+        for m in place.marks { if m.name == "candle" { g.candles.push(Candle { at: m.at, floats: p.is_liquid(place.grid.at(m.at.x.floor().to_i32(), m.at.y.floor().to_i32() - 1, m.at.z.floor().to_i32())) }) } }
+        let bve.voxel.Sculpture { grid, .. } = move place
+        e.terrain.set_ground(move grid, move p)
+        g.sounds.prepare(mut e.sound)
+        ""
+    }
+
+    fn step(mut g: Crypt, mut e: bve.app.Engine) {
+        let dt = bve.app.DT
+        g.clock += dt
+        g.hand.step(e.actions, dt)
+        g.orbit.step(g.hand, e.actions, dt)
+        g.act(mut e, dt)
+        g.fly(mut e, dt)
+        g.wake(mut e, dt)
+        g.bits.step(e.terrain, dt)
+        e.terrain.follow(math.Vec3.ZERO)
+        let c = g.orbit.camera(1.0, e.aspect)
+        e.sound.listen(c.eye.lerp(g.orbit.middle, 0.6), c.way)
+    }
+
+    fn draw(g: Crypt, e: bve.app.Engine, mut s: bve.render.Scene, between: f32) {
+        s.camera = g.orbit.camera(between, s.aspect())
+        s.look = g.look.with_shadows(hands.room(s.aspect()))
+        // As many dots on every screen.
+        s.look.own.y = (s.height / 230.0).max(2.5)
+        let t = g.clock - (1.0 - between) * bve.app.DT
+        draw_beam(mut s, t)
+        for i in 0..CENSERS.len() { draw_censer(mut s, CENSERS[i], t + i.to_f32() * 1.9) }
+        for i in 0..WISPS { draw_wisp(mut s, t * 0.55 + i.to_f32() * 6.2831855 / WISPS.to_f32(), i) }
+        for i in 0..g.lanterns.len() { draw_lantern(mut s, g.lanterns[i], between, g.clock + i.to_f32() * 7.3) }
+        for i in 0..g.candles.len() { draw_candle(mut s, g.candles[i], g.clock + i.to_f32() * 3.7) }
+        g.bits.draw(mut s, e.terrain, between)
+        let all = std.num.min(1 + CENSERS.len() + WISPS + g.lanterns.len() + g.candles.count({ c => c.left > 0.0 }), bve.render.LIGHTS)
+        hands.note(mut s, "$all lights, all with shadows", e.pace)
+    }
+
+    fn orders(g: Crypt) -> Vec<str> { ["throw X Y Z", "turn YAW PITCH FAR"] }
+    fn tell(mut g: Crypt, mut e: bve.app.Engine, o: bve.app.Order) -> str {
+        if o.name == "throw" { g.throw(mut e, math.Vec3.new(o.number(0, 0.0), o.number(1, 4.0), o.number(2, 0.0))) } else {
+            g.orbit.yaw = o.number(0, g.orbit.yaw)
+            g.orbit.pitch = o.number(1, g.orbit.pitch)
+            g.orbit.far = o.number(2, g.orbit.far)
+        }
+        ""
+    }
+    fn facts(g: Crypt, e: bve.app.Engine, mut f: bve.app.Facts) {
+        f.number("lanterns", g.lanterns.len().to_f32())
+        f.number("thrown", g.thrown.to_f32())
+        f.number("lit", g.candles.count({ c => c.left > 0.0 }).to_f32())
+        f.number("candles", g.candles.len().to_f32())
+    }
+    fn wishes(g: Crypt) -> bve.app.Wishes { bve.app.Wishes { quality: bve.render.Quality { shadows: 1024, lamp_shadows: 192, lamp_pictures: 768 } } }
+}
+
+priv const AMBER: math.Vec3 = math.Vec3 { x: 1.0, y: 0.5, z: 0.17 }
+/// A light that is never quite still.
+priv fn flicker(t: f32) -> f32 { 0.9 + 0.06 * (t * 11.0).sin() + 0.04 * (t * 23.7).sin() }
+
+/// A censer that swings on its chain, and all shadows of the nave with it.
+priv fn draw_censer(mut s: bve.render.Scene, from: math.Vec3, t: f32) {
+    let turn = math.Quat.from_rotation_z((t * 0.86).sin() * 0.42).mul(math.Quat.from_rotation_x((t * 0.71).sin() * 0.16))
+    let at = from.add(turn.mul_vec3(math.Vec3.new(0.0, -CHAIN, 0.0)))
+    let iron = bve.render.Paint { tint: bve.render.hex(0x17120F).extend(1.0), casts: false }
+    s.line(from, at, 0.09, iron)
+    for (y, wide, high) in [(0.8f32, 0.5f32, 0.16f32), (0.45, 0.85, 0.12), (-0.5, 0.85, 0.14), (-0.8, 0.4, 0.2)] { s.block(at.add(turn.mul_vec3(math.Vec3.new(0.0, y, 0.0))), math.Vec3.new(wide, high, wide), iron, turn) }
+    let much = flicker(t)
+    s.block(at, math.Vec3.new(0.55, 0.42, 0.55), bve.render.Paint { tint: math.Vec4.new(1.0, 0.62, 0.22, 1.0), glow: 1.5 * much, casts: false }, turn)
+    s.light(bve.render.Light { at, color: AMBER.scale(2.9 * much), reach: 27.0, shadows: true, clear: 1.2 })
+}
+
+/// A wisp that goes in and out between the pillars.
+priv fn draw_wisp(mut s: bve.render.Scene, t: f32, i: u64) {
+    let side: f32 = if i % 2 == 0 { 1.0 } else { -1.0 }
+    let at = math.Vec3.new(side * (13.0 + (t * 5.0).sin() * 6.5), 10.0 + (t * 3.1).sin() * 4.0, -8.0 + t.cos() * 26.0)
+    s.block(at, math.Vec3.splat(0.16), bve.render.Paint { tint: math.Vec4.new(1.0, 0.7, 0.3, 1.0), glow: 2.2, casts: false }, math.Quat.from_rotation_y(t * 9.0))
+    s.light(bve.render.Light { at, color: AMBER.scale(4.0), reach: 12.0, shadows: true, clear: 0.3 })
+}
+
+/// A cold light goes by outside, and looks in through the rose.
+priv fn draw_beam(mut s: bve.render.Scene, t: f32) {
+    let at = math.Vec3.new((t * 0.4).sin() * 22.0, 46.0 + (t * 0.27).sin() * 6.0, -78.0)
+    s.light(bve.render.Light { at, color: math.Vec3.new(0.85, 0.9, 1.0).scale(17.0), reach: 150.0, cone: 0.5, way: math.Vec3.new(0.0, 25.0, -35.0).sub(at).normalize_or_zero(), shadows: true, clear: 1.0 })
+}
+
+priv fn draw_lantern(mut s: bve.render.Scene, l: Lantern, between: f32, t: f32) {
+    let much = (l.left * 0.5).min(1.0) * flicker(t)
+    let at = l.before.lerp(l.at, between)
+    let turn = math.Quat.from_rotation_z(l.swing.at * 0.8).mul(math.Quat.from_rotation_x(l.swing.at * 0.5))
+    let iron = bve.render.Paint { tint: bve.render.hex(0x17120F).extend(1.0), casts: false }
+    let flame = bve.render.Paint { tint: math.Vec4.new(1.0, 0.62, 0.22, 1.0), glow: 1.5 * much, casts: false }
+    s.block(at.add(turn.mul_vec3(math.Vec3.new(0.0, 0.55, 0.0))), math.Vec3.new(0.3, 0.38, 0.3), flame, turn)
+    for (y, wide, high) in [(0.1f32, 0.46f32, 0.1f32), (1.02, 0.46, 0.09), (1.2, 0.26, 0.1), (1.42, 0.09, 0.14)] { s.block(at.add(turn.mul_vec3(math.Vec3.new(0.0, y, 0.0))), math.Vec3.new(wide, high, wide), iron, turn) }
+    for (x, z) in [(-0.4f32, -0.4f32), (0.4, -0.4), (-0.4, 0.4), (0.4, 0.4)] { s.block(at.add(turn.mul_vec3(math.Vec3.new(x, 0.56, z))), math.Vec3.new(0.05, 0.4, 0.05), iron, turn) }
+    s.light(bve.render.Light { at: at.add(math.Vec3.new(0.0, 0.9, 0.0)), color: AMBER.scale(6.0 * much), reach: 32.0, shadows: true, clear: 0.7 })
+}
+
+priv fn draw_candle(mut s: bve.render.Scene, c: Candle, t: f32) {
+    let y = if c.floats { (t * 1.3).sin() * 0.05 - 0.2 } else { 0.0 }
+    let at = c.at.add(math.Vec3.new(0.0, y, 0.0))
+    let wax = bve.render.Paint { tint: bve.render.hex(0xE4D8C3).extend(1.0), casts: false }
+    if c.floats { s.block(at.add(math.Vec3.new(0.0, 0.05, 0.0)), math.Vec3.new(0.42, 0.08, 0.42), bve.render.Paint { tint: bve.render.hex(0x2A1A1C).extend(1.0), casts: false }) }
+    s.block(at.add(math.Vec3.new(0.0, 0.4, 0.0)), math.Vec3.new(0.15, 0.4, 0.15), wax)
+    if c.left <= 0.0 { return }
+    let much = (c.left * 0.4).min(1.0) * ((GLOWS - c.left) * 3.0 + 0.1).min(1.0) * flicker(t)
+    s.block(at.add(math.Vec3.new(0.0, 0.98, 0.0)), math.Vec3.new(0.1, 0.2 * much + 0.02, 0.1), bve.render.Paint { tint: math.Vec4.new(1.0, 0.66, 0.25, 1.0), glow: 1.9 * much, casts: false }, math.Quat.from_rotation_y(0.785))
+    // The flame bobs, but its light stays where it is, and so its shadows need not be drawn anew.
+    s.light(bve.render.Light { at: c.at.add(math.Vec3.new(0.0, 1.3, 0.0)), color: AMBER.scale(3.2 * much), reach: 13.0, shadows: true, clear: 0.3 })
+}
+
+/// All that is to be heard. The candles have five notes, and three times these.
+priv struct Sounds { chime: Option<bve.sound.Sound> = .None, clank: Option<bve.sound.Sound> = .None, plop: Option<bve.sound.Sound> = .None, whoosh: Option<bve.sound.Sound> = .None }
+priv const NOTES: [f32; 5] = [0.0, 3.0, 5.0, 7.0, 10.0]
+priv fn Sounds.prepare(mut s: Sounds, mut m: bve.sound.Mixer) {
+    if s.chime is .Some(_) { return }
+    s.chime = .Some(m.add(bve.sound.make(2.4, |t: f32, _n: f32| -> f32 { bve.sound.bell(t, 220.0, 2.2) * 0.5 })))
+    s.clank = .Some(m.add(bve.sound.make(0.5, |t: f32, n: f32| -> f32 { (bve.sound.bell(t, 640.0, 12.0) + n * bve.sound.fade(t, 60.0) * 0.4) * 0.6 })))
+    s.plop = .Some(m.add(bve.sound.dull(bve.sound.make(0.5, |t: f32, n: f32| -> f32 { bve.sound.slide(t, 160.0, 420.0, 0.5) * bve.sound.fade(t, 14.0) * 0.6 + n * bve.sound.fade(t, 9.0) * 0.5 }), 0.4)))
+    s.whoosh = .Some(m.add(bve.sound.dull(bve.sound.make(0.5, |t: f32, n: f32| -> f32 { n * (t / 0.5 * 3.1415927).sin().max(0.0) }), 0.14)))
+    let hum = m.add(bve.sound.looped(bve.sound.make(8.0, |t: f32, _n: f32| -> f32 {
+        let all: f32 = 0.0
+        for (hz, slow) in [(55.0f32, 0.125f32), (82.5, 0.25), (110.25, 0.125), (164.875, 0.375)] { all += bve.sound.sine(t, hz) * (0.6 + 0.4 * bve.sound.sine(t, slow)) }
+        all * 0.12
+    })))
+    let _ = m.play(hum, bve.sound.How { gain: 0.35, is_loop: true, bus: bve.sound.MUSIC })
+}
+priv fn Sounds.chime(s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3, n: u64) {
+    let tones = NOTES[n % 5] + 12.0 * ((n / 5) % 3).to_f32()
+    if s.chime is .Some(x) { let _ = m.play(x, bve.sound.How { gain: 0.4, rate: bve.sound.half_tones(tones), at: .Some(at), reach: 130.0 }) }
+}
+priv fn Sounds.clank(s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3, much: f32) { if s.clank is .Some(x) { let _ = m.play(x, bve.sound.How { gain: much.min(0.7), rate: 0.85 + much * 0.2, at: .Some(at), reach: 130.0 }) } }
+priv fn Sounds.plop(s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3, much: f32) { if s.plop is .Some(x) { let _ = m.play(x, bve.sound.How { gain: 0.4 + much.min(1.0) * 0.6, rate: 1.2 - much.min(1.0) * 0.4, at: .Some(at), reach: 130.0 }) } }
+priv fn Sounds.whoosh(s: Sounds, mut m: bve.sound.Mixer) { if s.whoosh is .Some(x) { let _ = m.play(x, bve.sound.How { gain: 0.35 }) } }
+
+/// A floor, and candles in a row from it.
+priv const SCRAP: str = "color stone 808080\nbox -40 0 -40 80 1 80 stone\nmark candle 0 1 0\nmark candle 10 1 0\nmark candle 20 1 0\nmark candle 42 1 0"
+
+test "a lantern comes down where it was thrown to, and the flame goes from candle to candle" {
+    let (g, e) = (Crypt.new(), bve.app.Engine.new(setup())?)
+    assert g.take(mut e, "data/cathedral.sculpt", std.bytes.of_str(SCRAP)) == "" && g.candles.len() == 4
+    g.throw(mut e, math.Vec3.new(-4.0, 1.0, 0.0))
+    for _ in 0..600 {
+        g.fly(mut e, bve.app.DT)
+        g.wake(mut e, bve.app.DT)
+    }
+    assert g.lanterns[0].rests && g.lanterns[0].at.distance(g.candles[0].at) < WAKES
+    // The last one is too far from the others.
+    assert [c.left > 0.0 for c in g.candles] == [true, true, true, false]
+}
+
+test "a lantern that falls into a pool is heard once" {
+    let (g, e) = (Crypt.new(), bve.app.Engine.new(setup())?)
+    assert g.take(mut e, "data/cathedral.sculpt", std.bytes.of_str("color blood 3A0710 water\ncolor stone 808080\nbox -40 0 -40 80 1 80 stone\nbox -40 1 -40 80 3 80 blood")) == ""
+    g.throw(mut e, math.Vec3.new(0.0, 4.0, 0.0))
+    while !g.lanterns[0].is_wet { g.fly(mut e, bve.app.DT) }
+    // By then the throw itself is over.
+    let _ = e.sound.mix(bve.sound.RATE.to_u64())
+    let before = e.sound.voices()
+    for _ in 0..240 { g.fly(mut e, bve.app.DT) }
+    assert g.lanterns[0].is_wet && e.sound.voices() == before
+}

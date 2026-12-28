@@ -46,3 +46,13 @@ jobs:
       - run: blood check
       # bgpu has its own tests.
       - run: blood test pkg
+      - run: blood test examples
+      # Without a GPU, the CPU draws.
+      - name: Play the checks of the examples
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy mesa-vulkan-drivers
+          for example in endless flood lanterns; do
+            blood build $example.dev.main -o examples/$example/run --dev
+            examples/$example/run play examples/$example/check.track out/$example 640x360
+          done

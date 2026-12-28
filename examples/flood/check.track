@@ -1,0 +1,9 @@
+// A blow to the brow: it bleeds, and heals in the end.
++120 !shot calm
++0 !expect wounds = 0
++0 !tell punch 3 28 10
++120 !shot bleeds
++0 !expect wounds > 8
++0 !until wounds = 0 4000
++0 !shot heals
++0 !expect afloat > 0

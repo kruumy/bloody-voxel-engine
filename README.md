@@ -11,6 +11,21 @@ An experimental, data-driven voxel game engine in [Blood](https://github.com/ano
 
 It is designed for games that an AI agent develops together with a person, providing methods for agents to check its work.
 
+**[See it run in your browser](https://kruumy.github.io/bloody-voxel-engine/)**
+
+## Examples
+
+Each is a toy that shows one thing, and plays by itself until somebody touches it. The site is made of them and of `site`.
+
+- `examples/lanterns`: more than a hundred lights, all of them moving or flickering, and all with shadows.
+- `examples/flood`: a skull full of blood. Punch it, and it flows wherever it can.
+- `examples/endless`: a flight over land without an end, through days and nights.
+
+```sh
+blood build lanterns.dev.main -o examples/lanterns/run --dev
+examples/lanterns/run             # or `play examples/lanterns/check.track`, or anything else that `help` tells
+```
+
 ## Packages
 
 - `bve.ecs`: entities, and a pool for each kind of them, which are all tidied up by one `@derive`.
@@ -77,7 +92,8 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
   where it lands, for mist and sound. What a column has from the start goes in with `Column.pour`.
 - **Lamps**: `Scene.light` puts a `bve.render.Light` into a frame, which shines all around, or in a `cone`. There can be 128 near the
   camera. Those with `shadows` throw some: a cone takes one picture for that, and a light all around up to six, of which only those
-  are drawn that show something new. `Quality.lamp_pictures` is how many there can be, and `Quality.lamp_shadows` how exact they are.
+  are drawn that show something new. `Quality.lamp_pictures` is how many there can be: with 768 all of the 128 have shadows to every
+  side. `Quality.lamp_shadows` is how exact they are, which can be 256 at most for so many.
 - **Shadows** are smooth, or made of `Look.shadow_squares` along each side of a block. `Look.shadow_reach` says how far they go, and
   `Look.with_shadows` takes that nearer or farther, for a setting of the player. `Quality.shadows` is how exact they are: smooth
   ones are just so, and squares take no more of it than they need, unless `Quality.shadow_fit` is 0.
@@ -176,6 +192,11 @@ that can make WebAssembly and its `wasm-ld`, which those from llvm.org have and 
 Some things are not as elsewhere:
 
 - **The mouse, fullscreen and sound** come once the player has clicked or pressed a key, as browsers want it. A game asks for them as always.
+- **Fingers** do what the mouse does: a tap is a click, and staying or dragging holds the left button, or looks around while the
+  game has the mouse. With `Wishes.drags` off, dragging only points.
+  Two of them are the wheel if they come together or apart, and else a tap of the right button. `Engine.aspect` says whether the
+  picture is upright, as on a phone.
+- **Out of sight**, such as on a page that was scrolled on, the game waits.
 - **Escape** lets go of the mouse. The game is told of it as of any key, so that its menu opens.
 - **Ctrl+W** closes the page, whatever it is bound to. The browser asks first.
 - **Saves** are kept by the browser, for the site that the page is on.
