@@ -15,12 +15,24 @@ namespace bve.motion
     pub glow: f32 = 0.0
     /// How much of its speed the air takes in a second.
     pub drag: f32 = 0.0
+    /// How fast it turns, and how far it has.
     pub turn: f32 = 0.0
+    pub angle: f32 = 0.0
     /// Whether it bounces on the ground, and comes to lie there.
     pub is_solid: bool = false
     /// More than 0 is a streak: so many seconds of its way.
     pub long: f32 = 0.0
 }
+/// How much it tilts for each part of its angle, so that it turns about two axes.
+priv const TILT: f32 = 0.7
+priv const QUARTER: f32 = 1.5707964
+/// From its middle to its sides. In the end it shrinks.
+priv fn Bit.half(x: Bit) -> f32 { x.size * 0.5 * (x.left / x.life * 4.0).min(1.0) }
+/// From its middle down to its lowest corner.
+priv fn Bit.low(x: Bit) -> f32 { x.half() * ((x.angle * TILT).cos().abs() + (x.angle * TILT).sin().abs()) }
+/// The nearest angle at which it lies flat.
+priv fn Bit.flat(x: Bit) -> f32 { (x.angle * TILT / QUARTER).round() * QUARTER / TILT }
+
 /// A ring that runs along the ground: its blocks jump up and fall back into their places. If they do not go up nobody sees it, but a
 /// game can have it bend the grass.
 @derive(Copy, bve.inspect.Inspect) pub struct Ripple {
@@ -130,6 +142,7 @@ pub fn Bits.step(mut b: Bits, t: bve.terrain.Terrain, dt: f32) {
     b.traces = b.traces.filter { x => x.left > 0.0 }
     for x in mut b.all {
         x.left -= dt
+        x.angle += x.turn * dt
         x.speed.y -= 30.0 * x.weight * dt
         if x.drag > 0.0 { x.speed = x.speed.scale(1.0 - x.drag * dt) }
         let next = x.at.add(x.speed.scale(dt))
@@ -142,10 +155,12 @@ pub fn Bits.step(mut b: Bits, t: bve.terrain.Terrain, dt: f32) {
                 x.speed.z *= -0.45
                 next.z = x.at.z
             }
-            if is_filled(t, math.Vec3.new(next.x, next.y - x.size, next.z)) {
-                if x.speed.y < 0.0 { next.y = (next.y - x.size).floor() + 1.0 + x.size }
+            let low = x.low()
+            if is_filled(t, math.Vec3.new(next.x, next.y - low, next.z)) {
+                if x.speed.y < 0.0 { next.y = (next.y - low).floor() + 1.0 + low }
                 x.speed = math.Vec3.new(x.speed.x * 0.72, x.speed.y * -0.42, x.speed.z * 0.72)
                 x.turn *= 0.6
+                x.angle = ease(x.angle, x.flat(), 8.0, dt)
             }
         }
         x.at = next
@@ -184,9 +199,8 @@ pub fn Bits.draw(b: Bits, mut s: bve.render.Scene, t: bve.terrain.Terrain, betwe
             s.puff(at, math.Vec3.new(wide, wide * 0.7, wide), x.color, (u * 1.4).min(1.0) * 0.8, x.glow, x.turn)
             continue
         }
-        let size = x.size * 0.5 * (u * 4.0).min(1.0)
-        let a = x.turn * (x.life - x.left)
-        s.block(at, math.Vec3.splat(size), paint, math.Quat.from_rotation_y(a).mul(math.Quat.from_rotation_x(a * 0.7)))
+        let a = x.angle - x.turn * (1.0 - between) * b.dt
+        s.block(at, math.Vec3.splat(x.half()), paint, math.Quat.from_rotation_y(a).mul(math.Quat.from_rotation_x(a * TILT)))
     }
 }
 
@@ -203,4 +217,22 @@ test "bits fly, bounce, and are gone in the end" {
     for x in b.all { assert x.at.y > 0.0 && x.at.y < 0.6 }
     for _ in 0..60 { b.step(t, 0.01) }
     assert b.all.is_empty()
+}
+
+test "what falls turns without a jump, and lies flat on the ground" {
+    let t = bve.terrain.Terrain.new()
+    let _ = t.palette.define("stone", bve.voxel.Material { color: 0x808080 })
+    for z in -4i32..4 { for x in -4i32..4 { t.set(x, -1, z, 1) } }
+    let b = Bits {}
+    for k in 1..6 { b.push(Bit { at: math.Vec3.new(0.5, 3.0, 0.5), size: 0.3, turn: k.to_f32() * 2.0, left: 4.0, life: 4.0, is_solid: true }) }
+    for _ in 0..300 {
+        let was = [x.angle for x in b.all]
+        b.step(t, 1.0 / 120.0)
+        // No more than it turns by itself, and lies down by, in a step.
+        for i in 0..was.len() { assert (b.all[i].angle - was[i]).abs() < 0.2 }
+    }
+    for x in b.all {
+        assert (x.at.y - x.half()).abs() < 0.01
+        assert (x.angle - x.flat()).abs() < 0.03
+    }
 }
