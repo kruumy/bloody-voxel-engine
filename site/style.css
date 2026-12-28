@@ -73,12 +73,12 @@ kbd { color: var(--white); font: inherit; }
 .hero .stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to top, var(--page), transparent 28%), linear-gradient(to right, var(--page) 20%, #0c0c0c80 45%, transparent 75%); transition: opacity 0.6s; }
 .front { position: relative; pointer-events: none; transition: opacity 0.4s; }
 .front a { pointer-events: auto; }
-.mark { position: absolute; z-index: 1; top: 18px; left: max(var(--gutter), calc(50vw - var(--wide) / 2)); width: auto; height: 84px; }
+.hero h1 { display: flex; gap: 0.45em; align-items: center; margin: 0 0 0.6em; color: var(--white); font: 700 clamp(38px, 6.4vw, 74px)/0.98 "OpenMono Cond", "OpenMono Kinky", monospace; letter-spacing: 0.01em; text-transform: uppercase; }
+.hero h1 img { width: auto; height: 3.1em; }
 /* It is as large as the voxels that `blood.js` puts in the place of its letters. */
-.hero h1 { container-type: inline-size; width: min(100%, 800px); aspect-ratio: 158 / 58; margin: 0 0 1.5rem; color: var(--red); font: 700 1em/0.95 "OpenMono Cond", "OpenMono Kinky", monospace; text-transform: uppercase; }
-.hero h1::first-line { font-size: 25cqw; }
-.hero h1 span { display: block; color: var(--white); font-size: 12cqw; }
-.bleeds-out h1 { opacity: 0; }
+.gory { container-type: inline-size; display: block; width: min(100%, 520px); aspect-ratio: 128 / 37; margin: 0.35em 0 0.6em; color: var(--red); text-transform: uppercase; }
+.gory::first-line { font-size: 30cqw; line-height: 0.95; }
+.bleeds-out .gory { opacity: 0; }
 .gore { position: absolute; z-index: 0; inset: 0 auto auto 0; pointer-events: none; image-rendering: pixelated; transition: opacity 0.4s; }
 .held .gore { opacity: 0; }
 .lead { margin-bottom: 0.6em; color: var(--white); font: 500 clamp(24px, 3.4vw, 40px)/1.25 "OpenMono Cond", "OpenMono Kinky", monospace; }
@@ -151,5 +151,5 @@ footer a { color: var(--text); }
   :root { --apart: 48px; }
   .hero .stage::after { background: linear-gradient(to top, var(--page), #0c0c0cb3 60%, transparent); }
   .show .stage { width: auto; margin: 0 calc(-1 * var(--gutter)); aspect-ratio: 1; }
-    .checks { grid-template-columns: minmax(0, 1fr); }
+  .checks { grid-template-columns: minmax(0, 1fr); }
 }

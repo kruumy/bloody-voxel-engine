@@ -1,16 +1,12 @@
-// The title, out of voxels: BLOODY is blood, VOXEL ENGINE is bone, and the first runs down over the second and all that is below it.
-// Without this script it is written in letters.
-const GLYPHS = {
-  B: "11110 10001 10001 11110 10001 10001 11110", D: "11110 10001 10001 10001 10001 10001 11110", E: "11111 10000 10000 11110 10000 10000 11111",
-  G: "01110 10001 10000 10111 10001 10001 01110", I: "01110 00100 00100 00100 00100 00100 01110", L: "10000 10000 10000 10000 10000 10000 11111",
-  N: "10001 11001 10101 10101 10011 10001 10001", O: "01110 10001 10001 10001 10001 10001 01110", V: "10001 10001 10001 10001 10001 01010 00100",
-  X: "10001 10001 01010 00100 01010 10001 10001", Y: "10001 10001 10001 01010 00100 00100 00100", " ": "",
-};
-/** The size of the title in voxels, how deep its letters are, and how far the blood runs on below the header, in pixels. */
-const WIDE = 156, DEPTH = 2, BELOW = 56;
-const BLOOD = 1, BONE = 2, STEP = 1000 / 30;
+// The word BLOOD in the header, out of voxels of it, that runs down over all that is below. Without this script it is written in letters.
+const GLYPHS = { B: "11110 10001 10001 11110 10001 10001 11110", D: "11110 10001 10001 10001 10001 10001 11110", L: "10000 10000 10000 10000 10000 10000 11111", O: "01110 10001 10001 10001 10001 10001 01110" };
+/** How large a dot of a letter is, and how far it is from one to the next. How large the word is with all that, and how deep, in voxels. */
+const DOT_X = 4, DOT_Y = 5, APART = 26, WIDE = 128, HIGH = 35, DEPTH = 2;
+/** How far the blood runs on below the header, in pixels, and how long a step takes. */
+const BELOW = 56, STEP = 1000 / 30;
+const RED = [226, 28, 56], TOP = [255, 118, 138], SIDE = [98, 6, 22];
 
-const hero = document.querySelector(".hero"), title = hero.querySelector("h1");
+const hero = document.querySelector(".hero"), word = hero.querySelector(".gory");
 const canvas = document.createElement("canvas"), paper = canvas.getContext("2d");
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const dice = (from, to) => from + Math.random() * (to - from);
@@ -20,8 +16,8 @@ const hash = (x, y) => { let n = Math.imul(x, 374761393) + Math.imul(y, 66826526
 let cell, w, h, floor, left, top0, image, solid, wet, pool, swell, deep, edges, runs, drops, clock = 0;
 
 function lay() {
-  const box = hero.getBoundingClientRect(), at = title.getBoundingClientRect(), sharp = devicePixelRatio || 1;
-  cell = Math.max(1, Math.floor(at.width * sharp / (WIDE + DEPTH))) / sharp;
+  const box = hero.getBoundingClientRect(), at = word.getBoundingClientRect(), sharp = devicePixelRatio || 1;
+  cell = Math.max(1, Math.floor(at.width * sharp / WIDE)) / sharp;
   w = Math.ceil(box.width / cell); h = Math.ceil((box.height + BELOW) / cell); floor = Math.floor(box.height / cell);
   left = Math.round((at.left - box.left) / cell); top0 = Math.round((at.top - box.top) / cell) + DEPTH;
   canvas.width = w; canvas.height = h;
@@ -30,23 +26,18 @@ function lay() {
   solid = new Uint8Array(w * h); wet = new Float32Array(w * h);
   pool = new Float32Array(w).fill(deep = Math.round(40 / cell)); swell = new Float32Array(w);
   runs = []; drops = [];
-  write("BLOODY", BLOOD, 26, 4, 5, 0, 1);
-  write("VOXEL ENGINE", BONE, 13, 2, 2, 41, 0);
+  [..."BLOOD"].forEach((letter, n) => GLYPHS[letter].split(" ").forEach((row, j) => [...row].forEach((dot, i) => {
+    if (dot === "1") for (let y = 0; y < DOT_Y; y++) solid.fill(1, at0(n * APART + i * DOT_X, j * DOT_Y + y), at0(n * APART + (i + 1) * DOT_X + 2, j * DOT_Y + y));
+  })));
   // It drips from the feet of the letters, so that they stay open.
   edges = [];
-  for (let i = w * (top0 + 34); i < w * (top0 + 35); i++) if (solid[i] === BLOOD) edges.push(i);
+  for (let i = at0(0, HIGH - 1); i < at0(WIDE, HIGH - 1); i++) if (solid[i]) edges.push(i);
 }
-/** `apart` is from letter to letter, `sx` and `sy` how large a dot of a letter is, and `fat` how much wider it is made. */
-function write(text, what, apart, sx, sy, down, fat) {
-  [...text].forEach((letter, n) => GLYPHS[letter].split(" ").forEach((row, j) => [...row].forEach((dot, i) => {
-    if (dot !== "1") return;
-    for (let y = 0; y < sy; y++) for (let x = -fat; x < sx + fat; x++) solid[(top0 + down + j * sy + y) * w + left + 1 + n * apart + i * sx + x] = what;
-  })));
-}
+/** Where a voxel of the word is. */
+const at0 = (x, y) => (top0 + y) * w + left + x;
 
-const wets = (x, y, much, isBefore = true) => { x |= 0; y |= 0; if (x >= 0 && x < w && y >= 0 && y < h && (isBefore || solid[y * w + x] !== BONE)) wet[y * w + x] = Math.max(wet[y * w + x], much); };
-/** Most of it runs down behind the bone, so that this can be read. */
-const run = (x, y, far, wide = 1) => runs.push({ x: Math.round(x), y, far, wide, speed: dice(0.2, 1), isBefore: Math.random() < 0.2 });
+const wets = (x, y, much) => { x |= 0; y |= 0; if (x >= 0 && x < w && y >= 0 && y < h) wet[y * w + x] = Math.max(wet[y * w + x], much); };
+const run = (x, y, far, wide = 1) => runs.push({ x: Math.round(x), y, far, wide, speed: dice(0.2, 1) });
 
 /** Blood that hits the glass: a blot with rays, from which some of it runs down. */
 function blot(x, y, size) {
@@ -68,15 +59,16 @@ function step() {
   // The heart beats twice, and rests.
   const beat = clock % 54;
   if (beat === 0 || beat === 8) { gush(beat ? 5 : 9, 2.2); for (let n = 0; n < 2; n++) { const i = edges[Math.floor(dice(0, edges.length))]; run(i % w, i / w, 8 + dice(0, 1) ** 2 * floor * 0.6, Math.random() < 0.3 ? 2 : 1); } }
-  if (Math.random() < 0.012) blot(dice(0, w), dice(0, floor * 0.8), Math.round(dice(2, 6)));
-  for (let i = 0; i < wet.length; i++) if (wet[i] > 0) wet[i] -= solid[i] === BONE ? 0.012 : 0.005;
+  // By itself it leaves the logo clean.
+  if (Math.random() < 0.012) blot(dice(0, w), dice(top0, floor * 0.9), Math.round(dice(2, 6)));
+  for (let i = 0; i < wet.length; i++) if (wet[i] > 0) wet[i] -= 0.005;
 
   runs = runs.filter((r) => {
     // It sticks, and slips on.
     if (Math.random() < 0.06) r.speed = Math.random() < 0.4 ? 0.04 : dice(0.3, 1.5);
     const to = r.y + r.speed;
-    for (let y = Math.floor(r.y); y <= to; y++) for (let x = 0; x < r.wide; x++) wets(r.x + x, y, 0.9, r.isBefore);
-    for (let x = -1; x <= r.wide; x++) for (let y = -2; y < 1; y++) if (r.wide > 1 || x === 0) wets(r.x + x, to + y, 1, r.isBefore);
+    for (let y = Math.floor(r.y); y <= to; y++) for (let x = 0; x < r.wide; x++) wets(r.x + x, y, 0.9);
+    for (let x = -1; x <= r.wide; x++) for (let y = -2; y < 1; y++) if (r.wide > 1 || x === 0) wets(r.x + x, to + y, 1);
     r.y = to; r.far -= r.speed;
     const x = Math.min(w - 1, Math.max(0, r.x));
     if (to < floor - pool[x]) return r.far > 0;
@@ -101,25 +93,15 @@ function step() {
 function draw() {
   const { data } = image;
   const put = (i, [r, g, b], light, a = 255) => { i *= 4; data[i] = r * light; data[i + 1] = g * light; data[i + 2] = b * light; data[i + 3] = a; };
-  const RED = [226, 28, 56], WHITE = [226, 215, 192];
-  const has = (x, y) => (x >= 0 && y >= 0 && x < w && y < h ? solid[y * w + x] : 0);
+  const has = (x, y) => x >= 0 && y >= 0 && x < w && y < h && solid[y * w + x];
   data.fill(0);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = y * w + x, much = wet[i];
-    let what = solid[i];
-    if (what) {
-      // Blood streams within its letters. Each dot of bone is a little different.
-      if (what === BLOOD) put(i, RED, 0.74 + 0.36 * hash(x, Math.floor((y - clock * (0.1 + 0.25 * hash(x, 7))) / 4)));
-      else put(i, WHITE, 0.86 + 0.14 * hash(x >> 1, y >> 1));
-    } else for (let k = 1; k <= DEPTH; k++) {
-      what = has(x - k, y + k);
-      if (!what || (what === BONE && k > 1)) continue;
-      // The top of a letter if there is nothing of it to the left, or else its side.
-      const isTop = !has(x - k, y + k - 1);
-      put(i, what === BLOOD ? (isTop ? [255, 118, 138] : [98, 6, 22]) : (isTop ? [255, 250, 236] : [122, 108, 88]), 1);
-      break;
-    }
-    if (much > 0.02 && solid[i] !== BLOOD) {
+    // Blood streams within the letters.
+    if (solid[i]) put(i, RED, 0.74 + 0.36 * hash(x, Math.floor((y - clock * (0.1 + 0.25 * hash(x, 7))) / 4)));
+    // The top of a letter if there is nothing of it to the left, or else its side.
+    else for (let k = 1; k <= DEPTH; k++) if (has(x - k, y + k)) { put(i, has(x - k, y + k - 1) ? SIDE : TOP, 1); break; }
+    if (much > 0.02 && !solid[i]) {
       const rim = y > 0 && wet[i - w] < 0.05 ? 1.25 : x < w - 1 && wet[i + 1] < 0.05 ? 0.7 : 1;
       const a = Math.min(1, much * 5), o = i * 4, light = (0.42 + 0.5 * much) * rim * (0.9 + 0.2 * hash(x, y >> 2)), under = data[o + 3] / 255 * (1 - a);
       for (let c = 0; c < 3; c++) data[o + c] = RED[c] * light * a + data[o + c] * under;
