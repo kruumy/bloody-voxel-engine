@@ -198,8 +198,7 @@ impl bve.app.Game for Crypt {
         for i in 0..g.candles.len() { draw_candle(mut s, g.candles[i], g.clock + i.to_f32() * 3.7) }
         g.bits.draw(mut s, e.terrain, between)
         let all = std.num.min(1 + CENSERS.len() + WISPS + g.lanterns.len() + g.candles.count({ c => c.left > 0.0 }), bve.render.LIGHTS)
-        let dot = (s.height / 420.0).round().max(1.0)
-        s.ui.label(8.0 * dot, s.height - 16.0 * dot, dot, math.Vec4.new(0.72, 0.55, 0.36, 1.0), "$all lights, all with shadows${if e.pace > 0.0 { "  ${(1.0 / e.pace).round().to_u64()} fps" } else { "" }}")
+        hands.note(mut s, "$all lights, all with shadows", e.pace)
     }
 
     fn orders(g: Crypt) -> Vec<str> { ["throw X Y Z", "turn YAW PITCH FAR"] }

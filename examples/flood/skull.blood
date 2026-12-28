@@ -228,6 +228,8 @@ impl bve.app.Game for Skull {
         s.look = g.look
         for b in g.boats { draw_boat(mut s, b, between) }
         g.bits.draw(mut s, e.terrain, between)
+        let afloat = g.boats.count({ b => b.floats })
+        hands.note(mut s, "${g.wounds.len()} wounds, ${e.terrain.falls().len()} falls, $afloat ${if afloat == 1 { "boat" } else { "boats" }} afloat", e.pace)
     }
 
     fn orders(g: Skull) -> Vec<str> { ["punch X Y Z", "turn YAW PITCH FAR"] }

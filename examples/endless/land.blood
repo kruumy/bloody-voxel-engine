@@ -28,10 +28,11 @@ priv fn chance(x: i32, z: i32, n: i32) -> f32 { (LAND.hash(x, z, n, 7) & 0xFFFF)
 /// How high the land is. The sea is at 0.
 pub fn height(x: f32, z: f32) -> f32 {
     let wide = LAND.perlin2(x * 0.0031 + 9.5, z * 0.0031 + 3.5).value
-    let ridge = 1.0 - (LAND.perlin2(x * 0.0082, z * 0.0082).value * 1.7).abs().min(1.0)
     let hills = LAND.perlin2(x * 0.021 + 70.0, z * 0.021).value
     let mountains = bve.motion.part_of(wide, -0.08, 0.38)
     let low = 5.0 + wide * 34.0 + hills * 7.0
+    if mountains <= 0.0 { return low }
+    let ridge = 1.0 - (LAND.perlin2(x * 0.0082, z * 0.0082).value * 1.7).abs().min(1.0)
     low + ridge * ridge * ridge * mountains * 58.0 + if mountains > 0.05 { LAND.perlin2(x * 0.07, z * 0.07).value * 9.0 * mountains } else { 0.0 }
 }
 
@@ -64,23 +65,43 @@ pub fn bones_near(x: f32, z: f32) -> Vec<Bones> {
 
 /// Fills a column of the land.
 pub fn fill(mut c: bve.voxel.Column, s: Stuff) {
-    for z in c.from[2]..c.end[2] { for x in c.from[0]..c.end[0] { c.ground(x, z, s) } }
+    // How steep it is somewhere shows two voxels farther on.
+    let (x0, z0, wide) = (c.from[0], c.from[2], c.end[0] - c.from[0] + 2)
+    let high: Vec<f32> = [height((x0 + i % wide).to_f32(), (z0 + i / wide).to_f32()) for i in 0i32..wide * wide]
+    let least = high[0]
+    for y in high { least = least.min(y) }
+    // Below all of the surface there are whole layers of rock.
+    let deep = std.num.clamp(least.floor().to_i32() - 1, c.from[1], c.end[1])
+    for k in c.from[1]..deep { for z in z0..c.end[2] {
+        let x = x0
+        while x < c.end[0] {
+            let end = std.num.min((x >> 3) + 1 << 3, c.end[0])
+            c.set_row(x, end, k, z, s.rock_at(x, k, z))
+            x = end
+        }
+    } }
+    for z in z0..c.end[2] { for x in x0..c.end[0] {
+        let i = ((z - z0) * wide + x - x0).to_u64()
+        c.ground(x, z, deep, high[i], (high[i + 2] - high[i]).abs() + (high[i + 2 * wide.to_u64()] - high[i]).abs(), s)
+    } }
     // A tree reaches into the columns beside its own.
-    let (x0, z0) = (down(c.from[0] - 5, TREES), down(c.from[2] - 5, TREES))
-    let (x1, z1) = (down(c.end[0] + 5, TREES), down(c.end[2] + 5, TREES))
-    for cz in z0..z1 + 1 { for cx in x0..x1 + 1 { c.plant(cx, cz, s) } }
+    let (cx0, cz0) = (down(c.from[0] - 5, TREES), down(c.from[2] - 5, TREES))
+    let (cx1, cz1) = (down(c.end[0] + 5, TREES), down(c.end[2] + 5, TREES))
+    for cz in cz0..cz1 + 1 { for cx in cx0..cx1 + 1 { c.plant(cx, cz, s) } }
     for b in bones_near(c.from[0].to_f32() + 17.0, c.from[2].to_f32() + 17.0) { c.lay(b, s) }
 }
 
-priv fn bve.voxel.Column.ground(mut c: bve.voxel.Column, x: i32, z: i32, s: Stuff) {
+/// Rock in blocks of two kinds.
+@inline priv fn Stuff.rock_at(s: Stuff, x: i32, y: i32, z: i32) -> u16 { s.rock[((y + 300 + (x >> 3) + (z >> 3)) & 1).to_u64()] }
+
+/// One place of the land from `deep` on, which is `y` high there.
+priv fn bve.voxel.Column.ground(mut c: bve.voxel.Column, x: i32, z: i32, deep: i32, y: f32, steep: f32, s: Stuff) {
     let (fx, fz) = (x.to_f32(), z.to_f32())
-    let y = height(fx, fz)
     let top = std.num.min(y.floor().to_i32(), c.end[1] - 1)
-    let steep = (height(fx + 2.0, fz) - y).abs() + (height(fx, fz + 2.0) - y).abs()
     let any = (LAND.hash(x, 0, z, 1) % 3).to_u64()
     let patch = LAND.perlin2(fx * 0.05, fz * 0.05).value * 9.0
     let skin = if y < 1.5 { s.ash } else if steep > 5.0 { s.rock[any] } else if y > 44.0 + patch { s.snow[any % 2] } else if y > 34.0 + patch || patch > 3.2 { s.rock[any] } else if patch < -3.4 { s.ash } else { s.grass[any] }
-    for k in c.from[1]..top - 1 { c.set(x, k, z, s.rock[((k + 300 + (x >> 3) + (z >> 3)) & 1).to_u64()]) }
+    for k in deep..top - 1 { c.set(x, k, z, s.rock_at(x, k, z)) }
     for k in std.num.max(top - 1, c.from[1])..top + 1 { c.set(x, k, z, skin) }
     for k in std.num.max(top + 1, c.from[1])..1 { c.set(x, k, z, s.blood) }
 }

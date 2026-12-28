@@ -103,6 +103,12 @@ priv fn go(mut a: bve.input.Actions, mut h: Hand, x: f32, is_down: bool) {
     a.step_to([x, 0.0, 0.0, 0.0, 0.0, 0.0, if is_down { 1.0 } else { 0.0 }, 0.0, 0.0])
     h.step(a, 0.01)
 }
+/// Writes what a picture shows off into its corner, and how many of them there are in a second. `pace` is that of the engine.
+pub fn note(mut s: bve.render.Scene, what: str, pace: f32) {
+    let dot = (s.height / 420.0).round().max(1.0)
+    s.ui.label(8.0 * dot, s.height - 16.0 * dot, dot, math.Vec4.new(0.72, 0.55, 0.36, 1.0), "$what${if pace > 0.0 { "  ${(1.0 / pace).round().to_u64()} fps" } else { "" }}")
+}
+
 test "a click is quick and stays where it is, and all else is a drag" {
     let (a, h) = (bve.input.Actions.new(actions())?, Hand {})
     assert h.is_away()

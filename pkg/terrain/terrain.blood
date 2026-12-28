@@ -48,6 +48,8 @@ priv struct Figure { model: str, pieces: Vec<bve.voxel.Piece>, meshes: Vec<bve.r
     /// All columns in sight as seen from the middle one, the nearest first, and how many of them were looked at since it moved.
     @bve.inspect.Inspect(skip) priv around: Vec<bve.voxel.ColumnAt> = []
     priv next: u64 = 0
+    /// How many chunks with anything in them were made since the beginning.
+    pub made_in_all: u64 = 0
     /// Columns that were changed since they were made, until they are made again.
     @bve.inspect.Inspect(skip) priv altered: Set<bve.voxel.ColumnAt> = Set.new()
     priv here: Option<bve.voxel.ColumnAt> = .None
@@ -59,6 +61,8 @@ priv struct Figure { model: str, pieces: Vec<bve.voxel.Piece>, meshes: Vec<bve.r
 }
 
 pub fn Terrain.new(reach: Reach = Reach {}) -> Terrain { Terrain { grid: bve.voxel.Grid.new(), palette: bve.voxel.Palette.new(), reach } }
+/// How many columns of chunks are there now, near and far.
+pub fn Terrain.column_count(t: Terrain) -> u64 { t.made.len() }
 
 /// Starts over with other ground. `props` stand on it, and `models` has what they look like, by the files that they name.
 pub fn Terrain.set_ground(mut t: Terrain, move grid: bve.voxel.Grid, move palette: bve.voxel.Palette, move props: Vec<bve.voxel.Prop> = [], models: Map<str, bve.voxel.Model> = Map.new()) {
@@ -222,6 +226,7 @@ priv fn Terrain.take(mut t: Terrain, due: [bve.voxel.ColumnAt], layers: [Layer],
     for m in move all {
         let Meshed { faces, chunk } = move m
         let at = layers[i].at
+        if layers[i].column is .Some(_) && !faces.is_empty() { t.made_in_all += 1 }
         i += 1
         if move chunk is .Some(c) {
             t.grid.place_chunk(at, move c)
