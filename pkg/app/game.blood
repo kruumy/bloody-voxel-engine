@@ -72,6 +72,9 @@ fn show<G: Game, T: Tools<G>>(mut g: Running<G>, mut tools: T, mut s: bve.render
 @derive(Copy) pub struct Wishes {
     /// Whether the mouse steers the game, and is hidden.
     pub mouse: bool = false
+    /// Whether a finger that drags holds the left button. Without that it only points, and holds the button if it first stayed where
+    /// it is for a moment.
+    pub drags: bool = true
     /// How much the heavy motor of the pad shakes, and the light one.
     pub shake_slow: f32 = 0.0
     pub shake_quick: f32 = 0.0

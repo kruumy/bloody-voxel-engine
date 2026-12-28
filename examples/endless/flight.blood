@@ -214,8 +214,8 @@ impl bve.app.Game for Flight {
         f.number("rate", g.rate)
         f.number("pace", g.pace)
     }
-    // The middle picture of the sun is what most is seen in, so that is what the land can do with less.
-    fn wishes(g: Flight) -> bve.app.Wishes { bve.app.Wishes { quality: bve.render.Quality { shadows: 1536, lamp_pictures: 0 } } }
+    // A finger steers, and only one that is held races. The middle picture of the sun is what most is seen in, so that is what the land can do with less.
+    fn wishes(g: Flight) -> bve.app.Wishes { bve.app.Wishes { drags: false, quality: bve.render.Quality { shadows: 1536, lamp_pictures: 0 } } }
 }
 
 /// Air that comes off its wings when it is fast, and what floats in the air.

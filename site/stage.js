@@ -10,6 +10,7 @@ const frameOf = (stage) => stage.querySelector("iframe");
 function stop(stage) {
   frameOf(stage)?.remove();
   stage.classList.remove("runs");
+  stage.parentElement.classList.remove("held");
 }
 
 /** Shows the demo in place of its picture once it has something to show. */
@@ -46,7 +47,7 @@ function take(stage, src) {
 }
 function release(stage) {
   stage.parentElement.classList.remove("held");
-  if (stage === flier) frameOf(stage).inert = true;
+  if (stage === flier && !still) frameOf(stage).inert = true;
   else stop(stage);
   stage.parentElement.querySelector(".start").focus();
 }
@@ -60,7 +61,8 @@ for (const stage of stages) {
   });
   new IntersectionObserver(([{ isIntersecting }]) => {
     if (stage !== flier) return;
-    if (!isIntersecting) stage.parentElement.classList.remove("held");
+    if (!isIntersecting && still) stop(stage);
+    else if (!isIntersecting) stage.parentElement.classList.remove("held");
     else if (canRun && !still) start(stage, link.href).inert = true;
   }, { threshold: 0.4 }).observe(stage);
 }

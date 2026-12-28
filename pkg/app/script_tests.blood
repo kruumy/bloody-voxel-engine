@@ -46,7 +46,7 @@ priv fn went(text: str) -> Went needs { std.sys.Stdio } fails { bve.input.Mistak
     let tools = Inspecting<Ball> { it: Inspector.new() }
     let out = Went {}
     while !s.is_over() {
-        s.act(mut g.engine.actions)
+        s.act(mut g.engine)
         g.game.step(mut g.engine)
         while s.look(mut g, mut tools, out.steps) is .Some(w) { out.wants.push("${out.steps} ${match w { .Shot(name) => name.clone(), .Sound(name) => name.clone(), .Frame(i) => "frame" }}") }
         s.go_on()

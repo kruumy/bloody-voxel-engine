@@ -117,8 +117,8 @@ fn find<G: Game, T: Tools<G>>(mut g: Running<G>, mut tools: T, name: str) -> Opt
     tools.get(mut g, name)
 }
 
-/// Gives the actions what the script has for the next step.
-fn Script.act(mut s: Script, mut a: bve.input.Actions) {
+/// Gives the engine what the script has for the next step.
+fn Script.act(mut s: Script, mut e: Engine) {
     // What is written below a wait has to wait too.
     let line = std.u64.MAX
     for i in s.next..s.track.cues.len() {
@@ -127,7 +127,7 @@ fn Script.act(mut s: Script, mut a: bve.input.Actions) {
             break
         }
     }
-    a.step_to(s.track.play(s.clock, line))
+    e.play(mut s.track, s.clock, line)
 }
 
 /// Does what is due after a step of the game. To be asked until it wants nothing more.
@@ -265,7 +265,7 @@ fn help<G: Game, T: Tools<G>>(mut g: Running<G>, mut tools: T) needs { System } 
     print(ARGUMENTS)
     print("\nEach line of a script is `STEP ACTION VALUE` or `STEP !CUE ...`. There are $STEPS steps in a second, and `+STEP` counts from the line above.\n\nCues:")
     for c in CUES { print("  !${c.0}\n      ${c.1}") }
-    print("\nActions, which are 0 until they are changed:\n  ${std.text.join(g.engine.actions.names, "\n  ")}\n\nOrders, for `!tell`:\n  ${std.text.join(g.game.orders(), "\n  ")}\n\nFacts, and what they are after the first step:")
+    print("\nActions, which are 0 until they are changed:\n  ${std.text.join(g.engine.actions.names, "\n  ")}\n\nWritten like actions, as recordings have them:\n  picture.aspect\n      how much wider the picture is than high, for the steps of the game\n  pad.last\n      1 if a pad was touched last\n\nOrders, for `!tell`:\n  ${std.text.join(g.game.orders(), "\n  ")}\n\nFacts, and what they are after the first step:")
     advance(mut g, mut Cost {})
     for line in facts_of(g).to_text().lines() { print("  $line") }
     print("\nState, which `!state PATH` shows all of, such as `!state engine.look`:")

@@ -89,11 +89,12 @@ pub fn Orbit.step(mut o: Orbit, h: Hand, a: bve.input.Actions, dt: f32) {
     o.is_new = false
 }
 
-/// A picture that is higher than wide needs more room to show as much.
+/// A picture that is higher than wide needs more room to show as much: so many times as far away. Shadows have to go as far.
+pub fn room(aspect: f32) -> f32 { (1.3 / aspect.max(0.4)).max(1.0) }
 pub fn Orbit.camera(o: Orbit, between: f32, aspect: f32) -> bve.render.Camera {
     let p = o.before.lerp(o.now, between)
     let way = bve.motion.look_of(p.x, p.y)
-    bve.render.Camera { eye: o.middle.sub(way.scale(p.z * (1.3 / aspect.max(0.4)).max(1.0))), way, angle: o.angle }
+    bve.render.Camera { eye: o.middle.sub(way.scale(p.z * room(aspect))), way, angle: o.angle }
 }
 
 /// The way from the eye through where the hand points.

@@ -187,7 +187,7 @@ impl bve.app.Game for Crypt {
 
     fn draw(g: Crypt, e: bve.app.Engine, mut s: bve.render.Scene, between: f32) {
         s.camera = g.orbit.camera(between, s.aspect())
-        s.look = g.look
+        s.look = g.look.with_shadows(hands.room(s.aspect()))
         // As many dots on every screen.
         s.look.own.y = (s.height / 230.0).max(2.5)
         let t = g.clock - (1.0 - between) * bve.app.DT

@@ -29,6 +29,13 @@ pub fn Engine.new(s: Setup) -> Engine fails { Trouble } {
     Engine { terrain: bve.terrain.Terrain.new(s.reach), meshes: bve.render.Store.new(), sound: bve.sound.Mixer.new(), actions }
 }
 
+/// Gives a step all that a track has for it: see `bve.input.Track.play`.
+fn Engine.play(mut e: Engine, mut t: bve.input.Track, step: u64, line: u64) {
+    e.actions.step_to(t.play(step, line))
+    if t.aspect is .Some(x) { e.aspect = x }
+    if t.is_pad is .Some(x) { e.actions.is_pad = x }
+}
+
 /// Keeps a text for [[Game.load]] to go on from the next time, in the file of `Setup.save`. If that cannot be written, the player
 /// is told, and it is tried again until it can.
 pub fn Engine.save(mut e: Engine, move text: str) { e.unsaved = .Some(move text) }

@@ -34,7 +34,7 @@ fn play_script<G: Game, T: Tools<G>>(mut g: Running<G>, mut tools: T, move scrip
     let (first, slowest, slowest_at): (f32, f32, u64) = (0.0, 0.0, 0)
     let began = std.sys.Clock.now()
     while !script.is_over() {
-        script.act(mut g.engine.actions)
+        script.act(mut g.engine)
         let cost = Cost {}
         advance(mut g, mut cost)
         all.step += cost.step
@@ -82,7 +82,7 @@ fn play_script<G: Game, T: Tools<G>>(mut g: Running<G>, mut tools: T, move scrip
 fn play_through<G: Game>(mut g: Running<G>, move track: bve.input.Track) needs { System } {
     let cost = Cost {}
     for step in 0..=track.end {
-        g.engine.actions.step_to(track.play(step, std.u64.MAX))
+        g.engine.play(mut track, step, std.u64.MAX)
         advance(mut g, mut cost)
     }
 }

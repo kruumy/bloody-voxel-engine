@@ -176,6 +176,8 @@ pub struct Renderer {
     /// What the sun sees, what lamps see, and both for whoever is in their light.
     priv shadows: Shadows
     priv lamps: Shadows
+    /// How wide each picture in `lamps` is.
+    priv lamp_width: u32 = 0
     priv shadow_group: bgpu.BindGroup
     priv shadow_sampler: bgpu.Sampler
     priv flat_layout: bgpu.BindGroupLayout
@@ -424,11 +426,12 @@ priv fn Renderer.fit_shadows(mut r: Renderer, d: bgpu.Device, s: Scene) needs { 
     let width = q.shadow_width(s.look, r.width.to_f32(), r.height.to_f32())
     let (wide, many) = q.lamp_sizes()
     let (across, down) = (wide * std.num.min(many, WIDEST / wide), wide * ((many + WIDEST / wide - 1) / (WIDEST / wide)))
-    let is_same = many == 0 || across == r.lamps.width && down == r.lamps.height || !s.has_shady_lamp()
+    let is_same = many == 0 || wide == r.lamp_width && across == r.lamps.width && down == r.lamps.height || !s.has_shady_lamp()
     if width == r.shadows.width && is_same { return }
     if width != r.shadows.width { std.mem.replace(mut r.shadows, make_shadows(d, width, width, 3)).drop(d) }
     if !is_same {
         std.mem.replace(mut r.lamps, make_shadows(d, across, down, 1)).drop(d)
+        r.lamp_width = wide
         r.order.pictures.clear()
     }
     d.drop(r.shadow_group)

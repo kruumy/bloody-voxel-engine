@@ -6,6 +6,9 @@
 /// +12 jump 0      // 12 steps later
 /// +0 !shot air    // a cue: not for the actions, but for who plays the track
 /// ```
+///
+/// Two more things that a step can see are written like actions, so that what was recorded plays the same: `picture.aspect` is how
+/// much wider the picture is than high, and `pad.last` whether a pad was touched last.
 namespace bve.input
 
 /// Which line is wrong, and why.
@@ -19,6 +22,9 @@ fn words_of(line: str) -> Vec<str> {
     text.split(" ").filter { w => !w.is_empty() }
 }
 
+/// What a track holds beside the actions. In a [[Change]] these have the numbers after those of the actions.
+priv const BESIDE: [str; 2] = ["picture.aspect", "pad.last"]
+
 @derive(Copy) priv struct Change { step: u64, line: u64, action: u64, value: f32 }
 
 /// What else is to happen at a step: a word that began with `!`, and those after it.
@@ -30,6 +36,9 @@ pub struct Track {
     pub cues: Vec<Cue> = []
     /// The step of its last line.
     pub end: u64 = 0
+    /// What it has said so far of the picture and the pad, if anything.
+    pub aspect: Option<f32> = .None
+    pub is_pad: Option<bool> = .None
     priv last: Vec<f32> = []
     priv next: u64 = 0
 }
@@ -58,29 +67,42 @@ pub fn Track.parse(text: str, a: Actions) -> Track fails { Mistake } {
             continue
         }
         if words.len() != 3 { fail Mistake { line, message: "a change is written STEP ACTION VALUE" } }
-        let .Some(action) = a.find(words[1]) else { fail Mistake { line, message: "the game has no action `${words[1]}`" } }
+        let .Some(action) = place_of(a, words[1]) else { fail Mistake { line, message: "the game has no action `${words[1]}`" } }
         let value = (try { std.num.parse_f64(words[2])? } catch { std.Malformed => fail Mistake { line, message: "`${words[2]}` is no number" } }).to_f32()
         out.changes.push(Change { step, line, action, value })
     }
     out
 }
 
+priv fn place_of(a: Actions, name: str) -> Option<u64> {
+    for i in 0..BESIDE.len() { if BESIDE[i] == name { return .Some(a.names.len() + i) } }
+    a.find(name)
+}
+
 /// Plays the track: the values at a step, by what is above a line of its text. To be asked for each step in turn.
 pub fn Track.play(mut t: Track, step: u64, line: u64) -> [f32] from { t } {
     while t.next < t.changes.len() && t.changes[t.next].step <= step && t.changes[t.next].line < line {
         let c = t.changes[t.next]
-        t.last[c.action] = c.value
+        if c.action < t.last.len() { t.last[c.action] = c.value } else if c.action == t.last.len() { t.aspect = .Some(c.value) } else { t.is_pad = .Some(c.value > 0.5) }
         t.next += 1
     }
     t.last
 }
 
 /// Writes down what an actions are at each step, as a [[Track]] that does the same.
-pub struct Tape { priv names: Vec<str>, priv last: Vec<f32>, priv lines: str, pub steps: u64 = 0 }
+pub struct Tape { priv names: Vec<str>, priv last: Vec<f32>, priv aspect: f32 = 0.0, priv is_pad: bool = false, priv lines: str, pub steps: u64 = 0 }
 
 pub fn Tape.new(names: [str], steps_in_a_second: u32) -> Tape { Tape { names: names.to_vec(), last: Vec.filled(names.len(), 0.0), lines: "// There are $steps_in_a_second steps in a second.\n" } }
-/// To be called for each step, once the actions are what they are in it.
-pub fn Tape.take(mut t: Tape, a: Actions) {
+/// To be called for each step, once the actions are what they are in it. `aspect` is that of the picture.
+pub fn Tape.take(mut t: Tape, a: Actions, aspect: f32) {
+    if aspect != t.aspect {
+        t.aspect = aspect
+        t.lines.push("${t.steps} ${BESIDE[0]} $aspect\n")
+    }
+    if a.is_pad != t.is_pad {
+        t.is_pad = a.is_pad
+        t.lines.push("${t.steps} ${BESIDE[1]} ${if a.is_pad { "1" } else { "0" }}\n")
+    }
     for i in 0..t.names.len() {
         let x = a.now[i]
         if x == t.last[i] { continue }
@@ -99,16 +121,21 @@ test "what is on a tape plays the same" {
     let t = Tape.new(a.names, 120)
     let file = t.text()
     let steps: [[f32; 2]; 5] = [[0.0, 0.0], [1.0, 0.1], [1.0, -0.000012345], [0.0, 1.0 / 3.0], [0.0, 1.0 / 3.0]]
-    for x in steps {
-        a.step_to(x)
+    let seen: [(f32, bool); 5] = [(0.46, false), (0.46, true), (16.0 / 9.0, true), (16.0 / 9.0, false), (16.0 / 9.0, false)]
+    for i in 0..5 {
+        a.step_to(steps[i])
+        a.is_pad = seen[i].1
         let from = t.kept()
-        t.take(a)
+        t.take(a, seen[i].0)
         file = "${file[..from]}${t.text(from)}"
         assert file == t.text()
     }
     let track = Track.parse(file, a)?
     assert track.end == 4 && t.steps == 5
-    for i in 0..5 { assert track.play(i, std.u64.MAX).to_vec() == steps[i].to_vec() }
+    for i in 0..5 {
+        assert track.play(i, std.u64.MAX).to_vec() == steps[i].to_vec()
+        assert track.aspect == .Some(seen[i].0) && (track.is_pad ?? false) == seen[i].1
+    }
 }
 
 test "a track plays as it is written" {

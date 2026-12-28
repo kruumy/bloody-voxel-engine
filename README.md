@@ -192,7 +192,8 @@ that can make WebAssembly and its `wasm-ld`, which those from llvm.org have and 
 Some things are not as elsewhere:
 
 - **The mouse, fullscreen and sound** come once the player has clicked or pressed a key, as browsers want it. A game asks for them as always.
-- **Fingers** do what the mouse does: a tap is a click, and dragging holds the left button, or looks around while the game has the mouse.
+- **Fingers** do what the mouse does: a tap is a click, and staying or dragging holds the left button, or looks around while the
+  game has the mouse. With `Wishes.drags` off, dragging only points.
   Two of them are the wheel if they come together or apart, and else a tap of the right button. `Engine.aspect` says whether the
   picture is upright, as on a phone.
 - **Out of sight**, such as on a page that was scrolled on, the game waits.

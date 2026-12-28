@@ -50,6 +50,8 @@ const isOfBrowser = e => (e.ctrlKey && (e.shiftKey || e.code === 'KeyR')) || ['F
 
 /** A finger that went no farther than this, in points, only tapped. */
 const TAP = 8
+/** A finger that stays there for so long, in milliseconds, holds the button. */
+const HOLD = 300
 /** How much closer or farther apart two fingers come, in points, for a line of the wheel. */
 const PINCH = 24
 
@@ -69,6 +71,8 @@ class Page {
   /** What the game wants, which a browser may only give once the person has clicked or pressed a key. */
   wantsMouse = false
   wantsScreen = false
+  /** Whether a finger that drags holds the button, or only points: `Wishes.drags`. */
+  drags = true
   escaped = -Infinity
   /** A page that shows another one can have it out of sight. The game waits then. */
   isSeen = true
@@ -134,9 +138,11 @@ class Page {
     const { canvas } = this, on = (at, name, f) => at.addEventListener(name, f, { signal: this.gone.signal, passive: false })
     this.measure()
     const sight = new IntersectionObserver(all => {
+      const wasSeen = this.isSeen
       this.isSeen = all.at(-1).isIntersecting
       if (this.isSeen) this.whenSeen.resolve()
-      else this.whenSeen = Promise.withResolvers()
+      // The game may wait for the one before already.
+      else if (wasSeen) this.whenSeen = Promise.withResolvers()
     })
     sight.observe(canvas)
     this.gone.signal.addEventListener('abort', () => sight.disconnect())
@@ -202,8 +208,9 @@ class Page {
   }
 
   /**
-   * Fingers do what the mouse does, so that a game need not know of them: a tap is a click, and one that goes on holds the left button,
-   * or only looks around while the game has the mouse. Two are the wheel if they come together or apart, and else the right button.
+   * Fingers do what the mouse does, so that a game need not know of them: a tap is a click, and one that stays or drags holds the left
+   * button, or only looks around while the game has the mouse. Where the game wants no drags, only one that stayed first holds it. Two
+   * are the wheel if they come together or apart, and else the right button.
    */
   touch(on) {
     const { canvas } = this, fingers = new Map()
@@ -212,7 +219,7 @@ class Page {
     const press = button => { if (!this.held.has(button)) this.press(button, BUTTON_DOWN, BUTTON_UP, { 1: button + 1 }) }
     const apart = () => { const [a, b] = fingers.values(); return Math.hypot(a.x - b.x, a.y - b.y) }
     /** The most fingers that there were since the first came down, and whether any of them went somewhere. */
-    let most = 0, went = false
+    let most = 0, went = false, hold = 0
     const byFinger = f => e => { if (e.pointerType === 'touch') { f(e); e.preventDefault() } }
     on(canvas, 'pointerdown', byFinger(e => {
       canvas.focus({ preventScroll: true })
@@ -220,6 +227,7 @@ class Page {
       if (!fingers.size) {
         [most, went] = [0, false]
         point(e.offsetX, e.offsetY)
+        hold = setTimeout(() => { if (!went && most === 1 && !this.wantsMouse) press(0) }, HOLD)
       }
       fingers.set(e.pointerId, { x: e.offsetX, y: e.offsetY, fromX: e.offsetX, fromY: e.offsetY })
       most = Math.max(most, fingers.size)
@@ -231,13 +239,14 @@ class Page {
       const was = fingers.size === 2 && apart(), [byX, byY] = [e.offsetX - f.x, e.offsetY - f.y];
       [f.x, f.y] = [e.offsetX, e.offsetY]
       const far = Math.hypot(f.x - f.fromX, f.y - f.fromY) > TAP
-      if (far && !went && most === 1 && !this.wantsMouse) press(0)
+      if (far && !went && most === 1 && !this.wantsMouse && this.drags) press(0)
       went ||= far
       if (most === 1) point(f.x, f.y, byX, byY)
       else if (went && was) this.tell(WHEEL, { 2: [(apart() - was) / PINCH] })
     }))
     const lift = isTap => byFinger(e => {
       if (!fingers.delete(e.pointerId) || fingers.size) return
+      clearTimeout(hold)
       const button = most > 1 ? 2 : 0
       if (isTap && !went) press(button)
       this.letGo(button)
@@ -295,7 +304,10 @@ class Page {
         return 0
       }),
 
-      SDL_SetHint: () => 1,
+      SDL_SetHint: (name, value) => {
+        if (this.line(name) === 'BVE_FINGERS_DRAG') this.drags = this.line(value) === '1'
+        return 1
+      },
       SDL_InitSubSystem: () => 1,
       SDL_Quit() {},
       SDL_ShowSimpleMessageBox: (_kind, title, text) => {
