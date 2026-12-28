@@ -17,7 +17,7 @@ fn renderer_for(s: Setup, files: Files, d: bgpu.Device, width: u32, height: u32,
 fn play_script<G: Game, T: Tools<G>>(mut g: Running<G>, mut tools: T, move script: Script, width: u32, height: u32) -> bool needs { System } fails { Trouble, bgpu.Error } {
     let instance = bve.render.instance_for()
     defer instance.close()
-    let adapter = instance.request_adapter(power_preference: .HighPerformance)?
+    let adapter = bve.render.adapter_for(instance, g.setup.graphics)?
     defer adapter.close()
     let device = adapter.request_device(bve.render.needs_of(adapter))?
     defer device.close()

@@ -8,7 +8,22 @@ pub bundle Gpu = { bgpu.Gpu, std.Log }
 pub fn instance_for(display: Option<bgpu_types.RawDisplayHandle> = .None) -> bgpu.Instance needs { Gpu, std.sys.Env } {
     // It counts right by itself, and to have each of its draws checked takes longer than to draw them.
     let how = bgpu_types.InstanceDescriptor { display, flags: bgpu_types.InstanceFlags.empty() }
+    // Shown by Vulkan itself, each frame waits twice for the frame limit of NVIDIA's driver if its low latency is on "Ultra".
+    if std.os.target() is std.os.Os.Windows { how.backend_options.vulkan.swapchain_kind = .DxgiFromHwnd }
     bgpu.Instance.new(how.with_env())
+}
+/// The GPU to draw with, by the API that is `wanted` if a GPU here can, and else by the best that there is. It can show something
+/// on the surface, if there is one. `WGPU_BACKEND`, such as `dx12`, goes before what is wanted.
+pub fn adapter_for(i: bgpu.Instance, wanted: Option<bgpu_types.Backend>, on: Option<view bgpu.Surface> = .None) -> bgpu.Adapter needs { Gpu, std.Log } fails { bgpu.Error } {
+    if wanted is .Some(api) {
+        try {
+            let a = i.request_adapter(power_preference: .HighPerformance, compatible_surface: on, backends: bgpu_types.Backends.from_backend(api))?
+            // Without a GPU the CPU would do it all, and another API may have one.
+            if !(a.get_info().device_type is .Cpu) { return a }
+            a.close()
+        } catch { bgpu.Error { message, .. } => std.Log.warn("${api.text()} cannot be used: $message") }
+    }
+    i.request_adapter(power_preference: .HighPerformance, compatible_surface: on)?
 }
 /// What a device is to have for a [[Renderer]], as far as the adapter has it. It does without, but slower or with less. `is_timed`
 /// is whether it should tell how long it takes.
@@ -115,8 +130,9 @@ pub fn Quality.shadow_width(q: Quality, l: Look, width: f32, height: f32) -> u32
 @derive(Copy) priv struct Targets {
     light: bgpu.TextureView
     depth: bgpu.TextureView
-    /// The same, and what is copied of them before liquids are drawn, which show it.
-    all: [bgpu.Texture; 4]
+    /// What was in them before liquids are drawn, which show it.
+    behind: bgpu.TextureView
+    behind_depth: bgpu.TextureView
     water: bgpu.BindGroup
     toned: bgpu.TextureView
     blooms: [bgpu.TextureView; 7]
@@ -164,6 +180,7 @@ pub struct Renderer {
     priv ripples: bgpu.Buffer
     priv smooth_sampler: bgpu.Sampler
     priv worldly: Worldly
+    priv behind_pipeline: bgpu.RenderPipeline
     priv bright_pipeline: bgpu.RenderPipeline
     priv down_pipeline: bgpu.RenderPipeline
     priv up_pipeline: bgpu.RenderPipeline
@@ -198,12 +215,8 @@ priv fn cover(d: bgpu.Device, name: view str, code: str, entry: str, layouts: [O
 }
 
 priv fn extent(width: u32, height: u32) -> bgpu_types.Extent3d { bgpu_types.Extent3d { width: std.num.max(width, 1), height: std.num.max(height, 1), depth_or_array_layers: 1 } }
-priv fn render_texture(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.TextureFormat) -> bgpu.Texture needs { Gpu } {
-    let copies = bgpu_types.TextureUsages.COPY_SRC | bgpu_types.TextureUsages.COPY_DST
-    d.create_texture(size: extent(width, height), format: format, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.TEXTURE_BINDING | copies)
-}
 priv fn render_view(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.TextureFormat) -> bgpu.TextureView needs { Gpu } {
-    let texture = render_texture(d, width, height, format)
+    let texture = d.create_texture(size: extent(width, height), format: format, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.TEXTURE_BINDING)
     let out = d.create_view(texture)
     d.drop(texture)
     out
@@ -236,12 +249,12 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
     ])
     let tone_layout = d.create_bind_group_layout(label: "tone", entries: [
         .{ binding: 0, visibility: fragment, ty: picture() }, .{ binding: 1, visibility: fragment, ty: picture() },
-        .{ binding: 2, visibility: fragment, ty: .Texture { sample_type: .Depth, view_dimension: .D2, multisampled: false } },
+        .{ binding: 2, visibility: fragment, ty: .Texture { sample_type: .Float { filterable: false }, view_dimension: .D2, multisampled: false } },
         .{ binding: 3, visibility: fragment, ty: .Sampler(.Filtering) },
     ])
     let water_layout = d.create_bind_group_layout(label: "water", entries: [
         .{ binding: 0, visibility: fragment, ty: picture() },
-        .{ binding: 1, visibility: fragment, ty: .Texture { sample_type: .Depth, view_dimension: .D2, multisampled: false } },
+        .{ binding: 1, visibility: fragment, ty: .Texture { sample_type: .Float { filterable: false }, view_dimension: .D2, multisampled: false } },
         .{ binding: 2, visibility: fragment, ty: storage() },
     ])
     let ripples = d.create_buffer(label: "ripples", size: RIPPLES_SIZE, usage: bgpu_types.BufferUsages.STORAGE | writes)
@@ -260,12 +273,18 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
         fragment: .Some(.{ module: flat_module, entry_point: "fs", targets: [.Some(.{ format: format, blend: .Some(bgpu_types.BlendState.ALPHA_BLENDING) })] }),
         primitive: .{ topology: .TriangleStrip },
     )
+    let behind_code = "$COVER$BEHIND"
+    let behind_module = d.create_shader_module(label: "behind", source: .Wgsl(behind_code))
+    let behind_pipeline = d.create_render_pipeline(
+        label: "behind", layout: .Some(d.create_pipeline_layout(bind_group_layouts: [.Some(tone_layout)])), vertex: .{ module: behind_module, entry_point: "vs" },
+        fragment: .Some(.{ module: behind_module, entry_point: "fs", targets: [.Some(.{ format: LIGHT })] }), depth_stencil: .Some(over_all()),
+    )
     let smooth_sampler = d.create_sampler(mag_filter: .Linear, min_filter: .Linear)
     Renderer {
         faces, objects, corners: if has_corners(d) { .Some(new_corners(d)) } else { .None },
         draws: if has_corners(d) && d.features().contains(bgpu_types.Features.INDIRECT_FIRST_INSTANCE) { .Some(new_grown(d, "draws", 4096 * DRAW_SIZE, bgpu_types.BufferUsages.INDIRECT)) } else { .None }, world, marks, marks_size, world_layout, world_group: world_group(d, world_layout, world, faces, objects),
         which_layout, which: which_group(d, which_layout), shadow_layout, shadow_group: shadow_group(d, shadow_layout, shadows, lamps, shadow_sampler), shadow_sampler, shadows: move shadows, lamps: move lamps, flat_layout, flat_group: flat_group(d, flat_layout, marks, marks_size), picture_layout, tone_layout, water_layout, ripples, smooth_sampler,
-        flat_pipeline, worldly: make_worldly(d, world_layout, which_layout, shadow_layout, water_layout, tone_layout, ""),
+        flat_pipeline, behind_pipeline, worldly: make_worldly(d, world_layout, which_layout, shadow_layout, water_layout, tone_layout, ""),
         bright_pipeline: cover(d, "bright", "$COMMON$COVER$BRIGHT", "fs", [.Some(world_layout), .Some(picture_layout)], LIGHT, .None),
         down_pipeline: cover(d, "down", bloom_code, "fs_down", [.Some(picture_layout)], LIGHT, .None),
         up_pipeline: cover(d, "up", bloom_code, "fs_up", [.Some(picture_layout)], LIGHT, .Some(.{ color: share, alpha: share })),
@@ -281,6 +300,9 @@ priv fn with_usual(text: str) -> str {
     all
 }
 
+/// Writes the depth, whatever is there.
+priv fn over_all() -> bgpu_types.DepthStencilState { bgpu_types.DepthStencilState { format: DEPTH, depth_write_enabled: .Some(true), depth_compare: .Some(.Always) } }
+
 /// `text` is the shader of the game.
 priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_layout: bgpu.BindGroupLayout, shadow_layout: bgpu.BindGroupLayout, water_layout: bgpu.BindGroupLayout, tone_layout: bgpu.BindGroupLayout, text: str) -> Worldly needs { Gpu } {
     let own = "${with_usual(text)}\n${if has_corners(d) { INDEXED } else { PLAIN }}"
@@ -295,10 +317,9 @@ priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_l
         support_indirect_command_buffers: true,
     )
 
-    let over_all = bgpu_types.DepthStencilState { format: DEPTH, depth_write_enabled: .Some(true), depth_compare: .Some(.Always) }
     let wipe = d.create_render_pipeline(
         label: "wipe", layout: .Some(d.create_pipeline_layout(bind_group_layouts: [])),
-        vertex: .{ module: d.create_shader_module(label: "wipe", source: .Wgsl(WIPE)), entry_point: "vs" }, depth_stencil: .Some(over_all),
+        vertex: .{ module: d.create_shader_module(label: "wipe", source: .Wgsl(WIPE)), entry_point: "vs" }, depth_stencil: .Some(over_all()),
     )
 
     let module_code = "$COMMON$own$FACES$SOLID$WATER"
@@ -412,6 +433,8 @@ priv fn make_shadows(d: bgpu.Device, width: u32, height: u32, many: u32) -> Shad
     let t = d.create_texture(
         label: "shadows", size: .{ width: width, height: height, depth_or_array_layers: many }, format: DEPTH,
         usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.TEXTURE_BINDING,
+        // OpenGL has to know from the start that it is an array, also if there is only one in it.
+        texture_binding_view_dimension: .Some(.D2Array),
     )
     let views: Vec<bgpu.TextureView> = []
     for i in 0..many { views.push(d.create_view(t, .{ dimension: .Some(.D2), base_array_layer: i, array_layer_count: .Some(1) })) }
@@ -454,14 +477,11 @@ priv fn picture_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, v: bgpu.Text
 }
 
 priv fn make_targets(d: bgpu.Device, width: u32, height: u32, picture_layout: bgpu.BindGroupLayout, tone_layout: bgpu.BindGroupLayout, water_layout: bgpu.BindGroupLayout, ripples: bgpu.Buffer, s: bgpu.Sampler) -> Targets needs { Gpu } {
-    let all = [render_texture(d, width, height, LIGHT), render_texture(d, width, height, DEPTH), render_texture(d, width, height, LIGHT), render_texture(d, width, height, DEPTH)]
-    let (light, depth) = (d.create_view(all[0]), d.create_view(all[1]))
-    let (behind, behind_depth) = (d.create_view(all[2]), d.create_view(all[3]))
+    let (light, depth) = (render_view(d, width, height, LIGHT), render_view(d, width, height, DEPTH))
+    let (behind, behind_depth) = (render_view(d, width, height, LIGHT), render_view(d, width, height, DEPTH))
     let water = d.create_bind_group(label: "water", layout: water_layout, entries: [
         .{ binding: 0, resource: .TextureView(behind) }, .{ binding: 1, resource: .TextureView(behind_depth) }, .{ binding: 2, resource: ripples.as_entire_binding() },
     ])
-    d.drop(behind)
-    d.drop(behind_depth)
     let toned = render_view(d, width, height, TONED)
     let blooms = [light; 7]
     let of_light = picture_group(d, picture_layout, light, s)
@@ -474,7 +494,7 @@ priv fn make_targets(d: bgpu.Device, width: u32, height: u32, picture_layout: bg
         .{ binding: 0, resource: .TextureView(light) }, .{ binding: 1, resource: .TextureView(blooms[0]) },
         .{ binding: 2, resource: .TextureView(depth) }, .{ binding: 3, resource: .Sampler(s) },
     ])
-    Targets { light, depth, all, water, toned, blooms, of_light, of_blooms, tone, smooth: picture_group(d, picture_layout, toned, s) }
+    Targets { light, depth, behind, behind_depth, water, toned, blooms, of_light, of_blooms, tone, smooth: picture_group(d, picture_layout, toned, s) }
 }
 
 /// To be called when what it draws on has another size.
@@ -491,7 +511,8 @@ priv fn Renderer.retarget(mut r: Renderer, d: bgpu.Device) needs { Gpu } {
         d.drop(t.blooms[i])
     }
     d.drop(t.water)
-    for x in t.all { d.drop(x) }
+    d.drop(t.behind)
+    d.drop(t.behind_depth)
     d.drop(t.of_light)
     d.drop(t.tone)
     d.drop(t.smooth)
@@ -676,8 +697,14 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
 
     let has_water = !r.order.draws[WATER_PASS].is_empty()
     if has_water {
-        let size = extent(scaled(r.width, r.quality), scaled(r.height, r.quality))
-        for i in 0..2 { e.copy_texture_to_texture(.{ texture: t.all[i] }, .{ texture: t.all[i + 2] }, size) }
+        let behind = e.begin_render_pass(
+            label: "behind", color_attachments: [.Some(.{ view: t.behind, ops: .{ load: CLEAR } })],
+            depth_stencil_attachment: .Some(.{ view: t.behind_depth, depth_ops: .Some(.{ load: .Clear(0.0) }) }),
+        )
+        behind.set_pipeline(r.behind_pipeline)
+        behind.set_bind_group(0, t.tone)
+        behind.draw(0..3)
+        behind.end(mut e)
     }
     let over = e.begin_render_pass(
         label: "water and dust", timestamp_writes: stamps(watch, 1, false, true), color_attachments: [.Some(.{ view: t.light, ops: .{ load: .Load } })],

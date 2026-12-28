@@ -383,7 +383,7 @@ fn dropped(color: vec3<f32>, at: vec3<f32>, n: vec3<f32>, far: f32) -> vec3<f32>
 /// is below the top of one.
 const WATER: str = "
 @group(2) @binding(0) var behind: texture_2d<f32>;
-@group(2) @binding(1) var behind_depth: texture_depth_2d;
+@group(2) @binding(1) var behind_depth: texture_2d<f32>;
 @group(2) @binding(2) var<storage, read> ripples: array<u32>;
 
 const SMALL = 4.0;  // small voxels along each side of a block
@@ -460,7 +460,7 @@ fn mirrored(from_: vec3<f32>, way: vec3<f32>) -> vec4<f32> {
         let uv = clip.xy / clip.w * vec2<f32>(0.5, -0.5) + 0.5;
         if (min(uv.x, uv.y) < 0.0 || max(uv.x, uv.y) >= 1.0) { break; }
         let pixel = vec2<i32>(uv * w.screen.xy);
-        let there = far_of(textureLoad(behind_depth, pixel, 0));
+        let there = far_of(textureLoad(behind_depth, pixel, 0).r);
         if (there < clip.w && clip.w - there < long * 2.0 + 0.4) {
             let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
             return vec4<f32>(textureLoad(behind, pixel, 0).rgb, smoothstep(0.0, 0.08, edge));
@@ -536,10 +536,10 @@ fn mirrored(from_: vec3<f32>, way: vec3<f32>) -> vec4<f32> {
     // What is behind it, bent a little, unless that is in front of it.
     let own = far_of(v.clip.z);
     var pixel = vec2<i32>(v.clip.xy);
-    var there = far_of(textureLoad(behind_depth, pixel, 0));
+    var there = far_of(textureLoad(behind_depth, pixel, 0).r);
     let bend = (tilt.xz - v.normal.xz) * min(there - own, 1.5) * 0.35 / own * w.screen.y;
     let bent = clamp(pixel + vec2<i32>(bend), vec2<i32>(0), vec2<i32>(w.screen.xy) - 1);
-    let bent_there = far_of(textureLoad(behind_depth, bent, 0));
+    let bent_there = far_of(textureLoad(behind_depth, bent, 0).r);
     if (bent_there > own) { pixel = bent; there = bent_there; }
     let thick = min((there - own) * far / own, 60.0);
     var back = textureLoad(behind, pixel, 0).rgb;
@@ -590,6 +590,17 @@ struct Cover { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32> };
 }
 "
 
+/// Keeps the picture and its depth for liquids, which show what is behind them. It is drawn, as bgpu cannot copy a depth with OpenGL.
+const BEHIND: str = "
+@group(0) @binding(0) var picture: texture_2d<f32>;
+@group(0) @binding(2) var depth: texture_2d<f32>;
+struct Behind { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32 };
+@fragment fn fs(v: Cover) -> Behind {
+    let here = vec2<i32>(v.clip.xy);
+    return Behind(textureLoad(picture, here, 0), textureLoad(depth, here, 0).r);
+}
+"
+
 const SKY: str = "
 @fragment fn fs(v: Cover) -> @location(0) vec4<f32> {
     let ndc = vec2<f32>(v.uv.x * 2.0 - 1.0, 1.0 - v.uv.y * 2.0);
@@ -634,7 +645,7 @@ fn tap(uv: vec2<f32>) -> vec3<f32> { return textureSampleLevel(picture, smooth_s
 const TONE: str = "
 @group(1) @binding(0) var picture: texture_2d<f32>;
 @group(1) @binding(1) var bloom: texture_2d<f32>;
-@group(1) @binding(2) var depth: texture_depth_2d;
+@group(1) @binding(2) var depth: texture_2d<f32>;
 @group(1) @binding(3) var smooth_sampler: sampler;
 
 fn neutral(c0: vec3<f32>) -> vec3<f32> {
@@ -663,14 +674,14 @@ fn neutral(c0: vec3<f32>) -> vec3<f32> {
     // Outlines: where something that has one ends in front of what is behind it.
     let here = vec2<i32>(uv * size);
     let own = textureLoad(picture, here, 0).a;
-    let own_depth = textureLoad(depth, here, 0);
+    let own_depth = textureLoad(depth, here, 0).r;
     var edge = 0.0;
     let thick = max(1, i32(round(size.y / 720.0)));
     for (var i = 0; i < 8; i++) {
         var step_to = array<vec2<i32>, 8>(vec2<i32>(1, 0), vec2<i32>(-1, 0), vec2<i32>(0, 1), vec2<i32>(0, -1), vec2<i32>(1, 1), vec2<i32>(-1, -1), vec2<i32>(1, -1), vec2<i32>(-1, 1));
         let p = clamp(here + step_to[i] * thick, vec2<i32>(0), vec2<i32>(size) - 1);
         let other = textureLoad(picture, p, 0).a;
-        let other_depth = textureLoad(depth, p, 0);
+        let other_depth = textureLoad(depth, p, 0).r;
         if (abs(other - own) > 0.01 && other > 0.0 && other_depth > own_depth) { edge = max(edge, clamp(other_depth * 420.0 - 0.15, 0.0, 1.0)); }
     }
     c = mix(c, w.line.rgb, edge * w.screen.w);

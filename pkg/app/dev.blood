@@ -107,17 +107,17 @@ priv fn check<G: Game>(mut g: G, s: Setup) -> bool needs { System } fails { Trou
     let (files, e) = (Files.find()?, Engine.new(s)?)
     let all: Vec<(str, str)> = []
     for path in s.files { all.push((path.clone(), try { g.take(mut e, path, files.read(path)?) } catch { Trouble { message } => message })) }
-    if s.shader is .Some(path) { all.push((path.clone(), try { check_shader(files.read(path)?)? } catch {
+    if s.shader is .Some(path) { all.push((path.clone(), try { check_shader(files.read(path)?, s.graphics)? } catch {
         Trouble { message } => message
         bgpu.Error { message, .. } => "it takes a GPU to check it: $message"
     })) }
     for (path, wrong) in all { print("$path: ${if wrong.is_empty() { "ok" } else { wrong }}") }
     all.all({ x => x.1.is_empty() })
 }
-priv fn check_shader(bytes: [u8]) -> str needs { System } fails { bgpu.Error } {
+priv fn check_shader(bytes: [u8], graphics: Option<bgpu_types.Backend>) -> str needs { System } fails { bgpu.Error } {
     let instance = bve.render.instance_for()
     defer instance.close()
-    let adapter = instance.request_adapter()?
+    let adapter = bve.render.adapter_for(instance, graphics)?
     defer adapter.close()
     let device = adapter.request_device(bve.render.needs_of(adapter, false))?
     defer device.close()

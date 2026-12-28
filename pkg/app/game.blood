@@ -86,6 +86,8 @@ pub struct Setup {
     pub title: str
     pub width: u32 = 1600
     pub height: u32 = 900
+    /// The graphics API to draw with, such as `.Some(.Dx12)`, or the best there is: see `bve.render.adapter_for`.
+    pub graphics: Option<bgpu_types.Backend> = .None
     /// All actions of the game: see `bve.input`. Whoever has a menu of `bve.ui` adds its `ACTIONS`.
     pub actions: Vec<bve.input.Action>
     /// Files of the game's own. Paths are from where the program is.

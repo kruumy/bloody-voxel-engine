@@ -85,6 +85,9 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
 - **Days** go by only if a game wants that: a `bve.render.Almanac` says how the sun, the moon and the stars go and how many hours there
   are, and its `look_at` has the look for each time. How fast it goes is up to the game.
 - **What throws the shadows** is the sun of the look, unless `Scene.sunlight` says that it is the moon at night, or something else.
+- **The graphics API** is the best that the system has: Vulkan on Windows and Linux, and Metal on macOS. `Setup.graphics` names another
+  one, such as `.Some(.Dx12)`, which is used wherever it is there. To try one without a change, set `WGPU_BACKEND` to `vulkan`, `dx12`,
+  `metal` or `gl`. On Windows, an old GPU that cannot start with `vulkan` may do so if `WGPU_VULKAN_SWAPCHAIN_KIND` is `native`.
 - **What it wishes for** it says each frame with `bve.app.Wishes`: the mouse, fullscreen, v-sync, quality, and shaking.
 - **Saving**: a game gives its text to `Engine.save` once. If the file cannot be written, the engine tells the player, keeps the text,
   and tries again until it can. `Game.load` gets it back the next time.

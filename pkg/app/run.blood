@@ -61,14 +61,14 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mu
     defer instance.close()
     let surface = instance.create_surface(window.handle())?
     defer surface.close()
-    let adapter = instance.request_adapter(power_preference: .HighPerformance, compatible_surface: .Some(surface))?
+    let adapter = bve.render.adapter_for(instance, s.graphics, .Some(surface))?
     defer adapter.close()
     let device = adapter.request_device(bve.render.needs_of(adapter, is_dev))?
     defer device.close()
     let (width, height) = window.size()
     let .Some(config) = surface.get_default_config(adapter, width, height) else { fail Trouble { message: "nothing can be drawn in this window" } }
-    let format = config.format.remove_srgb_suffix()
-    config.view_formats = [format]
+    config.format = config.format.remove_srgb_suffix()
+    let format = config.format
     config.desired_maximum_frame_latency = 1
     surface.configure(device, config)
     let r = renderer_for(s, g.files, device, config.width, config.height, format)?
@@ -84,7 +84,6 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mu
     let (last, late): (u64, f64) = (std.sys.Clock.now(), 0.0)
     let notice_until: u64 = if notice.is_empty() { 0 } else { last + 12000000000 }
     let pace: f64 = 0.016
-    let is_synced = true
     let wants: Vec<Want> = []
     let (frames, slowest, all): (u64, f64, Cost) = (0, 0.0, Cost {})
     let began = last
@@ -101,9 +100,9 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mu
         }
         let wishes = g.game.wishes()
         if wishes.is_over { break }
-        if wishes.is_synced != is_synced {
-            is_synced = wishes.is_synced
-            config.present_mode = if is_synced { .AutoVsync } else { .AutoNoVsync }
+        let present_mode: bgpu_types.PresentMode = if wishes.is_synced { .AutoVsync } else { .AutoNoVsync }
+        if config.present_mode != present_mode {
+            config.present_mode = present_mode
             surface.configure(device, config)
         }
         r.set_quality(device, wishes.quality)
@@ -182,7 +181,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mu
     let seconds = (std.sys.Clock.now() - began).to_f64() / 1000000000.0
     let wrong = saves.keep(mut g.engine, std.u64.MAX)
     if !wrong.is_empty() { bve.platform.tell(s.title, wrong) }
-    !is_scripted || script.finish(step, "$step steps and $frames frames in ${short(seconds.to_f32())} s, the slowest of ${short((slowest * 1000.0).to_f32())} ms; on average one took, in ms: ${all.over(frames.saturating_sub(FIRST_FRAMES + 1)).to_text()}")
+    !is_scripted || script.finish(step, "$step steps and $frames frames by ${adapter.get_info().backend.text()} in ${short(seconds.to_f32())} s, the slowest of ${short((slowest * 1000.0).to_f32())} ms; on average one took, in ms: ${all.over(frames.saturating_sub(FIRST_FRAMES + 1)).to_text()}")
 }
 
 /// What there was no room for, if anything.
