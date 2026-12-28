@@ -28,20 +28,21 @@ namespace bve.terrain
 /// The faces of a chunk, where they are, and since when. What was there from the first does not come up.
 @derive(Copy) priv struct Piece { mesh: bve.render.Mesh, at: math.Vec3, since: f32 }
 priv const ALWAYS: f32 = -1.0e9
-/// The model of some props: its faces until they are drawn first, and then its meshes.
-priv struct Figure { model: str, pieces: Vec<bve.voxel.Piece>, meshes: Vec<bve.render.Mesh> = [] }
+/// What the props of one file look like: the model until they are drawn first, and then its figure.
+priv struct Kind { file: str, model: Option<bve.voxel.Model>, figure: bve.render.Figure = bve.render.Figure.empty() }
 
 @derive(bve.inspect.Inspect) pub struct Terrain {
     pub grid: bve.voxel.Grid
     pub palette: bve.voxel.Palette
     pub reach: Reach = Reach {}
     pub props: Vec<bve.voxel.Prop> = []
-    @bve.inspect.Inspect(skip) priv figures: Vec<Figure> = []
+    @bve.inspect.Inspect(skip) priv kinds: Vec<Kind> = []
     @bve.inspect.Inspect(skip) priv pieces: Map<bve.voxel.ChunkAt, Piece> = Map.new()
     @bve.inspect.Inspect(skip) priv meshed: Vec<(bve.voxel.ChunkAt, bve.render.Packed)> = []
     /// One block of each voxel, for those that jump up.
     @bve.inspect.Inspect(skip) priv blocks: Vec<bve.render.Mesh> = []
     @bve.inspect.Inspect(skip) priv gone: Vec<bve.render.Mesh> = []
+    @bve.inspect.Inspect(skip) priv old: Vec<bve.render.Figure> = []
     @bve.inspect.Inspect(skip) priv dirty: Vec<bve.voxel.ChunkAt> = []
     /// The columns that were made, even if there is nothing in them, and whether their voxels are there, or only their faces.
     @bve.inspect.Inspect(skip) priv made: Map<bve.voxel.ColumnAt, bool> = Map.new()
@@ -65,11 +66,11 @@ pub fn Terrain.new(reach: Reach = Reach {}) -> Terrain { Terrain { grid: bve.vox
 pub fn Terrain.column_count(t: Terrain) -> u64 { t.made.len() }
 
 /// Starts over with other ground. `props` stand on it, and `models` has what they look like, by the files that they name.
-pub fn Terrain.set_ground(mut t: Terrain, move grid: bve.voxel.Grid, move palette: bve.voxel.Palette, move props: Vec<bve.voxel.Prop> = [], models: Map<str, bve.voxel.Model> = Map.new()) {
-    for f in std.mem.replace(mut t.figures, []) { for m in f.meshes { t.gone.push(m) } }
+pub fn Terrain.set_ground(mut t: Terrain, move grid: bve.voxel.Grid, move palette: bve.voxel.Palette, move props: Vec<bve.voxel.Prop> = [], models: [bve.voxel.Model] = []) {
+    for k in std.mem.replace(mut t.kinds, []) { t.old.push(k.figure.clone()) }
     for p in props {
-        if t.figures.any({ f => f.model == p.model }) { continue }
-        if models.get_view_str(p.model) is .Some(m) { t.figures.push(Figure { model: p.model.clone(), pieces: m.shape.grid.pieces(m.palette) }) }
+        if t.kinds.any({ k => k.file == p.model }) { continue }
+        for m in models { if m.file == p.model { t.kinds.push(Kind { file: p.model.clone(), model: .Some(m.clone()) }) } }
     }
     t.props = move props
     for p in t.pieces.values_view() { t.gone.push(p.mesh) }
@@ -303,6 +304,7 @@ pub fn Terrain.draw(mut t: Terrain, mut meshes: bve.render.Store, mut s: bve.ren
     s.ripples = t.waves.seen()
     if t.pool(s.camera.eye) is .Some(p) { s.under = .Some(t.color(p.voxel)) }
     for m in std.mem.replace(mut t.gone, []) { meshes.free(m) }
+    for f in std.mem.replace(mut t.old, []) { f.free(mut meshes) }
     for i in t.blocks.len()..t.palette.len() {
         let one = bve.voxel.Grid.new()
         one.set(0, 0, 0, i.to_u16())
@@ -327,15 +329,19 @@ pub fn Terrain.draw(mut t: Terrain, mut meshes: bve.render.Store, mut s: bve.ren
     t.draw_props(mut meshes, mut s)
 }
 
-/// Draws the props, those of one mesh in a row.
+/// Draws the props, those of one mesh that move alike in a row.
 priv fn Terrain.draw_props(mut t: Terrain, mut meshes: bve.render.Store, mut s: bve.render.Scene) {
-    for f in mut t.figures {
-        if !f.pieces.is_empty() {
-            f.meshes = meshes.add_all(f.pieces)
-            f.pieces.clear()
+    for k in mut t.kinds {
+        if std.mem.replace(mut k.model, .None) is .Some(m) { k.figure = bve.render.Figure.new(m.shape, m.palette, mut meshes) }
+        // Looked up each time, for a game can change them.
+        let ways: Vec<(f32, bool)> = []
+        for p in t.props { if p.model == k.file && !ways.any({ w => w.0 == p.rate && w.1 == p.snaps }) { ways.push((p.rate, p.snaps)) } }
+        for (rate, snaps) in ways {
+            k.figure.rate = rate
+            k.figure.snaps = snaps
+            let stands: Vec<(math.Transform, bve.render.Paint)> = [(p.place(), bve.render.Paint { outline: s.new_outline() }) for p in t.props if p.model == k.file && p.rate == rate && p.snaps == snaps]
+            k.figure.draw_all(mut s, stands)
         }
-        let stands: Vec<(math.Transform, bve.render.Paint)> = [(p.place(), bve.render.Paint { outline: s.new_outline() }) for p in t.props if p.model == f.model]
-        for m in f.meshes { for (at, paint) in stands { s.draw(m, at, paint) } }
     }
 }
 
@@ -467,10 +473,9 @@ test "what goes before it was drawn is not drawn" {
 }
 
 test "props are drawn where they stand, until there is other ground" {
-    let model = bve.voxel.Model { shape: bve.voxel.Sculpture { grid: bve.voxel.Grid.new() }, palette: bve.voxel.Palette.new() }
+    let model = bve.voxel.Model { file: "post.vox", shape: bve.voxel.Sculpture { grid: bve.voxel.Grid.new() }, palette: bve.voxel.Palette.new() }
     model.shape.grid.set(0, 0, 0, model.palette.define("red", bve.voxel.Material { color: 0xFF0000 }))
-    let models: Map<str, bve.voxel.Model> = Map.new()
-    models.insert("post.vox", move model)
+    let models: Vec<bve.voxel.Model> = [move model]
     let t = Terrain.new()
     let palette = bve.voxel.Palette.new()
     let s = bve.voxel.sculpt("model post post.vox 0.9\nstamp post 0 0 0\nstamp post 5 0 0", mut palette, models)?
@@ -478,6 +483,12 @@ test "props are drawn where they stand, until there is other ground" {
     let (store, scene) = (bve.render.Store.new(), bve.render.Scene.new())
     t.draw(mut store, mut scene)
     assert scene.count() == 2 && t.is_solid(5, 0, 0)
+    // Whatever becomes of one while the game runs.
+    t.props[0].rate = 5.0
+    t.props[1].snaps = true
+    scene.clear()
+    t.draw(mut store, mut scene)
+    assert scene.count() == 2
     t.set_ground(bve.voxel.Grid.new(), bve.voxel.Palette.new())
     scene.clear()
     t.draw(mut store, mut scene)

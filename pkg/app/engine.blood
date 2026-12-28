@@ -12,6 +12,8 @@ pub struct Engine {
     pub terrain: bve.terrain.Terrain
     /// Where models go to be drawn: `bve.motion.Rig.new` puts them there.
     pub meshes: bve.render.Store
+    /// Those of `Setup.models`, as they were read.
+    pub models: bve.voxel.Models = bve.voxel.Models {}
     pub sound: bve.sound.Mixer
     /// What whoever plays does.
     pub actions: bve.input.Actions

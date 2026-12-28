@@ -21,25 +21,28 @@ pub fn run<G: Game>(move g: G, s: Setup) -> u8 needs { System } {
     1
 }
 
-/// Reads the files again that are no longer as in `taken`, and says how that went: first what is wrong. That is tried again the
-/// next time.
-priv fn reload<G: Game>(mut g: Running<G>, mut taken: Map<str, Vec<u8>>, mut r: bve.render.Renderer, d: bgpu.Device) -> str needs { System } {
+/// Reads the files again that are no longer as in `taken`, and those that stamp a model of them, and says how that went: first what
+/// is wrong. That is tried again the next time. `shade` takes the shader.
+fn reload<G: Game>(mut g: Running<G>, mut taken: Map<str, Vec<u8>>, shade: [u8] -> str) -> str needs { std.sys.Fs } {
     let (all, fresh): (Vec<str>, Vec<str>) = ([], [])
     for path in g.setup.paths() {
         let bytes = try { g.files.read(path)? } catch { Trouble { message } => {
             all.push(message)
             continue
         } }
-        if taken.get_cloned_str(path) is .Some(was) && was == bytes { continue }
-        let wrong = if g.setup.shader is .Some(own) && own == path { r.take_shader(d, std.text.from_utf8_lossy(bytes)) } else { g.game.take(mut g.engine, path, bytes) }
+        let is_same = if taken.get_cloned_str(path) is .Some(was) { was == bytes } else { false }
+        let stamps = if path.ends_with(".sculpt") { bve.voxel.models_in(std.text.from_utf8_lossy(bytes)) } else { [] }
+        if is_same && !stamps.any({ x => fresh.contains(x) }) { continue }
+        let wrong = if g.setup.shader is .Some(own) && own == path { shade(bytes) } else { take_in(mut g.game, mut g.engine, g.setup, path, bytes) }
         if !wrong.is_empty() {
             all.push("$path: $wrong")
+            let _ = taken.remove(path)
             continue
         }
-        fresh.push("$path was read again")
+        fresh.push(path.clone())
         taken.insert(path.clone(), move bytes)
     }
-    for x in fresh { all.push(x.clone()) }
+    for x in fresh { all.push("$x was read again") }
     if all.is_empty() { "no file has changed" } else { std.text.join(all, ", ") }
 }
 
@@ -156,7 +159,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mu
 
         if is_dev {
             tools.show(mut g, mut scene, "${(1.0 / pace).round().to_u64()} fps  ${r.shown.seen}/${r.shown.things} things  step $step${left_out(r, g.engine)}")
-            if tools.is_reloading() { tools.reloaded(reload(mut g, mut taken, mut r, device)) }
+            if tools.is_reloading() { tools.reloaded(reload(mut g, mut taken) { bytes => r.take_shader(device, std.text.from_utf8_lossy(bytes)) }) }
         }
         if is_dev { for want in std.mem.replace(mut wants, []) { script.keep(want, snap(device, mut r, scene, config.width, config.height, format)?, step)? } }
         if now < notice_until { scene.ui.label(12.0, config.height.to_f32() - 56.0, 2.0, WHITE, notice) }

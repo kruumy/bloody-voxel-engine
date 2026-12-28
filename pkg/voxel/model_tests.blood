@@ -1,0 +1,53 @@
+namespace bve.voxel
+
+priv const CUP: str = "
+color clay C08060
+box 0 0 0  2 2 2  clay
+part lid - 0 2 0
+box 0 0 0  2 1 2  clay"
+
+test "a model is the same from either kind of file" {
+    let m = Models {}
+    m.take("doll.sculpt", std.bytes.of_str(DOLL))?
+    m.take("doll.vox", provide { std.sys.Host } { std.sys.Fs.read("pkg/voxel/data/doll.vox")? })?
+    let a = m.all[0]
+    let b = m.all[1]
+    assert a.shape.to_text(a.palette) == b.shape.to_text(b.palette)
+    for file in ["doll.vox", "doll.sculpt"] {
+        let p = Palette.new()
+        let s = sculpt("model doll $file\nstamp doll 5 0 0", mut p, m.all)?
+        assert s.parts.is_empty() && s.grid.bounds() == .Some(([5, 0, 0], [6, 0, 0])) && p.material(s.grid.at(5, 0, 0)).color == 0x3F9EDC
+    }
+}
+
+test "sculptures stamp each other, but never themselves" {
+    let m = Models {}
+    m.take("cup.sculpt", std.bytes.of_str(CUP))?
+    // Its color of the same name is another.
+    m.take("pair.sculpt", std.bytes.of_str("color clay 101010\nmodel cup cup.sculpt\nstamp cup 0 0 0\nstamp cup 4 0 0\nbox 0 2 0 1 1 1 clay"))?
+    m.take("table.sculpt", std.bytes.of_str("model pair pair.sculpt\npart top - 0 9 0\nstamp pair 0 0 0 2"))?
+    let t = m.all[2]
+    assert t.shape.grid.bounds() is .None && t.shape.parts[0].grid.bounds() == .Some(([-5, 0, -1], [0, 2, 0]))
+    assert t.palette.material(t.shape.parts[0].grid.at(0, 0, 0)).color == 0xC08060 && t.palette.material(t.shape.parts[0].grid.at(0, 2, 0)).color == 0x101010
+    // Also when they are read again, and all others are there: not itself, and not one that has it.
+    for file in ["pair.sculpt", "table.sculpt"] {
+        assert (try m.take("pair.sculpt", std.bytes.of_str("model x $file\nstamp x 0 0 0"))) is .Err(e) && e.message == "line 1: there is no model `$file` that was read before this"
+    }
+    assert m.all.len() == 3 && m.all[1].shape.grid.bounds() == .Some(([0, 0, 0], [5, 2, 1]))
+}
+
+test "a file that cannot be a model says why" {
+    let m = Models {}
+    m.take("cup.sculpt", std.bytes.of_str(CUP))?
+    for (file, text, wrong) in [
+        ("a.txt", "", "a model is a .sculpt or a .vox file"), ("a.vox", CUP, "this is no MagicaVoxel file"), ("a.sculpt", "box 0", "line 1: `box` is missing y"),
+        ("a.sculpt", "model cup cup.sculpt 0.5\nstamp cup 0 0 0", "it stamps `cup.sculpt` with a scale, which only a world can"),
+    ] {
+        assert (try m.take(file, std.bytes.of_str(text))) is .Err(e) && e.message == wrong
+    }
+    assert m.all.len() == 1 && m.find("a.sculpt") is .None && m.find("cup.sculpt") is .Some(_)
+}
+
+test "the models that a sculpture names are found without reading it" {
+    assert models_in("color a FFFFFF\n  model x a.vox 0.5 // model y b.vox\n// model z c.vox\nmodel w d.sculpt\nmodel") == ["a.vox", "d.sculpt"]
+}

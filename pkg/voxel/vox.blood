@@ -7,21 +7,14 @@
 /// - Up is up. The front of a model looks along -z here, and at whoever opens the file there.
 /// - Of materials it takes the type: `emit` glows, `glass` is water, and `blend` is leaves, which move in the wind.
 /// - Joints are at whole voxels, as an editor knows no others.
+/// - Of an object that has several models one is shown after the other: they are the [[Cel]]s of its part. A group with a name that
+///   moves has [[Key]]s, for the game to use. Anything else that moves becomes a part whose name begins with `_`, which moves by
+///   itself. Here that is even, unless `Sculpture.snaps`.
+/// - If all of it loops, it lasts until all begin again at once, and else as long as the range of the animation in the editor.
 namespace bve.voxel
 
-/// Why a model cannot be read, written or used.
-@derive(Eq) pub struct VoxError { pub message: str }
-
-/// A model of a file, with colors of its own.
-pub struct Model { pub shape: Sculpture, pub palette: Palette }
-pub fn Model.read(bytes: [u8]) -> Model fails { VoxError } {
-    let palette = Palette.new()
-    let shape = read_vox(bytes, mut palette)?
-    Model { shape: move shape, palette: move palette }
-}
-
 /// Where a node is: a turn by quarters, whose rows are these, and then a move.
-@derive(Copy) struct Place {
+@derive(Copy, Eq) struct Place {
     rows: [[i32; 3]; 3] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
     by: [i32; 3] = [0, 0, 0]
 }
@@ -30,6 +23,8 @@ fn Place.turn(p: Place, v: [i32; 3]) -> [i32; 3] {
     for i in 0..3 { out[i] = p.rows[i][0] * v[0] + p.rows[i][1] * v[1] + p.rows[i][2] * v[2] }
     out
 }
+/// Where it is here.
+priv fn Place.joint(p: Place) -> math.Vec3 { math.Vec3.new(-p.by[0].to_f32(), p.by[2].to_f32(), p.by[1].to_f32()) }
 fn Place.within(outer: Place, inner: Place) -> Place {
     let out = Place { by: outer.turn(inner.by) }
     for i in 0..3 { out.by[i] += outer.by[i] }
@@ -37,7 +32,23 @@ fn Place.within(outer: Place, inner: Place) -> Place {
     out
 }
 
-priv enum Node { Move(str, Place, i32), Group(Vec<i32>), Shape(i32), Hidden }
+/// By number, from the first frame of an animation to the last, and whether that is followed by the first again.
+priv struct Track<T> { all: Vec<(i32, T)>, loops: bool = false }
+/// How many frames it has.
+priv fn Track.span<T>(t: Track<T>) -> i32 { t.all[t.all.len() - 1].0 - t.all[0].0 + 1 }
+/// The model at a frame.
+priv fn Track.model(t: Track<i32>, frame: i32) -> i32 {
+    let at = if t.loops { t.all[0].0 + wrapped(frame - t.all[0].0, t.span()) } else { frame }
+    let out = t.all[0].1
+    for (from, n) in t.all { if from <= at { out = n } }
+    out
+}
+priv fn wrapped(x: i32, by: i32) -> i32 { ((x % by) + by) % by }
+
+/// A node that moves has where it rests, and where it goes if it does.
+priv enum Node { Move(str, Place, Option<Track<Place>>, i32), Group(Vec<i32>), Shape(Track<i32>), Hidden }
+/// What goes into a part: its shapes, and where each is.
+priv struct Work { shapes: Vec<(Track<i32>, Place)> = [], goes: Option<Track<Place>> = .None, rests: Place = Place {} }
 /// Voxels are x, y, z and a color, as in the file.
 struct Block { size: [i32; 3], voxels: Vec<u8> }
 
@@ -48,25 +59,29 @@ struct Vox {
     kinds: Vec<Kind>
     /// The numbers that the colors have in the palette, once they are used.
     numbers: Vec<u16>
+    /// For the sculpture, and then for each of its parts.
+    works: Vec<Work> = []
+    /// The first frame and the last that the editor plays.
+    range: Option<(i32, i32)> = .None
 }
 
-priv fn broken() -> VoxError { VoxError { message: "the file ends too early" } }
-priv fn whole(mut r: std.bytes.Reader) -> i32 fails { VoxError } {
+priv fn broken() -> ModelError { ModelError { message: "the file ends too early" } }
+priv fn whole(mut r: std.bytes.Reader) -> i32 fails { ModelError } {
     let .Some(n) = r.i32_le() else { fail broken() }
     n
 }
 /// How many of something follow, each of which takes a byte at least.
-priv fn count(mut r: std.bytes.Reader) -> u64 fails { VoxError } {
+priv fn count(mut r: std.bytes.Reader) -> u64 fails { ModelError } {
     let n = whole(mut r)?
     if n < 0 || n.to_u64() > r.remaining() { fail broken() }
     n.to_u64()
 }
-priv fn text(mut r: std.bytes.Reader) -> str fails { VoxError } {
+priv fn text(mut r: std.bytes.Reader) -> str fails { ModelError } {
     let n = count(mut r)?
     let .Some(bytes) = r.take(n) else { fail broken() }
     std.text.from_utf8_lossy(bytes)
 }
-priv fn dict(mut r: std.bytes.Reader) -> Map<str, str> fails { VoxError } {
+priv fn dict(mut r: std.bytes.Reader) -> Map<str, str> fails { ModelError } {
     let out: Map<str, str> = Map.new()
     for _ in 0..count(mut r)? {
         let key = text(mut r)?
@@ -76,10 +91,10 @@ priv fn dict(mut r: std.bytes.Reader) -> Map<str, str> fails { VoxError } {
 }
 
 /// Reads a model. Its colors go to `palette`.
-pub fn read_vox(bytes: [u8], mut palette: Palette) -> Sculpture fails { VoxError } {
+pub fn read_vox(bytes: [u8], mut palette: Palette) -> Sculpture fails { ModelError } {
     let r = std.bytes.Reader.new(bytes)
     let is_vox = if r.take(4) is .Some(id) { id == std.bytes.of_str("VOX ").view_of() } else { false }
-    if !is_vox { fail VoxError { message: "this is no MagicaVoxel file" } }
+    if !is_vox { fail ModelError { message: "this is no MagicaVoxel file" } }
     let _ = whole(mut r)?
     // `MAIN`, which holds all others.
     if r.skip(12) is .None { fail broken() }
@@ -92,23 +107,165 @@ pub fn read_vox(bytes: [u8], mut palette: Palette) -> Sculpture fails { VoxError
         if r.skip(n) is .None { fail broken() }
         v.chunk(std.text.from_utf8_lossy(bytes[from..from + 4]), std.bytes.Reader.new(bytes[r.pos() - n..r.pos()]))?
     }
-    if v.colors.is_empty() { fail VoxError { message: "it has no colors of its own: change one in MagicaVoxel and save" } }
+    if v.colors.is_empty() { fail ModelError { message: "it has no colors of its own: change one in MagicaVoxel and save" } }
     let out = Sculpture { grid: Grid.new() }
     if v.nodes.is_empty() {
         for i in 0..v.blocks.len() { v.fill(i, Place { by: [0, 0, v.blocks[i].size[2] / 2] }, mut out.grid, mut palette) }
         return out
     }
-    v.walk(0, Place {}, .None, 0, mut out, mut palette)?
+    v.works.push(Work {})
+    v.walk(0, Place {}, .None, 0, mut out)?
+    let (start, length) = v.frames()
+    out.length = length.to_u32()
+    for i in 0..v.works.len() {
+        let work = std.mem.replace(mut v.works[i], Work {})
+        let (grid, cels) = v.fill_all(work.shapes, start, length, mut palette)
+        if i == 0 {
+            out.grid = move grid
+            out.cels = move cels
+            continue
+        }
+        out.parts[i - 1].grid = move grid
+        out.parts[i - 1].cels = move cels
+        if work.goes is .Some(t) { out.parts[i - 1].keys = keys_of(t, work.rests, start, length)? }
+    }
     out
 }
 
-fn Vox.chunk(mut v: Vox, id: str, move r: std.bytes.Reader) fails { VoxError } {
+/// The first frame of the animation, and how many there are.
+fn Vox.frames(v: Vox) -> (i32, i32) {
+    // How many each track has, and its last one if it does not loop.
+    let (spans, last): (Vec<i32>, i32) = ([], 0)
+    let does_loop = true
+    for w in v.works {
+        for (t, _) in w.shapes {
+            if t.all.len() < 2 { continue }
+            spans.push(t.span())
+            last = std.num.max(last, t.all[t.all.len() - 1].0)
+            does_loop = does_loop && t.loops
+        }
+        if w.goes is .Some(t) {
+            spans.push(t.span())
+            last = std.num.max(last, t.all[t.all.len() - 1].0)
+            does_loop = does_loop && t.loops
+        }
+    }
+    if spans.is_empty() { return (0, 1) }
+    if does_loop {
+        let all: i32 = 1
+        for n in spans {
+            let one = all
+            while all % n != 0 && all <= MOST_FRAMES { all += one }
+        }
+        if all <= MOST_FRAMES { return (0, all) }
+    }
+    if v.range is .Some((from, to)) { return (from, std.num.clamp(to - from + 1, 1, MOST_FRAMES)) }
+    (0, std.num.min(last + 1, MOST_FRAMES))
+}
+
+/// The voxels of all shapes of a part, from the first frame on.
+priv fn Vox.fill_all(mut v: Vox, shapes: [(Track<i32>, Place)], start: i32, length: i32, mut palette: Palette) -> (Grid, Vec<Cel>) {
+    let (first, cels): (Grid, Vec<Cel>) = (Grid.new(), [])
+    let shown: Vec<i32> = []
+    for at in 0i32..length {
+        let now = [t.model(start + at) for (t, _) in shapes]
+        if at > 0 && now == shown { continue }
+        let g = Grid.new()
+        for i in 0..shapes.len() { v.fill(now[i].to_u64(), shapes[i].1, mut g, mut palette) }
+        if at == 0 { first = move g } else { cels.push(Cel { at, grid: move g }) }
+        shown = move now
+    }
+    (first, cels)
+}
+
+/// Where a part goes from the first frame on. Whatever loops sooner than all else is there several times.
+priv fn keys_of(t: Track<Place>, rests: Place, start: i32, length: i32) -> Vec<Key> fails { ModelError } {
+    let once: Vec<Key> = []
+    for (at, p) in t.all {
+        let .Some(turn) = turn_of(rests, p) else { fail ModelError { message: "it is mirrored while it moves, which only an object that stays can be" } }
+        once.push(Key { at: at - start, to: p.joint(), turn: nearest_turn(turn, if once.is_empty() { math.Vec3.ZERO } else { once[once.len() - 1].turn }) })
+    }
+    if !t.loops { return once }
+    let out: Vec<Key> = []
+    let span = t.span()
+    let by = -once[0].at - wrapped(-once[0].at, span)
+    while once[0].at + by < length {
+        for k in once { out.push(Key { at: k.at + by, ..k }) }
+        // It stays there for a frame, and then jumps back.
+        out.push(Key { at: once[0].at + by + span, ..once[once.len() - 1] })
+        by += span
+    }
+    out
+}
+
+/// How a [[Key]] says a turn, so that it is the shortest way from the turn before.
+priv fn nearest_turn(q: math.Quat, before: math.Vec3) -> math.Vec3 {
+    let way = math.Vec3.new(q.x, q.y, q.z)
+    // What is not turned can have gone around whole.
+    let axis = if way.length() < 0.0001 { before.normalize_or_zero() } else { way.normalize_or_zero() }
+    let angle = std.f32.atan2(way.length(), q.w) * 2.0
+    axis.scale(angle + ((before.dot(axis) - angle) / 6.2831855).round() * 6.2831855)
+}
+
+/// An axis of the editor, as it is here.
+priv fn axis_of(i: u64) -> math.Vec3 { match i { 0 => math.Vec3.new(-1.0, 0.0, 0.0), 1 => math.Vec3.Z, _ => math.Vec3.Y } }
+/// The rows of a turn, if it is by quarters.
+priv fn rows_of(q: math.Quat) -> Option<[[i32; 3]; 3]> {
+    let out: [[i32; 3]; 3] = [[0; 3]; 3]
+    for i in 0..3 {
+        for k in 0..3 {
+            let x = axis_of(i).dot(q.mul_vec3(axis_of(k)))
+            if (x - x.round()).abs() > 0.01 { return .None }
+            out[i][k] = x.round().to_i32()
+        }
+    }
+    .Some(out)
+}
+/// How something is turned from one place to another, which cannot be told if it is mirrored.
+priv fn turn_of(from: Place, to: Place) -> Option<math.Quat> {
+    let rows: [[i32; 3]; 3] = [[0; 3]; 3]
+    for i in 0..3 { for k in 0..3 { for j in 0..3 { rows[i][k] += to.rows[i][j] * from.rows[k][j] } } }
+    for n in 0i32..64 {
+        let (y, x, z) = ((n & 3).to_f32(), (n >> 2 & 3).to_f32(), (n >> 4).to_f32())
+        let q = math.Quat.from_rotation_y(y * 1.5707964).mul(math.Quat.from_rotation_x(x * 1.5707964)).mul(math.Quat.from_rotation_z(z * 1.5707964))
+        if rows_of(q) == .Some(rows) { return .Some(q) }
+    }
+    .None
+}
+
+/// Reads a place, whose keys in a list begin so.
+priv fn place_in_dict(how: Map<str, str>, start: str) -> Place fails { ModelError } {
+    let p = Place {}
+    if how.lookup_str("${start}t") is .Some(t) {
+        let parts = t.split(" ")
+        if parts.len() != 3 { fail ModelError { message: "`$t` is no place" } }
+        for i in 0..3 { p.by[i] = (std.num.parse_i64(parts[i]) ?? 0).to_i32() }
+    }
+    if how.lookup_str("${start}r") is .Some(t) {
+        let bits = std.num.parse_u64(t) ?? 4
+        let (a, b) = (bits & 3, bits >> 2 & 3)
+        if a > 2 || b > 2 || a == b { fail ModelError { message: "`$t` is no turn" } }
+        p.rows = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
+        p.rows[0][a] = if bits & 16 != 0 { -1 } else { 1 }
+        p.rows[1][b] = if bits & 32 != 0 { -1 } else { 1 }
+        p.rows[2][3 - a - b] = if bits & 64 != 0 { -1 } else { 1 }
+    }
+    p
+}
+/// The frame of an entry, which has to be after the one before.
+priv fn frame_in(how: Map<str, str>, before: Option<i32>) -> i32 fails { ModelError } {
+    let at = std.num.clamp(std.num.parse_i64(how.lookup_str("_f") ?? "0") ?? 0, 0, 1000000).to_i32()
+    if before is .Some(b) && at <= b { fail ModelError { message: "its frames are not in order" } }
+    at
+}
+
+fn Vox.chunk(mut v: Vox, id: str, move r: std.bytes.Reader) fails { ModelError } {
     match id {
         "SIZE" => v.blocks.push(Block { size: [whole(mut r)?, whole(mut r)?, whole(mut r)?], voxels: [] }),
         "XYZI" => {
             let n = count(mut r)?
             let .Some(all) = r.take(n * 4) else { fail broken() }
-            if v.blocks.is_empty() { fail VoxError { message: "it has voxels without a size" } }
+            if v.blocks.is_empty() { fail ModelError { message: "it has voxels without a size" } }
             v.blocks[v.blocks.len() - 1].voxels = all.to_vec()
         }
         "RGBA" => for _ in 0..256 {
@@ -123,25 +280,21 @@ fn Vox.chunk(mut v: Vox, id: str, move r: std.bytes.Reader) fails { VoxError } {
             let n = whole(mut r)?
             let about = dict(mut r)?
             let child = whole(mut r)?
-            if r.skip(12) is .None { fail broken() }
-            let how = dict(mut r)?
-            let p = Place {}
-            if how.lookup_str("_t") is .Some(t) {
-                let parts = t.split(" ")
-                if parts.len() != 3 { fail VoxError { message: "`$t` is no place" } }
-                for i in 0..3 { p.by[i] = (std.num.parse_i64(parts[i]) ?? 0).to_i32() }
+            if r.skip(8) is .None { fail broken() }
+            let t = Track<Place> { all: [], loops: about.lookup_str("_loop") == .Some("1") }
+            for i in 0..count(mut r)? {
+                let how = dict(mut r)?
+                t.all.push((frame_in(how, if i == 0 { .None } else { .Some(t.all[i - 1].0) })?, place_in_dict(how, "_")?))
             }
-            if how.lookup_str("_r") is .Some(t) {
-                let bits = std.num.parse_u64(t) ?? 4
-                let (a, b) = (bits & 3, bits >> 2 & 3)
-                if a > 2 || b > 2 || a == b { fail VoxError { message: "`$t` is no turn" } }
-                p.rows = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
-                p.rows[0][a] = if bits & 16 != 0 { -1 } else { 1 }
-                p.rows[1][b] = if bits & 32 != 0 { -1 } else { 1 }
-                p.rows[2][3 - a - b] = if bits & 64 != 0 { -1 } else { 1 }
-            }
+            if t.all.is_empty() { fail broken() }
+            let first = t.all[0].1
             let is_hidden = about.lookup_str("_hidden") == .Some("1")
-            v.nodes.insert(n, if is_hidden { .Hidden } else { .Move(about.lookup_str("_name") ?? "", p, child) })
+            let name = about.lookup_str("_name") ?? ""
+            v.nodes.insert(n, if is_hidden { .Hidden } else if t.all.all({ x => x.1 == first }) { .Move(name, first, .None, child) } else {
+                // An editor also keeps where it was before it was moved.
+                let rests = if about.contains("_frm_t") || about.contains("_frm_r") { place_in_dict(about, "_frm_")? } else { first }
+                .Move(name, rests, .Some(move t), child)
+            })
         }
         "nGRP" => {
             let n = whole(mut r)?
@@ -152,33 +305,45 @@ fn Vox.chunk(mut v: Vox, id: str, move r: std.bytes.Reader) fails { VoxError } {
         }
         "nSHP" => {
             let n = whole(mut r)?
-            let _ = dict(mut r)?
-            // An animation has more than one: the first will do.
-            let _ = count(mut r)?
-            v.nodes.insert(n, .Shape(whole(mut r)?))
+            let t = Track<i32> { all: [], loops: dict(mut r)?.lookup_str("_loop") == .Some("1") }
+            for i in 0..count(mut r)? {
+                let model = whole(mut r)?
+                t.all.push((frame_in(dict(mut r)?, if i == 0 { .None } else { .Some(t.all[i - 1].0) })?, model))
+            }
+            if t.all.is_empty() { fail broken() }
+            v.nodes.insert(n, .Shape(move t))
+        }
+        "META" => if dict(mut r)?.lookup_str("_anim_range") is .Some(t) {
+            let ends = [std.num.clamp(std.num.parse_i64(x) ?? 0, 0, 1000000).to_i32() for x in t.split(" ")]
+            if ends.len() == 2 && ends[0] <= ends[1] { v.range = .Some((ends[0], ends[1])) }
         }
         _ => (),
     }
 }
 
 /// Takes in a node and what is below it, as a piece of the part `on`.
-fn Vox.walk(mut v: Vox, id: i32, at: Place, on: Option<u64>, depth: u32, mut out: Sculpture, mut palette: Palette) fails { VoxError } {
-    if depth > 64 { fail VoxError { message: "its groups are too deep" } }
-    let .Some(node) = v.nodes.lookup(id) else { fail VoxError { message: "it has no node $id" } }
+fn Vox.walk(mut v: Vox, id: i32, at: Place, on: Option<u64>, depth: u32, mut out: Sculpture) fails { ModelError } {
+    if depth > 64 { fail ModelError { message: "its groups are too deep" } }
+    let .Some(node) = v.nodes.lookup(id) else { fail ModelError { message: "it has no node $id" } }
     match node {
-        .Move(name, p, child) => {
+        .Move(name, p, goes, child) => {
             let here = at.within(p)
-            let is_group = v.nodes.get_view(child) is .Some(.Group(_))
-            if name.is_empty() || !is_group { return v.walk(child, here, on, depth + 1, mut out, mut palette)? }
-            let joint = math.Vec3.new(-here.by[0].to_f32(), here.by[2].to_f32(), here.by[1].to_f32())
-            out.parts.push(Part { name, parent: on, joint, grid: Grid.new() })
-            let part = out.parts.len() - 1
-            v.walk(child, Place { rows: here.rows }, .Some(part), depth + 1, mut out, mut palette)?
+            let is_named = !name.is_empty() && v.nodes.get_view(child) is .Some(.Group(_))
+            if !is_named && goes is .None { return v.walk(child, here, on, depth + 1, mut out)? }
+            if !is_named {
+                name = "_$name"
+                while out.part(name) is .Some(_) { name.push("_") }
+            }
+            out.parts.push(Part { name, parent: on, joint: here.joint(), grid: Grid.new() })
+            let work = Work { rests: here }
+            if goes is .Some(t) { work.goes = .Some(Track<Place> { all: [(x.0, at.within(x.1)) for x in t.all], loops: t.loops }) }
+            v.works.push(move work)
+            v.walk(child, Place { rows: here.rows }, .Some(out.parts.len() - 1), depth + 1, mut out)?
         }
-        .Group(children) => { for c in children { v.walk(c, at, on, depth + 1, mut out, mut palette)? } }
-        .Shape(n) => {
-            if n < 0 || n.to_u64() >= v.blocks.len() { fail VoxError { message: "it has no model $n" } }
-            if on is .Some(part) { v.fill(n.to_u64(), at, mut out.parts[part].grid, mut palette) } else { v.fill(n.to_u64(), at, mut out.grid, mut palette) }
+        .Group(children) => { for c in children { v.walk(c, at, on, depth + 1, mut out)? } }
+        .Shape(t) => {
+            for (_, n) in t.all { if n < 0 || n.to_u64() >= v.blocks.len() { fail ModelError { message: "it has no model $n" } } }
+            v.works[if on is .Some(part) { part + 1 } else { 0 }].shapes.push((t, at))
         }
         .Hidden => (),
     }
@@ -200,149 +365,4 @@ fn Vox.fill(mut v: Vox, block: u64, at: Place, mut g: Grid, mut palette: Palette
         }
         g.set(-1 - p[0], p[2], p[1], v.numbers[color])
     }
-}
-
-/// Puts the parts in the order of these names, which has parents first, so that a game can know them by number. An editor
-/// writes them in an order of its own.
-pub fn Sculpture.arrange(mut s: Sculpture, names: [str]) fails { VoxError } {
-    let was = std.mem.replace(mut s.parts, [])
-    for name in names {
-        let found: Option<u64> = .None
-        for i in 0..was.len() { if was[i].name == name { found = .Some(i) } }
-        let .Some(i) = found else { fail VoxError { message: "it has no group `$name`" } }
-        let parent: Option<u64> = .None
-        if was[i].parent is .Some(p) {
-            parent = s.part(was[p].name)
-            if parent is .None { fail VoxError { message: "the group `$name` is in `${was[p].name}`, where it should not be" } }
-        }
-        s.parts.push(Part { name: name.clone(), parent, joint: was[i].joint, grid: was[i].grid.clone() })
-    }
-}
-
-priv fn put_text(mut out: std.bytes.Bytes, t: str) {
-    out.push_u32_le(t.len().to_u32())
-    out.push_str(t)
-}
-priv fn put_whole(mut out: std.bytes.Bytes, n: i32) { out.push_u32_le(n.cast_unsigned()) }
-priv fn put_dict(mut out: std.bytes.Bytes, pairs: [(str, str)]) {
-    out.push_u32_le(pairs.len().to_u32())
-    for (key, value) in pairs {
-        put_text(mut out, key)
-        put_text(mut out, value)
-    }
-}
-priv fn put_chunk(mut out: std.bytes.Bytes, id: str, inside: std.bytes.Bytes) {
-    out.push_str(id)
-    out.push_u32_le(inside.len().to_u32())
-    out.push_u32_le(0)
-    out.push_bytes(inside.view_of())
-}
-priv fn put_move(mut out: std.bytes.Bytes, id: i32, name: str, child: i32, layer: i32, by: [i32; 3]) {
-    let b = std.bytes.Bytes.new()
-    put_whole(mut b, id)
-    if name.is_empty() { put_dict(mut b, []) } else { put_dict(mut b, [("_name", name.clone())]) }
-    put_whole(mut b, child)
-    put_whole(mut b, -1)
-    put_whole(mut b, layer)
-    put_whole(mut b, 1)
-    let t = "${by[0]} ${by[1]} ${by[2]}"
-    put_dict(mut b, [("_t", t)])
-    put_chunk(mut out, "nTRN", b)
-}
-priv fn put_group(mut out: std.bytes.Bytes, id: i32, children: [i32]) {
-    let b = std.bytes.Bytes.new()
-    put_whole(mut b, id)
-    put_dict(mut b, [])
-    b.push_u32_le(children.len().to_u32())
-    for c in children { put_whole(mut b, c) }
-    put_chunk(mut out, "nGRP", b)
-}
-
-/// The sculpture as a file. Marks, finer models and what is clear have no place there.
-pub fn Sculpture.to_vox(s: Sculpture, p: Palette) -> Vec<u8> fails { VoxError } {
-    let (blocks, nodes) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
-    let colors: Vec<u16> = []
-    let count: i32 = 0
-    // The nodes of a part are four: its place, its group, and the place and the shape of its voxels. The sculpture is the first.
-    for i in 0..s.parts.len() + 1 {
-        let id = i.to_i32() * 4
-        let on: Option<u64> = if i == 0 { .None } else { .Some(i - 1) }
-        let children: Vec<i32> = []
-        if (if i == 0 { s.grid.bounds() } else { s.parts[i - 1].grid.bounds() }) is .Some((lo, hi)) {
-            let size: [i32; 3] = [hi[0] - lo[0] + 1, hi[2] - lo[2] + 1, hi[1] - lo[1] + 1]
-            let low: [i32; 3] = [-1 - hi[0], lo[2], lo[1]]
-            let b = std.bytes.Bytes.new()
-            for k in 0..3 {
-                if size[k] > 256 { fail VoxError { message: "a model can be 256 voxels long, not ${size[k]}" } }
-                put_whole(mut b, size[k])
-            }
-            put_chunk(mut blocks, "SIZE", b)
-            let voxels = std.bytes.Bytes.new()
-            for z in 0i32..size[2] {
-                for y in 0i32..size[1] {
-                    for x in 0i32..size[0] {
-                        let (gx, gy, gz) = (-1 - low[0] - x, low[2] + z, low[1] + y)
-                        let voxel = if i == 0 { s.grid.at(gx, gy, gz) } else { s.parts[i - 1].grid.at(gx, gy, gz) }
-                        if !p.is_shown(voxel) { continue }
-                        if !colors.contains(voxel) { colors.push(voxel) }
-                        if colors.len() > 255 { fail VoxError { message: "a model can have 255 colors" } }
-                        for n in [x, y, z] { voxels.push_byte(n.to_u8()) }
-                        for c in 0..colors.len() { if colors[c] == voxel { voxels.push_byte((c + 1).to_u8()) } }
-                    }
-                }
-            }
-            let all = std.bytes.Bytes.new()
-            all.push_u32_le((voxels.len() / 4).to_u32())
-            all.push_bytes(voxels.view_of())
-            put_chunk(mut blocks, "XYZI", all)
-            put_move(mut nodes, id + 2, "", id + 3, 0, [low[0] + size[0] / 2, low[1] + size[1] / 2, low[2] + size[2] / 2])
-            let shape = std.bytes.Bytes.new()
-            put_whole(mut shape, id + 3)
-            put_dict(mut shape, [])
-            put_whole(mut shape, 1)
-            put_whole(mut shape, count)
-            put_dict(mut shape, [])
-            put_chunk(mut nodes, "nSHP", shape)
-            children.push(id + 2)
-            count += 1
-        }
-        for k in 0..s.parts.len() { if s.parts[k].parent == on { children.push(k.to_i32() * 4 + 4) } }
-        if i == 0 { put_move(mut nodes, id, "", id + 1, -1, [0, 0, 0]) } else {
-            let j = s.parts[i - 1].joint
-            put_move(mut nodes, id, s.parts[i - 1].name, id + 1, 0, [-j.x.round().to_i32(), j.z.round().to_i32(), j.y.round().to_i32()])
-        }
-        put_group(mut nodes, id + 1, children)
-    }
-    let layer = std.bytes.Bytes.new()
-    put_whole(mut layer, 0)
-    put_dict(mut layer, [])
-    put_whole(mut layer, -1)
-    put_chunk(mut nodes, "LAYR", layer)
-    let rgba = std.bytes.Bytes.new()
-    for i in 0..256u64 {
-        let c = if i < colors.len() { p.material(colors[i]).color } else { 0 }
-        for n in [c >> 16 & 255, c >> 8 & 255, c & 255, 255] { rgba.push_byte(n.to_u8()) }
-    }
-    put_chunk(mut nodes, "RGBA", rgba)
-    for i in 0..colors.len() {
-        let kind = p.material(colors[i]).kind
-        if kind is .Solid { continue }
-        let b = std.bytes.Bytes.new()
-        put_whole(mut b, i.to_i32() + 1)
-        match kind {
-            .Glow => put_dict(mut b, [("_type", "_emit"), ("_emit", "0.5"), ("_flux", "1")]),
-            .Water => put_dict(mut b, [("_type", "_glass"), ("_trans", "0.5"), ("_ior", "0.3")]),
-            _ => put_dict(mut b, [("_type", "_blend")]),
-        }
-        put_chunk(mut nodes, "MATL", b)
-    }
-    let out = std.bytes.Bytes.new()
-    out.push_str("VOX ")
-    out.push_u32_le(150)
-    out.push_str("MAIN")
-    out.push_u32_le(0)
-    out.push_u32_le((blocks.len() + nodes.len()).to_u32())
-    out.push_bytes(blocks.view_of())
-    out.push_bytes(nodes.view_of())
-    std.bytes.Bytes.into_vec(move out)
 }

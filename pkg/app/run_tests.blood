@@ -1,0 +1,39 @@
+namespace bve.app
+
+/// A game that keeps count of what it takes in.
+struct Shop { taken: Vec<str> = [] }
+impl Game for Shop {
+    fn take(mut g: Shop, mut e: Engine, path: str, bytes: [u8]) -> str {
+        g.taken.push(path.clone())
+        if path != "town.sculpt" { return "" }
+        let p = bve.voxel.Palette.new()
+        let s = bve.voxel.sculpt(std.text.from_utf8_lossy(bytes), mut p, e.models.all) catch { wrong => return wrong.text() }
+        e.terrain.set_ground(s.grid.clone(), move p)
+        ""
+    }
+    fn step(mut g: Shop, mut e: Engine) {}
+    fn draw(g: Shop, e: Engine, mut s: bve.render.Scene, between: f32) {}
+}
+
+test "what stamps a model is read again with it, and what is wrong is tried again" {
+    provide { std.sys.MemFs } {
+        let g = running(Shop {}, Setup { title: "shop", actions: [], models: ["brick.sculpt", "lamp.sculpt", "house.sculpt"], files: ["town.sculpt"] })?
+        let brick = "color red FF0000\nbox 0 0 0 1 1 1 red"
+        for (path, text) in [("brick.sculpt", brick.clone()), ("lamp.sculpt", brick.clone()), ("house.sculpt", "model brick brick.sculpt\nstamp brick 0 3 0"), ("town.sculpt", "model house house.sculpt\nstamp house 0 0 0")] { std.sys.Fs.write("/$path", std.bytes.of_str(text))? }
+        let taken: Map<str, Vec<u8>> = Map.new()
+        let _ = reload(mut g, mut taken) { _ => "" }
+        assert g.game.taken == ["brick.sculpt", "lamp.sculpt", "house.sculpt", "town.sculpt"] && g.engine.terrain.is_solid(0, 3, 0)
+        assert reload(mut g, mut taken) { _ => "" } == "no file has changed"
+
+        g.game.taken.clear()
+        std.sys.Fs.write("/brick.sculpt", std.bytes.of_str("color red FF0000\nbox 1 0 0 1 1 1 red"))?
+        assert !(reload(mut g, mut taken) { _ => "" }).contains("lamp")
+        assert g.game.taken == ["brick.sculpt", "house.sculpt", "town.sculpt"] && g.engine.terrain.is_solid(1, 3, 0) && !g.engine.terrain.is_solid(0, 3, 0)
+
+        // The house cannot stand without its brick, and does again once there is one.
+        std.sys.Fs.write("/brick.sculpt", std.bytes.of_str("part loose - 0 0 0"))?
+        for _ in 0..2 { assert (reload(mut g, mut taken) { _ => "" }).contains("house.sculpt: line 1: all of `brick.sculpt` is in its parts") }
+        std.sys.Fs.write("/brick.sculpt", std.bytes.of_str(brick))?
+        assert !(reload(mut g, mut taken) { _ => "" }).contains(":") && g.engine.terrain.is_solid(0, 3, 0)
+    }
+}

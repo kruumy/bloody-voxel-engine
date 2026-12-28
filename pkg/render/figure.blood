@@ -1,0 +1,90 @@
+/// What a model looks like, with all in it that moves by itself.
+namespace bve.render
+
+/// The meshes of a model, or of one of its parts, and of what goes along with that: see `bve.voxel.Sculpture.goes_along`.
+pub struct Figure {
+    meshes: Vec<Mesh> = []
+    priv cels: Vec<(i32, Vec<Mesh>)> = []
+    priv riders: Vec<Rider> = []
+    /// Those of `bve.voxel.Sculpture`.
+    priv length: u32 = 1
+    pub rate: f32 = bve.voxel.RATE
+    pub snaps: bool = false
+}
+/// Something that moves on it.
+priv struct Rider { keys: Vec<bve.voxel.Key>, figure: Figure }
+
+/// One of nothing.
+pub fn Figure.empty() -> Figure { Figure {} }
+/// That of a part, or of all that is in none.
+pub fn Figure.new(s: bve.voxel.Sculpture, p: bve.voxel.Palette, mut meshes: Store, on: Option<u64> = .None) -> Figure {
+    let grid = if on is .Some(i) { s.parts[i].grid } else { s.grid }
+    let cels = if on is .Some(i) { s.parts[i].cels.view_of() } else { s.cels.view_of() }
+    let out = Figure { meshes: meshes.add_all(grid.pieces(p)), length: s.length, rate: s.rate, snaps: s.snaps }
+    for c in cels { out.cels.push((c.at, meshes.add_all(c.grid.pieces(p)))) }
+    for i in 0..s.parts.len() {
+        if s.parts[i].parent == on && s.goes_along(i) { out.riders.push(Rider { keys: s.parts[i].path(), figure: Figure.new(s, p, mut meshes, .Some(i)) }) }
+    }
+    out
+}
+/// Lets go of its meshes.
+pub fn Figure.free(f: Figure, mut meshes: Store) {
+    for m in f.meshes { meshes.free(m) }
+    for (_, all) in f.cels { for m in all { meshes.free(m) } }
+    for r in f.riders { r.figure.free(mut meshes) }
+}
+
+/// Which frame there is after so many seconds, from 0 to before the last one ends.
+pub fn Figure.frame_at(f: Figure, seconds: f32) -> f32 { f.wrapped(seconds * f.rate) }
+priv fn Figure.wrapped(f: Figure, frame: f32) -> f32 {
+    let n = f.length.to_f32()
+    if n <= 1.0 { 0.0 } else { frame - (frame / n).floor() * n }
+}
+
+/// Draws it with its origin at a place. It goes by the time of the scene, unless there is a `frame` that it is to show.
+pub fn Figure.draw(f: Figure, mut s: Scene, at: math.Transform, paint: Paint = Paint {}, frame: Option<f32> = .None) { f.draw_all(mut s, [(at, paint)], frame) }
+/// The same at many places, each mesh of it in a row.
+pub fn Figure.draw_all(f: Figure, mut s: Scene, places: [(math.Transform, Paint)], frame: Option<f32> = .None) {
+    f.draw_frame(mut s, places, if frame is .Some(x) { f.wrapped(x) } else { f.frame_at(s.time) }, f.snaps)
+}
+priv fn Figure.draw_frame(f: Figure, mut s: Scene, places: [(math.Transform, Paint)], frame: f32, snaps: bool) {
+    let now: u64 = 0
+    while now < f.cels.len() && f.cels[now].0.to_f32() <= frame { now += 1 }
+    for m in if now == 0 { f.meshes.view_of() } else { f.cels[now - 1].1.view_of() } { for (at, paint) in places { s.draw(m, at, paint) } }
+    for r in f.riders {
+        let (to, turn) = bve.voxel.place_at(r.keys, frame, snaps)
+        let own = math.Transform.from_scale_rotation_translation(math.Vec3.ONE, turn, to)
+        r.figure.draw_frame(mut s, [(math.Transform.mul(at, own), paint) for (at, paint) in places], frame, snaps)
+    }
+}
+
+test "a figure shows its frames in turn, and what moves on it goes along" {
+    let p = bve.voxel.Palette.new()
+    let s = bve.voxel.sculpt("
+        color a FFFFFF
+        loop 4 2
+        box 0 0 0  1 1 1  a
+        frame 2
+        box 0 0 0  1 2 1  a
+        part _bob - 0 5 0
+        move 0  0 5 0
+        move 2  0 9 0  0 1 0 90
+        box 0 0 0  1 1 1  a
+        part hat - 0 9 0
+        box 0 0 0  1 1 1  a", mut p)?
+    let store = Store.new()
+    let f = Figure.new(s, p, mut store)
+    assert f.riders.len() == 1 && f.frame_at(0.5) == 1.0 && f.frame_at(2.5) == 1.0
+    // Where the middle of what bobs is, and whether the figure is two high.
+    for (time, snaps, middle, is_high) in [
+        (0.0f32, false, math.Vec3.new(0.5, 5.5, 0.5), false), (0.75, false, math.Vec3.new(0.6533, 8.5, -0.2706), false), (0.75, true, math.Vec3.new(0.5, 7.5, 0.5), false),
+        (1.0, false, math.Vec3.new(0.5, 9.5, -0.5), true), (2.0, false, math.Vec3.new(0.5, 5.5, 0.5), false),
+    ] {
+        let scene = Scene.new()
+        scene.time = time
+        f.snaps = snaps
+        f.draw(mut scene, math.Transform.IDENTITY)
+        assert scene.count() == 2 && scene.cast(math.Vec3.new(middle.x, 50.0, middle.z), math.Vec3.NEG_Y, 99.0) is .Some(m) && m.at.translation.distance(middle) < 0.001
+        assert (scene.cast(math.Vec3.new(0.5, 1.5, 9.0), math.Vec3.NEG_Z, 99.0) is .Some(_)) == is_high
+    }
+}

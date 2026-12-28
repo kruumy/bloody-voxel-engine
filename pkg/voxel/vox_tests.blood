@@ -1,6 +1,7 @@
 namespace bve.voxel
 
-priv const DOLL: str = "
+/// `data/doll.vox` and `data/flame.vox` are the same as these texts.
+const DOLL: str = "
 color skin F0C0A0
 color lamp FFEE88 glow
 color hair 7A5233 leaf
@@ -12,11 +13,11 @@ box -2 0 -2  1 1 1 lamp
 part head body 0 3 1
 box -1 0 -1  2 2 3 hair"
 
-test "a model that goes to a file comes back the same" {
+test "a model from a file is as it was made" {
     let p = Palette.new()
     let a = sculpt(DOLL, mut p)?
     let q = Palette.new()
-    let b = read_vox(a.to_vox(p)?, mut q)?
+    let b = read_vox(provide { std.sys.Host } { std.sys.Fs.read("pkg/voxel/data/doll.vox")? }, mut q)?
     assert b.parts.len() == 2 && b.parts[0].name == "body" && b.parts[1].name == "head" && b.parts[1].parent == .Some(0)
     for i in 0..2 {
         assert b.parts[i].joint == a.parts[i].joint && b.parts[i].grid.bounds() == a.parts[i].grid.bounds()
@@ -37,18 +38,9 @@ test "groups that an editor turned are turned" {
     assert at.within(at).rows == [[-1, 0, 0], [0, -1, 0], [0, 0, 1]] && at.within(at).by == [5, 5, 0]
 }
 
-test "parts can be put in order, and one that is missing is told" {
-    let p = Palette.new()
-    let s = sculpt("color a FFFFFF\npart x - 0 0 0\npart b x 0 0 0\npart c x 0 0 0\npart d - 0 0 0", mut p)?
-    s.arrange(["d", "x", "c"])?
-    assert s.parts.len() == 3 && s.parts[2].name == "c" && s.parts[2].parent == .Some(1)
-    let r = try { s.arrange(["x", "tail"])? }
-    assert r is .Err(e) && e.message == "it has no group `tail`"
-}
-
 test "a file that is cut off or no model is refused" {
     let p = Palette.new()
-    let all = sculpt(DOLL, mut p)?.to_vox(p)?
+    let all = provide { std.sys.Host } { std.sys.Fs.read("pkg/voxel/data/doll.vox")? }
     assert (try read_vox(std.bytes.of_str("{}"), mut p)) is .Err(e) && e.message == "this is no MagicaVoxel file"
     for n in 0..all.len() { assert (try read_vox(all.view_of()[..n], mut p)) is .Err(_) || n > 20 }
 }
@@ -72,5 +64,107 @@ test "a model that goes to a text comes back the same" {
         }
         b.parts[i].grid.each() { _, _ => n -= 1 }
         assert n == 0
+    }
+}
+
+priv const FLAME: str = "
+color fire FF8800 glow
+loop 12
+box 0 0 0  1 1 1 fire
+frame 3
+box -1 0 0  3 2 1 fire
+part wheel - 0 4 0
+move 0  0 4 0  0 1 0 90
+move 5  5 4 0  0 0 1 180
+move 6  5 4 0  0 0 1 180
+move 6  0 4 0
+box -2 0 0  4 1 1 fire
+part _spark wheel 1 0 0
+move 2  1 0 0
+move 8  1 6 0
+box 0 0 0  1 1 1 fire
+frame 5
+frame 9
+box 0 0 0  1 1 1 fire"
+
+test "a model that moves does so from a file, and comes back the same from a text" {
+    let p = Palette.new()
+    let a = sculpt(FLAME, mut p)?
+    let (q, r) = (Palette.new(), Palette.new())
+    let b = read_vox(provide { std.sys.Host } { std.sys.Fs.read("pkg/voxel/data/flame.vox")? }, mut q)?
+    let c = sculpt(a.to_text(p), mut r)?
+    for x in [b.clone(), c.clone()] {
+        assert x.length == 12 && x.cels.len() == 1 && x.cels[0].at == 3 && x.cels[0].grid.bounds() == .Some(([-1, 0, 0], [1, 1, 0])) && x.grid.bounds() == a.grid.bounds()
+        assert x.parts.len() == 2 && x.parts[1].name == "_spark" && x.goes_along(1) && !x.goes_along(0)
+        assert [y.at for y in x.parts[1].cels] == [5, 9] && x.parts[1].cels[0].grid.bounds() is .None && x.parts[1].grid.bounds() == a.parts[1].grid.bounds()
+        for i in 0..2 {
+            assert x.parts[i].joint == a.parts[i].joint
+            for frame in 0i32..12 {
+                let ((to, turn), (into, turned)) = (place_at(a.parts[i].keys, frame.to_f32(), true), place_at(x.parts[i].keys, frame.to_f32(), true))
+                assert to.distance(into) < 0.001 && turn.dot(turned).abs() > 0.999
+            }
+        }
+    }
+    assert c.parts[0].keys.len() == 4 && place_at(c.parts[0].keys, 5.9).0.x == 5.0 && place_at(c.parts[0].keys, 2.5).0.x == 2.5 && place_at(c.parts[0].keys, 2.5, true).0.x == 2.0 && place_at(c.parts[0].keys, 6.0).0.x == 0.0
+}
+
+priv fn row(long: i32) -> Block { Block { size: [long, 1, 1], voxels: [0, 0, 0, 1] } }
+priv fn right(x: i32) -> Place { Place { by: [-x, 0, 0] } }
+/// Two objects without a name, of which one goes to the right and back, and the other is one cube and then another.
+priv fn stage(move_loops: bool, shape_loops: bool, range: Option<(i32, i32)>) -> Vox {
+    let v = Vox { kinds: Vec.filled(256, Kind.Solid), numbers: Vec.filled(256, AIR), colors: Vec.filled(256, 0xFFFFFF), blocks: [row(1), row(3)], range }
+    v.nodes.insert(0, .Group([1, 3]))
+    v.nodes.insert(1, .Move("", right(0), .Some(Track<Place> { all: [(0, right(0)), (2, right(4)), (3, right(0))], loops: move_loops }), 2))
+    v.nodes.insert(2, .Shape(Track<i32> { all: [(0, 0)] }))
+    v.nodes.insert(3, .Shape(Track<i32> { all: [(0, 0), (5, 1)], loops: shape_loops }))
+    v.works.push(Work {})
+    v
+}
+
+test "an animation lasts until all that loops begins again, or as long as the editor plays it" {
+    for (one, two, range, start, length) in [
+        (true, true, Option<(i32, i32)>.None, 0i32, 12i32), (true, false, Option.Some((2, 30)), 2, 29), (false, false, Option<(i32, i32)>.None, 0, 6),
+    ] {
+        let v = stage(one, two, range)
+        let out = Sculpture { grid: Grid.new() }
+        v.walk(0, Place {}, .None, 0, mut out)?
+        assert v.frames() == (start, length)
+        assert out.parts.len() == 1 && out.parts[0].name == "_" && out.goes_along(0)
+        let .Some(t) = std.mem.replace(mut v.works[1], Work {}).goes else { fail ModelError { message: "it does not move" } }
+        let keys = keys_of(t, Place {}, start, length)?
+        for frame in 0i32..length {
+            // To the right by 4 in two frames, and back in one. What does not loop stays there.
+            let at = if one { (frame + start) % 4 } else { std.num.min(frame + start, 3) }
+            assert place_at(keys, frame.to_f32()).0.x == [0.0f32, 2.0, 4.0, 0.0][at.to_u64()]
+        }
+    }
+}
+
+test "what is mirrored cannot move, and all other turns by quarters can" {
+    let at = Place { rows: [[0, -1, 0], [1, 0, 0], [0, 0, 1]] }
+    let flat = Place { rows: [[-1, 0, 0], [0, 1, 0], [0, 0, 1]] }
+    assert turn_of(Place {}, flat) is .None && turn_of(flat, flat) == .Some(math.Quat.IDENTITY) && turn_of(Place {}, at) is .Some(q) && rows_of(q) == .Some(at.rows)
+    // What is to the right of the editor's middle, at x = -1 here, goes to its back, which is z here.
+    assert turn_of(Place {}, at) is .Some(q) && q.mul_vec3(math.Vec3.new(-1.0, 0.0, 0.0)).distance(math.Vec3.Z) < 0.001
+}
+
+priv fn ahead(keys: [Key], frame: f32) -> math.Vec3 { place_at(keys, frame).1.mul_vec3(math.Vec3.X) }
+
+test "a turn goes as far as it says, and one of an editor the short way" {
+    let p = Palette.new()
+    for (degrees, x, z) in [(90i32, 0.7071f32, -0.7071f32), (180, 0.0, -1.0), (270, -0.7071, -0.7071), (360, -1.0, 0.0), (-270, -0.7071, 0.7071), (540, 0.0, 1.0)] {
+        let s = sculpt("part a - 0 0 0\nmove 0  0 0 0\nmove 8  0 0 0  0 1 0 $degrees", mut p)?
+        assert ahead(s.parts[0].keys, 4.0).distance(math.Vec3.new(x, 0.0, z)) < 0.001
+        // Also as text.
+        let again = sculpt(s.to_text(p), mut p)?
+        assert ahead(again.parts[0].keys, 4.0).distance(math.Vec3.new(x, 0.0, z)) < 0.001
+    }
+    // By quarters all the way around, and to where it began.
+    for way in [1.5707964f32, -1.5707964] {
+        let turn = math.Vec3.ZERO
+        for i in 1i32..9 {
+            turn = nearest_turn(math.Quat.from_rotation_y(way * (i % 4).to_f32()), turn)
+            assert turn.distance(math.Vec3.new(0.0, way * i.to_f32(), 0.0)) < 0.001
+        }
     }
 }

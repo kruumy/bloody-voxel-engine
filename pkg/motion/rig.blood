@@ -6,38 +6,58 @@ namespace bve.motion
     pub name: str = ""
     pub parent: Option<u64> = .None
     pub joint: math.Vec3 = math.Vec3.ZERO
-    /// Its voxels, in pieces if it is large.
-    @bve.inspect.Inspect(skip) pub meshes: Vec<bve.render.Mesh> = []
+    /// Where the model has it go: see [[Rig.bends]].
+    @bve.inspect.Inspect(skip) pub keys: Vec<bve.voxel.Key> = []
+    @bve.inspect.Inspect(skip) pub figure: bve.render.Figure = bve.render.Figure.empty()
 }
 
-/// The parts of a model, parents first.
+/// The parts of a model, parents first. Those that go along with others are in the figures of these: see
+/// `bve.voxel.Sculpture.goes_along`.
 @derive(bve.inspect.Inspect) pub struct Rig {
     pub parts: Vec<Part> = []
     /// What is in none of the parts.
-    @bve.inspect.Inspect(skip) pub still: Vec<bve.render.Mesh> = []
+    @bve.inspect.Inspect(skip) pub still: bve.render.Figure = bve.render.Figure.empty()
 }
 
-/// Takes a sculpture and its parts.
+/// Takes a sculpture and its parts. `Sculpture.rate` and `Sculpture.snaps` say how it moves by itself.
 pub fn Rig.new(s: bve.voxel.Sculpture, p: bve.voxel.Palette, mut meshes: bve.render.Store) -> Rig {
     let parts: Vec<Part> = []
-    for x in s.parts { parts.push(Part { name: x.name.clone(), parent: x.parent, joint: x.joint, meshes: meshes.add_all(x.grid.pieces(p)) }) }
-    Rig { parts: move parts, still: meshes.add_all(s.grid.pieces(p)) }
+    // Which of the parts each is.
+    let numbers: Vec<u64> = []
+    for i in 0..s.parts.len() {
+        numbers.push(parts.len())
+        if s.goes_along(i) { continue }
+        let x = s.parts[i]
+        parts.push(Part { name: x.name.clone(), parent: if x.parent is .Some(k) { .Some(numbers[k]) } else { .None }, joint: x.joint, keys: x.keys.clone(), figure: bve.render.Figure.new(s, p, mut meshes, .Some(i)) })
+    }
+    Rig { parts: move parts, still: bve.render.Figure.new(s, p, mut meshes) }
 }
 
 /// Lets go of its meshes.
 pub fn Rig.free(r: Rig, mut meshes: bve.render.Store) {
-    for m in r.still { meshes.free(m) }
-    for x in r.parts { for m in x.meshes { meshes.free(m) } }
+    r.still.free(mut meshes)
+    for x in r.parts { x.figure.free(mut meshes) }
 }
 /// A part by its name. A game takes those that it draws by themselves when it loads the model, so that it is told at once if one
 /// is missing.
-pub fn Rig.part(r: Rig, name: str) -> Part fails { bve.voxel.VoxError } {
+pub fn Rig.part(r: Rig, name: str) -> Part fails { bve.voxel.ModelError } {
     for x in r.parts { if x.name == name { return x.clone() } }
-    fail bve.voxel.VoxError { message: "it has no group `$name`" }
+    fail bve.voxel.ModelError { message: "it has no part `$name`" }
 }
 
 /// How a part is moved from where it was sculpted.
 @derive(Copy, bve.inspect.Inspect) pub struct Bend { pub turn: math.Quat = math.Quat.IDENTITY, pub by: math.Vec3 = math.Vec3.ZERO, pub size: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 } }
+
+/// How the model has its parts go by themselves, after so many seconds: to [[Rig.pose]] as it is, or with more from the game.
+pub fn Rig.bends(r: Rig, seconds: f32) -> Vec<Bend> {
+    let out: Vec<Bend> = Vec.filled(r.parts.len(), Bend {})
+    for i in 0..r.parts.len() {
+        if r.parts[i].keys.is_empty() { continue }
+        let (to, turn) = bve.voxel.place_at(r.parts[i].keys, r.still.frame_at(seconds), r.still.snaps)
+        out[i] = Bend { turn, by: to.sub(r.parts[i].joint) }
+    }
+    out
+}
 
 /// Where each part is, for a model at `root`, which also says how large a voxel is.
 pub fn Rig.pose(r: Rig, root: math.Transform, bends: [Bend]) -> Vec<math.Transform> {
@@ -54,13 +74,11 @@ pub fn Rig.pose(r: Rig, root: math.Transform, bends: [Bend]) -> Vec<math.Transfo
 pub fn Rig.draw(r: Rig, mut s: bve.render.Scene, places: [math.Transform], paint: bve.render.Paint = bve.render.Paint {}) {
     for i in 0..r.parts.len() { r.parts[i].draw(mut s, places[i], paint) }
 }
-/// Draws only this part, with its joint at a place.
-pub fn Part.draw(x: Part, mut s: bve.render.Scene, at: math.Transform, paint: bve.render.Paint = bve.render.Paint {}) {
-    for m in x.meshes { s.draw(m, at, paint) }
-}
+/// Draws only this part, with its joint at a place. It shows the frame that the time of the scene has come to, or the one given.
+pub fn Part.draw(x: Part, mut s: bve.render.Scene, at: math.Transform, paint: bve.render.Paint = bve.render.Paint {}, frame: Option<f32> = .None) { x.figure.draw(mut s, at, paint, frame) }
 /// Draws what is in none of the parts, with the origin of the model at a place.
 pub fn Rig.draw_still(r: Rig, mut s: bve.render.Scene, at: math.Transform, paint: bve.render.Paint = bve.render.Paint {}) {
-    for m in r.still { s.draw(m, at, paint) }
+    r.still.draw(mut s, at, paint)
 }
 
 test "a part may be larger than a chunk, and a name that is not there is not found" {
@@ -71,6 +89,32 @@ test "a part may be larger than a chunk, and a name that is not there is not fou
         box 0 0 0  49 1 1  a", mut p)?
     let store = bve.render.Store.new()
     let r = Rig.new(s, p, mut store)
-    assert r.part("long")?.meshes.len() == 3
-    assert (try r.part("short")) is .Err(e) && e.message == "it has no group `short`"
+    let scene = bve.render.Scene.new()
+    r.part("long")?.draw(mut scene, math.Transform.IDENTITY)
+    assert scene.count() == 3
+    assert (try r.part("short")) is .Err(e) && e.message == "it has no part `short`"
+}
+
+test "parts go where the model has them go, and a game can add to that" {
+    let p = bve.voxel.Palette.new()
+    let s = bve.voxel.sculpt("
+        color a FFFFFF
+        loop 10
+        part _spark - 0 0 0
+        box 0 0 0  1 1 1  a
+        part arm - 0 4 0
+        move 0  0 4 0
+        move 5  0 4 0  0 0 1 90
+        box 0 0 0  3 1 1  a
+        part hand arm 3 0 0
+        box 0 0 0  1 1 1  a", mut p)?
+    let store = bve.render.Store.new()
+    let r = Rig.new(s, p, mut store)
+    assert r.parts.len() == 2 && r.parts[1].name == "hand" && r.parts[1].parent == .Some(0)
+    let bends = r.bends(0.5)
+    assert r.pose(math.Transform.IDENTITY, bends)[1].translation.distance(math.Vec3.new(0.0, 7.0, 0.0)) < 0.001
+    bends[1].by = math.Vec3.X
+    assert r.pose(math.Transform.IDENTITY, bends)[1].translation.distance(math.Vec3.new(0.0, 8.0, 0.0)) < 0.001
+    // After a second it begins again.
+    assert r.pose(math.Transform.IDENTITY, r.bends(1.0))[1].translation.distance(math.Vec3.new(3.0, 4.0, 0.0)) < 0.001
 }

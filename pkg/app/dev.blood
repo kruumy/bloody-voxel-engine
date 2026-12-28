@@ -19,10 +19,8 @@ const ARGUMENTS: str = "Without arguments the game runs in a window. With them i
   pack PROGRAM FOLDER [--single]
       puts the PROGRAM for players into a folder to give to them, with its files beside it, or with them inside;
       one for browsers becomes a page with all of them inside
-  vox SCULPTURE OUT
-      writes a sculpture as a model for MagicaVoxel
   sculpt MODEL OUT
-      writes a model of MagicaVoxel as a sculpture, with a box for each block of one color"
+      writes a model, such as a .vox, as a sculpture with nothing but boxes, one for each block of one color"
 
 /// Runs a game as the arguments of the program say, which `ARGUMENTS` lists, and gives the exit status: 1 if something went
 /// wrong or was not as a script expects. The game needs `@derive(bve.inspect.Inspect)` for the inspector to look into it.
@@ -77,13 +75,10 @@ pub fn run_dev<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setup) -
                 Files.find()?.pack(s, first, second ?? "out/pack", std.sys.Env.arg(3) == .Some("--single"))?
                 0
             }
-            "vox" => {
-                let palette = bve.voxel.Palette.new()
-                write(second ?? "out/model.vox", bve.voxel.sculpt(read(first)?, mut palette, models_of(s)?)?.to_vox(palette)?)?
-                0
-            }
             "sculpt" => {
-                let m = bve.voxel.Model.read(read_bytes(first)?)?
+                // Only a `.sculpt` can stamp others.
+                let before = if first.ends_with(".sculpt") { models_before(first, s)? } else { bve.voxel.Models {} }
+                let m = bve.voxel.Model.read(first, read_bytes(first)?, before.all)?
                 write(second ?? "out/model.sculpt", std.bytes.of_str(m.shape.to_text(m.palette)))?
                 0
             }
@@ -94,8 +89,7 @@ pub fn run_dev<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setup) -
         }
     } catch {
         Trouble { message } => message
-        bve.voxel.SculptError { line, message } => "line $line: $message"
-        bve.voxel.VoxError { message } => message
+        bve.voxel.ModelError { message } => message
         bgpu.Error { message, .. } => message
         bve.platform.Error { message } => message
     }
@@ -107,7 +101,7 @@ pub fn run_dev<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setup) -
 priv fn check<G: Game>(mut g: G, s: Setup) -> bool needs { System } fails { Trouble } {
     let (files, e) = (Files.find()?, Engine.new(s)?)
     let all: Vec<(str, str)> = []
-    for path in s.files { all.push((path.clone(), try { g.take(mut e, path, files.read(path)?) } catch { Trouble { message } => message })) }
+    for path in s.assets() { all.push((path.clone(), try { take_in(mut g, mut e, s, path, files.read(path)?) } catch { Trouble { message } => message })) }
     if s.shader is .Some(path) { all.push((path.clone(), try { check_shader(files.read(path)?, s.graphics)? } catch {
         Trouble { message } => message
         bgpu.Error { message, .. } => "it takes a GPU to check it: $message"
@@ -126,11 +120,14 @@ priv fn check_shader(bytes: [u8], graphics: Option<bgpu_types.Backend>) -> str n
     r.take_shader(device, std.text.from_utf8_lossy(bytes))
 }
 
-/// The models of a game, which its sculptures can name.
-priv fn models_of(s: Setup) -> Map<str, bve.voxel.Model> needs { System } fails { Trouble, bve.voxel.VoxError } {
+/// The models of a game that a sculpture can stamp: those before it, or all if it is none of them.
+priv fn models_before(file: str, s: Setup) -> bve.voxel.Models needs { System } fails { Trouble } {
     let files = Files.find()?
-    let out: Map<str, bve.voxel.Model> = Map.new()
-    for path in s.files { if path.ends_with(".vox") { out.insert(path.clone(), bve.voxel.Model.read(files.read(path)?)?) } }
+    let out = bve.voxel.Models {}
+    for path in s.models {
+        if path == file { break }
+        if (try out.take(path, files.read(path)?)) is .Err(wrong) { fail Trouble { message: "$path: ${wrong.message}" } }
+    }
     out
 }
 

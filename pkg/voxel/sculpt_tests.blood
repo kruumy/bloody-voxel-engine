@@ -74,7 +74,7 @@ test "ways lead from one end to the other" {
 }
 
 /// A post that is four voxels wide and sixteen high, with a flame for the game, and a thin arm to the right.
-priv fn post() -> Map<str, Model> {
+priv fn post() -> Vec<Model> {
     let p = Palette.new()
     let shape = sculpt("
         color stone 808080
@@ -83,9 +83,7 @@ priv fn post() -> Map<str, Model> {
         box 2 15 0  8 1 1 fire
         part flame - 0 16 0
         box 0 0 0  1 1 1 fire", mut p) ?? Sculpture { grid: Grid.new() }
-    let all: Map<str, Model> = Map.new()
-    all.insert("post.vox", Model { shape: move shape, palette: move p })
-    all
+    [Model { file: "post.vox", shape: move shape, palette: move p }]
 }
 
 test "a model without a scale becomes blocks" {
@@ -115,7 +113,7 @@ test "a finer model stands where it is stamped, and bodies stop at it" {
 test "a model that cannot be used is told" {
     let p = Palette.new()
     for (text, wrong) in [
-        ("model a tree.vox", "line 1: there is no model `tree.vox`"),
+        ("model a tree.vox", "line 1: there is no model `tree.vox` that was read before this"),
         ("model a post.vox 2", "line 1: a scale is more than 0, and 1 at most"),
         ("model a post.vox 0.5\nstamp a 0 0 0 0 flip", "line 2: `a` is finer than the ground, so it cannot be flipped or be in a part"),
     ] {
@@ -140,4 +138,75 @@ test "a stream has a bed, goes down with the ground, and is never above its bank
         if voxel == water { for (dx, dz) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] { assert s.grid.at(c[0] + dx, c[1], c[2] + dz) != AIR || c[0] == -2 } }
     }
     assert (try sculpt("color stone 808080\nstream 0 0 1 1 2 2 stone stone", mut p)) is .Err(e) && e.text() == "line 2: `stone` is no liquid: a stream takes one, and then what its bed is made of"
+}
+
+test "a part can be cut from another, turned and all, and not from one that is not there" {
+    let p = Palette.new()
+    let s = sculpt("
+        color a FFFFFF
+        color b 000000
+        part whole - 0 0 0
+        box 0 0 0  4 4 4  a
+        box 3 0 0  1 4 1  b
+        part piece - 0 0 0
+        copy whole 2 0 0  6 2 1
+        part back - 0 0 0
+        box 0 0 0  4 4 4  a
+        carve copy whole 0 0 0  4 4 3", mut p)?
+    let (a, b) = (p.find("a") ?? 0, p.find("b") ?? 0)
+    let piece = s.parts[1].grid.clone()
+    let back = s.parts[2].grid.clone()
+    assert piece.at(2, 1, 0) == a && piece.at(3, 1, 0) == b
+    assert piece.at(1, 0, 0) == AIR && piece.at(2, 2, 0) == AIR && piece.at(2, 0, 1) == AIR
+    assert back.at(0, 0, 2) == AIR && back.at(0, 0, 3) == a
+    assert (try sculpt("copy whole 0 0 0  1 1 1", mut p)) is .Err(e) && e.text() == "line 1: there is no part `whole`"
+}
+
+test "parts can be put in order, and one that is missing is told" {
+    let p = Palette.new()
+    let s = sculpt("color a FFFFFF\npart x - 0 0 0\npart b x 0 0 0\npart c x 0 0 0\npart d - 0 0 0", mut p)?
+    s.arrange(["d", "x", "c"])?
+    assert s.parts.len() == 3 && s.parts[2].name == "c" && s.parts[2].parent == .Some(1)
+    let r = try { s.arrange(["x", "tail"])? }
+    assert r is .Err(e) && e.message == "it has no part `tail`"
+}
+
+test "parts that go along keep apart when they share a name" {
+    let p = Palette.new()
+    let s = sculpt("color a FFFFFF\npart r - 0 0 0\npart _eye r 1 0 0\nbox 0 0 0 1 1 1 a\npart l - 0 0 0\npart _eye l 2 0 0\nbox 0 0 0 1 1 1 a", mut p)?
+    s.arrange(["l", "r"])?
+    assert [x.name.clone() for x in s.parts] == ["l", "r", "_eye", "_eye"]
+    assert s.parts[2].parent == .Some(1) && s.parts[2].joint.x == 1.0 && s.parts[3].parent == .Some(0) && s.parts[3].joint.x == 2.0
+}
+
+test "ways, streams and what is strewn go by the ground of the frame that they are in" {
+    let p = Palette.new()
+    let s = sculpt("
+        color stone 808080
+        color sand E0D090
+        color water 3E9FDB water
+        define post
+        box 0 0 0  1 3 1  stone
+        end
+        box -9 0 -9  18 1 18  stone
+        frame 5
+        box -9 0 -9  18 9 18  stone
+        trail -6 6  6 6  1 sand
+        stream 0 0  0 0  3 2 water sand
+        strew post 1 -5 -5 0 0 1", mut p)?
+    let (water, sand, stone) = (p.find("water") ?? 0, p.find("sand") ?? 0, p.find("stone") ?? 0)
+    let later = s.cels[0].grid.clone()
+    assert later.at(0, 8, 6) == sand && later.at(0, 8, 0) == water && later.at(-5, 11, -5) != AIR && later.at(0, 0, 6) == stone
+    // The first frame stays as it was.
+    s.grid.each() { c, voxel => assert c[1] == 0 && voxel == stone }
+    assert s.grid.at(0, 0, 0) != AIR
+}
+
+test "a stamp has what moves where it is at the start" {
+    let p = Palette.new()
+    let shape = sculpt("color a FFFFFF\npart _arm - 0 0 0\nmove 0  0 5 0  0 1 0 90\nmove 9  0 9 0\nbox 1 0 0  2 1 1  a\npart _hand _arm 3 0 0\nbox 0 0 0  1 1 1  a", mut p)?
+    let q = Palette.new()
+    let s = sculpt("model arm arm.sculpt\nstamp arm 0 0 0", mut q, [Model { file: "arm.sculpt", shape: move shape, palette: move p }])?
+    // What went to the right goes to the front, which is -z.
+    assert s.grid.bounds() == .Some(([0, 5, -4], [0, 5, -2]))
 }

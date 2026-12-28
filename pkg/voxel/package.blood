@@ -7,4 +7,6 @@ Package {
         Dep { name: "noise", source: .Blood }
     ]
     caps: []
+    // Tests read the models in `data`.
+    test_caps: [.Fs]
 }

@@ -5,7 +5,8 @@ namespace bve.app
 /// [[Game.step]], [[Game.take]], [[Game.load]] and [[Game.tell]]; [[Game.draw]] shows it. `e` is all that the engine has for it.
 /// Only `take`, `step` and `draw` have to be there: the others are for what not every game has.
 pub trait Game {
-    /// Takes in a file of `Setup.files`: at the start, and again if the inspector reloads it. Answers what is wrong with it, or nothing.
+    /// Takes in a file of `Setup.models` or `Setup.files`: at the start, and again if the inspector reloads it or a model that it
+    /// stamps. A model is in `Engine.models` by then. Answers what is wrong with it, or nothing.
     fn take(mut g: Self, mut e: Engine, path: str, bytes: [u8]) -> str
     /// Goes one step on, which is [[DT]] long.
     fn step(mut g: Self, mut e: Engine)
@@ -35,11 +36,17 @@ struct Running<G> { game: G, engine: Engine, setup: Setup, files: Files }
 /// Begins a game: it has read its files then.
 fn begin<G: Game>(move g: G, s: Setup) -> Running<G> needs { System } fails { Trouble } {
     let out = Running<G> { game: move g, engine: Engine.new(s)?, setup: s.clone(), files: Files.find()? }
-    for path in s.files {
-        let wrong = out.game.take(mut out.engine, path, out.files.read(path)?)
+    for path in s.assets() {
+        let wrong = take_in(mut out.game, mut out.engine, s, path, out.files.read(path)?)
         if !wrong.is_empty() { fail Trouble { message: "$path: $wrong" } }
     }
     out
+}
+
+/// Has a game take in a file, which the engine reads first if it is a model. Answers what is wrong with it, or nothing.
+fn take_in<G: Game>(mut g: G, mut e: Engine, s: Setup, path: str, bytes: [u8]) -> str {
+    if s.models.contains(path) { if (try e.models.take(path, bytes)) is .Err(wrong) { return wrong.message } }
+    g.take(mut e, path, bytes)
 }
 
 /// One step, and the work on the ground that came of it. Adds up what both cost.
@@ -93,6 +100,8 @@ pub struct Setup {
     pub graphics: Option<bgpu_types.Backend> = .None
     /// All actions of the game: see `bve.input`. Whoever has a menu of `bve.ui` adds its `ACTIONS`.
     pub actions: Vec<bve.input.Action>
+    /// Models of the game, each a `.sculpt` or a `.vox`, which are read first. One can stamp those before it.
+    pub models: Vec<str> = []
     /// Files of the game's own. Paths are from where the program is.
     pub files: Vec<str> = []
     /// A shader of the game's own, if it has one: see `bve.render.Renderer.take_shader`.
@@ -102,9 +111,15 @@ pub struct Setup {
     /// How much of the world there is at once, if it has no end.
     pub reach: bve.terrain.Reach = bve.terrain.Reach {}
 }
+/// All that a game takes in, in order.
+fn Setup.assets(s: Setup) -> Vec<str> {
+    let all = s.models.clone()
+    for path in s.files { all.push(path.clone()) }
+    all
+}
 /// All that is read.
 fn Setup.paths(s: Setup) -> Vec<str> {
-    let all = s.files.clone()
+    let all = s.assets()
     if s.shader is .Some(path) { all.push(path.clone()) }
     all
 }

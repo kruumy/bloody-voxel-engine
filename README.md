@@ -29,7 +29,7 @@ examples/lanterns/run             # or `play examples/lanterns/check.track`, or 
 ## Packages
 
 - `bve.ecs`: entities, and a pool for each kind of them, which are all tidied up by one `@derive`.
-- `bve.voxel`: chunks, materials, greedy meshing, sculpting worlds from text, models from and for MagicaVoxel, rays and collision.
+- `bve.voxel`: chunks, materials, greedy meshing, worlds and models sculpted from text, models from MagicaVoxel, rays and collision.
 - `bve.terrain`: ground to walk on, which can go on without an end: pieces of it are made and meshed on other threads.
   Liquids flow over it: they fall, run on, and find a new way when it changes, with currents, and waves of whatever moves in them.
 - `bve.render`: a voxel renderer with shadows, soft light, lamps, outlines, bloom, wind and water, text, a shadow that tells where
@@ -119,28 +119,80 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
 
 | File | What it is | Described in |
 |---|---|---|
-| `.vox` | a model, with its parts as named groups`./dev sculpt IN.vox OUT.sculpt` makes text of one | `pkg/voxel/vox.blood` |
-| `.sculpt` | a world as text, a shape on each line; `./dev vox IN.sculpt OUT.vox` makes a model of one | `pkg/voxel/sculpt.blood` |
+| `.sculpt` | a world or a model as text, a shape on each line | `pkg/voxel/sculpt.blood` |
+| `.vox` | a model from MagicaVoxel, for whoever has some | `pkg/voxel/vox.blood` |
 | `.json` | numbers of the game, saved games, and the buttons that a player has bound | `pkg/app/game.blood` |
 | `.json` | looks | `pkg/render/look.blood` |
 | `.wgsl` | what the game adds to the shaders | `Renderer.take_shader` in `pkg/render/renderer.blood` |
 | `.wav` | a sound | `pkg/sound/wave.blood` |
 | `.track` | a script: what to press at which step, and what to look at | `pkg/app/script.blood` |
 
-### Models in a world
+### Models
 
-A block of the ground is one voxel of a `.sculpt`. Whatever needs smaller ones is a `.vox` model that the world names and stamps:
+A model is a `.sculpt`, as a world is: text with a shape on each line, which a person and an agent can both edit, and whose changes
+can be read in a diff.
 
 ```text
-model lamp data/models/lantern.vox 0.07   // each of its voxels is 0.07 of a block; without a number they are blocks
+color wood 7A5233
+color fire FFA531 glow
+box -1 0 -1  2 8 2  wood
+part flame - 0 8 0            // its joint is on top of the stick
+ball 0 2 0  2 2.5 2  fire
+```
+
+All that it can have is told at the top of `pkg/voxel/sculpt.blood`. Whoever has models from MagicaVoxel can use those too: see below.
+
+### Models in a world
+
+A block of the ground is one voxel of the world. Whatever needs smaller ones is a model that the world names and stamps:
+
+```text
+model lamp data/models/lantern.sculpt 0.07   // each of its voxels is 0.07 of a block; without a number they are blocks
 stamp lamp 15 1 6
 strew lamp 8 0 0 40 40 3 grass
 ```
 
-The engine draws it and has bodies stop at the blocks that it fills. Named groups of the model are left to the game, which moves and
-draws them with a `bve.motion.Rig`: the flame of a lantern, for one. It takes them by name with `Rig.part` when it loads the model, so
-that `./dev check` finds one that is missing. The file has to be in `Setup.files`, and the game hands its
-models to `bve.voxel.sculpt` and to `Terrain.set_ground`.
+The engine draws it and has bodies stop at the blocks that it fills. Its parts are left to the game, which moves and draws them with
+a `bve.motion.Rig`: the flame of a lantern, for one. It takes them by name with `Rig.part` when it loads the model, so that
+`./dev check` finds one that is missing. The file has to be in `Setup.models`: the engine reads those first, and the game hands its
+`Engine.models` to `bve.voxel.sculpt` and to `Terrain.set_ground`.
+
+A model can stamp other models too, as blocks, but only those before it in `Setup.models`. So none can be within itself, and `reload`
+reads a model again together with all that stamp it.
+
+### Models that move
+
+What belongs to a model can move in its file, and needs no code:
+
+| In a `.sculpt` | What it is |
+|---|---|
+| `frame N`, and then its voxels | other voxels from a frame on: a flame, or eyes that shut |
+| `move N X Y Z [AX AY AZ DEGREES]` | a part that goes from place to place, and turns |
+| `loop N [RATE]` | when it begins again, and how many frames there are in a second |
+| `snap on` | it goes from voxel to voxel, and turns all at once, not evenly from one `move` to the next |
+
+A part whose name begins with `_` moves by itself wherever the model is drawn, also as a prop. Any other is left to the game:
+`Rig.bends` tells where the model has it go, to use as it is or to add to. `Part.draw` can also be told which frame to show, such as
+that with the eyes shut.
+
+### Models from MagicaVoxel
+
+A `.vox` can be used wherever a model can, with its animations. `./dev sculpt IN.vox OUT.sculpt` makes a `.sculpt` of one, to go on
+with as text: all its voxels, parts and motion are in it, but as boxes, for the shapes that somebody had in mind cannot be known.
+
+| In MagicaVoxel | In a `.sculpt` |
+|---|---|
+| a group with a name | `part` |
+| an object with several models | `frame` |
+| an object or a group with keyframes | `move`, in a part whose name begins with `_` if it has no name of its own |
+| the range of the animation | `loop` |
+
+A `.vox` has no place for how fast it is or whether it snaps, so a world says that where it names the model, and a game sets
+`Sculpture.rate` and `Sculpture.snaps` before it makes a `Rig`. Its joints are at whole voxels, and it knows only turns by quarters.
+
+```text
+model fire data/models/fire.vox 0.1 rate=12 snap=on
+```
 
 ## Checking a game
 

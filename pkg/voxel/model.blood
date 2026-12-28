@@ -1,0 +1,47 @@
+/// Models of a game, each in a `.sculpt`, or in a `.vox` of MagicaVoxel.
+namespace bve.voxel
+
+/// Why a model cannot be read or used.
+@derive(Eq) pub struct ModelError { pub message: str }
+
+/// A model of a file, with colors of its own.
+pub struct Model { pub file: str, pub shape: Sculpture, pub palette: Palette }
+/// Reads a model, as the end of its name says. `models` are those that a `.sculpt` can stamp.
+pub fn Model.read(file: str, bytes: [u8], models: [Model] = []) -> Model fails { ModelError } {
+    let palette = Palette.new()
+    if file.ends_with(".vox") {
+        let shape = read_vox(bytes, mut palette)?
+        return Model { file: file.clone(), shape: move shape, palette: move palette }
+    }
+    if !file.ends_with(".sculpt") { fail ModelError { message: "a model is a .sculpt or a .vox file" } }
+    let text = std.text.from_utf8_slice(bytes) catch { _ => fail ModelError { message: "it is no text" } }
+    let shape = sculpt(text, mut palette, models) catch { e => fail ModelError { message: e.text() } }
+    // Nobody would draw them.
+    if !shape.props.is_empty() { fail ModelError { message: "it stamps `${shape.props[0].model}` with a scale, which only a world can" } }
+    Model { file: file.clone(), shape: move shape, palette: move palette }
+}
+
+/// The models of a game, in the order they were read. Each can only stamp those before it, so that none can be within itself.
+pub struct Models { pub all: Vec<Model> = [] }
+pub fn Models.find(m: Models, file: str) -> Option<view Model> from { m } { m.all.get_view(index_of(m.all, file)) }
+/// Where the model of a file is, or how many there are if it is not.
+fn index_of(models: [Model], file: str) -> u64 {
+    for i in 0..models.len() { if models[i].file == file { return i } }
+    models.len()
+}
+/// Reads a model, in place of what its file was before.
+pub fn Models.take(mut m: Models, file: str, bytes: [u8]) fails { ModelError } {
+    let i = index_of(m.all, file)
+    let model = Model.read(file, bytes, m.all.view_of()[..i])?
+    if i == m.all.len() { m.all.push(move model) } else { m.all[i] = move model }
+}
+
+/// The files of the models that the text of a sculpture names.
+pub fn models_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        let words = words_of(line)
+        if words.len() > 2 && words[0] == "model" { out.push(words[2].clone()) }
+    }
+    out
+}

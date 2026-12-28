@@ -2,6 +2,7 @@
 
 - The engine serves any voxel game, and is agent-first.
 - It is prealpha: restructure rather than work around the current shape.
+- Make models as `.sculpt`, with what moves by itself in the file and not in code. `.vox` is there for people who have such models.
 - Use plain `blood build ENTRY`: no wrappers, link scripts or custom layouts. Ask before going beyond Blood's defaults.
 - The F9 inspector changes memory only. Never have it save edits to files, and never watch files: only its `reload` button reads them again.
 

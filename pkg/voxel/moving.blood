@@ -1,0 +1,75 @@
+/// Models that move: other voxels from one frame to the next, as a flame has, and parts that go from place to place.
+///
+/// Frames are counted from 0. After `Sculpture.length` of them a model begins again.
+namespace bve.voxel
+
+/// How many frames there are in a second, if a model does not say.
+pub const RATE: f32 = 10.0
+/// No model has more frames than that. MagicaVoxel ends at 360.
+priv const MOST_FRAMES: i32 = 3600
+
+/// The voxels from a frame on, in place of those before.
+pub struct Cel { pub at: i32, pub grid: Grid }
+
+/// Where the joint of a part is at a frame, in the voxels of the parent, and how the part is turned from how it was sculpted: around
+/// `turn`, by as many radians as that is long. So it can go around more than once. From one key to the next it goes evenly. Of two
+/// at the same frame the first is where it comes to, and the other where it jumps to.
+@derive(Copy) pub struct Key { pub at: i32, pub to: math.Vec3, pub turn: math.Vec3 = math.Vec3.ZERO }
+/// The keys of a part, or one at its joint if it stays there.
+pub fn Part.path(p: Part) -> Vec<Key> { if p.keys.is_empty() { [Key { at: 0, to: p.joint }] } else { p.keys.clone() } }
+priv fn turned_by(turn: math.Vec3) -> math.Quat { math.Quat.from_axis_angle(turn.normalize_or_zero(), turn.length()).normalize_or_identity() }
+
+/// Where a part with these keys is, and how it is turned. One that snaps goes by whole voxels, and turns only at its keys, as it does
+/// in an editor.
+pub fn place_at(keys: [Key], frame: f32, snaps: bool = false) -> (math.Vec3, math.Quat) {
+    let now = if snaps { frame.floor() } else { frame }
+    let next: u64 = 0
+    while next < keys.len() && keys[next].at.to_f32() <= now { next += 1 }
+    if next == 0 || next == keys.len() {
+        let k = keys[if next == 0 { 0 } else { next - 1 }]
+        return (k.to, turned_by(k.turn))
+    }
+    let (a, b) = (keys[next - 1], keys[next])
+    let t = (now - a.at.to_f32()) / (b.at - a.at).to_f32()
+    if !snaps { return (a.to.lerp(b.to, t), turned_by(a.turn.lerp(b.turn, t))) }
+    let by = b.to.sub(a.to).scale(t)
+    (a.to.add(math.Vec3.new(by.x.trunc(), by.y.trunc(), by.z.trunc())), turned_by(a.turn))
+}
+
+/// Whether a part is drawn with what it hangs on, and is nothing that a game moves: its name begins with `_`, and so do those of
+/// all that hang on it.
+pub fn Sculpture.goes_along(s: Sculpture, part: u64) -> bool {
+    if !s.parts[part].name.starts_with("_") { return false }
+    for i in 0..s.parts.len() { if s.parts[i].parent == .Some(part) && !s.goes_along(i) { return false } }
+    true
+}
+
+/// All voxels that a game has no part in, as they are at the start.
+fn Sculpture.each_at_rest(s: Sculpture, f: ([i32; 3], u16) -> ()) {
+    s.grid.each(f)
+    for i in 0..s.parts.len() {
+        let (by, turn, on) = (math.Vec3.ZERO, math.Quat.IDENTITY, Option.Some(i))
+        while on is .Some(k) && s.goes_along(k) {
+            let (to, own) = place_at(s.parts[k].path(), 0.0)
+            by = to.add(own.mul_vec3(by))
+            turn = own.mul(turn)
+            on = s.parts[k].parent
+        }
+        if on is .Some(_) { continue }
+        s.parts[i].grid.each() { p, voxel =>
+            let at = turn.mul_vec3(middle(p[0], p[1], p[2])).add(by)
+            f([floor_of(at.x), floor_of(at.y), floor_of(at.z)], voxel)
+        }
+    }
+}
+
+/// How many frames it takes to come to the last of all that changes, and begin again.
+fn Sculpture.last_frame(s: Sculpture) -> i32 {
+    let last: i32 = 0
+    for c in s.cels { last = std.num.max(last, c.at) }
+    for x in s.parts {
+        for c in x.cels { last = std.num.max(last, c.at) }
+        for k in x.keys { last = std.num.max(last, k.at) }
+    }
+    last
+}
