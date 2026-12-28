@@ -1,17 +1,17 @@
-"""Writes `../letters.blood`: the outlines of letters and icons, as `Ui.write` and `Ui.icon` draw them.
+"""Writes `../letters.blood`: the outlines of letters and icons, as `Ui.write` and `Ui.icon` draw them. Inter is of version 4.0.
 
     pip install fonttools brotli shapely
-    python bake.py Inter-Regular.otf Inter-SemiBold.otf openmono-kinky-400.woff2 ../letters.blood
+    python bake.py Inter-Regular.otf Inter-SemiBold.otf ../../../site/fonts/openmono-kinky-400.woff2 ../letters.blood
 
-An outline has straight sides only, so short that nobody sees them. A face is the base64 of, for each letter: its advance (u16), how
-many contours it has (u8), and for each of them how many corners (u8) and where they are (u16 each, right and down from the
-upper left of the line). An em is 2048, and 8192 is added to each place.
+An outline has straight sides only, so short that nobody sees them. An em is 2048. `CORNERS` is the base64 of, for each contour: how many
+corners it has (u8), and where they are (u16 each, right and down from the upper left of the line, with 8192 added). `OUTLINES` has the
+letters of each face and then the icons, as `Outline` in `../font.blood` says.
 """
 import base64, struct, sys
 from fontTools.pens.basePen import BasePen
 from fontTools.svgLib.path import parse_path
 from fontTools.ttLib import TTFont
-from shapely.geometry import LineString, Polygon
+from shapely.geometry import LineString, Polygon, box
 from shapely.ops import unary_union
 
 MORE = "…·×°–—→←↑↓•"
@@ -38,26 +38,59 @@ class Flat(BasePen):
             self._lineTo(tuple(u**3 * a[k] + 3 * u * u * t * b[k] + 3 * u * t * t * c[k] + t**3 * d[k] for k in (0, 1)))
 
 
-def pack(advance, contours, tolerance):
-    out = []
+def rings(shape):
+    """The contours of a shape. What is cut out goes around the other way."""
+    for one in getattr(shape, "geoms", [shape]):
+        yield one.exterior.normalize().coords[:-1]
+        for hole in one.interiors: yield hole.normalize().coords[-1:0:-1]
+
+
+outlines, corners, sides = [], b"", 0
+
+
+def add(advance, contours, tolerance):
+    """Appends an outline to all that there are."""
+    global corners, sides
+    first, places = sides, []
     for points in contours:
-        ring = Polygon(points).exterior.simplify(tolerance)
-        points = [(round(x), round(y)) for x, y in ring.coords[:-1]]
-        out.append(bytes([len(points)]) + b"".join(struct.pack("<HH", x + OFFSET, y + OFFSET) for x, y in points))
-    return struct.pack("<HB", round(advance), len(out)) + b"".join(out)
+        ring = [(round(x), round(y)) for x, y in Polygon(points).exterior.simplify(tolerance).coords[:-1]]
+        corners += bytes([len(ring)]) + b"".join(struct.pack("<HH", x + OFFSET, y + OFFSET) for x, y in ring)
+        sides += len(ring)
+        places += ring
+    # In whole parts of an em, of which there are 32.
+    ends = [f(p[k] for p in places) * 32 // EM + 32 + more for f, more in ((min, 0), (max, 1)) for k in (0, 1)] if places else [0] * 4
+    outlines.append((round(advance) / EM, first | sides - first << 20, int.from_bytes(bytes(ends), "little")))
 
 
 def face(path):
     """A line is as high as an em, with the baseline at three quarters of it."""
     font = TTFont(path)
     glyphs, names, k = font.getGlyphSet(), font.getBestCmap(), EM / font["head"].unitsPerEm
-    out = b""
     for c in [chr(i) for i in range(32, 127)] + list(MORE):
         name = names.get(ord(c), names[ord("?")])
         pen = Flat(glyphs)
         glyphs[name].draw(pen)
-        out += pack(glyphs[name].width * k, [[(x * k, EM * 0.75 - y * k) for x, y in points] for points, _ in pen.all if len(points) > 2], 2.5)
-    return out
+        add(glyphs[name].width * k, [[(x * k, EM * 0.75 - y * k) for x, y in points] for points, _ in pen.all if len(points) > 2], 2.5)
+
+
+# Letters of 5 by 8 dots, from the space to `~`: five columns each, with the top dot in the lowest bit.
+DOTS = bytes.fromhex("""
+000000000000005F00000007000700147F147F14242A7F2A12231308646236495620500008070300001C2241000041221C002A1C7F1C2A08083E08080080703000
+0808080808000060600020100804023E5149453E00427F400072494949462141494D331814127F1027454545393C4A49493141211109073649494936464949291E
+0000140000004034000000081422411414141414004122140802015909063E415D594E7C1211127C7F494949363E414141227F4141413E7F494949417F09090901
+3E414151737F0808087F00417F41002040413F017F081422417F404040407F021C027F7F0408107F3E4141413E7F090909063E4151215E7F091929462649494932
+03017F01033F4040403F1F2040201F3F4038403F631408146303047804036159494D43007F4141410204081020004141417F040201020440404040400003070800
+20545478407F284444383844444428384444287F385454541800087E090218A4A49C787F0804047800447D40002040403D007F1028440000417F40007C04780478
+7C080404783844444438FC1824241818242418FC7C08040408485454542404043F44243C4040207C1C2040201C3C4030403C44281028444C9090907C4464544C44
+0008364100000077000000413608000201020402
+""")
+
+
+def dots():
+    """A line is as high as an em here too, so a dot is an eighth of it. A letter is as wide as six."""
+    for c in [chr(i) for i in range(32, 127)] + ["?"] * len(MORE):
+        columns, d = DOTS[(ord(c) - 32) * 5:][:5], EM // 8
+        add(6 * d, rings(unary_union([box(x * d, y * d, (x + 1) * d, (y + 1) * d) for x in range(5) for y in range(8) if columns[x] >> y & 1])), 0)
 
 
 # On 24 by 24, with lines 2 wide. What begins with `=` is filled as well.
@@ -122,20 +155,21 @@ def icon(paths):
         for points, is_closed in pen.all:
             shapes.append(LineString(points + points[:1] if is_closed else points).buffer(1, quad_segs=6))
             if path[0] == "=": shapes.append(Polygon(points))
-    whole, k = unary_union(shapes), EM / 24
-    rings = []
-    for shape in getattr(whole, "geoms", [whole]):
-        # What is cut out goes around the other way.
-        rings += [list(shape.exterior.normalize().coords)] + [list(hole.normalize().coords)[::-1] for hole in shape.interiors]
-    return pack(EM, [[(x * k, y * k) for x, y in ring[:-1]] for ring in rings], 3)
+    k = EM / 24
+    add(EM, [[(x * k, y * k) for x, y in ring] for ring in rings(unary_union(shapes))], 3)
 
 
 if __name__ == "__main__":
-    regular, bold, mono, to = sys.argv[1:]
+    *fonts, to = sys.argv[1:]
+    for path in fonts: face(path)
+    dots()
+    first = len(outlines)
+    for paths in ICONS.values(): icon(paths)
     out = ["/// The outlines of letters and icons, as `fonts/bake.py` writes them. Inter and openmono are under the OFL, which is there too.", "namespace bve.render", ""]
-    out += ["/// What there is besides ASCII.", f'const MORE: str = "{MORE}"']
-    for name, data in [("REGULAR", face(regular)), ("BOLD", face(bold)), ("MONO", face(mono)), ("ICONS", b"".join(icon(x) for x in ICONS.values()))]:
-        out.append(f'const {name}: str = "{base64.b64encode(data).decode()}"')
+    out += ["/// What there is besides ASCII, and how many letters a face has with that.", f'const MORE: str = "{MORE}"', f"const LETTERS: u64 = {95 + len(MORE)}"]
+    out += [f"const OUTLINES: [Outline; {len(outlines)}] = ["]
+    out += [f"    Outline {{ advance: {advance}, sides: 0x{which:08X}, box: 0x{around:08X} }}," for advance, which, around in outlines]
+    out += ["]", f'const CORNERS: str = "{base64.b64encode(corners).decode()}"']
     out += ["", "/// A small picture of one color, 24 by 24.", "@derive(Copy, Eq) pub struct Icon { priv i: u32 }"]
-    out += [f"pub const Icon.{name.upper()}: Icon = Icon {{ i: {i} }}" for i, name in enumerate(ICONS)]
+    out += [f"pub const Icon.{name.upper()}: Icon = Icon {{ i: {i} }}" for i, name in enumerate(ICONS, first)]
     open(to, "w").write("\n".join(out) + "\n")

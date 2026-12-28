@@ -34,7 +34,6 @@ pub const SMALL: f32 = 11.0
 pub const ROW: f32 = 26.0
 
 pub struct Gui {
-    pub letters: bve.render.Letters
     /// How many pixels a point is, and how large the picture is.
     pub k: f32 = 1.0
     pub width: f32 = 0.0
@@ -102,7 +101,7 @@ pub struct Gui {
     rested: f32 = 0.0
 }
 
-pub fn Gui.new() -> Gui { Gui { letters: bve.render.Letters.new(), ink: bve.render.Ui.new(), over: bve.render.Ui.new() } }
+pub fn Gui.new() -> Gui { Gui { ink: bve.render.Ui.new(), over: bve.render.Ui.new() } }
 
 /// Is for a picture of so many pixels from now on.
 pub fn Gui.resize(mut g: Gui, width: f32, height: f32) {
@@ -267,7 +266,7 @@ pub fn Gui.line(mut g: Gui, x: f32, y: f32, to_x: f32, to_y: f32, color: math.Ve
 pub fn Gui.icon(mut g: Gui, a: Area, icon: bve.render.Icon, color: math.Vec4 = INK, size: f32 = 16.0) {
     let at = a.middle(size, size)
     let (x, y) = (g.px(at.x), g.px(at.y))
-    if g.is_above { g.over.icon(g.letters, x, y, size * g.k, color, icon) } else { g.ink.icon(g.letters, x, y, size * g.k, color, icon) }
+    g.draw() { ui, k => ui.icon(x, y, size * k, color, icon) }
 }
 
 /// Which side of its area a text is at.
@@ -275,7 +274,7 @@ pub fn Gui.icon(mut g: Gui, a: Area, icon: bve.render.Icon, color: math.Vec4 = I
 /// How a text is written: with the color and the size of most, unless it says otherwise.
 @derive(Copy) pub struct Ink { pub color: math.Vec4 = INK, pub size: f32 = TEXT, pub face: bve.render.Face = .Regular, pub side: Side = .Left }
 /// How wide a text is.
-pub fn Gui.wide(g: Gui, text: str, size: f32 = TEXT, face: bve.render.Face = .Regular) -> f32 { g.letters.width(text, size, face) }
+pub fn Gui.wide(g: Gui, text: str, size: f32 = TEXT, face: bve.render.Face = .Regular) -> f32 { face.width(text, size) }
 /// Writes a line of text at the middle of the height of an area, and as much of it as there is room for.
 pub fn Gui.label(mut g: Gui, a: Area, text: str, i: Ink = Ink {}) {
     let shown = g.fit(text, a.w, i.size, i.face)
@@ -285,8 +284,8 @@ pub fn Gui.label(mut g: Gui, a: Area, text: str, i: Ink = Ink {}) {
 }
 /// Writes from a place on.
 pub fn Gui.write(mut g: Gui, x: f32, y: f32, text: str, color: math.Vec4 = INK, size: f32 = TEXT, face: bve.render.Face = .Regular) {
-    let (px, py, k) = (g.px(x), g.px(y), g.k)
-    let _ = if g.is_above { g.over.write(g.letters, px, py, size * k, color, text, face) } else { g.ink.write(g.letters, px, py, size * k, color, text, face) }
+    let (px, py) = (g.px(x), g.px(y))
+    g.draw() { ui, k => ui.write(px, py, size * k, color, text, face) }
 }
 /// The beginning of a text that there is room for, with `…` if that is not all.
 pub fn Gui.fit(g: Gui, text: str, w: f32, size: f32 = TEXT, face: bve.render.Face = .Regular) -> str {
