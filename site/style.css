@@ -83,7 +83,7 @@ kbd { color: var(--white); font: inherit; }
 .slapped i { display: inline-block; }
 .slapped i:nth-child(1) { transform: rotate(-5deg) scale(1.12); }
 .slapped i:nth-child(2) { transform: translateY(0.04em) rotate(4deg); }
-.slapped i:nth-child(3) { transform: translateY(-0.05em) rotate(-7deg); }
+.slapped i:nth-child(3) { transform: translateY(-0.01em) rotate(-3deg) scale(1.06); }
 .slapped i:nth-child(4) { transform: translateY(0.04em) rotate(6deg) scale(1.06); }
 .slapped i:nth-child(5) { transform: rotate(-4deg) scale(1.1); }
 .slapped:hover { color: var(--white); text-decoration: none; transform: rotate(-2deg) scale(1.06); }
