@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloody Voxel Engine: voxel games in Blood</title>
+<meta name="description" content="A voxel game engine in Blood: 128 moving lights that all throw shadows, liquids that flow, and worlds without an end. Play it in your browser.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0c0c0c">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://kruumy.github.io/bloody-voxel-engine/">
+<meta property="og:title" content="Bloody Voxel Engine">
+<meta property="og:description" content="128 moving lights that all throw shadows, liquids that flow, and worlds without an end. Play it in your browser.">
+<meta property="og:image" content="https://kruumy.github.io/bloody-voxel-engine/card.png">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="840">
+<meta property="og:image:alt" content="A red bat flies over a sea of blood, past the ribs of a giant.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="preload" as="font" type="font/woff2" href="fonts/openmono-kinky-400.woff2" crossorigin>
+<link rel="preload" as="font" type="font/woff2" href="fonts/openmono-brand-500.woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg class="hidden" aria-hidden="true">
+  <filter id="ink-1" x="-12%" y="-25%" width="124%" height="150%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.055 0.085" numOctaves="2" seed="7"/><feDisplacementMap in="SourceGraphic" scale="3.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+  <filter id="ink-2" x="-12%" y="-25%" width="124%" height="150%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.055 0.085" numOctaves="2" seed="19"/><feDisplacementMap in="SourceGraphic" scale="3.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+  <filter id="ink-3" x="-12%" y="-25%" width="124%" height="150%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.055 0.085" numOctaves="2" seed="31"/><feDisplacementMap in="SourceGraphic" scale="3.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+</svg>
+
+<header class="hero">
+  <div class="stage" data-name="Endless" data-flies>
+    <img src="images/endless.webp" width="1920" height="1080" alt="A red bat flies over a sea of blood by night, past the ribs of a giant." fetchpriority="high">
+  </div>
+  <nav class="corner" aria-label="Elsewhere"><a href="https://blood-lang.org">blood</a><a href="https://github.com/kruumy/bloody-voxel-engine">github</a></nav>
+  <div class="front">
+    <h1><img src="logo.svg" width="646" height="1224" alt="bve"><span>Bloody<br>Voxel<br>Engine</span></h1>
+    <p class="lead"><b>Voxel games, in Blood.</b> <span class="stamp">128 moving lights</span><b>, and all of them throw shadows.</b><br>
+    <span class="stamp">liquids that flow</span> and find a new way when you break the wall.<br>
+    <span class="stamp">worlds without an end</span> <b>like the one behind this text.</b> <b class="live">It is running right now.</b></p>
+    <p class="acts"><a class="start" href="play/endless/">fly it yourself</a> <a href="#lights">see the lights ↓</a></p>
+  </div>
+  <p class="keys"><b>Endless</b><span>move the mouse or a finger to steer</span><span>hold to hurry</span><span><kbd>Esc</kbd> gives it back</span></p>
+</header>
+
+<main>
+<section class="show" aria-labelledby="lights">
+  <figure>
+    <div class="stage" data-name="Lanterns">
+      <img src="images/lanterns.webp" width="1920" height="1080" alt="A ruined cathedral of bone in the dark, lit by more than a hundred candles and lanterns." loading="lazy">
+      <a class="start" href="play/lanterns/">throw a lantern</a>
+    </div>
+    <figcaption class="keys"><b>Lanterns</b><span>click or tap to throw</span><span>drag to look around</span><span>scroll or pinch to come closer</span><a href="play/lanterns/">whole window</a></figcaption>
+  </figure>
+  <div class="rail">
+    <h2 id="lights">Every light throws shadows</h2>
+    <p>Throw a lantern into the dark. The candles that it passes catch fire, and hand it on.</p>
+  </div>
+  <dl class="facts-of">
+    <div><dt>128 lights</dt><dd>at once, near the camera. they shine all around or in a cone, and may move, flicker and go out in every frame</dd></div>
+    <div><dt>768 shadow pictures</dt><dd>six for each light, so that none has to go without. one is drawn again only when something in it moves</dd></div>
+    <div><dt>nothing baked</dt><dd>break a wall and the light comes through. the corner of the picture counts the lights, and the frames that your own GPU makes of them</dd></div>
+  </dl>
+</section>
+
+<section class="show" aria-labelledby="liquids">
+  <figure>
+    <div class="stage" data-name="Flood">
+      <img src="images/flood.webp" width="1920" height="1080" alt="A giant skull bleeds from a hole in its brow, over its face and into a lake." loading="lazy">
+      <a class="start" href="play/flood/">punch the skull</a>
+    </div>
+    <figcaption class="keys"><b>Flood</b><span>click or tap to punch</span><span>right button or two fingers to stop the bleeding</span><span>drag to look around</span><a href="play/flood/">whole window</a></figcaption>
+  </figure>
+  <div class="rail">
+    <h2 id="liquids">Liquids that flow</h2>
+    <p>A skull that is full to the brim. Where you break it, it bleeds, until the bone has grown back.</p>
+  </div>
+  <dl class="facts-of">
+    <div><dt>they find a way</dt><dd>over the voxels that are there now. they fall, spread, run on, and turn aside when something is put before them</dd></div>
+    <div><dt>they carry</dt><dd>every place in them has a depth and a current. the boats ask for both, and that is all of their steering</dd></div>
+    <div><dt>one line of text</dt><dd>makes a spring, and one a river with a bed of its own. waves, foam, mirrors and mist come with it</dd></div>
+  </dl>
+</section>
+
+<section class="show" aria-labelledby="worlds">
+  <div class="strip">
+    <img src="images/dawn.webp" width="960" height="540" alt="Dawn over a red shore, with the moon still up." loading="lazy">
+    <img src="images/day.webp" width="960" height="540" alt="A pale day over a lake with a giant's bones in it." loading="lazy">
+    <img src="images/dusk.webp" width="960" height="540" alt="The sun goes down behind the mountains." loading="lazy">
+    <img src="images/night.webp" width="960" height="540" alt="Night, under a river of stars." loading="lazy">
+  </div>
+  <div class="rail">
+    <h2 id="worlds">Worlds without an end</h2>
+    <p><b>Endless</b> is the one at the top of this page. <a href="play/endless/">Open it in a window of its own ↗</a></p>
+  </div>
+  <dl class="facts-of">
+    <div><dt>made as you go</dt><dd>a game says what one column of the land is. the engine makes and meshes it ahead of you, on other threads where there are any</dd></div>
+    <div><dt>days go by</dt><dd>with a sun, a moon that has phases, stars that turn, and twilight. the shadows can be those of whichever is up</dd></div>
+    <div><dt>looks are data</dt><dd>sky, mist, bloom, wind and water are numbers in a file. blend them, or add a shader of your own</dd></div>
+  </dl>
+</section>
+
+<section aria-labelledby="game">
+  <div class="rail">
+    <h2 id="game">A whole game</h2>
+    <p>The demos are toys. This is what they grow into: <b>rooLick, the game!</b> is made with the engine.</p>
+    <p><a class="start" href="https://kruumy.github.io/rooLick-the-game/">play rooLick</a></p>
+  </div>
+  <a class="frame" href="https://kruumy.github.io/rooLick-the-game/"><img src="images/roolick.webp" width="1680" height="735" alt="rooLick, the game!" loading="lazy"></a>
+</section>
+
+<section aria-labelledby="code">
+  <div class="rail">
+    <h2 id="code">Little to write</h2>
+    <p>All of this is from the demos. A game keeps what is its own. The ground, the meshes, the sound and the window are the engine's.</p>
+  </div>
+  <div>
+    <div role="tablist" aria-label="Kinds of files" hidden>
+      <button role="tab" id="t-light" aria-controls="p-light">a light</button>
+      <button role="tab" id="t-world" aria-controls="p-world">a world</button>
+      <button role="tab" id="t-check" aria-controls="p-check">a check</button>
+    </div>
+    <div role="tabpanel" id="p-light" aria-labelledby="t-light">
+      <p class="file">blood <span>examples/lanterns/crypt.blood</span></p>
+<pre><i class="c">// All that a candle takes, in each frame.</i>
+s.light(bve.render.<i class="w">Light</i> {
+    at: c.at.add(math.<i class="w">Vec3</i>.new(<i class="n">0.0</i>, <i class="n">1.3</i>, <i class="n">0.0</i>)),
+    color: AMBER.scale(<i class="n">3.2</i> * much),
+    reach: <i class="n">13.0</i>,
+    shadows: <i class="k">true</i>,
+    clear: <i class="n">0.3</i>,
+})</pre>
+    </div>
+    <div role="tabpanel" id="p-world" aria-labelledby="t-world">
+      <p class="file">sculpt <span>examples/flood/data/island.sculpt</span></p>
+<pre><i class="c">// What bleeds gathers in front, and runs over the edge.</i>
+<i class="k">cone</i> <i class="n">0 -2 21  14 15 3</i> basalt
+<i class="k">cone</i> <i class="n">0 -1 21  12 13 2</i> <i class="red">blood</i>
+<i class="k">stream</i> <i class="n">2 31   9 50   4 2</i> <i class="red">blood</i> basalt
+
+<i class="c">// A skull: a shell of bone, two voxels of blood, and all else is a clot that holds.</i>
+<i class="k">mirror</i> on
+<i class="k">ball</i> <i class="n">0 23 -4  15   14   17</i>   bone|bone|shell
+<i class="k">ball</i> <i class="n">0 12 6   11.5 11   10</i>   bone|bone|shell
+<i class="k">ball</i> <i class="n">0 23 -4  12.6 11.6 14.6</i> <i class="red">blood</i>
+<i class="k">ball</i> <i class="n">0 12 5   9    8.6  8</i>    <i class="red">blood</i></pre>
+    </div>
+    <div role="tabpanel" id="p-check" aria-labelledby="t-check">
+      <p class="file">track <span>examples/flood/check.track</span></p>
+<pre><i class="c">// A blow to the brow: it bleeds, and heals in the end.</i>
+<i class="n">+120</i> <i class="k">!shot</i> calm
+<i class="n">+0</i>   <i class="k">!expect</i> wounds = <i class="n">0</i>
+<i class="n">+0</i>   <i class="k">!tell</i> punch <i class="n">3 28 10</i>
+<i class="n">+120</i> <i class="k">!shot</i> bleeds
+<i class="n">+0</i>   <i class="k">!expect</i> wounds &gt; <i class="n">8</i>
+<i class="n">+0</i>   <i class="k">!until</i> wounds = <i class="n">0 4000</i>
+<i class="n">+0</i>   <i class="k">!expect</i> afloat &gt; <i class="n">0</i></pre>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="agents">
+  <div class="rail">
+    <h2 id="agents">Made with agents</h2>
+    <p>For games that a person and an AI agent make together. An agent cannot feel whether a jump is right, but it can be given a way to look.</p>
+  </div>
+  <dl class="status">
+    <div><dt>scripts</dt><dd><b>play the game without a window,</b> the same way each time, take pictures, and fail if something is not as expected</dd></div>
+    <div><dt>recordings</dt><dd><b>of what you do,</b> as a script. an agent can play the fault that you ran into</dd></div>
+    <div><dt>inspector</dt><dd><b>F9 shows all that the game is</b> while it runs: every value and every entity, to find, watch and change</dd></div>
+    <div><dt>files as text</dt><dd><b>worlds, looks and checks</b> are lines that an agent can read and write, and <code>./dev check</code> says what is wrong with them</dd></div>
+  </dl>
+</section>
+
+<section aria-labelledby="runs">
+  <div class="rail">
+    <h2 id="runs">Runs there too</h2>
+    <p>The same game, without a change to it.</p>
+  </div>
+  <dl class="status">
+    <div><dt>windows, linux, macos</dt><dd><b>Vulkan, Direct3D 12, Metal and OpenGL,</b> by <a href="https://github.com/Joseluk/bgpu">bgpu</a>. there is nothing to install, or to ship with a game</dd></div>
+    <div><dt>browsers</dt><dd><b>one HTML file</b> that holds the whole game. it needs WebGPU and JSPI: Chrome or Edge 137, Firefox 153, Safari 27, or later</dd></div>
+    <div><dt>hands</dt><dd><b>keys, mouse, pads and touch.</b> players can bind the buttons anew</dd></div>
+  </dl>
+</section>
+
+<section aria-labelledby="start">
+  <div class="rail">
+    <h2 id="start">Start</h2>
+    <p>You need <a href="https://blood-lang.org">Blood</a> 0.0.25. The engine is in prealpha: whatever is in the way of something better goes.</p>
+  </div>
+  <div>
+    <p class="file">sh</p>
+<pre class="shell"><i class="c"># get it</i>
+<i class="w">git</i> clone --recursive https://github.com/kruumy/bloody-voxel-engine &amp;&amp; <i class="w">cd</i> bloody-voxel-engine
+
+<i class="c"># a demo in a window, with the inspector on F9</i>
+<i class="w">blood</i> build <i class="n">lanterns.dev.main</i> -o examples/lanterns/run --dev
+<i class="k">examples/lanterns/run</i>
+
+<i class="c"># the same one for a browser, as one file</i>
+<i class="w">blood</i> build <i class="n">lanterns.main</i> -o lanterns.wasm --target wasm32-unknown-unknown
+<i class="k">examples/lanterns/run</i> pack lanterns.wasm web</pre>
+    <p class="foot"><a class="red" href="https://github.com/kruumy/bloody-voxel-engine#readme">all else is in the readme ↗</a></p>
+  </div>
+</section>
+</main>
+
+<footer>
+  <p>MIT · draws with <a href="https://github.com/Joseluk/bgpu">bgpu</a> · written in <a href="https://blood-lang.org">Blood</a> · <a href="licenses.txt">licenses</a></p>
+</footer>
+<script src="stage.js"></script>
+<script src="tabs.js"></script>
+</body>
+</html>
