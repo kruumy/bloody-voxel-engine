@@ -99,3 +99,9 @@ pub fn Orbit.camera(o: Orbit, between: f32, aspect: f32) -> bve.render.Camera {
 
 /// The way from the eye through where the hand points.
 pub fn Hand.ray(h: Hand, c: bve.render.Camera) -> math.Vec3 { c.ray(h.at.x + 0.5, h.at.y + 0.5, 1.0, 1.0) }
+
+/// Writes what a picture shows off into its corner, and how many of them there are in a second. `pace` is that of the engine.
+pub fn note(mut s: bve.render.Scene, what: str, pace: f32) {
+    let dot = (s.height / 420.0).round().max(1.0)
+    s.ui.label(8.0 * dot, s.height - 16.0 * dot, dot, math.Vec4.new(0.72, 0.55, 0.36, 1.0), "$what${if pace > 0.0 { "  ${(1.0 / pace).round().to_u64()} fps" } else { "" }}")
+}
