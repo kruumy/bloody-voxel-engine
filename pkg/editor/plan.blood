@@ -89,6 +89,17 @@ fn Plan.end_of(p: Plan, s: Spot) -> u64 {
     }
     out
 }
+/// After which line a new color, definition or model goes, which others are to name: before anything that makes voxels.
+fn Plan.head_of(p: Plan, name: str) -> u64 {
+    let out = if p.entries.is_empty() { 0 } else { p.entries[0].n - 1 }
+    for e in p.entries {
+        let is_color = e.line.name() == "color"
+        if !is_color && e.spot.define.is_empty() && e.line.name() != "model" && e.line.name() != "seed" { break }
+        // Colors stay together. What is defined can be made of any of them.
+        if is_color || name != "color" { out = std.num.max(out, e.last) }
+    }
+    out
+}
 /// The colors of the text, by lines.
 fn Plan.colors(p: Plan) -> Vec<(u64, str)> { [(e.n, e.line.word(1)) for e in p.entries if e.line.name() == "color"] }
 /// What can be stamped: definitions and models, by lines.
@@ -122,6 +133,7 @@ test "lines know what they belong to" {
     assert [e.depth for e in p.entries] == [0, 0, 1, 0, 0, 1, 1, 2, 2, 3] && p.spot(12) == Spot { part: "_tail", cel: 2 } && p.spot(3).define == "hut"
     assert p.whole([2]) == [2, 3, 4] && p.whole([9]) == [9, 10, 11, 12] && p.whole([7, 8]) == [7, 8]
     assert p.end_of(Spot {}) == 5 && p.end_of(Spot { part: "body" }) == 8 && p.end_of(Spot { part: "_tail", cel: 2 }) == 12 && p.end_of(Spot { define: "hut" }) == 3
+    assert p.head_of("color") == 1 && p.head_of("define") == 4 && plan_of(split("// a post\nbox 0 0 0 1 1 1 a\ncolor a FF0000\n")).head_of("color") == 1
     let t = split(alone(text, p, "hut"))
     assert t.len() == text.len() && t[2] == text[2] && t[4] == "\n" && t[1] == "\n"
 }

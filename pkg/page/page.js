@@ -27,7 +27,7 @@ export async function run(program, Host, canvas, says) {
 }
 
 /** The numbers that SDL gives to what happens. */
-const KEY_DOWN = 0x300, KEY_UP = 0x301, MOUSE_MOVED = 0x400, BUTTON_DOWN = 0x401, BUTTON_UP = 0x402, WHEEL = 0x403, RESIZED = 0x207, PAD_CAME = 0x653, PAD_WENT = 0x654, SPEAKER_CAME = 0x1100, FILE_CAME = 0x1000
+const KEY_DOWN = 0x300, KEY_UP = 0x301, MOUSE_MOVED = 0x400, BUTTON_DOWN = 0x401, BUTTON_UP = 0x402, WHEEL = 0x403, RESIZED = 0x207, TEXT_CAME = 0x303, PAD_CAME = 0x653, PAD_WENT = 0x654, SPEAKER_CAME = 0x1100, FILE_CAME = 0x1000
 const MINIMIZED = 0x40n, INPUT_FOCUS = 0x200n
 const ESCAPE = 0x1b
 
@@ -305,6 +305,11 @@ class Page {
       // What goes with Cmd is for the browser, and on a Mac no page is told of what is let go meanwhile.
       if (e.metaKey) return this.letAllGo()
       const n = keyOf(e)
+      // What the person's own keyboard makes of it, if a text is written. AltGr is Control and Alt to some systems.
+      if (this.writes && [...e.key].length === 1 && (!(e.ctrlKey || e.altKey) || e.getModifierState('AltGraph'))) {
+        this.tell(TEXT_CAME, { 1: () => this.lend(e.key) })
+        e.preventDefault()
+      }
       if (n === undefined) return
       // The browser says what is pasted only if it can do that itself.
       if (!isOfBrowser(e) && !(e.ctrlKey && e.code === 'KeyV')) e.preventDefault()
@@ -545,9 +550,8 @@ class Page {
       SDL_SetCursor: which => { this.canvas.style.cursor = CURSORS[Number(which) - 1] ?? ''; return 1 },
 
       SDL_SetWindowTitle: (_window, title) => { document.title = this.line(title); return 1 },
-      // `bve.input` makes the text from the keys then.
-      SDL_StartTextInput: () => 0,
-      SDL_StopTextInput: () => 1,
+      SDL_StartTextInput: () => { this.writes = true; return 1 },
+      SDL_StopTextInput: () => { this.writes = false; return 1 },
       SDL_SetClipboardText: text => {
         this.clip = this.line(text)
         navigator.clipboard?.writeText(this.clip).catch(() => {})

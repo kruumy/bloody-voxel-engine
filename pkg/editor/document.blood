@@ -137,7 +137,11 @@ fn Document.carry(mut d: Document, lines: [u64], after: u64) {
 
 /// Takes in what the file is now. Answers whether the text is another one because of that.
 fn Document.take(mut d: Document, now: str) -> bool {
-    if now == d.saved { return false }
+    if now == d.saved {
+        // Whoever changed it has taken that back.
+        d.clash = .None
+        return false
+    }
     let was = d.text()
     if was == now || was != d.saved {
         if was == now { d.saved = now.clone() } else { d.clash = .Some(Clash { theirs: now.clone() }) }
@@ -180,9 +184,12 @@ priv fn Document.weigh(mut d: Document) {
     d.clash = .Some(out)
 }
 
-/// Does one of the three things there are to do.
+/// Does one of the three things there are to do, if it can still be done.
 @derive(Copy, Eq) enum Answer { Reload, Keep, Merge }
 fn Document.settle(mut d: Document, a: Answer) {
+    // The text can have become another one since the question.
+    d.weigh()
+    if a is .Merge && d.clash is .Some(c) && c.merged is .None { return }
     let .Some(c) = std.mem.replace(mut d.clash, .None) else { return }
     match a {
         .Reload => d.follow(c.theirs, "what was not saved"),

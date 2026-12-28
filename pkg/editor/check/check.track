@@ -44,6 +44,49 @@
 +2 !tap ctrl+z
 +3 !expect is_dirty = 0
 
+// Nothing is undone while something is pulled, for the lines would be others then.
++0 !point 514 349
++1 !press mouse.left
++1 !point 514 335
++1 !tap ctrl+z
++1 !point 514 315
++1 !release mouse.left
++3 !expect undo = a_pull
++0 !expect line = ball_-2.5_2.5_2.5_2_1.5_2_leaf
++0 !tap ctrl+z
++3 !expect is_dirty = 0
+
+// What is written goes to its own line, although the click that ends it chooses another. Between the tools a click does nothing.
++0 !tell choose 22
++2 !shot mark
++0 !point 1180 129
++1 !tap mouse.left
++3 !type bush
++2 !point 120 243
++1 !tap mouse.left
++4 !expect chosen = 18
++0 !expect undo = a_value
++0 !point 405 552
++1 !tap mouse.left
++3 !expect chosen = 18
++0 !tell choose 22
++2 !expect line = mark_bush_5.5_8_0.5_reach=9
++0 !tap ctrl+z
++3 !expect is_dirty = 0
++0 !tell choose 20
+
+// It is saved as well while it is still being written.
++0 !point 1145 316
++1 !tap mouse.left
++3 !type a hedge
++2 !tap ctrl+s
++4 !expect undo = a_note
++0 !until is_dirty = 0 90
++0 !tap ctrl+z
++3 !expect is_dirty = 1
++0 !tap ctrl+s
++0 !until is_dirty = 0 90
+
 // A shape becomes voxels, and one of them is carved with the brush.
 +0 !tap x
 +5 !expect lines > 41
@@ -62,10 +105,10 @@
 
 // Shapes are drawn: a box on the ground, and it can be pulled at once.
 +0 !tap 1
-+2 !point 420 520
++2 !point 420 490
 +1 !press mouse.left
-+2 !point 400 540
-+2 !point 360 540
++2 !point 400 500
++2 !point 360 510
 +2 !shot drawing
 +0 !release mouse.left
 +5 !shot drawn
@@ -115,6 +158,20 @@
 +3 !expect line = ball_-0.5_1_2.5_2_1.5_2_leaf
 +0 !tap ctrl+y
 +3 !expect is_dirty = 0
+
+// What is being written when the file changes goes into its line first.
++0 !tell choose 20
++1 !tap enter
++2 !type box 0 0 0 1 1 1 iron
++2 !copy pkg/editor/check/agent.sculpt out/editor/lantern.sculpt
++0 !until clash = merges 90
++0 !tell answer merge
++3 !expect line = box_0_0_0_1_1_1_iron
++0 !tap ctrl+s
++0 !until is_dirty = 0 90
++0 !copy pkg/editor/check/lantern.sculpt out/editor/lantern.sculpt
++0 !until line = ball_-2.5_1_2.5_2_1.5_2_leaf 90
++0 !expect is_dirty = 0
 
 // A line can be told to an agent.
 +0 !tap c

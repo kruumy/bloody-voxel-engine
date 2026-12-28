@@ -51,6 +51,8 @@ struct Inspector {
     /// The value that is looked at, and whether to go to where it is in the list.
     picked: str = ""
     is_sought: bool = false
+    /// An order that is not sent yet.
+    order: str = ""
     find: str = ""
     open: Set<str>
     pages: Map<str, u64>

@@ -1,0 +1,101 @@
+/// What is done to the lines, without a window.
+namespace bve.editor
+
+/// An editor with a text, as it is once its stage was made.
+priv fn with_text(text: str) -> Editor {
+    let e = Editor.new("a.sculpt")
+    e.doc = Document.open("a.sculpt", text)
+    e.show_text()
+    e
+}
+priv fn Editor.show_text(mut e: Editor) {
+    let meshes = bve.render.Store.new()
+    e.replan()
+    e.stage.take(e.doc.text(), e.shelf.models.all, e.hidden, mut meshes)
+}
+priv const POST: str = "// a post\ncolor iron 444444\nbox 0 0 0 1 9 1 iron\npart _a - 0 0 0\nbox 0 0 0 1 1 1 iron\npart _b - 0 0 0\nbox 0 0 0 1 1 1 iron\n"
+
+test "what is hidden or folded stays so wherever its line goes" {
+    let e = with_text(POST)
+    let _ = e.hidden.insert(5)
+    e.turn_fold(6)
+    let _ = e.add_head("a color", ["color new FF0000"])
+    assert e.doc.lines[2] == "color new FF0000\n" && e.hidden.len() == 1 && e.hidden.contains(6) && e.folded.contains(7)
+    e.undo(true)
+    e.replan()
+    assert e.hidden.contains(5) && e.folded.contains(6)
+    // What is chosen is always to be seen.
+    e.choose(7)
+    assert e.folded.len() == 0
+}
+
+test "what others name goes before them, and what is chosen stays so" {
+    let e = with_text("box 0 0 0 1 1 1 a\ncolor a FF0000\ndefine hut\nbox 0 0 0 1 1 1 a\nend\n")
+    e.choose(4)
+    assert e.add_head("a piece", ["define den", "end"]) == 1 && e.doc.main == 6 && e.doc.chosen == [6]
+    // A definition is folded at first, and opened for what is chosen in it.
+    assert e.is_folded(e.plan.entries[0])
+    e.follow()
+    assert e.plan.at(5) is .Some(x) && !e.is_folded(x)
+    assert e.stampable("hut") == ["den"]
+}
+
+test "the first frame of voxels is gone to before it is seen" {
+    let e = with_text(POST)
+    e.home = Spot { part: "_a" }
+    e.add("a frame", e.spot(), ["frame 3"])
+    e.replan()
+    e.follow()
+    e.show_text()
+    assert e.frame == 3.0 && e.spot() == Spot { part: "_a", cel: 3 }
+}
+
+test "a move stays between those next to it" {
+    let e = with_text("part _a - 0 0 0\nmove 2 0 0 0\nmove 5 0 0 0\nmove 9 0 0 0\npart _b - 0 0 0\nmove 1 0 0 0\n")
+    let rooms = [e.room_of(x) for x in e.plan.entries if x.line.name() == "move"]
+    assert rooms[0] == (0.0, 4.0) && rooms[1] == (3.0, 8.0) && rooms[2].0 == 6.0 && rooms[3].0 == 0.0
+}
+
+test "materials of a model become colors of the text, each once" {
+    let e = with_text("color a FF0000\nmodel tree data/tree.sculpt\nstamp tree 0 0 0\nstamp tree 5 0 0\n")
+    let own = bve.voxel.Palette.new()
+    let (shape, _) = bve.voxel.trace("color bark 8FB08C\ncolor light FFCC00 glow\nbox 0 0 0 1 2 1 bark\nbox 0 2 0 1 1 1 light\n", mut own, [], Set.new())
+    e.shelf.models.all.push(bve.voxel.Model { file: "data/tree.sculpt", shape, palette: own })
+    e.show_text()
+    e.doc.chosen = [3, 4]
+    e.doc.main = 3
+    e.rasterize()
+    e.show_text()
+    assert e.stage.trace.faults.is_empty() && e.stage.count == 6
+    assert e.plan.colors().len() == 3 && e.doc.text().contains("FFCC00 glow") && !e.doc.text().contains("\nstamp")
+    // All of it is one thing to undo.
+    e.undo(true)
+    assert !e.doc.is_dirty()
+}
+
+test "a question is about the text as it is once it is answered" {
+    let d = Document.open("a", "one\ntwo\nthree\n")
+    d.begin("a word")
+    d.set(1, Line.of("mine\n"))
+    assert !d.take("one\ntwo\ntheirs\n") && d.clash is .Some(c) && c.merged is .Some(_)
+    d.begin("more")
+    d.set(2, Line.of("more\n"))
+    d.settle(.Merge)
+    assert d.text() == "mine\nmore\ntheirs\n" || d.clash is .Some(_)
+    // Taken back by whoever wrote it, there is nothing to ask.
+    let e = Document.open("a", "one\n")
+    e.begin("a word")
+    e.set(1, Line.of("mine\n"))
+    assert !e.take("theirs\n") && e.clash is .Some(_) && !e.take("one\n") && e.clash is .None && e.is_dirty()
+}
+
+test "a line is written where it can be seen, and what was written finds it" {
+    let e = with_text(POST)
+    e.edit_line(3)
+    assert !e.has_source && e.gui.field == "line 3"
+    e.gui.text = "box 0 0 0 2 9 1 iron"
+    e.leave()
+    assert e.doc.line(3).number(4) == 2.0
+    e.edit_line(1)
+    assert e.has_source
+}

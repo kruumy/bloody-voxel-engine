@@ -61,40 +61,52 @@ priv fn Editor.begin_new(mut e: Editor, what: str, line: str) {
     if what == "Piece to stamp" {
         let name = e.free_name("piece", e.plan.pieces())
         let m = e.stuff()
-        e.add("a new piece", Spot {}, ["define $name", "box 0 0 0  2 2 2  $m", "end"])
-        e.replan()
+        let _ = e.add_head("a new piece", ["define $name", "box 0 0 0  2 2 2  $m", "end"])
         e.enter(name)
         return
     }
-    if line.contains("PIECE") && e.plan.pieces().is_empty() {
+    let pieces = e.stampable(e.focus)
+    if line.contains("PIECE") && pieces.is_empty() {
         e.say("define a piece first")
         return
     }
     let name = match what { "Part" => e.free_name("part", e.plan.parts()), "Color" => e.free_name("color", e.plan.colors()), _ => e.free_name("model", e.plan.pieces()) }
     let m = if line.contains("MAT") { e.stuff() } else { "" }
     let frame = "${e.frame.round().to_i32()}"
-    let text = line.replace("NAME", name).replace("PIECE", if e.plan.pieces().is_empty() { "" } else { e.plan.pieces()[0].1.clone() }).replace("FRAME", if frame == "0" { "1" } else { frame }).replace("MAT", m)
+    let text = line.replace("NAME", name).replace("PIECE", if pieces.is_empty() { "" } else { pieces[0].clone() }).replace("FRAME", if frame == "0" { "1" } else { frame }).replace("MAT", m)
     let at = e.doc.main
     if what == "Note" || what.starts_with("Mirror") {
         e.doc.begin("a new line")
         e.doc.insert(if at == 0 { e.doc.lines.len() } else { at }, [text])
-    } else {
-        let spot = if what == "Color" || what.starts_with("Model") { Spot {} } else if what == "Part" { Spot { part: "?" } } else { e.spot() }
-        if what == "Part" {
-            e.doc.begin("a new part")
-            e.doc.insert(e.doc.lines.len(), [text])
-        } else { e.add("a new line", spot, [text]) }
-    }
+    } else if what == "Color" || what.starts_with("Model") { e.doc.choose(e.add_head("a new line", [text])) } else if what == "Part" {
+        e.doc.begin("a new part")
+        e.doc.insert(e.doc.lines.len(), [text])
+    } else { e.add("a new line", e.spot(), [text]) }
     e.replan()
     e.follow()
     if what == "Color" { e.tint_of(name) } else if what == "Note" { e.edit_line(e.doc.main) }
 }
 
-/// Begins to write a line itself.
+/// Begins to write a line itself, where it can be seen.
 fn Editor.edit_line(mut e: Editor, n: u64) {
     if n == 0 { return }
+    e.replan()
     let text = e.bare(n)
+    if !text.lower().contains(e.find.lower()) { e.find = "" }
+    if !e.tree_rows().any({ i => e.plan.entries[i].n == n }) { e.has_source = true }
+    e.revealed = 0
     e.gui.write_in("line $n", text)
+}
+/// Ends writing, before something that would take the line away.
+fn Editor.leave(mut e: Editor) {
+    e.gui.leave()
+    e.take_line()
+}
+/// What was written of a line that was left with a click elsewhere, whether it is still to be seen or not.
+fn Editor.take_line(mut e: Editor) {
+    let .Some((id, text)) = e.gui.take_left("line ") else { return }
+    let n = std.num.parse_u64(id[5..]) ?? 0
+    if n >= 1 && n <= e.doc.lines.len() { e.take_text(n, text) }
 }
 /// A line without what it begins and ends with.
 fn Editor.bare(e: Editor, n: u64) -> str { e.doc.lines[n - 1].trim() }
@@ -142,7 +154,6 @@ fn Editor.do_with_lines(mut e: Editor, what: str) {
         "New line below" => {
             e.doc.begin("a new line")
             e.doc.insert(n, [""])
-            e.has_source = true
             e.edit_line(e.doc.main)
         }
         "Delete" => {
@@ -152,26 +163,34 @@ fn Editor.do_with_lines(mut e: Editor, what: str) {
         }
         _ => (),
     }
-    // Numbers of lines are others now.
-    if !(what == "Hide or show" || what == "Copy where it is" || what == "Edit as text") { e.hidden = Set.new() }
     e.dressed = false
 }
 
+/// The chosen lines that can be taken apart.
+priv fn Editor.makers(e: Editor) -> Vec<u64> { [n for n in e.doc.chosen if (e.doc.line(n).is_shape() || e.doc.line(n).name() == "stamp") && e.plan.spot(n).define == e.focus] }
 /// Takes shapes apart into boxes that make the same voxels, so that each of them can be changed.
 fn Editor.rasterize(mut e: Editor) {
-    let lines = [n for n in e.doc.chosen if e.doc.line(n).is_shape() || e.doc.line(n).name() == "stamp"]
+    let lines = e.makers()
     if lines.is_empty() {
         e.say("choose a shape first")
         return
     }
     let text = if e.focus.is_empty() { e.doc.text() } else { alone(e.doc.lines, e.plan, e.focus) }
     let gesture = e.gesture()
-    let made: u64 = 0
+    let all: Vec<Vec<str>> = []
+    for n in lines {
+        let made = boxes_of(text, n, e.shelf.models.all)
+        let boxes: Vec<str> = ["carve box ${b.text()}" for b in made.carved]
+        for b in made.put { boxes.push("box ${b.text()}  ${e.named(made.palette, b.voxel, gesture)}") }
+        all.push(boxes)
+    }
+    // New colors can have moved them.
+    lines = e.makers()
+    let count: u64 = 0
     // From the last on, for each changes the numbers of those below.
     for k in 0..lines.len() {
-        let n = lines[lines.len() - 1 - k]
-        if e.plan.spot(n).define != e.focus { continue }
-        let boxes = boxes_of(text, n, e.shelf.models.all)
+        let i = lines.len() - 1 - k
+        let (n, boxes) = (lines[i], all[i].clone())
         let is_mirrored = e.focus.is_empty() && e.plan.is_mirrored(n)
         let old = e.doc.lines[n - 1].clone()
         let indent = old[..old.len() - old.trim_start().len()].clone()
@@ -183,10 +202,10 @@ fn Editor.rasterize(mut e: Editor) {
         e.doc.begin("shapes as voxels", gesture)
         e.doc.remove([n])
         e.doc.insert(n - 1, new)
-        made += boxes.len()
+        count += boxes.len()
     }
     e.doc.rest()
-    e.say("$made boxes make the same now")
+    e.say("$count boxes make the same now")
 }
 
 /// Drags rows to elsewhere, and begins what a click on one does.
@@ -229,7 +248,6 @@ priv fn Editor.settle_carry(mut e: Editor) {
     if all.contains(after) || all.is_empty() { return }
     e.doc.begin("another order")
     e.doc.carry(all, after)
-    e.hidden = Set.new()
     e.dressed = false
 }
 /// What is wrong with a line, or nothing.
@@ -240,7 +258,16 @@ fn Editor.fault_of(e: Editor, n: u64) -> str {
     ""
 }
 
-priv fn Editor.show_tree(mut e: Editor, a: bve.gui.Area) {
+/// Whether what a line begins is folded away. Definitions are at first, and all others are not: `folded` has those that are otherwise.
+fn Editor.is_folded(e: Editor, x: Entry) -> bool {
+    let is_define = x.line.name() == "define"
+    // What is open alone is open.
+    !(is_define && !e.focus.is_empty()) && e.folded.contains(x.n) != is_define
+}
+fn Editor.turn_fold(mut e: Editor, n: u64) { if e.folded.contains(n) { let _ = e.folded.remove(n) } else { let _ = e.folded.insert(n) } }
+
+/// Which entries the tree shows.
+priv fn Editor.tree_rows(e: Editor) -> Vec<u64> {
     let what = e.find.lower()
     // What is folded hides what belongs to it.
     let (rows, skip): (Vec<u64>, u64) = ([], 0)
@@ -253,9 +280,13 @@ priv fn Editor.show_tree(mut e: Editor, a: bve.gui.Area) {
         if x.n <= skip || x.line.name() == "color" { continue }
         if !e.focus.is_empty() && x.spot.define != e.focus { continue }
         rows.push(i)
-        if e.folded.contains(x.n) != (x.line.name() == "define" && e.focus.is_empty()) { skip = x.last }
+        if e.is_folded(x) { skip = x.last }
     }
-    let body = a
+    rows
+}
+priv fn Editor.show_tree(mut e: Editor, a: bve.gui.Area) {
+    let (rows, body) = (e.tree_rows(), a)
+    let what = e.find.lower()
     if !e.focus.is_empty() {
         if e.gui.button(body.cut_top(26.0, 6.0), "Back from ${e.focus}", icon: .Some(bve.render.Icon.FIRST)) { e.enter("") }
     } else if what.is_empty() {
@@ -278,9 +309,8 @@ priv fn Editor.show_tree(mut e: Editor, a: bve.gui.Area) {
         let row = bve.gui.Area { x: body.x, y: y + k.to_f32() * 24.0, w: body.w - 8.0, h: 24.0 }
         if row.bottom() < body.y || row.y > body.bottom() { continue }
         let x = e.plan.entries[rows[k]].clone()
-        let (n, line, depth, is_open, last) = (x.n, x.line.clone(), x.depth, x.is_open(), x.last)
-        e.show_row(row, n, line, if what.is_empty() { depth } else { 0 }, is_open)
-        e.carry_here(body, row, n - 1, if is_open && e.folded.contains(n) { last } else { n })
+        e.show_row(row, x, if what.is_empty() { x.depth } else { 0 })
+        e.carry_here(body, row, x.n - 1, if x.is_open() && e.is_folded(x) { x.last } else { x.n })
     }
     if rows.is_empty() { let _ = e.gui.paragraph(body.within(6.0, 10.0), if what.is_empty() { "Nothing yet. Take a shape from the tools below the view, and drag in the view to draw it." } else { "Nothing has that in it." }, bve.gui.DIM) }
     e.gui.look_through(.None)
@@ -293,7 +323,8 @@ priv fn Editor.reveal_line(mut e: Editor, rows: [u64], seen: f32) {
     for k in 0..rows.len() { if e.plan.entries[rows[k]].n == e.doc.main { e.gui.reveal("tree", k.to_f32() * 24.0, 24.0, seen) } }
 }
 
-priv fn Editor.show_row(mut e: Editor, row: bve.gui.Area, n: u64, l: Line, depth: u64, is_open: bool) {
+priv fn Editor.show_row(mut e: Editor, row: bve.gui.Area, x: Entry, depth: u64) {
+    let (n, l, is_open) = (x.n, x.line.clone(), x.is_open())
     let is_chosen = e.doc.is_chosen(n)
     let is_over = e.gui.is_over(row)
     let is_new = e.fresh.contains(n)
@@ -308,13 +339,8 @@ priv fn Editor.show_row(mut e: Editor, row: bve.gui.Area, n: u64, l: Line, depth
         if e.gui.written(inner.within(4.0, 0.0), id, now, face: .Mono) is .Some(text) { e.take_text(n, text) }
         return
     }
-    let now = e.bare(n)
-    if e.gui.written(inner, id, now) is .Some(text) { e.take_text(n, text) }
     let fold = inner.cut_left(14.0, 2.0)
-    if is_open {
-        let is_folded = e.folded.contains(n) != (l.name() == "define" && e.focus.is_empty())
-        if e.gui.pick(fold, if is_folded { bve.render.Icon.RIGHT } else { bve.render.Icon.DOWN }, "") { if e.folded.contains(n) { let _ = e.folded.remove(n) } else { let _ = e.folded.insert(n) } }
-    }
+    if is_open { if e.gui.pick(fold, if e.is_folded(x) { bve.render.Icon.RIGHT } else { bve.render.Icon.DOWN }, "") { e.turn_fold(n) } }
     let is_hidden = e.hidden.contains(n)
     let fault = e.fault_of(n)
     let color = if !fault.is_empty() { bve.gui.RED } else if is_hidden { bve.gui.DIM } else if is_chosen { bve.gui.INK } else { bve.gui.FAINT }

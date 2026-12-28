@@ -83,14 +83,16 @@ pub fn Window.look_like(mut w: Window, c: bve.input.Cursor) needs { Native } {
     if w.cursors[i] == 0 { w.cursors[i] = bve.sdl.Sdl.system_cursor(i.to_i32()) }
     let _ = bve.sdl.Sdl.set_cursor(w.cursors[i])
 }
-/// Whether a text is being written, so that `written` has what the person's own keyboard makes of the keys. Answers whether it does.
+/// Whether a text is being written, so that `written` has what the person's own keyboard makes of the keys. Answers whether it had that
+/// before this already: what was typed until now is only in the keys if not.
 pub fn Window.write(mut w: Window, is_on: bool) -> bool needs { Native } {
-    if is_on && !w.writes { w.writes = bve.sdl.Sdl.start_text(w.at) }
-    if !is_on && w.writes {
+    let did = w.writes
+    if is_on && !did { w.writes = bve.sdl.Sdl.start_text(w.at) }
+    if !is_on && did {
         let _ = bve.sdl.Sdl.stop_text(w.at)
         w.writes = false
     }
-    w.writes
+    did && is_on
 }
 /// Puts a text on the clipboard, and says what is on it.
 pub fn copy_text(text: str) needs { Native } { let _ = bve.sdl.Sdl.copy(zero_ended(text)) }

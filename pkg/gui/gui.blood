@@ -64,8 +64,13 @@ pub struct Gui {
     from_x: f32 = 0.0
     from_y: f32 = 0.0
     is_moved: bool = false
-    /// What a field had when it was left.
+    /// What was in it at first, and where it is.
+    began: str = ""
+    field_at: Area = Area {}
+    /// What a field had when it was left, if that was written there. It is forgotten if the field does not ask for it at once.
     left: Option<(str, str)> = .None
+    /// Clicks that ended a field, which are told one look later.
+    late: [bool; 3] = [false; 3]
     /// The caret, the other end of what is chosen, and how far the text is moved to the left.
     caret: u64 = 0
     anchor: u64 = 0
@@ -115,7 +120,14 @@ pub fn Gui.take(mut g: Gui, d: bve.input.Devices, width: f32, height: f32, passe
     g.y = y
     g.wheel = d.wheel
     g.buttons = d.buttons
-    g.clicked = d.clicked
+    g.clicked = std.mem.replace(mut g.late, [false; 3])
+    let is_late = g.clicked[0]
+    g.left = .None
+    if (d.clicked[0] || d.clicked[1] || d.clicked[2]) && !g.field.is_empty() && !g.field_at.has(x, y) {
+        // What was written goes where it belongs before the click can choose anything else.
+        g.leave()
+        g.late = d.clicked
+    } else { for i in 0..3u64 { g.clicked[i] = g.clicked[i] || d.clicked[i] } }
     g.seconds += passed
     if d.clicked[0] {
         g.is_twice = g.seconds - g.last_click < 0.35 && (x - g.from_x).abs() + (y - g.from_y).abs() < 4.0
@@ -123,7 +135,7 @@ pub fn Gui.take(mut g: Gui, d: bve.input.Devices, width: f32, height: f32, passe
         g.from_x = x
         g.from_y = y
         g.is_moved = false
-    } else { g.is_twice = false }
+    } else if !is_late { g.is_twice = false }
     if (x - g.from_x).abs() + (y - g.from_y).abs() > 3.0 { g.is_moved = true }
     g.keys = d.keys
     g.tapped = d.tapped
@@ -182,6 +194,8 @@ fn Gui.take_tap(mut g: Gui, k: bve.input.Key) -> bool {
     g.tapped[k.index()] = false
     was
 }
+/// Whether it was pressed with Control, while a text is written as well.
+pub fn Gui.tap_anywhere(mut g: Gui, k: bve.input.Key) -> bool { g.ctrl && !g.shift && !g.alt && g.take_tap(k) }
 /// Whether it is held, unless a text is written.
 pub fn Gui.holds(g: Gui, k: bve.input.Key) -> bool { g.field.is_empty() && g.keys[k.index()] }
 

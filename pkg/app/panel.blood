@@ -399,7 +399,10 @@ fn Inspector.obey<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: Runnin
 }
 priv fn Inspector.show_orders<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: Running<G>, a: bve.gui.Area) {
     let body = a
-    if t.gui.edited(body.cut_top(28.0, 6.0), "order", "", "An order, PATH, or PATH = VALUE") is .Some(line) {
+    let is_sent = t.gui.is_entered("order")
+    if t.gui.edited(body.cut_top(28.0, 6.0), "order", t.order, "An order, PATH, or PATH = VALUE") is .Some(line) { t.order = line }
+    if is_sent {
+        let line = std.mem.replace(mut t.order, "")
         t.learn(g)
         let said = t.obey(mut g, line)
         t.log.push("> $line")

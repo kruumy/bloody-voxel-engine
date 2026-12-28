@@ -11,11 +11,18 @@ priv const KEYS: [(str, str); 24] = [
     ("Space , .", "play, a frame back and on"), ("K", "write down where a part is"), ("Ctrl+Z Y", "undo, redo"), ("Ctrl+S O", "save, open"),
 ]
 
-fn Editor.keys(mut e: Editor, mut d: bve.app.Desk) {
-    if !(e.asking is .Nothing) || e.doc.clash is .Some(_) { return }
-    // These work while something is written as well.
-    if e.gui.tap(.Char('S'), true) { e.save(mut d) }
-    if e.gui.tap(.Char('O'), true) { e.asking = .Open }
+fn Editor.keys(mut e: Editor) {
+    // What is held with the mouse knows its lines by their numbers.
+    if !(e.asking is .Nothing) || e.doc.clash is .Some(_) || e.is_held() { return }
+    // These work while something is written as well, which goes where it belongs first.
+    if e.gui.tap_anywhere(.Char('S')) {
+        e.leave()
+        e.saves = true
+    }
+    if e.gui.tap_anywhere(.Char('O')) {
+        e.leave()
+        e.asking = .Open
+    }
     if e.gui.tap(.Char('Z'), true) { e.undo(true) }
     if e.gui.tap(.Char('Y'), true) || e.gui.tap(.Char('Z'), true, true) { e.undo(false) }
     if e.gui.tap(.Char('D'), true) { e.do_with_lines("Double") }
@@ -30,7 +37,7 @@ fn Editor.keys(mut e: Editor, mut d: bve.app.Desk) {
         e.doc.insert(if e.doc.main == 0 { e.plan.end_of(e.spot()) } else { e.doc.chosen[e.doc.chosen.len() - 1] }, lines)
         e.dressed = false
     }
-    if e.gui.ctrl || e.pull is .Some(_) || e.draft is .Some(_) || e.stroke.is_held { return }
+    if e.gui.ctrl { return }
     if e.gui.alt {
         if e.gui.tap(.Up, false, false, true) { e.do_with_lines("Earlier") }
         if e.gui.tap(.Down, false, false, true) { e.do_with_lines("Later") }
@@ -63,7 +70,6 @@ fn Editor.keys(mut e: Editor, mut d: bve.app.Desk) {
 }
 fn Editor.undo(mut e: Editor, is_back: bool) {
     let what = e.doc.undo(is_back)
-    e.hidden = Set.new()
     e.dressed = false
     if what.is_empty() { e.say(if is_back { "there is nothing to undo" } else { "there is nothing to redo" }) } else { e.say("${if is_back { "undone" } else { "done again" }}: $what") }
 }
@@ -81,7 +87,7 @@ priv fn Editor.see_chosen(mut e: Editor) {
     e.eye.frame(low, high, view, height)
 }
 
-fn Editor.show_top(mut e: Editor, mut d: bve.app.Desk) {
+fn Editor.show_top(mut e: Editor) {
     let a = bve.gui.Area { w: e.gui.width, h: TOP }
     e.gui.fill(a, bve.gui.PANEL)
     e.gui.fill(bve.gui.Area { y: TOP - 1.0, h: 1.0, ..a }, bve.gui.EDGE)
@@ -100,7 +106,7 @@ fn Editor.show_top(mut e: Editor, mut d: bve.app.Desk) {
             if !e.stage.trace.faults.is_empty() { e.choose(e.stage.trace.faults[0].line) } else { for x in e.plan.entries.clone() { if x.line.name() == "model" && !e.fault_of(x.n).is_empty() { e.choose(x.n) } } }
         }
     }
-    if e.gui.button(row.cut_right(78.0, 10.0), "Save", icon: .Some(bve.render.Icon.SAVE), look: .Strong, is_off: !is_dirty, hint: "Ctrl+S") { e.save(mut d) }
+    if e.gui.button(row.cut_right(78.0, 10.0), "Save", icon: .Some(bve.render.Icon.SAVE), look: .Strong, is_off: !is_dirty, hint: "Ctrl+S") { e.saves = true }
     let (back, forth) = (e.doc.can_undo(), e.doc.can_redo())
     if e.gui.pick(row.cut_right(28.0, 14.0), bve.render.Icon.REDO, if forth.is_empty() { "" } else { "Again: $forth  Ctrl+Y" }, false, forth.is_empty()) { e.undo(false) }
     if e.gui.pick(row.cut_right(28.0, 2.0), bve.render.Icon.UNDO, if back.is_empty() { "" } else { "Undo $back  Ctrl+Z" }, false, back.is_empty()) { e.undo(true) }
@@ -151,7 +157,7 @@ fn Editor.show_asking(mut e: Editor, mut d: bve.app.Desk) {
             e.gui.label(body.cut_top(20.0), e.doc.path, color: bve.gui.FAINT)
             let buttons = body.cut_bottom(32.0)
             if e.gui.button(buttons.share(0, 3, 8.0), "Save and close", look: .Strong) {
-                e.save(mut d)
+                e.saves = true
                 e.closes = true
                 e.asking = .Nothing
             }

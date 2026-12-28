@@ -6,14 +6,16 @@ pub fn Gui.write_in(mut g: Gui, field: str, text: str) {
     g.leave()
     g.field = field.clone()
     g.text = text.clone()
+    g.began = text.clone()
+    g.field_at = Area {}
     g.caret = text.len()
     g.anchor = 0
     g.slid = 0.0
     g.menu = ""
 }
-/// Ends writing. What was written is kept for the field to say.
+/// Ends writing. What was written is kept for the field to say, or for [[Gui.take_left]].
 pub fn Gui.leave(mut g: Gui) {
-    if !g.field.is_empty() { g.left = .Some((g.field.clone(), g.text.clone())) }
+    if !g.field.is_empty() && g.text != g.began { g.left = .Some((g.field.clone(), g.text.clone())) }
     g.field = ""
     g.text = ""
 }
@@ -23,6 +25,13 @@ pub fn Gui.give_up(mut g: Gui) {
     g.text = ""
     g.left = .None
 }
+
+/// Which field was left with something new in it, and what that is, for whoever takes it even if the field is not to be seen.
+pub fn Gui.take_left(mut g: Gui, like: str) -> Option<(str, str)> { if g.left is .Some(was) && was.0.starts_with(like) { std.mem.replace(mut g.left, .None) } else { .None } }
+/// Whether a field was left that did not say yet what was written there.
+pub fn Gui.has_left(g: Gui) -> bool { g.left is .Some(_) }
+/// Whether Enter ends this field now, and not a click elsewhere.
+pub fn Gui.is_entered(g: Gui, id: str) -> bool { g.field == id && g.tapped[bve.input.Key.Enter.index()] }
 
 /// What is chosen, from where to where.
 priv fn Gui.chosen(g: Gui) -> (u64, u64) { (std.num.min(g.caret, g.anchor), std.num.max(g.caret, g.anchor)) }
@@ -105,8 +114,8 @@ priv fn Gui.place_in(g: Gui, x: f32, size: f32, face: bve.render.Face) -> u64 {
     i
 }
 
-/// A text to be written in, with nothing around it. Answers what is in it once Enter is pressed or it is left, if that is something else
-/// now. It is `now` again after Escape.
+/// A text to be written in, with nothing around it. Answers what is in it once Enter is pressed or it is left, if anything was written:
+/// `now` can have become another meanwhile, and stays that then. It does so after Escape as well.
 pub fn Gui.written(mut g: Gui, a: Area, id: str, now: str, i: Ink = Ink {}) -> Option<str> {
     let (color, size, face) = (i.color, i.size, i.face)
     if g.left is .Some(was) && was.0 == id {
@@ -121,10 +130,11 @@ pub fn Gui.written(mut g: Gui, a: Area, id: str, now: str, i: Ink = Ink {}) -> O
         return .None
     }
     if g.take_tap(.Enter) || g.take_tap(.Tab) {
-        let out = g.text.clone()
+        let (out, began) = (g.text.clone(), g.began.clone())
         g.give_up()
-        return if out != now { .Some(out) } else { .None }
+        return if out != began && out != now { .Some(out) } else { .None }
     }
+    g.field_at = a
     // The caret stays in sight.
     let to_caret = g.wide(g.text[..g.caret], size, face)
     g.slid = g.slid.clamp((to_caret - a.w + 2.0).max(0.0), to_caret)

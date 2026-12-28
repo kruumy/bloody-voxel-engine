@@ -71,7 +71,8 @@ priv fn Editor.show_line(mut e: Editor, a: bve.gui.Area) {
             // What carves names no material, and all others do.
             if i == 3 { for (g, at) in l.groups() { if g.kind is .Material { out = out.cut(at - if l.mode().is_empty() { 0 } else { 1 } + 1); break } } }
             if now == 3 { let m = e.stuff(); for (g, at) in out.groups() { if g.kind is .Material { out = out.with(at, m) } } }
-            e.change("how a shape goes", n, out)
+            // A first color can have moved it.
+            e.change("how a shape goes", e.doc.main, out)
             e.doc.rest()
             return
         }
@@ -104,6 +105,8 @@ priv fn Editor.names_for(e: Editor, kind: Kind) -> Vec<str> {
     let all = match kind { .Material => e.plan.colors(), .Piece => e.plan.pieces(), _ => e.plan.parts() }
     [x.1.clone() for x in all]
 }
+/// What can be stamped within a definition: all but itself.
+fn Editor.stampable(e: Editor, define: str) -> Vec<str> { [x.1.clone() for x in e.plan.pieces() if x.1 != define] }
 priv fn Editor.set_word(mut e: Editor, n: u64, i: u64, to: str) {
     e.change("a value", n, e.doc.line(n).with(i, to))
     e.doc.rest()
@@ -149,7 +152,7 @@ priv fn Editor.show_group(mut e: Editor, mut rows: bve.gui.Area, n: u64, l: Line
             // A part can hang on any other, or on none.
             let is_part = l.name() == "part"
             let all: Vec<str> = if is_part { ["-"] } else { [] }
-            for x in e.names_for(g.kind) { if !is_part || x != l.word(1) { all.push(x.clone()) } }
+            for x in if is_part { e.names_for(.Part) } else { e.stampable(e.plan.spot(n).define) } { if !is_part || x != l.word(1) { all.push(x.clone()) } }
             if e.gui.menu(row, id, all, word) is .Some(i) { e.set_word(n, at, all[i]) }
         }
         .ColorKind => {
@@ -223,9 +226,7 @@ priv fn Editor.show_colors(mut e: Editor, a: bve.gui.Area) {
     e.gui.label(head, "Colors", face: .Bold, size: 14.0)
     if e.gui.pick(adds, bve.render.Icon.PLUS, "Another color") {
         let name = e.free_name("color", e.plan.colors())
-        e.add("a new color", Spot {}, ["color $name 8F98A3"])
-        e.doc.choose(0)
-        e.replan()
+        let _ = e.add_head("a new color", ["color $name 8F98A3"])
         e.tint_of(name)
         return
     }
@@ -277,6 +278,17 @@ priv fn Editor.color_chosen(mut e: Editor, name: str) {
         }
     }
     e.doc.rest()
+}
+
+/// The name of a material that is seen. Those of models have none, so that they become colors of the text first.
+fn Editor.named(mut e: Editor, p: bve.voxel.Palette, voxel: u16, gesture: str = "") -> str {
+    let (name, m) = (p.name_of(voxel), p.material(voxel))
+    if !name.contains(" ") { return name }
+    let (hex, kind) = (hex_of(m.color), m.kind.word())
+    for (n, x) in e.plan.colors() { if e.doc.line(n).word(2).upper() == hex && e.doc.line(n).word(3) == kind { return x.clone() } }
+    let own = e.free_name("color", e.plan.colors())
+    let _ = e.add_head("a color of a model", ["color $own $hex $kind".trim_end()], gesture)
+    own
 }
 
 /// Begins to change a color.

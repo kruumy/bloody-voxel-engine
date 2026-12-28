@@ -201,8 +201,8 @@ priv struct Sculptor {
     stamps: Map<str, Stamp>
     is_mirrored: bool = false
     noise: noise.Noise
-    /// How deep the stamps are within each other.
-    depth: u32 = 0
+    /// The definitions that are being stamped, each within the one before.
+    stamping: Vec<str> = []
     /// Only kept up if it is asked for.
     is_traced: bool = false
     trace: Trace
@@ -211,6 +211,10 @@ priv struct Sculptor {
     outer: u64 = 0
 }
 
+/// As far as lines are told apart: a voxel is no larger number.
+pub const MOST_LINES: u64 = 65535
+priv fn voxel_of(line: u64) -> u16 { std.num.min(line, MOST_LINES).to_u16() }
+
 /// How a sculpture came to be, for whoever edits it.
 pub struct Trace {
     /// What is wrong, by lines. All others are done nonetheless.
@@ -218,7 +222,7 @@ pub struct Trace {
     /// Lines that are left out, counted from 1.
     pub hidden: Set<u64> = Set.new()
     /// The same sculpture, where each voxel is the number of the line that put or painted it last. For what was stamped that is the line of
-    /// the stamp in `by`, and in `within` the line of the definition.
+    /// the stamp in `by`, and in `within` the line of the definition. Lines from [[MOST_LINES]] on are all that.
     pub by: Sculpture
     pub within: Sculpture
 }
@@ -250,6 +254,9 @@ pub fn sculpt(text: str, mut palette: Palette, models: [Model] = []) -> Sculptur
     out
 }
 
+/// Commands that make no voxels, but say what those after them do. They count even if they are hidden.
+priv const SETTINGS: [str; 9] = ["color", "seed", "mirror", "part", "frame", "move", "loop", "snap", "model"]
+
 /// The words of a line, without its comment.
 priv fn words_of(line: str) -> Vec<str> {
     let end = line.find("//") ?? line.len()
@@ -280,12 +287,12 @@ priv fn Sculptor.run(mut s: Sculptor, span: Span, frame: Frame, models: [Model],
             continue
         }
         s.line = line
-        if s.depth == 0 { s.outer = line }
+        if s.stamping.is_empty() { s.outer = line }
         if !s.is_traced {
             s.command(Words { words: move words, line }, frame, models, mut palette)?
             continue
         }
-        if s.trace.hidden.contains(line) { continue }
+        if s.trace.hidden.contains(line) && !SETTINGS.to_vec().contains(words[0]) { continue }
         let went = try s.command(Words { words: move words, line }, frame, models, mut palette)
         if went is .Err(e) && !s.trace.faults.contains(e) { s.trace.faults.push(e) }
     }
@@ -445,10 +452,10 @@ priv fn Sculptor.stamp(mut s: Sculptor, name: str, frame: Frame, w: Words, model
     let .Some(stamp) = s.stamps.lookup_str(name) else { fail w.fault("nothing defines `$name`") }
     match stamp {
         .Lines(span) => {
-            if s.depth > 16 { fail w.fault("`$name` stamps itself") }
-            s.depth += 1
+            if s.stamping.contains(name) { fail w.fault("`$name` stamps itself") }
+            s.stamping.push(name.clone())
+            defer { s.stamping.truncate(s.stamping.len() - 1) }
             s.run(span, frame, models, mut palette)?
-            s.depth -= 1
         }
         .Voxels(voxels, finer) => {
             if finer is .Some(prop) {
@@ -688,8 +695,8 @@ priv fn Sculptor.put_once(mut s: Sculptor, frame: Frame, how: How, lx: i32, ly: 
         let grid = s.out.last_grid()
         let is_there = grid.at(x, y, z) != AIR
         if !(how is .Fill && is_there || how is .Paint && !is_there) {
-            s.trace.by.place(.Put, x, y, z, if voxel == AIR { AIR } else { s.outer.to_u16() })
-            s.trace.within.place(.Put, x, y, z, if voxel == AIR { AIR } else { s.line.to_u16() })
+            s.trace.by.place(.Put, x, y, z, if voxel == AIR { AIR } else { voxel_of(s.outer) })
+            s.trace.within.place(.Put, x, y, z, if voxel == AIR { AIR } else { voxel_of(s.line) })
         }
     }
     s.out.place(how, x, y, z, voxel)
@@ -723,4 +730,15 @@ test "each voxel knows its line, and what is wrong keeps nothing else away" {
     let (s, t) = trace(text, mut p, [], hidden)
     assert t.faults.len() == 1 && t.faults[0].line == 6 && s.grid.at(9, 0, 0) == AIR
     assert t.by.grid.at(5, 0, 0) == 5 && t.within.grid.at(5, 0, 0) == 3 && t.by.grid.at(0, 0, 0) == 7 && t.by.grid.at(1, 0, 0) == 8
+}
+
+test "what stamps itself is wrong and ends, and a hidden part still has what moves it" {
+    let hidden: Set<u64> = Set.new()
+    let around = Palette.new()
+    let (s, t) = trace("color a FF0000\ndefine ring\nbox 0 0 0 1 1 1 a\nstrew ring 12 0 0 0 0 1\nend\nstamp ring 0 0 0\nbox 5 0 0 1 1 1 a", mut around, [], hidden)
+    assert t.faults.len() == 1 && t.faults[0].line == 4 && s.grid.at(5, 0, 0) != AIR && t.by.grid.at(5, 0, 0) == 7
+    for n in [5u64, 7] { let _ = hidden.insert(n) }
+    let still = Palette.new()
+    let (parts, told) = trace("color a FF0000\npart _a - 0 0 0\nmove 0 1 0 0\nbox 0 0 0 1 1 1 a\npart _b - 0 0 0\nmove 0 2 0 0\nbox 0 0 0 1 1 1 a", mut still, [], hidden)
+    assert told.faults.is_empty() && parts.parts.len() == 2 && parts.parts[0].keys.len() == 1 && parts.parts[1].grid.at(0, 0, 0) == AIR
 }

@@ -44,6 +44,8 @@ struct Editor {
     priv shown: u64 = 0
     priv dressed: bool = false
     priv planned: u64 = 0
+    /// The lines as they were when the plan was made.
+    priv seen: Vec<str> = []
 
     tool: Tool = .Choose
     /// What new shapes are made of: a color, or several with `|` between them. And what is stamped, and how wide the brush is.
@@ -91,8 +93,9 @@ struct Editor {
     /// The line that the outline was scrolled to, and how high all fields of a line are.
     revealed: u64 = 0
     line_high: f32 = 0.0
-    /// What is looked for among the files, and whether it ends once it was saved.
+    /// What is looked for among the files, whether it is saved at the end of this step, and whether it ends once that is done.
     wanted: str = ""
+    saves: bool = false
     closes: bool = false
     /// What there is to be opened, and what of it is looked for.
     find: str = ""
@@ -139,11 +142,16 @@ fn Editor.follow(mut e: Editor) {
     let n = e.doc.main
     let l = e.doc.line(n)
     if n > 0 { e.home = e.plan.spot(n) }
-    if l.name() == "move" || l.name() == "frame" { e.go_to(l.number(1)) } else if n > 0 && !e.is_playing {
+    if l.name() == "move" || l.name() == "frame" {
+        // It can be further than what is seen has frames, for that is made anew after this.
+        e.is_playing = false
+        e.frame = l.number(1).max(0.0)
+        e.has_time = true
+    } else if n > 0 && !e.is_playing {
         let s = e.plan.spot(n)
         if s.define.is_empty() && (e.stage.shape.parts.any({ p => p.name == s.part && !p.cels.is_empty() }) || s.part.is_empty() && !e.stage.shape.cels.is_empty()) { if e.cel_at(s.part) != s.cel { e.frame = s.cel.to_f32() } }
     }
-    if n > 0 { for row in e.plan.entries { if row.n < n && row.last >= n { let _ = e.folded.remove(row.n) } } }
+    if n > 0 { for i in 0..e.plan.entries.len() { if e.plan.entries[i].n < n && e.plan.entries[i].last >= n && e.is_folded(e.plan.entries[i]) { e.turn_fold(e.plan.entries[i].n) } } }
 }
 /// Which frame of voxels a part has now.
 fn Editor.cel_at(e: Editor, part: str) -> i32 {
@@ -169,6 +177,19 @@ fn Editor.add(mut e: Editor, what: str, spot: Spot, texts: [str], gesture: str =
     e.planned = 0
     e.dressed = false
 }
+/// Puts new lines where all others can name what they say, and answers which is the first. What is chosen stays so.
+fn Editor.add_head(mut e: Editor, what: str, texts: [str], gesture: str = "") -> u64 {
+    e.replan()
+    let (at, chosen, main) = (e.plan.head_of(Line.of(texts[0]).name()), e.doc.chosen.clone(), e.doc.main)
+
+    e.doc.begin(what, gesture)
+    e.doc.insert(at, texts)
+    e.doc.chosen = [n + if n > at { texts.len() } else { 0 } for n in chosen]
+    e.doc.main = main + if main > at { texts.len() } else { 0 }
+    e.dressed = false
+    e.replan()
+    at + 1
+}
 /// Changes a line. All changes with the same gesture are one.
 fn Editor.change(mut e: Editor, what: str, n: u64, l: Line, gesture: str = "") {
     e.doc.begin(what, gesture)
@@ -181,10 +202,7 @@ fn Editor.stuff(mut e: Editor) -> str {
     for one in e.material.split("|") { if !colors.any({ c => c.1 == one }) { e.material = "" } }
     if e.material.is_empty() {
         if colors.is_empty() {
-            e.doc.begin("a first color")
-            e.doc.insert(0, ["color stone 8F98A3"])
-            e.planned = 0
-            e.replan()
+            let _ = e.add_head("a first color", ["color stone 8F98A3"])
             e.material = "stone"
         } else { e.material = colors[0].1.clone() }
     }
@@ -195,7 +213,21 @@ fn Editor.replan(mut e: Editor) {
     if e.planned == e.doc.version { return }
     e.planned = e.doc.version
     e.plan = plan_of(e.doc.lines)
+    // What is hidden, folded or new stays so, wherever it is now.
+    if e.hidden.len() + e.folded.len() + e.fresh.len() > 0 {
+        let moved = moved_lines(e.seen, e.doc.lines)
+        e.hidden = followed(e.hidden, moved)
+        e.folded = followed(e.folded, moved)
+        e.fresh = followed(e.fresh, moved)
+    }
+    e.seen = e.doc.lines.clone()
     if !e.focus.is_empty() && !e.plan.pieces().any({ p => p.1 == e.focus }) { e.focus = "" }
+}
+
+priv fn followed(lines: Set<u64>, moved: [(u64, u64)]) -> Set<u64> {
+    let out: Set<u64> = Set.new()
+    for (from, to) in moved { if lines.contains(from) { let _ = out.insert(to) } }
+    out
 }
 
 /// Sees whether the file was opened, or became another one.
@@ -204,7 +236,12 @@ priv fn Editor.look_at_file(mut e: Editor, mut d: bve.app.Desk) {
         let path = std.mem.replace(mut d.dropped, "")
         if path.ends_with(".sculpt") { e.open(path) } else { e.say("only a .sculpt can be edited here") }
     }
-    if !d.trouble.is_empty() { e.say(std.mem.replace(mut d.trouble, "")) }
+    if !d.trouble.is_empty() {
+        e.say(std.mem.replace(mut d.trouble, ""))
+        e.closes = false
+    }
+    // Whatever is held or was just left knows its lines by their numbers, so that they stay what they are for as long.
+    if e.is_held() || e.gui.has_left() { return }
     if !e.opening.is_empty() {
         if e.doc.is_dirty() {
             e.say("save this first, or undo what is not saved")
@@ -224,6 +261,7 @@ priv fn Editor.look_at_file(mut e: Editor, mut d: bve.app.Desk) {
         e.focus = ""
         e.hidden = Set.new()
         e.folded = Set.new()
+        e.fresh = Set.new()
         e.stroke = Stroke.new()
         e.frame = 0.0
         e.asking = .Nothing
@@ -237,6 +275,11 @@ priv fn Editor.look_at_file(mut e: Editor, mut d: bve.app.Desk) {
     if e.doc.path.is_empty() { return }
     let .Some(f) = d.file(e.doc.path) else { return }
     if f.changes == e.changes { return }
+    // What is written now goes into its line first, unless it is only what is looked for.
+    if !["", "find", "open find"].to_vec().contains(e.gui.field) {
+        e.leave()
+        return
+    }
     e.changes = f.changes
     if !f.is_there {
         e.say("the file is gone: saving writes it again")
@@ -251,18 +294,10 @@ fn Editor.learn(mut e: Editor, said: str, f: (mut Editor) -> bool) {
     let was = e.doc.lines.clone()
     if !f(mut e) { return }
     let new = new_lines(was, e.doc.lines)
+    e.replan()
     e.fresh = Set.new()
     for n in new { let _ = e.fresh.insert(n) }
     e.glow = 1.0
-    // What is hidden or folded stays so, wherever it is now.
-    let (hidden, folded): (Set<u64>, Set<u64>) = (Set.new(), Set.new())
-    for (from, to) in moved_lines(was, e.doc.lines) {
-        if e.hidden.contains(from) { let _ = hidden.insert(to) }
-        if e.folded.contains(from) { let _ = folded.insert(to) }
-    }
-    e.hidden = hidden
-    e.folded = folded
-    e.planned = 0
     e.dressed = false
     let n = new.len()
     e.say(if !said.is_empty() { said } else if n == 0 { "the file was changed: lines are gone" } else if n == 1 { "line ${new[0]} was changed in the file" } else { "$n lines were changed in the file" })
@@ -321,6 +356,7 @@ impl bve.app.Game for Editor {
             g.desk.is_closing = false
             e.asking = .Close
         }
+        e.take_line()
         e.look_at_file(mut g.desk)
         e.replan()
         if e.stage.shape.length > 1 && e.is_playing {
@@ -334,11 +370,12 @@ impl bve.app.Game for Editor {
             e.dressed = false
         }
         e.said_for -= bve.app.DT
+        if e.doc.clash is .Some(_) { e.closes = false }
         if e.closes && !e.doc.is_dirty() { e.is_over = true }
 
         if !e.doc.path.is_empty() {
-            e.keys(mut g.desk)
-            e.show_view(mut g.desk)
+            e.keys()
+            e.show_view()
             e.replan()
             e.show_left()
             e.replan()
@@ -346,11 +383,15 @@ impl bve.app.Game for Editor {
             e.replan()
             if e.has_time { e.show_time() }
             e.replan()
-            e.show_top(mut g.desk)
+            e.show_top()
         } else { e.gui.fill(bve.gui.Area { w: e.gui.width, h: e.gui.height }, bve.gui.NIGHT) }
         e.show_asking(mut g.desk)
         e.show_said()
         e.replan()
+        if e.saves {
+            e.saves = false
+            e.save(mut g.desk)
+        }
         e.ui.clear()
         e.gui.show(mut e.ui)
         if e.gui.has_copied { g.desk.copy_text(e.gui.clip) }

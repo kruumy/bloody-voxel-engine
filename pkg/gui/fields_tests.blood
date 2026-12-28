@@ -29,11 +29,15 @@ test "a field takes what is typed, moves its caret, and says it once" {
     assert g.text == "twx" && g.clip == "one "
     assert typed_into(mut g, mut d, [.Enter]) == .Some("twx") && g.field.is_empty()
     // Left with a click elsewhere it says it too.
-    g.write_in("a", "three")
+    g.write_in("a", "thre")
+    assert typed_into(mut g, mut d, [.End]) is .None && typed_into(mut g, mut d, [.Char('E')]) is .None
     d.at_x = 0.5
     d.set_button(0, true)
-    let _ = typed_into(mut g, mut d, [])
-    assert typed_into(mut g, mut d, []) == .Some("three") && typed_into(mut g, mut d, []) is .None
+    // That comes first, and the click a look later.
+    assert typed_into(mut g, mut d, []) == .Some("three") && g.late[0] && typed_into(mut g, mut d, []) is .None && !g.late[0]
+    // Where nothing was written there is nothing to say, even if what is shown has changed meanwhile.
+    g.write_in("a", "two")
+    assert typed_into(mut g, mut d, [.Enter]) is .None && g.field.is_empty()
 }
 
 test "keys go together that were let go within one frame" {

@@ -1,9 +1,15 @@
 /// What a text comes to, and what a ray finds in it.
 namespace bve.editor
 
+priv fn made_by(text: str, n: u64) -> Vec<str> {
+    let m = boxes_of(text, n, [])
+    let out: Vec<str> = ["carved ${b.text()}" for b in m.carved]
+    for b in m.put { out.push("${m.palette.name_of(b.voxel)} ${b.text()}") }
+    out
+}
 test "a shape comes apart into boxes that make the same" {
     let text = "color a FF0000\ncolor b 00FF00\nbox 0 0 0 3 1 1 a\npaint box 1 0 0 1 1 1 b\ncarve box 0 0 0 1 1 1\n"
-    assert boxes_of(text, 3, []) == ["box 0 0 0  3 1 1  a"] && boxes_of(text, 4, []) == ["box 1 0 0  1 1 1  b"] && boxes_of(text, 5, []) == ["carve box 0 0 0  1 1 1"]
+    assert made_by(text, 3) == ["a 0 0 0  3 1 1"] && made_by(text, 4) == ["b 1 0 0  1 1 1"] && made_by(text, 5) == ["carved 0 0 0  1 1 1"]
 }
 
 test "the ray finds the line, in a part too that has moved" {

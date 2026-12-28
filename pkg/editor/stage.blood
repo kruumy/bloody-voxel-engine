@@ -27,7 +27,7 @@ priv struct Layer { part: Option<u64>, cel: Option<u64>, rest: Skin = Skin {}, c
 
 /// Where the mouse points at in the sculpture.
 @derive(Copy) struct Hit {
-    /// The line that made the voxel, that within the definition that was stamped, and which part it is of.
+    /// The line that made the voxel, or 0 if there are too many to tell, that within the definition that was stamped, and which part it is of.
     line: u64
     within: u64
     part: Option<u64>
@@ -71,8 +71,8 @@ fn Stage.take(mut t: Stage, text: str, models: [bve.voxel.Model], hidden: Set<u6
     t.shape = shape
     t.trace = trace
     t.palette = palette
-    let lines = text.lines().len()
-    if t.solid.len() <= lines { for i in t.solid.len()..lines + 64 { let _ = t.solid.define("$i", bve.voxel.Material { color: 0 }) } }
+    let lines = std.num.min(text.lines().len(), bve.voxel.MOST_LINES)
+    if t.solid.len() <= lines { for i in t.solid.len()..std.num.min(lines + 64, bve.voxel.MOST_LINES) + 1 { let _ = t.solid.define("$i", bve.voxel.Material { color: 0 }) } }
     let grids: Vec<(Option<u64>, Option<u64>)> = [(.None, .None)]
     for c in 0..t.shape.cels.len() { grids.push((.None, .Some(c))) }
     for i in 0..t.shape.parts.len() {
@@ -182,7 +182,8 @@ fn Stage.cast(t: Stage, from: math.Vec3, way: math.Vec3, frame: f32) -> Option<H
         let .Some(h) = by.cast(t.solid, a.add(w.scale(start)), w, near - start) else { continue }
         near = start + h.far
         let c = h.cell
-        out = .Some(Hit { line: h.voxel.to_u64(), within: grid_of(t.trace.within, l.part, l.cel).at(c[0], c[1], c[2]).to_u64(), part: l.part, cell: c, normal: h.normal, far: near })
+        let line = h.voxel.to_u64()
+        out = .Some(Hit { line: if line < bve.voxel.MOST_LINES { line } else { 0 }, within: grid_of(t.trace.within, l.part, l.cel).at(c[0], c[1], c[2]).to_u64(), part: l.part, cell: c, normal: h.normal, far: near })
     }
     out
 }
@@ -242,8 +243,9 @@ fn Stage.whole(t: Stage, frame: f32) -> (math.Vec3, math.Vec3) {
     if low.x > high.x { (math.Vec3.splat(-4.0), math.Vec3.splat(4.0)) } else { (low, high) }
 }
 
-/// What a line has made, before any other line went over it, as lines of boxes with materials by name.
-fn boxes_of(text: str, n: u64, models: [bve.voxel.Model]) -> Vec<str> {
+/// What a line has made, before any other line went over it: boxes that it took away, and those that it put, of a palette.
+struct Made { carved: Vec<bve.voxel.Box>, put: Vec<bve.voxel.Box>, palette: bve.voxel.Palette }
+fn boxes_of(text: str, n: u64, models: [bve.voxel.Model]) -> Made {
     let before = split(text).slice(0, n)
     let hidden: Set<u64> = Set.new()
     let palette = bve.voxel.Palette.new()
@@ -257,7 +259,5 @@ fn boxes_of(text: str, n: u64, models: [bve.voxel.Model]) -> Vec<str> {
     let (put, gone) = (bve.voxel.Grid.new(), bve.voxel.Grid.new())
     by.each() { p, line => if line.to_u64() == n { put.set(p[0], p[1], p[2], grid.at(p[0], p[1], p[2])) } }
     old.each() { p, _ => if grid.at(p[0], p[1], p[2]) == bve.voxel.AIR { gone.set(p[0], p[1], p[2], 1) } }
-    let out: Vec<str> = ["carve box ${b.text()}" for b in gone.boxes()]
-    for b in put.boxes() { out.push("box ${b.text()}  ${palette.name_of(b.voxel)}") }
-    out
+    Made { carved: gone.boxes(), put: put.boxes(), palette }
 }

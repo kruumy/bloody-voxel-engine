@@ -65,12 +65,14 @@ priv fn away_from_line(x: f32, y: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
 }
 priv fn color_of_axis(axis: u64) -> math.Vec4 { match axis { 0 => bve.gui.RED, 1 => bve.gui.GREEN, _ => bve.gui.BLUE } }
 
-fn Editor.show_view(mut e: Editor, mut d: bve.app.Desk) {
+/// Whether the mouse pulls, draws or puts something.
+fn Editor.is_held(e: Editor) -> bool { !e.gui.drag.is_empty() || e.pull is .Some(_) || e.draft is .Some(_) || e.stroke.is_held }
+
+fn Editor.show_view(mut e: Editor) {
     let view = e.view()
-    e.show_tools(view)
-    let is_over = e.gui.is_over(view)
+    let is_over = !e.show_tools(view) && e.gui.is_over(view)
     e.steer(view, is_over)
-    e.show_marks(view)
+    e.show_marks(view, is_over)
     e.show_grips(view, is_over)
     e.hover = .None
     if e.draft is .Some(_) { e.go_on_drafting() }
@@ -112,8 +114,8 @@ fn Editor.show_view(mut e: Editor, mut d: bve.app.Desk) {
 
 /// Turns the view with the right button, moves it with the middle one, and goes nearer with the wheel.
 priv fn Editor.steer(mut e: Editor, view: bve.gui.Area, is_over: bool) {
-    if e.gui.takes_click(view, 1) { if e.gui.shift { e.slides = true } else { e.turns = true } }
-    if e.gui.takes_click(view, 2) { e.slides = true }
+    if is_over && e.gui.takes_click(view, 1) { if e.gui.shift { e.slides = true } else { e.turns = true } }
+    if is_over && e.gui.takes_click(view, 2) { e.slides = true }
     if !e.gui.buttons[1] { e.turns = false }
     if !e.gui.buttons[2] && !(e.gui.buttons[1] && e.gui.shift) { e.slides = false }
     if e.turns { e.eye.turn(e.gui.by_x, e.gui.by_y) }
@@ -126,8 +128,8 @@ priv fn Editor.steer(mut e: Editor, view: bve.gui.Area, is_over: bool) {
     }
 }
 
-/// The tools at the lower edge, and what there is to say about the one that is taken.
-priv fn Editor.show_tools(mut e: Editor, view: bve.gui.Area) {
+/// The tools at the lower edge, and what there is to say about the one that is taken. Answers whether the mouse is over them.
+priv fn Editor.show_tools(mut e: Editor, view: bve.gui.Area) -> bool {
     let all = tools()
     let wide = all.len().to_f32() * 34.0 + 28.0
     let bar = bve.gui.Area { x: view.x + ((view.w - wide) * 0.5).max(8.0), y: view.bottom() - 52.0, w: wide, h: 40.0 }
@@ -141,9 +143,11 @@ priv fn Editor.show_tools(mut e: Editor, view: bve.gui.Area) {
         let t = all[i].tool
         if e.gui.pick(row.cut_left(30.0, 4.0), all[i].icon, "${all[i].name}  ${std.text.from_scalar(all[i].key.to_u32())}", e.tool == t) { e.tool = t }
     }
-    if e.tool is .Choose { return }
+    let is_over = e.gui.is_over(bar)
+    if e.tool is .Choose { return is_over }
     // What the tool works with.
     let more = bve.gui.Area { x: bar.x, y: bar.y - 42.0, w: wide, h: 34.0 }
+    is_over = is_over || e.gui.is_over(more)
     e.gui.panel(more, 8.0)
     let line = more.within(8.0, 4.0)
     if e.tool is .Put | .Erase | .Paint {
@@ -154,16 +158,17 @@ priv fn Editor.show_tools(mut e: Editor, view: bve.gui.Area) {
         if e.gui.choice(line.cut_left(150.0, 10.0), sizes, now) is .Some(i) { e.size = (std.num.parse_u64(sizes[i]) ?? 1).to_i32() }
     }
     if e.tool is .Stamp {
-        let names = [p.1.clone() for p in e.plan.pieces()]
+        let names = e.stampable(e.focus)
         if names.is_empty() {
+            e.piece = ""
             e.gui.label(line, "Define a piece first, with + in the outline", color: bve.gui.GOLD)
-            return
+            return is_over
         }
         if !names.contains(e.piece) { e.piece = names[0].clone() }
         let now = e.piece.clone()
         if e.gui.menu(line.cut_left(180.0, 10.0), "stamp piece", names, now) is .Some(i) { e.piece = names[i].clone() }
         e.gui.label(line, "Drag to place it", color: bve.gui.DIM)
-        return
+        return is_over
     }
     if !(e.tool is .Erase | .Mark) {
         let stuff = e.material.clone()
@@ -173,6 +178,7 @@ priv fn Editor.show_tools(mut e: Editor, view: bve.gui.Area) {
     let spot = e.spot()
     let to = if !spot.define.is_empty() { spot.define.clone() } else if spot.part.is_empty() { "the whole" } else { spot.part.clone() }
     e.gui.label(line, "goes into $to${if spot.cel > 0 { ", frame ${spot.cel}" } else { "" }}", color: bve.gui.DIM)
+    is_over
 }
 /// A color as a small field, or as several stripes.
 fn Editor.show_swatch(mut e: Editor, a: bve.gui.Area, material: str) {
@@ -187,7 +193,7 @@ fn Editor.show_swatch(mut e: Editor, a: bve.gui.Area, material: str) {
 fn Editor.color_named(e: Editor, name: str) -> math.Vec4 { if e.stage.palette.find(name) is .Some(v) { bve.gui.seen(e.stage.palette.material(v).color) } else { bve.gui.LIT } }
 
 /// The notes for the game, each with its name.
-priv fn Editor.show_marks(mut e: Editor, view: bve.gui.Area) {
+priv fn Editor.show_marks(mut e: Editor, view: bve.gui.Area, is_over: bool) {
     let all: Vec<(u64, str, math.Vec3)> = []
     for x in e.plan.entries { if x.line.name() == "mark" && x.spot.define == e.focus && x.line.len() >= 5 { all.push((x.n, x.line.word(1), math.Vec3.new(x.line.number(2), x.line.number(3), x.line.number(4)))) } }
     e.gui.look_through(.Some(view))
@@ -199,7 +205,7 @@ priv fn Editor.show_marks(mut e: Editor, view: bve.gui.Area) {
         e.gui.fill(tag, math.Vec4 { w: 0.85, ..if is_chosen { bve.gui.CHOSEN } else { bve.gui.PANEL } }, 9.0)
         e.gui.icon(bve.gui.Area { w: 18.0, ..tag }, bve.render.Icon.PIN, bve.gui.GOLD, 12.0)
         e.gui.label(bve.gui.Area { x: tag.x + 18.0, ..tag }, name, size: bve.gui.SMALL)
-        if e.tool is .Choose && e.gui.takes_click(tag) { e.choose(n) }
+        if is_over && e.tool is .Choose && e.gui.takes_click(tag) { e.choose(n) }
     }
     e.gui.look_through(.None)
 }
@@ -349,14 +355,14 @@ priv fn Editor.show_brush(mut e: Editor, s: Option<Spotted>) { e.brush = .None; 
 
 /// Begins a shape where the mouse is.
 priv fn Editor.start_draft(mut e: Editor, s: Spotted) {
-    let spot = e.spot()
+    // Marks are where the model is, and in no part.
+    let spot = if e.tool is .Mark { Spot { define: e.focus.clone() } } else { e.spot() }
     let space = e.space_of_spot(spot)
     let back = space.inverse()
     let d = Draft { tool: e.tool, line: 0, space, at: back.transform_point3(s.at.add(s.normal.scale(0.01))), normal: back.transform_vector3(s.normal), gesture: e.gesture() }
     if !(e.tool is .Stamp | .Mark) { let _ = e.stuff() }
     if e.tool is .Stamp && e.piece.is_empty() { return }
     let text = e.drafted(d, d.at)
-    let spot = if e.tool is .Mark { Spot { define: spot.define.clone() } } else { spot }
     e.add("a new shape", spot, [text], d.gesture)
     d.line = e.doc.main
     e.draft = .Some(move d)
@@ -418,7 +424,7 @@ priv fn Editor.drafted(e: Editor, d: Draft, to: math.Vec3) -> str {
         .Island => "island $foot  $r $r $r  $m $m $m",
         .Stream => {
             let water = m.clone()
-            for i in 1..e.stage.palette.len() { if e.stage.palette.is_liquid(i.to_u16()) { water = e.stage.palette.name_of(i.to_u16()) } }
+            for (n, name) in e.plan.colors() { if e.doc.line(n).word(3) == "water" { water = name.clone() } }
             let there = if span.length() < 0.5 { on } else { b.add(half) }
             "stream ${bve.gui.short(on.x)} ${bve.gui.short(on.z)}  ${bve.gui.short(there.x)} ${bve.gui.short(there.z)}  2 2  $water $m"
         }
@@ -448,7 +454,8 @@ fn Editor.enter(mut e: Editor, define: str) {
 }
 priv fn Editor.pick_material(mut e: Editor, h: Hit) {
     if e.stage.voxel_at(h, e.frame) is .Some(v) {
-        e.material = e.stage.palette.name_of(v)
+        let palette = e.stage.palette.clone()
+        e.material = e.named(palette, v)
         e.say("now with ${e.material}")
     }
 }

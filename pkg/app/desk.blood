@@ -70,7 +70,8 @@ pub fn Desk.write(mut d: Desk, path: str, move bytes: Vec<u8>) {
     d.writings.push(Writing { path: path.clone(), bytes, over })
 }
 
-/// Looks once for all files whose names end so, in the folder that the program was started in and below. They are in `found` after this step.
+/// Looks for all files whose names end so, in the folder that the program was started in and below. They are in `found` after this step.
+/// To be called in each step for as long as they are wanted: it looks once, and anew if it was not called for a step.
 pub fn Desk.find(mut d: Desk, ending: str) { d.sought = ending.clone() }
 
 /// Whether [[Desk.pick]] does anything: in browsers, where no program sees what files there are.
@@ -124,8 +125,9 @@ pub fn Desk.serve(mut d: Desk) needs { Shelf } {
     if !d.picks.is_empty() { bve.page.pick(std.mem.replace(mut d.picks, "")) }
     if d.sought != d.was_sought {
         d.was_sought = d.sought.clone()
-        d.found = all_now(d.sought)
+        if !d.sought.is_empty() { d.found = all_now(d.sought) }
     }
+    d.sought = ""
     for w in std.mem.replace(mut d.writings, []) {
         if w.over is .Some(was) && (read_now(w.path) ?? []) != was {
             d.waited = LOOKS
@@ -151,6 +153,21 @@ fn Desk.take_copy(mut d: Desk) -> bool {
     let was = d.copies
     d.copies = false
     was
+}
+
+test "files are looked for anew each time that somebody begins to" {
+    provide { std.sys.MemFs, bve.page.Page } {
+        let d = Desk {}
+        std.sys.Fs.write("a.sculpt", [])?
+        let seen: Vec<u64> = []
+        for is_wanted in [true, true, false, true] {
+            if is_wanted { d.find(".sculpt") }
+            d.serve()
+            seen.push(d.found.len())
+            std.sys.Fs.write("b${seen.len()}.sculpt", [])?
+        }
+        assert seen[0] == seen[1] && seen[1] == seen[2] && seen[3] == seen[0] + 3
+    }
 }
 
 test "a file is seen as it changes, and never written over one that is newer" {
