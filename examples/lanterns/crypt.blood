@@ -28,6 +28,7 @@ priv const BODY: bve.voxel.Body = bve.voxel.Body { radius: 0.45, height: 1.1 }
     /// How far it swings, and how fast.
     pub swing: bve.motion.Spring = bve.motion.Spring { at: 0.7, speed: 0.0 }
     pub rests: bool = false
+    pub is_wet: bool = false
 }
 @derive(Copy, bve.inspect.Inspect) pub struct Candle {
     pub at: math.Vec3
@@ -90,12 +91,14 @@ priv fn Crypt.fly(mut g: Crypt, mut e: bve.app.Engine, dt: f32) {
         l.before = l.at
         l.left -= dt
         l.swing.step(0.0, 7.0, 0.12, dt)
-        let pool = e.terrain.pool(l.at)
+        let (pool, was_wet) = (e.terrain.pool(l.at), l.is_wet)
+        l.is_wet = pool is .Some(_)
         if pool is .Some(p) {
-            if l.speed.y < -4.0 {
+            // Only as it goes in: it is still fast for a while below the surface.
+            if !was_wet && l.speed.y < -4.0 {
                 e.terrain.splash(l.at, 1.0, 2.2)
                 g.bits.spray(16, l.at, math.Vec3.new(0.0, 6.0, 0.0), 3.0, bve.motion.Bit { color: math.Vec3.new(0.25, 0.02, 0.05), size: 0.2, left: 0.8 })
-                g.sounds.plop(mut e.sound, l.at)
+                g.sounds.plop(mut e.sound, l.at, -l.speed.y / 30.0)
             }
             l.speed = bve.motion.ease3(l.speed, math.Vec3.new(p.flow.x, (p.deep - 0.3) * 6.0, p.flow.z), 5.0, dt)
             l.rests = true
@@ -104,7 +107,7 @@ priv fn Crypt.fly(mut g: Crypt, mut e: bve.app.Engine, dt: f32) {
         let touch = e.terrain.move_body(BODY, mut l.at, l.speed.scale(dt))
         if touch.wall is .Some(out) {
             let into = l.speed.dot(out)
-            if into < -3.0 {
+            if into < -3.0 && !l.is_wet {
                 g.sounds.clank(mut e.sound, l.at, -into / 40.0)
                 g.bits.spray(8, l.at, out.scale(4.0), 4.0, bve.motion.Bit { color: math.Vec3.new(1.0, 0.55, 0.15), size: 0.09, left: 0.5, glow: 2.0 })
                 l.swing.speed += 6.0
@@ -113,7 +116,7 @@ priv fn Crypt.fly(mut g: Crypt, mut e: bve.app.Engine, dt: f32) {
         }
         if e.terrain.ground(math.Vec3.new(l.at.x, was.y.max(l.at.y), l.at.z), 0.7, 0.02 + (was.y - l.at.y).max(0.0)) is .Some(floor) && l.speed.y < 0.0 && l.at.y <= floor.y {
             l.at.y = floor.y
-            if l.speed.y < -3.0 {
+            if l.speed.y < -3.0 && !l.is_wet {
                 g.sounds.clank(mut e.sound, l.at, -l.speed.y / 40.0)
                 g.bits.spray(10, l.at, math.Vec3.new(0.0, 4.0, 0.0), 4.0, bve.motion.Bit { color: math.Vec3.new(1.0, 0.55, 0.15), size: 0.09, left: 0.6, glow: 2.0 })
                 l.swing.speed += 5.0
@@ -293,7 +296,7 @@ priv fn Sounds.chime(s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3, n: u64) {
     if s.chime is .Some(x) { let _ = m.play(x, bve.sound.How { gain: 0.4, rate: bve.sound.half_tones(tones), at: .Some(at), reach: 130.0 }) }
 }
 priv fn Sounds.clank(s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3, much: f32) { if s.clank is .Some(x) { let _ = m.play(x, bve.sound.How { gain: much.min(0.7), rate: 0.85 + much * 0.2, at: .Some(at), reach: 130.0 }) } }
-priv fn Sounds.plop(s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3) { if s.plop is .Some(x) { let _ = m.play(x, bve.sound.How { at: .Some(at), reach: 130.0 }) } }
+priv fn Sounds.plop(s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3, much: f32) { if s.plop is .Some(x) { let _ = m.play(x, bve.sound.How { gain: 0.4 + much.min(1.0) * 0.6, rate: 1.2 - much.min(1.0) * 0.4, at: .Some(at), reach: 130.0 }) } }
 priv fn Sounds.whoosh(s: Sounds, mut m: bve.sound.Mixer) { if s.whoosh is .Some(x) { let _ = m.play(x, bve.sound.How { gain: 0.35 }) } }
 
 /// A floor, and candles in a row from it.
@@ -310,4 +313,16 @@ test "a lantern comes down where it was thrown to, and the flame goes from candl
     assert g.lanterns[0].rests && g.lanterns[0].at.distance(g.candles[0].at) < WAKES
     // The last one is too far from the others.
     assert [c.left > 0.0 for c in g.candles] == [true, true, true, false]
+}
+
+test "a lantern that falls into a pool is heard once" {
+    let (g, e) = (Crypt.new(), bve.app.Engine.new(setup())?)
+    assert g.take(mut e, "data/cathedral.sculpt", std.bytes.of_str("color blood 3A0710 water\ncolor stone 808080\nbox -40 0 -40 80 1 80 stone\nbox -40 1 -40 80 3 80 blood")) == ""
+    g.throw(mut e, math.Vec3.new(0.0, 4.0, 0.0))
+    while !g.lanterns[0].is_wet { g.fly(mut e, bve.app.DT) }
+    // By then the throw itself is over.
+    let _ = e.sound.mix(bve.sound.RATE.to_u64())
+    let before = e.sound.voices()
+    for _ in 0..240 { g.fly(mut e, bve.app.DT) }
+    assert g.lanterns[0].is_wet && e.sound.voices() == before
 }
