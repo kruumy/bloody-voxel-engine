@@ -1,0 +1,30 @@
+/// The crypt, with a floor and a few candles.
+namespace lanterns
+
+/// A floor, and candles in a row from it.
+priv const SCRAP: str = "color stone 808080\nbox -40 0 -40 80 1 80 stone\nmark candle 0 1 0\nmark candle 10 1 0\nmark candle 20 1 0\nmark candle 42 1 0"
+
+test "a lantern comes down where it was thrown to, and the flame goes from candle to candle" {
+    let (g, e) = (Crypt.new(), bve.app.Engine.new(setup())?)
+    assert g.take(mut e, "data/cathedral.sculpt", std.bytes.of_str(SCRAP)) == "" && g.candles.len() == 4
+    g.throw(mut e, math.Vec3.new(-4.0, 1.0, 0.0))
+    for _ in 0..600 {
+        g.fly(mut e, bve.app.DT)
+        g.wake(mut e, bve.app.DT)
+    }
+    assert g.lanterns[0].rests && g.lanterns[0].at.distance(g.candles[0].at) < WAKES
+    // The last one is too far from the others.
+    assert [c.left > 0.0 for c in g.candles] == [true, true, true, false]
+}
+
+test "a lantern that falls into a pool is heard once" {
+    let (g, e) = (Crypt.new(), bve.app.Engine.new(setup())?)
+    assert g.take(mut e, "data/cathedral.sculpt", std.bytes.of_str("color blood 3A0710 water\ncolor stone 808080\nbox -40 0 -40 80 1 80 stone\nbox -40 1 -40 80 3 80 blood")) == ""
+    g.throw(mut e, math.Vec3.new(0.0, 4.0, 0.0))
+    while !g.lanterns[0].is_wet { g.fly(mut e, bve.app.DT) }
+    // By then the throw itself is over.
+    let _ = e.sound.mix(bve.sound.RATE.to_u64())
+    let before = e.sound.voices()
+    for _ in 0..240 { g.fly(mut e, bve.app.DT) }
+    assert g.lanterns[0].is_wet && e.sound.voices() == before
+}

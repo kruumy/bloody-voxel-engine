@@ -15,11 +15,11 @@ namespace bve.voxel
 }
 /// Those that have a word in a `.sculpt` file, which all but `Solid` do.
 priv const KINDS: [(str, Kind); 4] = [("glow", .Glow), ("leaf", .Leaf), ("water", .Water), ("clear", .Clear)]
-fn Kind.of(word: str) -> Option<Kind> {
+pub fn Kind.of(word: str) -> Option<Kind> {
     for (name, k) in KINDS { if name == word { return .Some(k) } }
     .None
 }
-fn Kind.word(k: Kind) -> str {
+pub fn Kind.word(k: Kind) -> str {
     for (name, own) in KINDS { if own == k { return name.clone() } }
     ""
 }

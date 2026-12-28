@@ -15,7 +15,7 @@ priv const CENSERS: [math.Vec3; 4] = [math.Vec3 { x: 0.0, y: 37.0, z: -29.5 }, m
 priv const CHAIN: f32 = 17.0
 priv const WISPS: u64 = 10
 /// How near a lantern has to be to wake a candle, or another candle that was just lit, and how long the flame takes for each voxel.
-priv const WAKES: f32 = 15.0
+const WAKES: f32 = 15.0
 priv const SPREADS: f32 = 0.07
 priv const FALLS: f32 = 26.0
 priv const BODY: bve.voxel.Body = bve.voxel.Body { radius: 0.45, height: 1.1 }
@@ -86,7 +86,7 @@ priv fn Crypt.act(mut g: Crypt, mut e: bve.app.Engine, dt: f32) {
 }
 
 /// Lanterns fly, bounce, float, and wake what is near.
-priv fn Crypt.fly(mut g: Crypt, mut e: bve.app.Engine, dt: f32) {
+fn Crypt.fly(mut g: Crypt, mut e: bve.app.Engine, dt: f32) {
     for l in mut g.lanterns {
         l.before = l.at
         l.left -= dt
@@ -131,7 +131,7 @@ priv fn Crypt.fly(mut g: Crypt, mut e: bve.app.Engine, dt: f32) {
 }
 
 /// Candles near a lantern catch fire one after the other, each with its own note, and hand it on to those near them.
-priv fn Crypt.wake(mut g: Crypt, mut e: bve.app.Engine, dt: f32) {
+fn Crypt.wake(mut g: Crypt, mut e: bve.app.Engine, dt: f32) {
     let flames: Vec<math.Vec3> = [l.at for l in g.lanterns if l.left > 1.0]
     for c in g.candles { if c.left > GLOWS - 1.5 { flames.push(c.at) } }
     for i in 0..g.candles.len() {
@@ -297,31 +297,3 @@ priv fn Sounds.chime(s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3, n: u64) {
 priv fn Sounds.clank(s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3, much: f32) { if s.clank is .Some(x) { let _ = m.play(x, bve.sound.How { gain: much.min(0.7), rate: 0.85 + much * 0.2, at: .Some(at), reach: 130.0 }) } }
 priv fn Sounds.plop(s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3, much: f32) { if s.plop is .Some(x) { let _ = m.play(x, bve.sound.How { gain: 0.4 + much.min(1.0) * 0.6, rate: 1.2 - much.min(1.0) * 0.4, at: .Some(at), reach: 130.0 }) } }
 priv fn Sounds.whoosh(s: Sounds, mut m: bve.sound.Mixer) { if s.whoosh is .Some(x) { let _ = m.play(x, bve.sound.How { gain: 0.35 }) } }
-
-/// A floor, and candles in a row from it.
-priv const SCRAP: str = "color stone 808080\nbox -40 0 -40 80 1 80 stone\nmark candle 0 1 0\nmark candle 10 1 0\nmark candle 20 1 0\nmark candle 42 1 0"
-
-test "a lantern comes down where it was thrown to, and the flame goes from candle to candle" {
-    let (g, e) = (Crypt.new(), bve.app.Engine.new(setup())?)
-    assert g.take(mut e, "data/cathedral.sculpt", std.bytes.of_str(SCRAP)) == "" && g.candles.len() == 4
-    g.throw(mut e, math.Vec3.new(-4.0, 1.0, 0.0))
-    for _ in 0..600 {
-        g.fly(mut e, bve.app.DT)
-        g.wake(mut e, bve.app.DT)
-    }
-    assert g.lanterns[0].rests && g.lanterns[0].at.distance(g.candles[0].at) < WAKES
-    // The last one is too far from the others.
-    assert [c.left > 0.0 for c in g.candles] == [true, true, true, false]
-}
-
-test "a lantern that falls into a pool is heard once" {
-    let (g, e) = (Crypt.new(), bve.app.Engine.new(setup())?)
-    assert g.take(mut e, "data/cathedral.sculpt", std.bytes.of_str("color blood 3A0710 water\ncolor stone 808080\nbox -40 0 -40 80 1 80 stone\nbox -40 1 -40 80 3 80 blood")) == ""
-    g.throw(mut e, math.Vec3.new(0.0, 4.0, 0.0))
-    while !g.lanterns[0].is_wet { g.fly(mut e, bve.app.DT) }
-    // By then the throw itself is over.
-    let _ = e.sound.mix(bve.sound.RATE.to_u64())
-    let before = e.sound.voices()
-    for _ in 0..240 { g.fly(mut e, bve.app.DT) }
-    assert g.lanterns[0].is_wet && e.sound.voices() == before
-}

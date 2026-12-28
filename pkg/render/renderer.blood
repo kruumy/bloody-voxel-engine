@@ -49,9 +49,9 @@ priv const WORLD_SIZE: u64 = PLAIN_SIZE + LIGHTS * 64
 /// How far apart what a pass is told has to be.
 priv const WHICH_STEP: u64 = 256
 priv const BLOOMS: u64 = 7
-/// What a GPU binds at most if it is not asked for more, which is 1398101 things or 2796202 marks.
+/// What a GPU binds at most if it is not asked for more, which is 1398101 things or 2097152 marks.
 priv const MOST: u64 = 1 << 27
-priv const MARK_SIZE: u64 = 48
+priv const MARK_SIZE: u64 = 64
 priv const DRAW_SIZE: u64 = 20
 /// All sides of all voxels of a chunk.
 priv const MESH_FACES: u32 = 6 << 15
@@ -168,6 +168,7 @@ pub struct Renderer {
     priv world: bgpu.Buffer
     priv marks: Grown
     priv marks_size: bgpu.Buffer
+    priv sides: bgpu.Buffer
     priv world_layout: bgpu.BindGroupLayout
     priv world_group: bgpu.BindGroup
     priv which_layout: bgpu.BindGroupLayout
@@ -272,8 +273,9 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
 
     let marks = new_grown(d, "marks", 1024 * MARK_SIZE)
     let marks_size = d.create_buffer(label: "size of the picture", size: 16, usage: uniforms | writes)
+    let sides = d.create_buffer_init(label: "sides of letters", contents: bgpu.bytes_of(Letters.new().sides), usage: bgpu_types.BufferUsages.STORAGE)
     let flat_layout = d.create_bind_group_layout(label: "flat", entries: [
-        .{ binding: 0, visibility: vertex | fragment, ty: storage() }, .{ binding: 1, visibility: vertex, ty: uniform(16) },
+        .{ binding: 0, visibility: vertex | fragment, ty: storage() }, .{ binding: 1, visibility: vertex, ty: uniform(16) }, .{ binding: 2, visibility: fragment, ty: storage() },
     ])
     let flat_module = d.create_shader_module(label: "flat", source: .Wgsl(FLAT))
     let flat_pipeline = d.create_render_pipeline(
@@ -290,8 +292,8 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
     let smooth_sampler = d.create_sampler(mag_filter: .Linear, min_filter: .Linear)
     Renderer {
         faces, objects, corners: if has_corners(d) { .Some(new_corners(d)) } else { .None },
-        draws: if has_corners(d) && d.features().contains(bgpu_types.Features.INDIRECT_FIRST_INSTANCE) { .Some(new_grown(d, "draws", 4096 * DRAW_SIZE, bgpu_types.BufferUsages.INDIRECT)) } else { .None }, world, marks, marks_size, world_layout, world_group: world_group(d, world_layout, world, faces, objects),
-        which_layout, which: which_group(d, which_layout), shadow_layout, shadow_group: shadow_group(d, shadow_layout, shadows, lamps, shadow_sampler), shadow_sampler, shadows: move shadows, lamps: move lamps, flat_layout, flat_group: flat_group(d, flat_layout, marks, marks_size), picture_layout, tone_layout, water_layout, ripples, smooth_sampler,
+        draws: if has_corners(d) && d.features().contains(bgpu_types.Features.INDIRECT_FIRST_INSTANCE) { .Some(new_grown(d, "draws", 4096 * DRAW_SIZE, bgpu_types.BufferUsages.INDIRECT)) } else { .None }, world, marks, marks_size, sides, world_layout, world_group: world_group(d, world_layout, world, faces, objects),
+        which_layout, which: which_group(d, which_layout), shadow_layout, shadow_group: shadow_group(d, shadow_layout, shadows, lamps, shadow_sampler), shadow_sampler, shadows: move shadows, lamps: move lamps, flat_layout, flat_group: flat_group(d, flat_layout, marks, marks_size, sides), picture_layout, tone_layout, water_layout, ripples, smooth_sampler,
         flat_pipeline, behind_pipeline, worldly: make_worldly(d, world_layout, which_layout, shadow_layout, water_layout, tone_layout, ""),
         bright_pipeline: cover(d, "bright", "$COMMON$COVER$BRIGHT", "fs", [.Some(world_layout), .Some(picture_layout)], LIGHT, .None),
         down_pipeline: cover(d, "down", bloom_code, "fs_down", [.Some(picture_layout)], LIGHT, .None),
@@ -468,9 +470,9 @@ priv fn world_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, world: bgpu.Bu
         .{ binding: 2, resource: objects.buffer.as_entire_binding() },
     ])
 }
-priv fn flat_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, marks: Grown, size: bgpu.Buffer) -> bgpu.BindGroup needs { Gpu } {
+priv fn flat_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, marks: Grown, size: bgpu.Buffer, sides: bgpu.Buffer) -> bgpu.BindGroup needs { Gpu } {
     d.create_bind_group(label: "flat", layout: layout, entries: [
-        .{ binding: 0, resource: marks.buffer.as_entire_binding() }, .{ binding: 1, resource: size.as_entire_binding() },
+        .{ binding: 0, resource: marks.buffer.as_entire_binding() }, .{ binding: 1, resource: size.as_entire_binding() }, .{ binding: 2, resource: sides.as_entire_binding() },
     ])
 }
 /// Which picture a pass draws, for each of them.
@@ -656,7 +658,7 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
     if marks > 0 {
         if r.marks.fit(d, marks * MARK_SIZE, false) {
             d.drop(r.flat_group)
-            r.flat_group = flat_group(d, r.flat_layout, r.marks, r.marks_size)
+            r.flat_group = flat_group(d, r.flat_layout, r.marks, r.marks_size, r.sides)
         }
         d.write_buffer(r.marks.buffer, 0, s.ui.bytes.view_of()[0..marks * MARK_SIZE])
         d.write_buffer(r.marks_size, 0, bgpu.bytes_of([r.width.to_f32(), r.height.to_f32(), 0.0, 0.0]))

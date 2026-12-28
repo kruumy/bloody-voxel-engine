@@ -30,7 +30,19 @@ pub linear struct Window {
     priv is_open: bool = true
     priv is_full: bool = false
     priv drags: bool = true
+    /// What was written, while [[Window.write]] is on, and the file that was dropped on it. Whoever takes them empties them.
+    pub written: str = ""
+    pub dropped: str = ""
+    priv writes: bool = false
+    priv title: str = ""
+    priv is_held: bool = false
+    priv cursor: bve.input.Cursor = .Arrow
+    /// Those of the system, by [[number_of]].
+    priv cursors: [u64; 12] = [0; 12]
 }
+
+/// What `SDL_SystemCursor` has for it.
+priv fn number_of(c: bve.input.Cursor) -> u64 { match c { .Arrow => 0, .Text => 1, .Cross => 3, .Sideways => 7, .Upright => 8, .Move => 9, .Hand => 11 } }
 
 /// Opens a window with so many pixels to draw in, or fewer if the screen is smaller.
 pub fn Window.open(title: str, width: u32, height: u32) -> Window needs { Native } fails { Error } {
@@ -56,6 +68,46 @@ pub fn Window.close(move w: Window) needs { Native } {
 
 /// Whether nobody asked to close it.
 pub fn Window.is_open(w: Window) -> bool { w.is_open }
+/// Leaves it open though somebody asked, for there is something to be answered first.
+pub fn Window.stay(mut w: Window) { w.is_open = true }
+
+pub fn Window.call(mut w: Window, title: str) needs { Native } {
+    if w.title == title { return }
+    w.title = title.clone()
+    let _ = bve.sdl.Sdl.set_title(w.at, zero_ended(title))
+}
+pub fn Window.look_like(mut w: Window, c: bve.input.Cursor) needs { Native } {
+    if w.cursor == c { return }
+    w.cursor = c
+    let i = number_of(c)
+    if w.cursors[i] == 0 { w.cursors[i] = bve.sdl.Sdl.system_cursor(i.to_i32()) }
+    let _ = bve.sdl.Sdl.set_cursor(w.cursors[i])
+}
+/// Whether a text is being written, so that `written` has what the person's own keyboard makes of the keys. Answers whether it does.
+pub fn Window.write(mut w: Window, is_on: bool) -> bool needs { Native } {
+    if is_on && !w.writes { w.writes = bve.sdl.Sdl.start_text(w.at) }
+    if !is_on && w.writes {
+        let _ = bve.sdl.Sdl.stop_text(w.at)
+        w.writes = false
+    }
+    w.writes
+}
+/// Puts a text on the clipboard, and says what is on it.
+pub fn copy_text(text: str) needs { Native } { let _ = bve.sdl.Sdl.copy(zero_ended(text)) }
+pub fn copied_text() -> str needs { Native } {
+    let at = bve.sdl.Sdl.copied()
+    defer { if at != 0 { bve.sdl.Sdl.free(at) } }
+    text_at(at)
+}
+/// A text of C.
+priv fn text_at(at: u64) -> str needs { Native } {
+    if at == 0 { return "" }
+    let one: Vec<u8> = [0]
+    let n = bve.sdl.Sdl.read(mut one, at, 1)
+    let all: Vec<u8> = Vec.filled(n + 1, 0)
+    let _ = bve.sdl.Sdl.read(mut all, at, n + 1)
+    std.text.from_utf8_lossy(all.view_of()[..n])
+}
 fn Window.is_front(w: Window) -> bool needs { Native } { bve.sdl.Sdl.flags(w.at) & bve.sdl.INPUT_FOCUS != 0 }
 
 /// The size of what is drawn in, in pixels, which is zero while it is minimized.
@@ -88,6 +140,13 @@ pub fn Window.let_drag(mut w: Window, drags: bool) needs { Native } {
     let _ = bve.sdl.Sdl.set_hint(c"BVE_FINGERS_DRAG", if drags { c"1" } else { c"0" })
 }
 
+/// Whether something would be lost if it were closed now. Only browsers have to know that beforehand, to ask by themselves.
+pub fn Window.hold(mut w: Window, is_held: bool) needs { Native } {
+    if w.is_held == is_held { return }
+    w.is_held = is_held
+    let _ = bve.sdl.Sdl.set_hint(c"BVE_STAYS", if is_held { c"1" } else { c"0" })
+}
+
 /// What `bgpu.Instance.create_surface` takes.
 pub fn Window.handle(w: Window) -> bgpu_core.WindowHandle needs { Native } {
     let p = bve.sdl.Sdl.properties(w.at)
@@ -109,6 +168,9 @@ pub fn Window.next_event(mut w: Window) -> Option<Event> needs { Native } {
     while bve.sdl.Sdl.next_event(mut e) {
         // `SDL_EVENT_QUIT`, `SDL_EVENT_WINDOW_CLOSE_REQUESTED`.
         if e.kind == 0x100 || e.kind == 0x210 { w.is_open = false }
+        // `SDL_EVENT_TEXT_INPUT`, `SDL_EVENT_DROP_FILE`.
+        if e.kind == 0x303 { w.written.push(text_at(e.address_at(1))) }
+        if e.kind == 0x1000 { w.dropped = text_at(e.address_at(5)) }
         if event_of(e, bve.sdl.Sdl.density(w.at)) is .Some(ours) { return .Some(ours) }
     }
     .None

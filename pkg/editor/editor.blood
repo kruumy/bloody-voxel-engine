@@ -1,0 +1,432 @@
+/// An editor for `.sculpt` files, which are text: whatever is done here changes only the lines that it is about.
+///
+/// The file is watched, for most of the time an agent works on it as well. What it writes is there at once, and only if there is
+/// something to lose the editor asks.
+namespace bve.editor
+
+/// What a click in the view does.
+@derive(Copy, Eq) enum Tool { Choose, Put, Erase, Paint, Box, Ball, Cone, Line, Hill, Island, Stream, Stamp, Mark }
+/// What a tool is called, its key, and its icon.
+struct ToolFace { tool: Tool, name: str, key: u8, icon: bve.render.Icon }
+fn tools() -> Vec<ToolFace> {
+    [
+        ToolFace { tool: .Choose, name: "Choose and move", key: 'V', icon: bve.render.Icon.SELECT },
+        ToolFace { tool: .Put, name: "Put voxels", key: 'B', icon: bve.render.Icon.BRUSH },
+        ToolFace { tool: .Erase, name: "Carve voxels away", key: 'E', icon: bve.render.Icon.MINUS },
+        ToolFace { tool: .Paint, name: "Paint voxels", key: 'P', icon: bve.render.Icon.COLOR },
+        ToolFace { tool: .Box, name: "Box", key: '1', icon: bve.render.Icon.BOX },
+        ToolFace { tool: .Ball, name: "Ball", key: '2', icon: bve.render.Icon.BALL },
+        ToolFace { tool: .Cone, name: "Cone", key: '3', icon: bve.render.Icon.CONE },
+        ToolFace { tool: .Line, name: "Line", key: '4', icon: bve.render.Icon.LINE },
+        ToolFace { tool: .Hill, name: "Hill", key: '5', icon: bve.render.Icon.HILL },
+        ToolFace { tool: .Island, name: "Island", key: '6', icon: bve.render.Icon.WORLD },
+        ToolFace { tool: .Stream, name: "Stream or pond", key: '7', icon: bve.render.Icon.WATER },
+        ToolFace { tool: .Stamp, name: "Stamp a piece", key: '8', icon: bve.render.Icon.STAMP },
+        ToolFace { tool: .Mark, name: "Mark for the game", key: '9', icon: bve.render.Icon.MARK },
+    ]
+}
+
+/// What stands before everything else, and has to be answered.
+@derive(Copy, Eq) enum Asking { Nothing, Close, Open, Help }
+
+struct Editor {
+    gui: bve.gui.Gui
+    doc: Document = Document {}
+    plan: Plan = Plan {}
+    stage: Stage
+    shelf: Shelf = Shelf {}
+    eye: Eye = Eye {}
+    /// The file to be opened once it was read.
+    opening: str = ""
+    /// What of the file was seen last.
+    changes: u64 = 0
+    /// What the stage was made of.
+    priv shown: u64 = 0
+    priv dressed: bool = false
+    priv planned: u64 = 0
+
+    tool: Tool = .Choose
+    /// What new shapes are made of: a color, or several with `|` between them. And what is stamped, and how wide the brush is.
+    material: str = ""
+    piece: str = ""
+    size: i32 = 1
+    hidden: Set<u64> = Set.new()
+    folded: Set<u64> = Set.new()
+    /// The definition that is open alone.
+    focus: str = ""
+    /// Where new things go if nothing else is chosen: the part that was worked on last.
+    home: Spot = Spot {}
+    pull: Option<Pull> = .None
+    draft: Option<Draft> = .None
+    stroke: Stroke
+    /// Where the brush is.
+    brush: Option<[i32; 3]> = .None
+    gestures: u64 = 0
+
+    is_playing: bool = false
+    frame: f32 = 0.0
+    has_time: bool = false
+    has_source: bool = false
+    has_grid: bool = true
+    has_sun: bool = false
+    /// How wide the panels are: the left one is wider for the text.
+    tree: f32 = 260.0
+    text: f32 = 430.0
+    right: f32 = 268.0
+
+    /// The lines that others changed, and how much they still glow.
+    fresh: Set<u64> = Set.new()
+    glow: f32 = 0.0
+    said: str = ""
+    said_for: f32 = 0.0
+    asking: Asking = .Nothing
+    is_over: bool = false
+    /// The color that is being changed, by its name.
+    tint: str = ""
+    tone: bve.gui.Tone = bve.gui.Tone {}
+    /// A row that is dragged to elsewhere, and after which line it would go.
+    carried: u64 = 0
+    carried_to: Option<u64> = .None
+    menu_at: bve.gui.Area = bve.gui.Area {}
+    /// The line that the outline was scrolled to, and how high all fields of a line are.
+    revealed: u64 = 0
+    line_high: f32 = 0.0
+    /// What is looked for among the files, and whether it ends once it was saved.
+    wanted: str = ""
+    closes: bool = false
+    /// What there is to be opened, and what of it is looked for.
+    find: str = ""
+    hover: Option<Hit> = .None
+    /// Which buttons turn and move the view.
+    turns: bool = false
+    slides: bool = false
+    sees_all_next: bool = false
+    ui: bve.render.Ui
+}
+
+pub fn Editor.new(path: str) -> Editor { Editor { gui: bve.gui.Gui.new(), ui: bve.render.Ui.new(), stage: Stage.new(), stroke: Stroke.new(), opening: path.clone(), asking: if path.is_empty() { .Open } else { .Nothing } } }
+
+/// It has no state that the inspector could change without breaking it.
+impl bve.inspect.Inspect for Editor {
+    fn inspect(mut x: Editor, mut p: bve.inspect.Probe) { p.note(.Sealed, "Editor", x.doc.path) }
+}
+
+fn Editor.say(mut e: Editor, what: str) {
+    e.said = what.clone()
+    e.said_for = 3.5
+}
+fn Editor.main(e: Editor) -> Line { e.doc.line(e.doc.main) }
+/// Where new things go: into the definition that is open, or into the part of what was chosen last, as it is at this frame.
+fn Editor.spot(e: Editor) -> Spot {
+    if !e.focus.is_empty() { return Spot { define: e.focus.clone() } }
+    if !e.home.part.is_empty() && e.stage.shape.part(e.home.part) is .None { return Spot { cel: e.cel_at("") } }
+    Spot { part: e.home.part.clone(), cel: e.cel_at(e.home.part) }
+}
+/// A name for the next drag, all of which is undone at once.
+fn Editor.gesture(mut e: Editor) -> str {
+    e.gestures += 1
+    "gesture ${e.gestures}"
+}
+
+/// Chooses a line, and shows the frame that it is in.
+fn Editor.choose(mut e: Editor, n: u64) {
+    e.doc.choose(n)
+    e.follow()
+}
+fn Editor.follow(mut e: Editor) {
+    e.dressed = false
+    e.doc.rest()
+    let n = e.doc.main
+    let l = e.doc.line(n)
+    if n > 0 { e.home = e.plan.spot(n) }
+    if l.name() == "move" || l.name() == "frame" { e.go_to(l.number(1)) } else if n > 0 && !e.is_playing {
+        let s = e.plan.spot(n)
+        if s.define.is_empty() && (e.stage.shape.parts.any({ p => p.name == s.part && !p.cels.is_empty() }) || s.part.is_empty() && !e.stage.shape.cels.is_empty()) { if e.cel_at(s.part) != s.cel { e.frame = s.cel.to_f32() } }
+    }
+    if n > 0 { for row in e.plan.entries { if row.n < n && row.last >= n { let _ = e.folded.remove(row.n) } } }
+}
+/// Which frame of voxels a part has now.
+fn Editor.cel_at(e: Editor, part: str) -> i32 {
+    let out: i32 = 0
+    let cels = if e.stage.shape.part(part) is .Some(i) { e.stage.shape.parts[i].cels.view_of() } else { e.stage.shape.cels.view_of() }
+    for c in cels { if c.at.to_f32() <= e.frame { out = c.at } }
+    out
+}
+fn Editor.go_to(mut e: Editor, frame: f32) {
+    e.is_playing = false
+    e.frame = frame.clamp(0.0, (e.stage.shape.length - 1).to_f32().max(0.0))
+    if e.stage.shape.length > 1 || frame > 0.0 { e.has_time = true }
+}
+
+/// Puts new lines where a spot ends, and chooses them.
+fn Editor.add(mut e: Editor, what: str, spot: Spot, texts: [str], gesture: str = "") {
+    let at = e.plan.end_of(spot)
+    // What is indented stays so.
+    let before = if at > 0 { e.doc.lines[at - 1].clone() } else { "" }
+    let indent = before[..before.len() - before.trim_start().len()].clone()
+    e.doc.begin(what, gesture)
+    e.doc.insert(at, ["$indent$x" for x in texts])
+    e.planned = 0
+    e.dressed = false
+}
+/// Changes a line. All changes with the same gesture are one.
+fn Editor.change(mut e: Editor, what: str, n: u64, l: Line, gesture: str = "") {
+    e.doc.begin(what, gesture)
+    e.doc.set(n, l)
+}
+
+/// The material for what is new. There is always one.
+fn Editor.stuff(mut e: Editor) -> str {
+    let colors = e.plan.colors()
+    for one in e.material.split("|") { if !colors.any({ c => c.1 == one }) { e.material = "" } }
+    if e.material.is_empty() {
+        if colors.is_empty() {
+            e.doc.begin("a first color")
+            e.doc.insert(0, ["color stone 8F98A3"])
+            e.planned = 0
+            e.replan()
+            e.material = "stone"
+        } else { e.material = colors[0].1.clone() }
+    }
+    e.material.clone()
+}
+
+fn Editor.replan(mut e: Editor) {
+    if e.planned == e.doc.version { return }
+    e.planned = e.doc.version
+    e.plan = plan_of(e.doc.lines)
+    if !e.focus.is_empty() && !e.plan.pieces().any({ p => p.1 == e.focus }) { e.focus = "" }
+}
+
+/// Sees whether the file was opened, or became another one.
+priv fn Editor.look_at_file(mut e: Editor, mut d: bve.app.Desk) {
+    if !d.dropped.is_empty() {
+        let path = std.mem.replace(mut d.dropped, "")
+        if path.ends_with(".sculpt") { e.open(path) } else { e.say("only a .sculpt can be edited here") }
+    }
+    if !d.trouble.is_empty() { e.say(std.mem.replace(mut d.trouble, "")) }
+    if !e.opening.is_empty() {
+        if e.doc.is_dirty() {
+            e.say("save this first, or undo what is not saved")
+            e.opening = ""
+            return
+        }
+        d.watch(e.opening)
+        let .Some(f) = d.file(e.opening) else { return }
+        if f.changes == 0 { return }
+        let (path, is_there, changes) = (e.opening.clone(), f.is_there, f.changes)
+        let text = std.text.from_utf8_lossy(f.bytes)
+        e.opening = ""
+        e.changes = changes
+        e.doc = Document.open(path, text)
+        e.doc.version = e.shown + 1
+        e.shown = 0
+        e.focus = ""
+        e.hidden = Set.new()
+        e.folded = Set.new()
+        e.stroke = Stroke.new()
+        e.frame = 0.0
+        e.asking = .Nothing
+        e.replan()
+        e.has_time = e.plan.entries.any({ x => x.line.name() == "move" || x.line.name() == "frame" })
+        e.home = Spot {}
+        e.sees_all_next = true
+        if !is_there { e.say("$path is new, and will be there once it is saved") }
+        return
+    }
+    if e.doc.path.is_empty() { return }
+    let .Some(f) = d.file(e.doc.path) else { return }
+    if f.changes == e.changes { return }
+    e.changes = f.changes
+    if !f.is_there {
+        e.say("the file is gone: saving writes it again")
+        e.doc.saved = ""
+        return
+    }
+    let text = std.text.from_utf8_lossy(f.bytes)
+    e.learn("", { x => x.doc.take(text) })
+}
+/// Has the text become another one by what others wrote, and shows what is new in it.
+fn Editor.learn(mut e: Editor, said: str, f: (mut Editor) -> bool) {
+    let was = e.doc.lines.clone()
+    if !f(mut e) { return }
+    let new = new_lines(was, e.doc.lines)
+    e.fresh = Set.new()
+    for n in new { let _ = e.fresh.insert(n) }
+    e.glow = 1.0
+    // What is hidden or folded stays so, wherever it is now.
+    let (hidden, folded): (Set<u64>, Set<u64>) = (Set.new(), Set.new())
+    for (from, to) in moved_lines(was, e.doc.lines) {
+        if e.hidden.contains(from) { let _ = hidden.insert(to) }
+        if e.folded.contains(from) { let _ = folded.insert(to) }
+    }
+    e.hidden = hidden
+    e.folded = folded
+    e.planned = 0
+    e.dressed = false
+    let n = new.len()
+    e.say(if !said.is_empty() { said } else if n == 0 { "the file was changed: lines are gone" } else if n == 1 { "line ${new[0]} was changed in the file" } else { "$n lines were changed in the file" })
+}
+fn Editor.open(mut e: Editor, path: str) { e.opening = path.clone() }
+fn Editor.save(mut e: Editor, mut d: bve.app.Desk) {
+    if e.doc.path.is_empty() || e.doc.clash is .Some(_) { return }
+    d.write(e.doc.path, std.bytes.of_str(e.doc.text()))
+    e.doc.rest()
+}
+
+/// Makes the stage anew if the text or what it stamps is another one.
+priv fn Editor.rebuild(mut e: Editor, mut g: bve.app.Engine) {
+    if e.shelf.look(e.doc.path, e.doc.text(), mut g.desk) { e.shown = 0 }
+    // A large one is made once the mouse lets go.
+    let is_late = !e.gui.drag.is_empty() && e.gui.buttons[0] && e.stage.count > 60000
+    if e.shown != e.doc.version && !is_late {
+        e.shown = e.doc.version
+        let text = if e.focus.is_empty() { e.doc.text() } else { alone(e.doc.lines, e.plan, e.focus) }
+        e.stage.take(text, e.shelf.models.all, e.hidden, mut g.meshes)
+        e.dressed = false
+    }
+    if !e.dressed && !is_late {
+        e.dressed = true
+        let chosen: Set<u64> = Set.new()
+        for n in e.plan.whole(e.doc.chosen) { let _ = chosen.insert(n) }
+        e.stage.dress(chosen, e.fresh, mut g.meshes)
+    }
+}
+/// To be called when something is hidden, or a definition opened.
+fn Editor.redo_stage(mut e: Editor) { e.shown = 0 }
+
+fn Editor.left(e: Editor) -> f32 { if e.has_source { e.text } else { e.tree } }
+/// The part of the picture that shows the sculpture.
+fn Editor.view(e: Editor) -> bve.gui.Area {
+    let bottom = if e.has_time { e.time_height() } else { 0.0 }
+    bve.gui.Area { x: e.left(), y: TOP, w: (e.gui.width - e.left() - e.right).max(50.0), h: (e.gui.height - TOP - bottom).max(50.0) }
+}
+/// The bar at the top.
+const TOP: f32 = 42.0
+/// The part of the view that no tools are over: what is looked at is in its middle.
+fn Editor.clear_view(e: Editor) -> bve.gui.Area {
+    let out = e.view()
+    let _ = out.cut_bottom(52.0)
+    out
+}
+fn Editor.camera(e: Editor) -> bve.render.Camera { e.eye.camera(e.clear_view(), e.gui.width, e.gui.height) }
+
+impl bve.app.Game for Editor {
+    fn take(mut e: Editor, mut g: bve.app.Engine, path: str, bytes: [u8]) -> str { "" }
+
+    fn step(mut e: Editor, mut g: bve.app.Engine) {
+        e.gui.clip = g.desk.clipboard.clone()
+        e.gui.take(g.desk.devices, g.desk.width, g.desk.height, bve.app.DT)
+        if g.desk.is_closing {
+            g.desk.is_closing = false
+            e.asking = .Close
+        }
+        e.look_at_file(mut g.desk)
+        e.replan()
+        if e.stage.shape.length > 1 && e.is_playing {
+            let n = e.stage.shape.length.to_f32()
+            e.frame += e.stage.shape.rate * bve.app.DT
+            if e.frame >= n { e.frame -= n }
+        }
+        e.glow = (e.glow - bve.app.DT / 2.5).max(0.0)
+        if e.glow == 0.0 && e.fresh.len() > 0 {
+            e.fresh = Set.new()
+            e.dressed = false
+        }
+        e.said_for -= bve.app.DT
+        if e.closes && !e.doc.is_dirty() { e.is_over = true }
+
+        if !e.doc.path.is_empty() {
+            e.keys(mut g.desk)
+            e.show_view(mut g.desk)
+            e.replan()
+            e.show_left()
+            e.replan()
+            e.show_right()
+            e.replan()
+            if e.has_time { e.show_time() }
+            e.replan()
+            e.show_top(mut g.desk)
+        } else { e.gui.fill(bve.gui.Area { w: e.gui.width, h: e.gui.height }, bve.gui.NIGHT) }
+        e.show_asking(mut g.desk)
+        e.show_said()
+        e.replan()
+        e.ui.clear()
+        e.gui.show(mut e.ui)
+        if e.gui.has_copied { g.desk.copy_text(e.gui.clip) }
+        g.desk.writes = !e.gui.field.is_empty()
+        g.desk.cursor = e.gui.cursor
+        e.gui.settle()
+        e.rebuild(mut g)
+        if e.sees_all_next && !e.doc.path.is_empty() && e.shown == e.doc.version {
+            e.sees_all_next = false
+            let (low, high) = e.stage.whole(e.frame)
+            let view = e.clear_view()
+            e.eye.frame(low, high, view, e.gui.height)
+        }
+        g.desk.title = if e.doc.path.is_empty() { "" } else { "${std.path.file_name(e.doc.path) ?? e.doc.path}${if e.doc.is_dirty() { " *" } else { "" }} - sculpt" }
+    }
+
+    fn draw(e: Editor, g: bve.app.Engine, mut s: bve.render.Scene, between: f32) {
+        s.camera = e.camera()
+        s.look = if e.has_sun { bve.render.Look {} } else { studio() }
+        if e.has_grid && !e.doc.path.is_empty() { draw_floor(mut s, e.eye) }
+        e.stage.draw(mut s, e.frame, e.glow)
+        e.draw_strokes(mut s)
+        s.ui.add(e.ui)
+    }
+
+    fn wishes(e: Editor) -> bve.app.Wishes { bve.app.Wishes { is_over: e.is_over, stays: !e.is_over && e.doc.is_dirty() } }
+
+    fn orders(e: Editor) -> Vec<str> { ["open \"PATH\"", "choose LINE", "tool \"NAME\"", "look YAW PITCH [FAR]", "frame N", "source on|off", "time on|off", "answer reload|keep|merge"] }
+    fn tell(mut e: Editor, mut g: bve.app.Engine, o: bve.app.Order) -> str {
+        match o.name {
+            "open" => e.open(o.words[0]),
+            "choose" => e.choose(o.number(0).to_u64()),
+            "tool" => {
+                for t in tools() { if t.name.lower().starts_with(o.words[0].lower()) { e.tool = t.tool; return "" } }
+                return "there is no such tool"
+            }
+            "look" => {
+                e.eye.yaw = o.number(0) * 0.017453292
+                e.eye.pitch = o.number(1) * 0.017453292
+                if o.numbers.len() > 2 { e.eye.far = o.number(2) }
+            }
+            "frame" => e.go_to(o.number(0)),
+            "source" => e.has_source = o.words[0] == "on",
+            "time" => e.has_time = o.words[0] == "on",
+            "answer" => e.answer(match o.words[0] { "reload" => .Reload, "keep" => .Keep, _ => .Merge }),
+            _ => (),
+        }
+        ""
+    }
+    fn facts(e: Editor, g: bve.app.Engine, mut f: bve.app.Facts) {
+        f.word("file", e.doc.path)
+        f.whether("is_dirty", e.doc.is_dirty())
+        f.number("lines", e.doc.lines.len().to_f32())
+        f.number("faults", e.stage.trace.faults.len().to_f32())
+        f.number("voxels", e.stage.count.to_f32())
+        f.number("chosen", e.doc.main.to_f32())
+        f.word("line", std.text.join(e.main().words_all(), "_"))
+        f.word("clash", if e.doc.clash is .Some(c) { if c.merged is .Some(_) { "merges" } else { "overlaps" } } else { "none" })
+        f.word("asking", match e.asking { .Nothing => "nothing", .Close => "close", .Open => "open", .Help => "help" })
+        f.number("frame", e.frame)
+        f.word("undo", e.doc.can_undo().replace(" ", "_"))
+        f.word("focus", if e.focus.is_empty() { "none" } else { e.focus })
+        f.word("copied", std.text.join(g.desk.clipboard.split(" "), "_"))
+        f.word("field", e.gui.field)
+    }
+}
+
+/// What the program is to `bve.app`. It has no files of its own.
+pub fn setup() -> bve.app.Setup { bve.app.Setup { title: "sculpt", actions: [] } }
+
+/// An even light on a dark ground, to see shapes and colors as they are.
+priv fn studio() -> bve.render.Look {
+    let gray = math.Vec3.new(0.030, 0.035, 0.045)
+    bve.render.Look {
+        sky_high: math.Vec3.new(0.045, 0.052, 0.068), sky_low: gray, mist: gray, sun_size: 0.0, sun_color: math.Vec3.new(1.25, 1.2, 1.1), sun: math.Vec3.new(0.45, 0.78, 0.43).normalize_or_zero(), ambient: 5.0,
+        air: 0.0, mist_height: -9999.0, vignette: 0.0, bloom: 0.35, grain: 0.02, ground_grain: 0.02, shadow_reach: math.Vec3.new(30.0, 90.0, 400.0),
+        outline_color: math.Vec3.new(0.35, 0.65, 1.6), water_foam: 0.0,
+    }
+}

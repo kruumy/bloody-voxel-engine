@@ -37,10 +37,16 @@ jobs:
             blood build $demo.dev.main -o examples/$demo/run --dev
             examples/$demo/run pack $demo.wasm site/play/$demo
           done
+      - name: Put the editor into it, with something to open
+        run: |
+          blood build bve.editor.main -o editor.wasm --target wasm32-unknown-unknown
+          blood build bve.editor.main -o sculpt --dev
+          ./sculpt pack editor.wasm site/play/editor
+          cp examples/flood/data/island.sculpt examples/lanterns/data/cathedral.sculpt pkg/editor/check/lantern.sculpt site/play/editor
       - name: Put the licenses of all that is in them beside them
         run: |
           blood=$(dirname "$(command -v blood)") bgpu=vendor/bgpu
-          tail -n +1 LICENSE $bgpu/{LICENSE,THIRD-PARTY-NOTICES.md,pkg/bgpu-gl/gen/LICENSE-APACHE} "$blood"/{LICENSE,THIRD-PARTY-NOTICES.md,UNICODE-LICENSE.txt} site/fonts/LICENSE > site/licenses.txt
+          tail -n +1 LICENSE $bgpu/{LICENSE,THIRD-PARTY-NOTICES.md,pkg/bgpu-gl/gen/LICENSE-APACHE} "$blood"/{LICENSE,THIRD-PARTY-NOTICES.md,UNICODE-LICENSE.txt} site/fonts/LICENSE pkg/render/fonts/LICENSE-* > site/licenses.txt
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site

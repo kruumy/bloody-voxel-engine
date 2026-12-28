@@ -15,6 +15,10 @@ GIVEN(int, bve_page_files, void)
 GIVEN(int, bve_page_kept, const void *, size)
 GIVEN(void, bve_page_take, void *, size)
 GIVEN(int, bve_page_keep, const void *, size, const void *, size)
+GIVEN(int, bve_page_look, const void *, size)
+GIVEN(int, bve_page_write, const void *, size, const void *, size)
+GIVEN(int, bve_page_list, void)
+GIVEN(void, bve_page_pick, const void *, size)
 
 // Blood's own clock asks for these.
 GIVEN(int, __wasi_clock_time_get, int, u64, u64 *)
@@ -45,6 +49,13 @@ GIVEN(int, SDL_SetWindowRelativeMouseMode, handle, int)
 GIVEN(void, SDL_WarpMouseInWindow, handle, float, float)
 GIVEN(int, SDL_ShowCursor, void)
 GIVEN(int, SDL_HideCursor, void)
+GIVEN(u64, SDL_CreateSystemCursor, int)
+GIVEN(int, SDL_SetCursor, u64)
+GIVEN(int, SDL_SetWindowTitle, handle, const void *)
+GIVEN(int, SDL_StartTextInput, handle)
+GIVEN(int, SDL_StopTextInput, handle)
+GIVEN(int, SDL_SetClipboardText, const void *)
+GIVEN(u64, SDL_GetClipboardText, void)
 GIVEN(handle, SDL_OpenGamepad, u32)
 GIVEN(void, SDL_CloseGamepad, handle)
 GIVEN(int, SDL_GetGamepadButton, handle, int)
@@ -56,6 +67,12 @@ GIVEN(int, SDL_ResumeAudioStreamDevice, handle)
 GIVEN(int, SDL_GetAudioStreamQueued, handle)
 GIVEN(int, SDL_PutAudioStreamData, handle, const void *, int)
 const char *SDL_GetError(void) { return "the browser would not do it"; }
+u64 SDL_strlcpy(char *to, u64 from, u64 room) {
+    const char *text = (const char *)(size)from;
+    u64 n = __builtin_strlen(text), much = n < room ? n : room - 1;
+    if (room) { __builtin_memcpy(to, text, much); to[much] = 0; }
+    return n;
+}
 
 // `bgpu-hal/web/js.blood`
 GIVEN(u32, bgpu_web_adapter, u32, const void *, size, void *, size, const void *, size, void *, size, void *, size)
@@ -84,6 +101,10 @@ void *calloc(size, size);
 void free(void *);
 void *bgpu_web_alloc(u32 n) { return calloc(n, 1); }
 void bgpu_web_free(void *at) { free(at); }
+void SDL_free(u64 at) { free((void *)(size)at); }
+// These are for `page.js`, which gives texts to the program.
+__attribute__((export_name("bve_page_alloc"))) void *bve_page_alloc(size n) { return calloc(n, 1); }
+__attribute__((export_name("bve_page_free"))) void bve_page_free(void *at) { free(at); }
 void bgpu_web_copy(void *to, const void *from, u32 n) { __builtin_memmove(to, from, n); }
 void bgpu_web_fill(void *at, u32 value, u32 n) { __builtin_memset(at, value, n); }
 

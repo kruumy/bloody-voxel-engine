@@ -1,0 +1,415 @@
+/// The panel at the left: all lines that say something, as a tree, or the text itself.
+namespace bve.editor
+
+fn icon_of(name: str) -> bve.render.Icon {
+    match name {
+        "box" => bve.render.Icon.BOX, "ball" => bve.render.Icon.BALL, "cone" => bve.render.Icon.CONE, "line" | "bridge" | "ramp" | "trail" => bve.render.Icon.LINE,
+        "hill" => bve.render.Icon.HILL, "island" => bve.render.Icon.WORLD, "stream" => bve.render.Icon.WATER, "copy" => bve.render.Icon.COPY, "stamp" | "strew" => bve.render.Icon.STAMP,
+        "part" => bve.render.Icon.PART, "frame" => bve.render.Icon.FRAME, "move" => bve.render.Icon.KEY, "loop" => bve.render.Icon.LOOP, "snap" => bve.render.Icon.GRID,
+        "mirror" => bve.render.Icon.MIRROR, "mark" => bve.render.Icon.MARK, "define" => bve.render.Icon.FOLDER, "model" => bve.render.Icon.FILE, "color" => bve.render.Icon.COLOR,
+        _ => bve.render.Icon.NOTE,
+    }
+}
+
+/// What can be begun with a line of its own, and how that is written.
+priv const NEW: [(str, str); 12] = [
+    ("Part", "part NAME - 0 0 0"), ("Frame of voxels", "frame FRAME"), ("Move at this frame", "move"), ("Piece to stamp", "define NAME"), ("Model from a file", "model NAME data/NAME.sculpt"),
+    ("Pieces strewn", "strew PIECE 12 0 0 16 16 1"), ("Bridge", "bridge -8 0 0.5 8 0 0.5 2 3 MAT MAT"), ("Ramp", "ramp 0 0 0 8 4 0 3 MAT"), ("Trail", "trail -8 0 8 0 1.5 MAT"),
+    ("Mirror from here on", "mirror on"), ("Color", "color NAME 8F98A3"), ("Note", "// "),
+]
+/// What can be done with a line.
+priv const DEEDS: [(str, str); 9] = [
+    ("Copy where it is", "C"), ("Edit as text", "Enter"), ("Hide or show", "H"), ("Turn into voxels", "X"), ("Double", "Ctrl+D"), ("Earlier", "Alt+Up"), ("Later", "Alt+Down"), ("New line below", "N"), ("Delete", "Del"),
+]
+
+fn Editor.show_left(mut e: Editor) {
+    let a = bve.gui.Area { x: 0.0, y: TOP, w: e.left(), h: e.gui.height - TOP - if e.has_time { e.time_height() } else { 0.0 } }
+    e.gui.fill(a, bve.gui.PANEL)
+    let wide = (e.left() + e.gui.splitter("left edge", bve.gui.Area { x: a.right() - 3.0, w: 6.0, ..a })).clamp(180.0, (e.gui.width * 0.5).max(180.0))
+    if e.has_source { e.text = wide } else { e.tree = wide }
+    let body = a.within(8.0, 8.0)
+    let head = body.cut_top(28.0, 8.0)
+    let adds = head.cut_right(28.0, 0.0)
+    let source = head.cut_right(28.0, 2.0)
+    e.gui.sought(head.within(0.0, 1.0), "find", mut e.find, if e.has_source { "Find in the text" } else { "Find" })
+    if e.gui.pick(source, bve.render.Icon.SOURCE, "The text itself  U", e.has_source) { e.has_source = !e.has_source }
+    if e.gui.pick(adds, bve.render.Icon.PLUS, "Something new", e.gui.menu == "new") { e.gui.menu = if e.gui.menu == "new" { "" } else { "new" } }
+    if e.has_source { e.show_source(body) } else { e.show_tree(body) }
+    if e.gui.menu == "new" {
+        if e.gui.list(bve.gui.Area { x: adds.x, y: adds.bottom() + 4.0, w: 180.0 }, "new", [n.0.clone() for n in NEW]) is .Some(i) { e.begin_new(NEW[i].0, NEW[i].1) }
+    }
+    if e.gui.menu == "deeds" {
+        let at = e.menu_at
+        if e.gui.list(bve.gui.Area { x: at.x, y: at.y, w: 170.0 }, "deeds", [d.0.clone() for d in DEEDS]) is .Some(i) { e.do_with_lines(DEEDS[i].0) }
+    }
+}
+
+/// A name that nothing else has.
+fn Editor.free_name(e: Editor, like: str, taken: [(u64, str)]) -> str {
+    let (out, i) = (like.clone(), 2u64)
+    while taken.any({ t => t.1 == out }) {
+        out = "$like$i"
+        i += 1
+    }
+    out
+}
+priv fn Editor.begin_new(mut e: Editor, what: str, line: str) {
+    if what.starts_with("Move") {
+        e.add_key()
+        return
+    }
+    if what == "Piece to stamp" {
+        let name = e.free_name("piece", e.plan.pieces())
+        let m = e.stuff()
+        e.add("a new piece", Spot {}, ["define $name", "box 0 0 0  2 2 2  $m", "end"])
+        e.replan()
+        e.enter(name)
+        return
+    }
+    if line.contains("PIECE") && e.plan.pieces().is_empty() {
+        e.say("define a piece first")
+        return
+    }
+    let name = match what { "Part" => e.free_name("part", e.plan.parts()), "Color" => e.free_name("color", e.plan.colors()), _ => e.free_name("model", e.plan.pieces()) }
+    let m = if line.contains("MAT") { e.stuff() } else { "" }
+    let frame = "${e.frame.round().to_i32()}"
+    let text = line.replace("NAME", name).replace("PIECE", if e.plan.pieces().is_empty() { "" } else { e.plan.pieces()[0].1.clone() }).replace("FRAME", if frame == "0" { "1" } else { frame }).replace("MAT", m)
+    let at = e.doc.main
+    if what == "Note" || what.starts_with("Mirror") {
+        e.doc.begin("a new line")
+        e.doc.insert(if at == 0 { e.doc.lines.len() } else { at }, [text])
+    } else {
+        let spot = if what == "Color" || what.starts_with("Model") { Spot {} } else if what == "Part" { Spot { part: "?" } } else { e.spot() }
+        if what == "Part" {
+            e.doc.begin("a new part")
+            e.doc.insert(e.doc.lines.len(), [text])
+        } else { e.add("a new line", spot, [text]) }
+    }
+    e.replan()
+    e.follow()
+    if what == "Color" { e.tint_of(name) } else if what == "Note" { e.edit_line(e.doc.main) }
+}
+
+/// Begins to write a line itself.
+fn Editor.edit_line(mut e: Editor, n: u64) {
+    if n == 0 { return }
+    let text = e.bare(n)
+    e.gui.write_in("line $n", text)
+}
+/// A line without what it begins and ends with.
+fn Editor.bare(e: Editor, n: u64) -> str { e.doc.lines[n - 1].trim() }
+/// A line once it was written.
+priv fn Editor.take_text(mut e: Editor, n: u64, text: str) {
+    let was = e.doc.lines[n - 1].clone()
+    let indent = if was.trim().is_empty() { "" } else { was[..was.len() - was.trim_start().len()].clone() }
+    e.change("a line of text", n, Line.of("$indent$text${e.doc.end_of_line(n)}"))
+    e.doc.rest()
+}
+
+/// Does one of [[DEEDS]] with all lines that are chosen.
+fn Editor.do_with_lines(mut e: Editor, what: str) {
+    let n = e.doc.main
+    if n == 0 { return }
+    let all = e.plan.whole(e.doc.chosen)
+    match what {
+        "Copy where it is" => {
+            let name = std.path.file_name(e.doc.path) ?? e.doc.path
+            let text = std.text.join(["$name:$x ${e.bare(x)}" for x in e.doc.chosen], "\n")
+            e.gui.keep(text)
+            e.say("copied $text")
+        }
+        "Edit as text" => e.edit_line(n),
+        "Hide or show" => {
+            let is_hidden = e.hidden.contains(n)
+            for x in all { if is_hidden { let _ = e.hidden.remove(x) } else if e.doc.line(x).is_shape() || ["stamp", "strew"].to_vec().contains(e.doc.line(x).name()) { let _ = e.hidden.insert(x) } }
+            if !is_hidden { let _ = e.hidden.insert(n) }
+            e.redo_stage()
+        }
+        "Turn into voxels" => e.rasterize(),
+        "Double" => {
+            let texts = [e.doc.lines[x - 1].trim_end() for x in all]
+            e.doc.begin("a double")
+            e.doc.insert(all[all.len() - 1], texts)
+        }
+        "Earlier" => if all[0] > 1 {
+            e.doc.begin("another order")
+            e.doc.carry(all, all[0] - 2)
+        },
+        "Later" => if all[all.len() - 1] < e.doc.lines.len() {
+            e.doc.begin("another order")
+            e.doc.carry(all, all[all.len() - 1] + 1)
+        },
+        "New line below" => {
+            e.doc.begin("a new line")
+            e.doc.insert(n, [""])
+            e.has_source = true
+            e.edit_line(e.doc.main)
+        }
+        "Delete" => {
+            e.doc.begin("what was deleted")
+            e.doc.remove(all)
+            e.say(if all.len() == 1 { "a line was deleted" } else { "${all.len()} lines were deleted" })
+        }
+        _ => (),
+    }
+    // Numbers of lines are others now.
+    if !(what == "Hide or show" || what == "Copy where it is" || what == "Edit as text") { e.hidden = Set.new() }
+    e.dressed = false
+}
+
+/// Takes shapes apart into boxes that make the same voxels, so that each of them can be changed.
+fn Editor.rasterize(mut e: Editor) {
+    let lines = [n for n in e.doc.chosen if e.doc.line(n).is_shape() || e.doc.line(n).name() == "stamp"]
+    if lines.is_empty() {
+        e.say("choose a shape first")
+        return
+    }
+    let text = if e.focus.is_empty() { e.doc.text() } else { alone(e.doc.lines, e.plan, e.focus) }
+    let gesture = e.gesture()
+    let made: u64 = 0
+    // From the last on, for each changes the numbers of those below.
+    for k in 0..lines.len() {
+        let n = lines[lines.len() - 1 - k]
+        if e.plan.spot(n).define != e.focus { continue }
+        let boxes = boxes_of(text, n, e.shelf.models.all)
+        let is_mirrored = e.focus.is_empty() && e.plan.is_mirrored(n)
+        let old = e.doc.lines[n - 1].clone()
+        let indent = old[..old.len() - old.trim_start().len()].clone()
+        let new: Vec<str> = ["$indent// voxels of: ${old.trim()}"]
+        // Both sides are there already.
+        if is_mirrored { new.push("${indent}mirror off") }
+        for b in boxes { new.push("$indent$b") }
+        if is_mirrored { new.push("${indent}mirror on") }
+        e.doc.begin("shapes as voxels", gesture)
+        e.doc.remove([n])
+        e.doc.insert(n - 1, new)
+        made += boxes.len()
+    }
+    e.doc.rest()
+    e.say("$made boxes make the same now")
+}
+
+/// Drags rows to elsewhere, and begins what a click on one does.
+priv fn Editor.row_mouse(mut e: Editor, n: u64, row: bve.gui.Area) {
+    if e.gui.takes_click(row, 1) {
+        if !e.doc.is_chosen(n) { e.choose(n) }
+        e.gui.menu = "deeds"
+        e.menu_at = bve.gui.Area { x: e.gui.x, y: e.gui.y }
+        return
+    }
+    let is_twice = e.gui.is_twice && e.gui.is_over(row)
+    let is_clicked = e.gui.is_over(row) && e.gui.clicked[0]
+    let _ = e.gui.holds_on("row $n", row)
+    if is_clicked {
+        if is_twice {
+            e.gui.drag = ""
+            if e.has_source || !e.open_piece(n) { e.edit_line(n) }
+        } else if e.gui.shift { e.doc.choose_to(n) } else if e.gui.ctrl { e.doc.toggle(n) } else if !e.doc.is_chosen(n) { e.choose(n) }
+        e.dressed = false
+    }
+    if e.gui.let_go("row $n", false) && !e.gui.shift && !e.gui.ctrl { e.choose(n) }
+    if e.gui.drag == "row $n" && e.gui.pulled() != (0.0, 0.0) {
+        e.carried = n
+        e.gui.cursor = .Move
+    }
+}
+/// Where a dragged row would go is a line between two others.
+priv fn Editor.carry_here(mut e: Editor, a: bve.gui.Area, row: bve.gui.Area, before: u64, after: u64) {
+    if e.carried == 0 || !row.has(e.gui.x, e.gui.y) || !a.has(e.gui.x, e.gui.y) { return }
+    let is_upper = e.gui.y < row.y + row.h * 0.5
+    e.carried_to = .Some(if is_upper { before } else { after })
+    e.gui.fill(bve.gui.Area { y: if is_upper { row.y - 1.0 } else { row.bottom() - 1.0 }, h: 2.0, ..row }, bve.gui.BLUE)
+}
+priv fn Editor.settle_carry(mut e: Editor) {
+    if e.carried == 0 || e.gui.buttons[0] { return }
+    let to = std.mem.replace(mut e.carried_to, .None)
+    e.carried = 0
+    let .Some(after) = to else { return }
+    let all = e.plan.whole(e.doc.chosen)
+    if all.contains(after) || all.is_empty() { return }
+    e.doc.begin("another order")
+    e.doc.carry(all, after)
+    e.hidden = Set.new()
+    e.dressed = false
+}
+/// What is wrong with a line, or nothing.
+fn Editor.fault_of(e: Editor, n: u64) -> str {
+    for f in e.stage.trace.faults { if f.line == n { return f.message.clone() } }
+    let l = e.doc.line(n)
+    if l.name() == "model" { return e.shelf.troubles.lookup_str(l.word(2)) ?? "" }
+    ""
+}
+
+priv fn Editor.show_tree(mut e: Editor, a: bve.gui.Area) {
+    let what = e.find.lower()
+    // What is folded hides what belongs to it.
+    let (rows, skip): (Vec<u64>, u64) = ([], 0)
+    for i in 0..e.plan.entries.len() {
+        let x = e.plan.entries[i].clone()
+        if !what.is_empty() {
+            if x.line.text.lower().contains(what) { rows.push(i) }
+            continue
+        }
+        if x.n <= skip || x.line.name() == "color" { continue }
+        if !e.focus.is_empty() && x.spot.define != e.focus { continue }
+        rows.push(i)
+        if e.folded.contains(x.n) != (x.line.name() == "define" && e.focus.is_empty()) { skip = x.last }
+    }
+    let body = a
+    if !e.focus.is_empty() {
+        if e.gui.button(body.cut_top(26.0, 6.0), "Back from ${e.focus}", icon: .Some(bve.render.Icon.FIRST)) { e.enter("") }
+    } else if what.is_empty() {
+        let top = body.cut_top(24.0, 2.0)
+        let is_home = e.doc.main == 0 && e.home.part.is_empty()
+        if is_home { e.gui.fill(top, bve.gui.RAISED, 5.0) } else if e.gui.is_over(top) { e.gui.fill(top, math.Vec4 { w: 0.5, ..bve.gui.RAISED }, 5.0) }
+        let inner = top.within(6.0, 0.0)
+        e.gui.icon(inner.cut_left(16.0, 6.0), bve.render.Icon.WORLD, bve.gui.FAINT)
+        e.gui.label(inner, "The whole", color: bve.gui.FAINT)
+        if e.gui.takes_click(top) {
+            e.choose(0)
+            e.home = Spot {}
+        }
+    }
+    let high = rows.len().to_f32() * 24.0 + 40.0
+    e.reveal_line(rows, body.h)
+    let y = body.y - e.gui.scroll("tree", body, high)
+    e.gui.look_through(.Some(body))
+    for k in 0..rows.len() {
+        let row = bve.gui.Area { x: body.x, y: y + k.to_f32() * 24.0, w: body.w - 8.0, h: 24.0 }
+        if row.bottom() < body.y || row.y > body.bottom() { continue }
+        let x = e.plan.entries[rows[k]].clone()
+        let (n, line, depth, is_open, last) = (x.n, x.line.clone(), x.depth, x.is_open(), x.last)
+        e.show_row(row, n, line, if what.is_empty() { depth } else { 0 }, is_open)
+        e.carry_here(body, row, n - 1, if is_open && e.folded.contains(n) { last } else { n })
+    }
+    if rows.is_empty() { let _ = e.gui.paragraph(body.within(6.0, 10.0), if what.is_empty() { "Nothing yet. Take a shape from the tools below the view, and drag in the view to draw it." } else { "Nothing has that in it." }, bve.gui.DIM) }
+    e.gui.look_through(.None)
+    if e.gui.is_over(bve.gui.Area { y: y + high - 40.0, h: 40.0, ..body }) && e.gui.takes_click(body) { e.choose(0) }
+    e.settle_carry()
+}
+priv fn Editor.reveal_line(mut e: Editor, rows: [u64], seen: f32) {
+    if e.revealed == e.doc.main { return }
+    e.revealed = e.doc.main
+    for k in 0..rows.len() { if e.plan.entries[rows[k]].n == e.doc.main { e.gui.reveal("tree", k.to_f32() * 24.0, 24.0, seen) } }
+}
+
+priv fn Editor.show_row(mut e: Editor, row: bve.gui.Area, n: u64, l: Line, depth: u64, is_open: bool) {
+    let is_chosen = e.doc.is_chosen(n)
+    let is_over = e.gui.is_over(row)
+    let is_new = e.fresh.contains(n)
+    if is_chosen { e.gui.fill(row, bve.gui.CHOSEN, 5.0) } else if is_over { e.gui.fill(row, bve.gui.RAISED, 5.0) }
+    if is_new { e.gui.fill(row, math.Vec4 { w: e.glow * 0.35, ..bve.gui.GOLD }, 5.0) }
+    let inner = row.within(4.0, 0.0)
+    let _ = inner.cut_left(depth.to_f32() * 14.0)
+    let id = "line $n"
+    if e.gui.field == id {
+        let now = e.bare(n)
+        e.gui.fill(inner.within(0.0, 1.0), bve.gui.SUNK, 4.0)
+        if e.gui.written(inner.within(4.0, 0.0), id, now, face: .Mono) is .Some(text) { e.take_text(n, text) }
+        return
+    }
+    let now = e.bare(n)
+    if e.gui.written(inner, id, now) is .Some(text) { e.take_text(n, text) }
+    let fold = inner.cut_left(14.0, 2.0)
+    if is_open {
+        let is_folded = e.folded.contains(n) != (l.name() == "define" && e.focus.is_empty())
+        if e.gui.pick(fold, if is_folded { bve.render.Icon.RIGHT } else { bve.render.Icon.DOWN }, "") { if e.folded.contains(n) { let _ = e.folded.remove(n) } else { let _ = e.folded.insert(n) } }
+    }
+    let is_hidden = e.hidden.contains(n)
+    let fault = e.fault_of(n)
+    let color = if !fault.is_empty() { bve.gui.RED } else if is_hidden { bve.gui.DIM } else if is_chosen { bve.gui.INK } else { bve.gui.FAINT }
+    e.gui.icon(inner.cut_left(16.0, 6.0), if fault.is_empty() { icon_of(l.name()) } else { bve.render.Icon.WARNING }, color)
+    if !fault.is_empty() { e.gui.hint(row, "line $n: $fault") }
+    let can_hide = is_open || l.is_shape() || l.name() == "stamp" || l.name() == "strew"
+    if can_hide && (is_over || is_hidden) {
+        if e.gui.pick(inner.cut_right(20.0, 2.0), if is_hidden { bve.render.Icon.HIDDEN } else { bve.render.Icon.EYE }, "Hide  H") {
+            let (chosen, main) = (e.doc.chosen.clone(), e.doc.main)
+            e.doc.choose(n)
+            e.do_with_lines("Hide or show")
+            e.doc.chosen = chosen
+            e.doc.main = main
+            return
+        }
+    }
+    // The colors that it is made of.
+    for (g, at) in l.groups() { if g.kind is .Material { e.show_swatch(inner.cut_right(14.0, 3.0), l.word(at)) } }
+    let mode = l.mode()
+    if !mode.is_empty() {
+        let w = e.gui.wide(mode, bve.gui.SMALL)
+        e.gui.label(inner.cut_left(w, 5.0), mode, color: if mode == "carve" { bve.gui.RED } else { bve.gui.GOLD }, size: bve.gui.SMALL)
+    }
+    let is_named = ["part", "define", "model", "mark", "stamp", "strew"].to_vec().contains(l.name())
+    let name = if is_named { l.word(1) } else { l.name() }
+    let w = e.gui.wide(name)
+    e.gui.label(inner.cut_left(w, 7.0), name, color: if is_open && !is_hidden { bve.gui.INK } else { color })
+    let more = if !l.note().is_empty() { l.note() } else if is_named { l.name() } else { std.text.join([l.word(i) for i in std.num.min(l.len(), if mode.is_empty() { 1 } else { 2 })..l.len()], " ") }
+    if inner.w > 20.0 { e.gui.label(inner, more, color: bve.gui.DIM, size: bve.gui.SMALL) }
+    e.row_mouse(n, row)
+}
+
+/// The text itself, by lines.
+priv fn Editor.show_source(mut e: Editor, a: bve.gui.Area) {
+    let what = e.find.lower()
+    let rows: Vec<u64> = [n for n in 1..e.doc.lines.len() + 1 if what.is_empty() || e.doc.lines[n - 1].lower().contains(what)]
+    let step: f32 = 19.0
+    let high = rows.len().to_f32() * step + 60.0
+    if e.revealed != e.doc.main {
+        e.revealed = e.doc.main
+        for k in 0..rows.len() { if rows[k] == e.doc.main { e.gui.reveal("text", k.to_f32() * step, step, a.h) } }
+    }
+    let top = e.gui.scroll("text", a, high)
+    let wide = e.gui.wide("${e.doc.lines.len()}", bve.gui.SMALL, .Mono) + 8.0
+    e.gui.look_through(.Some(a))
+    let from = (top / step).floor().max(0.0).to_u64()
+    for k in from..std.num.min(rows.len(), from + (a.h / step).ceil().to_u64() + 1) {
+        let n = rows[k]
+        let row = bve.gui.Area { x: a.x, y: a.y + k.to_f32() * step - top, w: a.w - 8.0, h: step }
+        let fault = e.fault_of(n)
+        if e.doc.is_chosen(n) { e.gui.fill(row, bve.gui.CHOSEN, 3.0) } else if e.gui.is_over(row) { e.gui.fill(row, bve.gui.RAISED, 3.0) }
+        if e.fresh.contains(n) { e.gui.fill(row, math.Vec4 { w: e.glow * 0.35, ..bve.gui.GOLD }, 3.0) }
+        let inner = row
+        let is_clash = if e.doc.clash is .Some(c) { c.lines.contains(n) } else { false }
+        e.gui.label(inner.cut_left(wide, 6.0), "$n", color: if !fault.is_empty() || is_clash { bve.gui.RED } else { bve.gui.DIM }, size: bve.gui.SMALL, face: .Mono, side: .Right)
+        let id = "line $n"
+        let now = e.bare(n)
+        if e.gui.written(inner, id, now, face: .Mono, size: 12.0) is .Some(text) {
+            e.take_text(n, text)
+            continue
+        }
+        if e.gui.field == id { continue }
+        if !fault.is_empty() { e.gui.hint(row, fault) }
+        e.show_words(inner, n)
+        e.row_mouse(n, row)
+        e.carry_here(a, row, n - 1, n)
+    }
+    e.gui.look_through(.None)
+    e.settle_carry()
+}
+/// A line in colors: what it does, what it is made of, and what it says about it.
+priv fn Editor.show_words(mut e: Editor, a: bve.gui.Area, n: u64) {
+    let text = e.doc.lines[n - 1].trim_end()
+    let l = Line.of(text)
+    let materials: Vec<u64> = [at for (g, at) in l.groups() if g.kind is .Material]
+    let one = e.gui.wide("0", 12.0, .Mono)
+    let (i, k): (u64, u64) = (0, 0)
+    let x = a.x
+    while i < text.len() && x < a.right() {
+        if text.byte(i) <= ' ' {
+            i += 1
+            x += one
+            continue
+        }
+        let is_note = text[i..].starts_with("//")
+        let to = i
+        while to < text.len() && (is_note || text.byte(to) > ' ') { to += 1 }
+        let word = text[i..to].clone()
+        let color = if is_note { bve.gui.DIM } else if k <= if l.mode().is_empty() { 0 } else { 1 } { bve.gui.BLUE } else if materials.contains(k) { bve.gui.GREEN } else if bve.gui.number_in(word, 0.0) is .Some(_) { bve.gui.INK } else { bve.gui.GOLD }
+        let shown = e.gui.fit(word, a.right() - x, 12.0, .Mono)
+        e.gui.write(x, a.y + 3.5, shown, color, 12.0, .Mono)
+        x += e.gui.wide(word, 12.0, .Mono)
+        i = to
+        k += 1
+    }
+    // A color is seen beside its number.
+    if l.name() == "color" && l.len() > 2 { e.show_swatch(bve.gui.Area { x: a.right() - 20.0, w: 16.0, ..a }, l.word(1)) }
+}

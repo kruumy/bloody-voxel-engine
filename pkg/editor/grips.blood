@@ -1,0 +1,116 @@
+/// What can be pulled of a shape in the view: its place along each axis, its ends, and its sides.
+namespace bve.editor
+
+/// What a grip changes: all places of the line, freely or along an axis, one of them, or a size.
+@derive(Copy, Eq) enum Grips { Free, Axis(u64), End(u64), Size { word: u64, axis: u64, sign: f32 } }
+@derive(Copy) struct Grip { at: math.Vec3, what: Grips }
+
+/// A grip that is held.
+struct Pull {
+    grip: Grips
+    /// What was chosen when it began, as it was.
+    lines: Vec<(u64, str)>
+    /// Where the space of the line is, where the grip was, and how far the mouse was along its axis.
+    space: math.Transform
+    at: math.Vec3
+    start: math.Vec3
+    gesture: str
+}
+
+/// The middle of what a line is about, in its own space.
+fn Line.middle(l: Line) -> Option<math.Vec3> {
+    let all = l.handles()
+    if all.is_empty() { return .None }
+    if l.name() == "box" { return .Some(l.point(all[0]).add(math.Vec3.new(l.number(l.skipped() + 4), l.number(l.skipped() + 5), l.number(l.skipped() + 6)).scale(0.5))) }
+    let sum = math.Vec3.ZERO
+    for h in all { sum = sum.add(l.point(h)) }
+    let out = sum.scale(1.0 / all.len().to_f32())
+    // The middle of the voxel that it is put on.
+    if l.name() == "stamp" { .Some(out.add(math.Vec3.new(0.5, 0.0, 0.5))) } else { .Some(out) }
+}
+
+priv fn sized(at: math.Vec3, word: u64, axis: u64, sign: f32) -> Grip { Grip { at, what: .Size { word, axis, sign } } }
+/// All grips of a line but those of its axes, in its own space. `ground` is how high something is that says no height.
+fn Line.grips(l: Line, ground: f32) -> Vec<Grip> {
+    let out: Vec<Grip> = []
+    let (k, all) = (l.skipped(), l.handles())
+    if all.len() > 1 { for i in 0..all.len() {
+        let p = l.point(all[i])
+        out.push(Grip { at: if all[i].y is .None { math.Vec3 { y: ground, ..p } } else { p }, what: .End(i) })
+    } }
+    let .Some(c) = l.middle() else { return out }
+    match l.name() {
+        "box" => for axis in 0..3u64 { for sign in [-1.0f32, 1.0] { out.push(sized(c.add(way_of(axis).scale(l.number(k + 4 + axis) * 0.5 * sign)), k + 4 + axis, axis, sign)) } },
+        "ball" => for axis in 0..3u64 { out.push(sized(c.add(way_of(axis).scale(l.number(k + 4 + axis))), k + 4 + axis, axis, 1.0)) },
+        "cone" => {
+            out.push(sized(c.add(math.Vec3.X.scale(l.number(k + 4))), k + 4, 0, 1.0))
+            out.push(sized(c.add(math.Vec3.new(l.number(k + 5), l.number(k + 6), 0.0)), k + 5, 0, 1.0))
+            out.push(sized(c.add(math.Vec3.Y.scale(l.number(k + 6))), k + 6, 1, 1.0))
+        }
+        "hill" | "island" => {
+            out.push(sized(c.add(math.Vec3.X.scale(l.number(k + 4))), k + 4, 0, 1.0))
+            out.push(sized(c.add(math.Vec3.Z.scale(l.number(k + 5))), k + 5, 2, 1.0))
+            let sign = if l.name() == "hill" { 1.0f32 } else { -1.0 }
+            out.push(sized(c.add(math.Vec3.Y.scale(l.number(k + 6) * sign)), k + 6, 1, sign))
+        }
+        "strew" => {
+            let c = math.Vec3 { y: ground, ..c }
+            out.push(sized(c.add(math.Vec3.X.scale(l.number(5))), k + 5, 0, 1.0))
+            out.push(sized(c.add(math.Vec3.Z.scale(l.number(6))), k + 6, 2, 1.0))
+        }
+        _ => (),
+    }
+    out
+}
+fn way_of(axis: u64) -> math.Vec3 { match axis { 0 => math.Vec3.X, 1 => math.Vec3.Y, _ => math.Vec3.Z } }
+fn along(v: math.Vec3, axis: u64) -> f32 { match axis { 0 => v.x, 1 => v.y, _ => v.z } }
+
+/// The nearest number that a step comes to.
+priv fn to(v: f32, step: f32) -> f32 { (v / step).round() * step }
+/// The line after a grip was pulled so far, in its own space. `snap` is what fractions go by.
+fn Line.pulled(l: Line, g: Grips, by: math.Vec3, snap: f32) -> Line {
+    let hs = l.handles()
+    let step = if hs.any({ h => h.is_whole }) { 1.0f32 } else { snap }
+    match g {
+        .Free => l.moved(math.Vec3.new(to(by.x, step), to(by.y, step), to(by.z, step))),
+        .Axis(axis) => l.moved(way_of(axis).scale(to(along(by, axis), step))),
+        .End(i) => {
+            let own = if hs[i].is_whole { 1.0f32 } else { snap }
+            l.with_point(hs[i], l.point(hs[i]).add(math.Vec3.new(to(by.x, own), to(by.y, own), to(by.z, own))))
+        }
+        .Size { word, axis, sign } => {
+            if l.name() == "box" {
+                let was = l.number(word)
+                let now = (was + (along(by, axis) * sign).round()).max(1.0)
+                let out = l.with(word, bve.gui.short(now))
+                // What is pulled at its lower side keeps the upper one.
+                if sign < 0.0 { out.with(word - 3, bve.gui.short(l.number(word - 3) + was - now)) } else { out }
+            } else {
+                let own = if l.name() == "cone" && axis == 1 { 1.0f32 } else { snap }
+                l.with(word, bve.gui.short((l.number(word) + to(along(by, axis) * sign, own)).max(own)))
+            }
+        }
+    }
+}
+
+/// How far along an axis through a place a ray comes nearest to it.
+fn along_ray(at: math.Vec3, axis: math.Vec3, from: math.Vec3, way: math.Vec3) -> f32 {
+    let (w, b) = (from.sub(at), axis.dot(way))
+    (axis.dot(w) - b * way.dot(w)) / (1.0 - b * b).max(0.0004)
+}
+/// Where a ray meets a plane.
+fn on_plane(at: math.Vec3, normal: math.Vec3, from: math.Vec3, way: math.Vec3) -> Option<math.Vec3> {
+    let d = way.dot(normal)
+    if d.abs() < 0.0001 { return .None }
+    let t = at.sub(from).dot(normal) / d
+    if t < 0.0 || t > 5000.0 { .None } else { .Some(from.add(way.scale(t))) }
+}
+
+test "a side of a box is pulled, and the other stays" {
+    let l = Line.of("box 0 0 0  4 2 4  a")
+    assert l.pulled(.Size { word: 4, axis: 0, sign: -1.0 }, math.Vec3.new(-2.2, 0.0, 0.0), 0.5).text == "box -2 0 0  6 2 4  a"
+    assert l.pulled(.Size { word: 5, axis: 1, sign: 1.0 }, math.Vec3.new(0.0, -9.0, 0.0), 0.5).text == "box 0 0 0  4 1 4  a"
+    assert l.pulled(.Axis(2), math.Vec3.new(5.0, 5.0, 2.7), 0.5).text == "box 0 0 3  4 2 4  a"
+    assert Line.of("carve ball 1 2 3 1 1 1").pulled(.Size { word: 5, axis: 0, sign: 1.0 }, math.Vec3.X.scale(0.7), 0.5).text == "carve ball 1 2 3 1.5 1 1"
+    assert (along_ray(math.Vec3.ZERO, math.Vec3.X, math.Vec3.new(3.0, 5.0, 0.0), math.Vec3.NEG_Y) - 3.0).abs() < 0.001
+}

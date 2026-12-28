@@ -1,0 +1,58 @@
+/// The other models that a sculpture stamps. A file names them from the folder of its game, which is one of those that it is in.
+namespace bve.editor
+
+struct Shelf {
+    models: bve.voxel.Models = bve.voxel.Models {}
+    /// What is wrong with one of them, by its name in the text.
+    troubles: Map<str, str> = Map.new()
+    /// What they were when they were read last.
+    priv seen: u64 = 0
+}
+
+/// Where a file may be: in the folder of the sculpture, or in one of those around it.
+priv fn places(sculpt: str, file: str) -> Vec<str> {
+    let (out, folder): (Vec<str>, str) = ([], sculpt.replace("\\", "/"))
+    for _ in 0..8 {
+        folder = std.path.parent(folder) ?? ""
+        out.push(if folder.is_empty() { file.clone() } else if folder.ends_with("/") { "$folder$file" } else { "$folder/$file" })
+        if folder.is_empty() || folder == "/" || folder == "." { break }
+    }
+    out
+}
+
+/// Looks for all that a text names. Answers whether anything is other than before.
+fn Shelf.look(mut s: Shelf, path: str, text: str, mut d: bve.app.Desk) -> bool {
+    let (all, digest): (Vec<(str, Vec<u8>)>, u64) = ([], 7)
+    s.troubles = Map.new()
+    s.gather(path, text, mut d, mut all, 0)
+    for (file, bytes) in all { digest = std.hash.wymix(digest ^ std.hash.fnv1a(std.bytes.of_str(file)), std.hash.fnv1a(bytes) | 1) }
+    if digest == s.seen { return false }
+    s.seen = digest
+    s.models = bve.voxel.Models {}
+    for (file, bytes) in all { if (try s.models.take(file, bytes)) is .Err(e) { s.troubles.insert(file.clone(), e.message) } }
+    true
+}
+/// Those that a model stamps come before it.
+priv fn Shelf.gather(mut s: Shelf, path: str, text: str, mut d: bve.app.Desk, mut all: Vec<(str, Vec<u8>)>, depth: u64) {
+    for file in bve.voxel.models_in(text) {
+        if depth > 8 || all.any({ x => x.0 == file }) { continue }
+        let (found, waits) = (false, false)
+        for place in places(path, file) {
+            d.watch(place)
+            let bytes = if d.file(place) is .Some(f) && f.is_there { f.bytes.clone() } else {
+                if d.file(place) is .Some(f) && f.changes == 0 { waits = true }
+                continue
+            }
+            if file.ends_with(".sculpt") { s.gather(path, std.text.from_utf8_lossy(bytes), mut d, mut all, depth + 1) }
+            all.push((file.clone(), bytes))
+            found = true
+            break
+        }
+        if !found && !waits { s.troubles.insert(file.clone(), "it is neither beside this file nor in a folder around it") }
+    }
+}
+
+test "a model is looked for in all folders around" {
+    assert places("/games/flood/data/town.sculpt", "data/lamp.sculpt") == ["/games/flood/data/data/lamp.sculpt", "/games/flood/data/lamp.sculpt", "/games/data/lamp.sculpt", "/data/lamp.sculpt"]
+    assert places("town.sculpt", "lamp.sculpt") == ["lamp.sculpt"]
+}

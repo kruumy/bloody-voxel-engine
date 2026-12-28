@@ -10,6 +10,12 @@ pub shareable extern service Page {
     @target(os: "wasm") fn take(mut to: [u8]) = "bve_page_take"
     /// Keeps a text by a name until the next time, in place of the one before, and says whether it could.
     @target(os: "wasm") fn keep(name: [u8], text: [u8]) -> bool = "bve_page_keep"
+    /// How many bytes a file of the person has, for [[take]], or -1 if there is none of that name.
+    @target(os: "wasm") fn look(name: [u8]) -> i32 = "bve_page_look"
+    @target(os: "wasm") fn write(name: [u8], bytes: [u8]) -> bool = "bve_page_write"
+    /// How long the names of all of them are, a line each.
+    @target(os: "wasm") fn list() -> i32 = "bve_page_list"
+    @target(os: "wasm") fn pick(ending: [u8]) = "bve_page_pick"
 }
 
 /// All that was packed into the program.
@@ -28,6 +34,24 @@ pub fn kept(name: str) -> Option<Vec<u8>> needs { Page } {
 pub fn keep(name: str, text: [u8]) -> bool needs { Page } {
     if std.os.target() is .Wasm { Page.keep(std.bytes.of_str(name), text) } else { false }
 }
+
+/// A file of the person, as it is now: one on the disk that the page was given, or one that the browser keeps.
+pub fn look(name: str) -> Option<Vec<u8>> needs { Page } {
+    if std.os.target() is .Wasm {
+        let n = Page.look(std.bytes.of_str(name))
+        if n >= 0 { return .Some(found(n)) }
+    }
+    .None
+}
+/// Writes one. If it is not on the disk yet, the person is asked for a place there, and the browser keeps it as well.
+pub fn write(name: str, bytes: [u8]) -> bool needs { Page } { if std.os.target() is .Wasm { Page.write(std.bytes.of_str(name), bytes) } else { false } }
+/// The names of all that there are.
+pub fn list() -> Vec<str> needs { Page } {
+    if std.os.target() is .Wasm { return std.text.from_utf8_lossy(found(Page.list())).split("\n").filter { x => !x.is_empty() } }
+    []
+}
+/// Lets the person choose files on the disk. The page tells of them as of any that are dropped on it.
+pub fn pick(ending: str) needs { Page } { if std.os.target() is .Wasm { Page.pick(std.bytes.of_str(ending)) } }
 
 priv fn found(n: i32) -> Vec<u8> needs { Page } {
     let out: Vec<u8> = Vec.filled(n.to_u64(), 0)

@@ -1,0 +1,127 @@
+/// What the lines of a sculpture are to each other: which belong to a part, to a frame or to a definition.
+namespace bve.editor
+
+/// Where shapes go: a definition, or a part or none of them, and there a frame.
+@derive(Eq) struct Spot { define: str = "", part: str = "", cel: i32 = 0 }
+
+/// A line that says something.
+struct Entry {
+    n: u64
+    line: Line
+    depth: u64
+    spot: Spot
+    /// The last line of what it begins, or itself.
+    last: u64
+}
+
+struct Plan { entries: Vec<Entry> = [] }
+
+fn plan_of(lines: [str]) -> Plan {
+    let p = Plan {}
+    let (now, depths, outside): (Spot, Map<str, u64>, Spot) = (Spot {}, Map.new(), Spot {})
+    // The entries that are open: a part, a frame and a definition.
+    let (part, cel, define): (Option<u64>, Option<u64>, Option<u64>) = (.None, .None, .None)
+    for i in 0..lines.len() {
+        let line = Line.of(lines[i])
+        if line.len() == 0 { continue }
+        let (name, n, at) = (line.name(), i + 1, p.entries.len())
+        let inner = if part is .Some(_) { (depths.lookup_str(now.part) ?? 0) + 1 } else { 0 } + if cel is .Some(_) { 1 } else { 0 }
+        let depth = match name {
+            "define" => 0,
+            "part" => if line.word(2) == "-" { 0 } else { (depths.lookup_str(line.word(2)) ?? 0) + 1 },
+            "frame" => if cel is .Some(_) { inner - 1 } else { inner },
+            _ => if define is .Some(_) { 1 } else { inner },
+        }
+        if name == "end" {
+            if define is .Some(d) { p.entries[d].last = n }
+            define = .None
+            now = outside.clone()
+            continue
+        }
+        if name == "define" && define is .None {
+            outside = now.clone()
+            now = Spot { define: line.word(1) }
+            define = .Some(at)
+        } else if define is .None {
+            if name == "part" {
+                now = Spot { part: line.word(1) }
+                depths.insert(line.word(1), depth)
+                part = .Some(at)
+                cel = .None
+            } else if name == "frame" {
+                now.cel = line.number(1).to_i32()
+                cel = .Some(at)
+            }
+        }
+        let is_defined = define is .Some(_)
+        p.entries.push(Entry { n, line, depth, spot: now.clone(), last: n })
+        if is_defined { continue }
+        for open in [part, cel] { if open is .Some(k) { p.entries[k].last = n } }
+    }
+    p
+}
+
+fn Plan.at(p: Plan, n: u64) -> Option<view Entry> from { p } {
+    for i in 0..p.entries.len() { if p.entries[i].n == n { return p.entries.get_view(i) } }
+    .None
+}
+fn Plan.spot(p: Plan, n: u64) -> Spot { if p.at(n) is .Some(e) { e.spot.clone() } else { Spot {} } }
+/// Whether a line begins others.
+fn Entry.is_open(e: Entry) -> bool { ["part", "frame", "define"].to_vec().contains(e.line.name()) }
+/// These lines, and all that belong to them.
+fn Plan.whole(p: Plan, lines: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for n in lines {
+        let last = if p.at(n) is .Some(e) { e.last } else { n }
+        for i in n..last + 1 { if !out.contains(i) { out.push(i) } }
+    }
+    out.sort()
+    out
+}
+/// After which line something new for a spot goes: after all that is there, so that nothing covers it. 0 is before all.
+fn Plan.end_of(p: Plan, s: Spot) -> u64 {
+    let out: u64 = 0
+    for e in p.entries {
+        let is_head = e.line.name() == "color" || e.line.name() == "model" || e.line.name() == "define"
+        if e.spot == s || s == (Spot {}) && is_head { out = std.num.max(out, if e.line.name() == "define" && s != e.spot { e.last } else { e.n }) }
+        // What is in no part comes before the first of them.
+        if s.part.is_empty() && s.define.is_empty() && e.line.name() == "part" { break }
+    }
+    out
+}
+/// The colors of the text, by lines.
+fn Plan.colors(p: Plan) -> Vec<(u64, str)> { [(e.n, e.line.word(1)) for e in p.entries if e.line.name() == "color"] }
+/// What can be stamped: definitions and models, by lines.
+fn Plan.pieces(p: Plan) -> Vec<(u64, str)> { [(e.n, e.line.word(1)) for e in p.entries if e.line.name() == "define" || e.line.name() == "model"] }
+fn Plan.parts(p: Plan) -> Vec<(u64, str)> { [(e.n, e.line.word(1)) for e in p.entries if e.line.name() == "part"] }
+/// Whether the shapes at the end of a spot are mirrored.
+fn Plan.is_mirrored(p: Plan, before: u64) -> bool {
+    let out = false
+    for e in p.entries { if e.n < before && e.line.name() == "mirror" && e.spot.define.is_empty() { out = e.line.word(1) == "on" } }
+    out
+}
+
+/// The text with nothing but one definition, which is not stamped but just there. All lines keep their numbers.
+fn alone(lines: [str], p: Plan, define: str) -> str {
+    let out = [x.clone() for x in lines]
+    for e in p.entries {
+        let is_head = ["color", "model", "seed"].to_vec().contains(e.line.name())
+        if e.line.name() == "define" {
+            if e.line.word(1) == define {
+                out[e.n - 1] = "\n"
+                out[e.last - 1] = "\n"
+            }
+        } else if e.spot.define.is_empty() && !is_head { out[e.n - 1] = "\n" }
+    }
+    std.text.join(out, "")
+}
+
+test "lines know what they belong to" {
+    let text = split("color a FF0000\ndefine hut\nbox 1 1 1 1 1 1 a\nend\nbox 0 0 0 1 1 1 a\n\npart body - 0 1 0\nball 0 0 0 1 1 1 a\npart _tail body 0 0 1\nbox 0 0 0 1 1 1 a\nframe 2\nbox 0 0 0 1 2 1 a\n// that is all\n")
+    let p = plan_of(text)
+    assert [e.depth for e in p.entries] == [0, 0, 1, 0, 0, 1, 1, 2, 2, 3] && p.spot(12) == Spot { part: "_tail", cel: 2 } && p.spot(3).define == "hut"
+    assert p.whole([2]) == [2, 3, 4] && p.whole([9]) == [9, 10, 11, 12] && p.whole([7, 8]) == [7, 8]
+    assert p.end_of(Spot {}) == 5 && p.end_of(Spot { part: "body" }) == 8 && p.end_of(Spot { part: "_tail", cel: 2 }) == 12 && p.end_of(Spot { define: "hut" }) == 3
+    let t = split(alone(text, p, "hut"))
+    assert t.len() == text.len() && t[2] == text[2] && t[4] == "\n" && t[1] == "\n"
+}

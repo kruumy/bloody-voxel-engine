@@ -1,0 +1,31 @@
+/// The program: `sculpt FILE` opens a sculpture, and `sculpt` alone lists those that are here.
+namespace bve.editor
+
+const HELP: str = "sculpt [FILE.sculpt]
+    edits a sculpture in a window; without a file it lists all that are here
+sculpt picture FILE OUT.png [WORD ...]
+    draws it without a window; these words say how:
+      front back left right top bottom corner    from where; several are put side by side; corner if there is none
+      at=8                                       at this frame
+      frames=8                                   so many frames of the whole loop, side by side
+      lines=12-15                                these lines in blue, to see what they make
+      size=640x480                               of each picture
+sculpt play|watch|record|help ...
+    for scripts, as every program of the engine has them: `sculpt help` tells more"
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, bve.platform.Native, std.Log.Null, std.tasks.PoolTasks } {
+        // A page has no arguments, and none of what they are for.
+        if std.os.target() is .Wasm { return bve.app.run(Editor.new(""), setup()) }
+        let first = std.sys.Env.arg(0) ?? ""
+        match first {
+            "play" | "watch" | "record" | "pack" | "help" => bve.app.run_dev(Editor.new(""), setup()),
+            "picture" => picture(),
+            "-h" | "--help" => {
+                say(HELP)
+                0
+            }
+            _ => bve.app.run(Editor.new(first), setup()),
+        }
+    } }
+}

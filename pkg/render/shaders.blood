@@ -735,33 +735,87 @@ fn tap(uv: vec2<f32>) -> vec4<f32> { return textureSampleLevel(picture, smooth_s
 "
 
 const FLAT: str = "
-struct Mark { place: vec4<f32>, color: vec4<f32>, dots: vec4<u32> };
+struct Mark { place: vec4<f32>, color: vec4<f32>, clip: vec4<f32>, what: vec4<u32> };
 @group(0) @binding(0) var<storage, read> marks: array<Mark>;
 @group(0) @binding(1) var<uniform> size: vec4<f32>;
+// The sides of the outlines of letters, in ems.
+@group(0) @binding(2) var<storage, read> sides: array<vec4<f32>>;
 struct Seen { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) @interpolate(flat) i: u32 };
 @vertex fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) i: u32) -> Seen {
     let m = marks[i];
     let c = vec2<f32>(f32(vertex & 1u), f32(vertex >> 1u));
-    let p = (m.place.xy + c * m.place.zw) / size.xy;
+    var low = m.place.xy;
+    var high = m.place.xy + m.place.zw;
+    let more = bitcast<f32>(m.what.w);
+    if (m.what.z == 1u) {
+        let soft = bitcast<f32>(m.what.y);
+        low -= soft;
+        high += soft;
+    } else if (m.what.z == 2u) {
+        let box = (vec4<f32>((vec4<u32>(m.what.w) >> vec4<u32>(0u, 8u, 16u, 24u)) & vec4<u32>(255u)) - 32.0) / 32.0;
+        low = m.place.xy + box.xy * m.place.z - 1.0;
+        high = m.place.xy + box.zw * m.place.z + 1.0;
+    } else if (m.what.z == 3u) {
+        low = min(m.place.xy, m.place.zw) - more - 1.0;
+        high = max(m.place.xy, m.place.zw) + more + 1.0;
+    }
+    let p = mix(low, high, c) / size.xy;
     var out: Seen;
     out.clip = vec4<f32>(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
     out.uv = c;
     out.i = i;
     return out;
 }
+// How much of a pixel is to the left of a place, added up from there to the right.
+fn left_of(x: f32) -> f32 { let c = clamp(x, 0.0, 1.0); return c - c * c * 0.5 + min(x, 0.0); }
+// How much of a pixel is within an outline: what is to the right of each of its sides, up or down.
+fn within(m: Mark, corner: vec2<f32>) -> f32 {
+    let first = m.what.x & 0xFFFFFu;
+    var all = 0.0;
+    for (var i = first; i < first + (m.what.x >> 20u); i++) {
+        let s = sides[i] * m.place.z + m.place.xyxy - corner.xyxy;
+        let y = clamp(s.yw, vec2<f32>(0.0), vec2<f32>(1.0));
+        let high = y.y - y.x;
+        if (high == 0.0) { continue; }
+        let x = s.x + (y - s.y) * (s.z - s.x) / (s.w - s.y);
+        let wide = x.y - x.x;
+        if (abs(wide) < 0.001) { all += high * (1.0 - clamp((x.x + x.y) * 0.5, 0.0, 1.0)); } else { all += high * (left_of(x.y) - left_of(x.x)) / wide; }
+    }
+    return min(abs(all), 1.0);
+}
+fn color_of(hue: f32) -> vec3<f32> { return clamp(abs(fract(hue + vec3<f32>(0.0, 2.0, 1.0) / 3.0) * 6.0 - 3.0) - 1.0, vec3<f32>(0.0), vec3<f32>(1.0)); }
 @fragment fn fs(v: Seen) -> @location(0) vec4<f32> {
     let m = marks[v.i];
-    if (m.dots.z == 0u) {
+    let at = v.clip.xy;
+    if (any(at < m.clip.xy) || any(at > m.clip.zw)) { discard; }
+    let more = bitcast<f32>(m.what.w);
+    if (m.what.z == 0u) {
         let x = min(u32(v.uv.x * 5.0), 4u);
         let y = min(u32(v.uv.y * 8.0), 7u);
-        let bits = select(m.dots.x >> (x * 8u), m.dots.y, x == 4u);
+        let bits = select(m.what.x >> (x * 8u), m.what.y, x == 4u);
         if (((bits >> y) & 1u) == 0u) { discard; }
         return m.color;
     }
+    if (m.what.z == 2u) { return vec4<f32>(m.color.rgb, m.color.a * within(m, at - 0.5)); }
+    if (m.what.z == 3u) {
+        let way = m.place.zw - m.place.xy;
+        let t = clamp(dot(at - m.place.xy, way) / max(dot(way, way), 0.0001), 0.0, 1.0);
+        return vec4<f32>(m.color.rgb, m.color.a * clamp(more + 0.5 - distance(at, m.place.xy + way * t), 0.0, 1.0));
+    }
     let half = m.place.zw * 0.5;
-    let r = min(bitcast<f32>(m.dots.w), min(half.x, half.y));
-    let q = abs((v.uv - 0.5) * m.place.zw) - half + r;
+    let r = min(more, min(half.x, half.y));
+    let q = abs(at - m.place.xy - half) - half + r;
     let d = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
-    return vec4<f32>(m.color.rgb, m.color.a * clamp(0.5 - d, 0.0, 1.0));
+    let much = clamp(0.5 - d, 0.0, 1.0);
+    if (m.what.z == 4u) {
+        let u = clamp((at - m.place.xy) / m.place.zw, vec2<f32>(0.0), vec2<f32>(1.0));
+        if (m.what.x == 0u) { return vec4<f32>(color_of(u.x), much); }
+        return vec4<f32>(mix(vec3<f32>(1.0), color_of(m.color.x), u.x) * (1.0 - u.y), much);
+    }
+    let soft = bitcast<f32>(m.what.y);
+    if (soft > 0.0) { return vec4<f32>(m.color.rgb, m.color.a * (1.0 - smoothstep(-soft, soft, d))); }
+    let rim = bitcast<f32>(m.what.x);
+    if (rim > 0.0) { return vec4<f32>(m.color.rgb, m.color.a * much * clamp(d + rim + 0.5, 0.0, 1.0)); }
+    return vec4<f32>(m.color.rgb, m.color.a * much);
 }
 "

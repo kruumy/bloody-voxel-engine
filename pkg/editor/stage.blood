@@ -1,0 +1,263 @@
+/// What the text comes to, ready to be drawn and pointed at.
+namespace bve.editor
+
+/// The meshes of a grid, by chunks. Only those that are other than before are made anew.
+priv struct Skin { pieces: Map<bve.voxel.ChunkAt, (u64, bve.render.Mesh)> = Map.new() }
+priv fn Skin.update(mut k: Skin, g: bve.voxel.Grid, p: bve.voxel.Palette, salt: u64, is_world: bool, mut meshes: bve.render.Store) {
+    let kept: Map<bve.voxel.ChunkAt, (u64, bve.render.Mesh)> = Map.new()
+    for at in g.chunks() {
+        let column = if is_world { g.padded(at) } else { g.padded_from(at.x * 32, at.y * 32, at.z * 32) }
+        let digest = column.digest() ^ salt
+        if k.pieces.remove(at) is .Some((was, mesh)) {
+            if was == digest {
+                kept.insert(at, (was, mesh))
+                continue
+            }
+            meshes.free(mesh)
+        }
+        kept.insert(at, (digest, meshes.add(bve.voxel.mesh(column, p), math.Vec3.new((at.x * -32).to_f32(), (at.y * -32).to_f32(), (at.z * -32).to_f32()))))
+    }
+    for (_, mesh) in k.pieces.values_view() { meshes.free(mesh) }
+    k.pieces = kept
+}
+priv fn Skin.draw(k: Skin, mut s: bve.render.Scene, at: math.Transform, paint: bve.render.Paint) { for (_, mesh) in k.pieces.values_view() { s.draw(mesh, at, paint) } }
+
+/// One grid of the sculpture: that of a part or of none, from a frame on. What is chosen and what has just changed is drawn apart.
+priv struct Layer { part: Option<u64>, cel: Option<u64>, rest: Skin = Skin {}, chosen: Skin = Skin {}, fresh: Skin = Skin {} }
+
+/// Where the mouse points at in the sculpture.
+@derive(Copy) struct Hit {
+    /// The line that made the voxel, that within the definition that was stamped, and which part it is of.
+    line: u64
+    within: u64
+    part: Option<u64>
+    cell: [i32; 3]
+    /// The way out of the face, in the part.
+    normal: math.Vec3
+    far: f32
+}
+
+struct Stage {
+    shape: bve.voxel.Sculpture
+    palette: bve.voxel.Palette
+    trace: bve.voxel.Trace
+    /// How many voxels there are.
+    count: u64 = 0
+    is_world: bool = false
+    priv layers: Vec<Layer> = []
+    priv figures: Vec<(str, bve.render.Figure)> = []
+    /// One where a voxel for each line is solid, for rays that go by lines.
+    priv solid: bve.voxel.Palette
+}
+
+fn Stage.new() -> Stage {
+    Stage { shape: bve.voxel.Sculpture.empty(), palette: bve.voxel.Palette.new(), trace: bve.voxel.Trace.new(), solid: bve.voxel.Palette.new() }
+}
+
+/// Which grid of a sculpture it is.
+priv fn grid_of(s: bve.voxel.Sculpture, part: Option<u64>, cel: Option<u64>) -> view bve.voxel.Grid from { s } {
+    if part is .Some(i) { if cel is .Some(c) { s.parts[i].cels[c].grid } else { s.parts[i].grid } } else if cel is .Some(c) { s.cels[c].grid } else { s.grid }
+}
+priv fn count_of(g: bve.voxel.Grid) -> u64 {
+    let n: u64 = 0
+    for at in g.chunks() { if g.chunk(at) is .Some(c) { n += c.filled.to_u64() } }
+    n
+}
+
+/// Makes all anew from a text.
+fn Stage.take(mut t: Stage, text: str, models: [bve.voxel.Model], hidden: Set<u64>, mut meshes: bve.render.Store) {
+    let palette = bve.voxel.Palette.new()
+    let (shape, trace) = bve.voxel.trace(text, mut palette, models, hidden)
+    t.shape = shape
+    t.trace = trace
+    t.palette = palette
+    let lines = text.lines().len()
+    if t.solid.len() <= lines { for i in t.solid.len()..lines + 64 { let _ = t.solid.define("$i", bve.voxel.Material { color: 0 }) } }
+    let grids: Vec<(Option<u64>, Option<u64>)> = [(.None, .None)]
+    for c in 0..t.shape.cels.len() { grids.push((.None, .Some(c))) }
+    for i in 0..t.shape.parts.len() {
+        grids.push((.Some(i), .None))
+        for c in 0..t.shape.parts[i].cels.len() { grids.push((.Some(i), .Some(c))) }
+    }
+    while t.layers.len() > grids.len() {
+        let n = t.layers.len() - 1
+        let nothing = bve.voxel.Grid.new()
+        t.layers[n].rest.update(nothing, t.palette, 0, false, mut meshes)
+        t.layers[n].chosen.update(nothing, t.palette, 0, false, mut meshes)
+        t.layers[n].fresh.update(nothing, t.palette, 0, false, mut meshes)
+        t.layers.truncate(n)
+    }
+    t.count = 0
+    for i in 0..grids.len() {
+        let (part, cel) = grids[i]
+        t.count += count_of(grid_of(t.shape, part, cel))
+        if i < t.layers.len() {
+            t.layers[i].part = part
+            t.layers[i].cel = cel
+        } else { t.layers.push(Layer { part, cel }) }
+    }
+    t.is_world = t.shape.parts.is_empty() && if t.shape.grid.bounds() is .Some((low, high)) { high[0] - low[0] > 64 || high[2] - low[2] > 64 } else { false }
+    for (_, f) in t.figures { f.free(mut meshes) }
+    t.figures = []
+    for p in t.shape.props {
+        if t.figures.any({ f => f.0 == p.model }) { continue }
+        for m in models { if m.file == p.model { t.figures.push((p.model.clone(), bve.render.Figure.new(m.shape, m.palette, mut meshes))) } }
+    }
+}
+
+/// Which voxels lines have put, out of those of one grid.
+priv fn picked(grid: bve.voxel.Grid, by: bve.voxel.Grid, within: bve.voxel.Grid, lines: Set<u64>) -> bve.voxel.Grid {
+    let out = bve.voxel.Grid.new()
+    if lines.len() == 0 { return out }
+    by.each() { p, line => if lines.contains(line.to_u64()) || lines.contains(within.at(p[0], p[1], p[2]).to_u64()) { out.set(p[0], p[1], p[2], grid.at(p[0], p[1], p[2])) } }
+    out
+}
+priv fn without(g: bve.voxel.Grid, a: bve.voxel.Grid) -> bve.voxel.Grid {
+    let out = g.clone()
+    a.each() { p, _ => out.set(p[0], p[1], p[2], bve.voxel.AIR) }
+    out
+}
+/// Makes the meshes, with what these lines have made apart from the rest.
+fn Stage.dress(mut t: Stage, chosen: Set<u64>, fresh: Set<u64>, mut meshes: bve.render.Store) {
+    // Another color for the same voxels is another look.
+    let salt: u64 = 17
+    for i in 0..t.palette.len() {
+        let m = t.palette.material(i.to_u16())
+        salt = std.hash.wymix(salt ^ m.color.to_u64(), 0xA076_1D64_78BD_642F ^ std.hash.fnv1a(std.bytes.of_str(m.kind.word())))
+    }
+    for i in 0..t.layers.len() {
+        let (part, cel) = (t.layers[i].part, t.layers[i].cel)
+        let (grid, by, within) = (grid_of(t.shape, part, cel), grid_of(t.trace.by, part, cel), grid_of(t.trace.within, part, cel))
+        let a = picked(grid, by, within, chosen)
+        let b = without(picked(grid, by, within, fresh), a)
+        let rest = without(without(grid, a), b)
+        t.layers[i].rest.update(rest, t.palette, salt, t.is_world, mut meshes)
+        t.layers[i].chosen.update(a, t.palette, salt, t.is_world, mut meshes)
+        t.layers[i].fresh.update(b, t.palette, salt, t.is_world, mut meshes)
+    }
+}
+
+/// Where a part is at a frame, with all that it hangs on.
+fn Stage.place(t: Stage, part: Option<u64>, frame: f32) -> math.Transform {
+    let (out, on) = (math.Transform.IDENTITY, part)
+    while on is .Some(i) {
+        let (to, turn) = bve.voxel.place_at(t.shape.parts[i].path(), frame, t.shape.snaps)
+        out = math.Transform.mul(math.Transform.from_rotation_translation(turn, to), out)
+        on = t.shape.parts[i].parent
+    }
+    out
+}
+/// Whether a layer is what is seen of its part at a frame.
+priv fn Stage.is_seen(t: Stage, l: Layer, frame: f32) -> bool {
+    let cels = if l.part is .Some(i) { t.shape.parts[i].cels.view_of() } else { t.shape.cels.view_of() }
+    let now: u64 = 0
+    while now < cels.len() && cels[now].at.to_f32() <= frame { now += 1 }
+    if l.cel is .Some(c) { c + 1 == now } else { now == 0 }
+}
+
+/// How the parts apart from the rest are painted.
+priv const CHOSEN_PAINT: bve.render.Paint = bve.render.Paint { tint: math.Vec4 { x: 0.25, y: 0.55, z: 1.0, w: 0.16 }, outline: 1 }
+fn Stage.draw(t: Stage, mut s: bve.render.Scene, frame: f32, glow: f32) {
+    for l in t.layers {
+        if !t.is_seen(l, frame) { continue }
+        let at = t.place(l.part, frame)
+        l.rest.draw(mut s, at, bve.render.Paint {})
+        l.chosen.draw(mut s, at, CHOSEN_PAINT)
+        l.fresh.draw(mut s, at, bve.render.Paint { tint: math.Vec4 { x: 1.0, y: 0.78, z: 0.25, w: glow * 0.5 }, glow: glow * 0.12 })
+    }
+    for p in t.shape.props { for f in t.figures { if f.0 == p.model { f.1.draw(mut s, p.place(), bve.render.Paint {}, .Some(frame)) } } }
+}
+
+/// The first voxel that a ray meets.
+fn Stage.cast(t: Stage, from: math.Vec3, way: math.Vec3, frame: f32) -> Option<Hit> {
+    let (out, near): (Option<Hit>, f32) = (.None, 3000.0)
+    for l in t.layers {
+        if !t.is_seen(l, frame) { continue }
+        let back = t.place(l.part, frame).inverse()
+        let by = grid_of(t.trace.by, l.part, l.cel)
+        // From where it can meet anything, so that a far eye costs nothing.
+        let .Some((low, high)) = by.bounds() else { continue }
+        let (a, w) = (back.transform_point3(from), back.transform_vector3(way))
+        let .Some(start) = enters(a, w, low, high) else { continue }
+        let .Some(h) = by.cast(t.solid, a.add(w.scale(start)), w, near - start) else { continue }
+        near = start + h.far
+        let c = h.cell
+        out = .Some(Hit { line: h.voxel.to_u64(), within: grid_of(t.trace.within, l.part, l.cel).at(c[0], c[1], c[2]).to_u64(), part: l.part, cell: c, normal: h.normal, far: near })
+    }
+    out
+}
+/// How far a ray goes until just before it is in a box of voxels, if it ever is.
+priv fn enters(from: math.Vec3, way: math.Vec3, low: [i32; 3], high: [i32; 3]) -> Option<f32> {
+    let (near, far): (f32, f32) = (0.0, 1.0e9)
+    let (f, w) = ([from.x, from.y, from.z], [way.x, way.y, way.z])
+    for k in 0..3u64 {
+        let v = if w[k].abs() < 1.0e-6 { 1.0e-6 } else { w[k] }
+        let (a, b) = ((low[k].to_f32() - f[k]) / v, ((high[k] + 1).to_f32() - f[k]) / v)
+        near = near.max(a.min(b))
+        far = far.min(a.max(b))
+    }
+    if near > far { .None } else { .Some((near - 0.05).max(0.0)) }
+}
+
+/// How high the ground is at a place.
+fn Stage.ground(t: Stage, at: math.Vec3, frame: f32) -> f32 {
+    let top: f32 = 1500.0
+    if t.cast(math.Vec3 { y: top, ..at }, math.Vec3.NEG_Y, frame) is .Some(h) { top - h.far } else { 0.0 }
+}
+/// Which material was hit.
+fn Stage.voxel_at(t: Stage, h: Hit, frame: f32) -> Option<u16> {
+    for l in t.layers { if l.part == h.part && t.is_seen(l, frame) { return .Some(grid_of(t.shape, l.part, l.cel).at(h.cell[0], h.cell[1], h.cell[2])) } }
+    .None
+}
+
+/// The voxels of some lines at a frame, as a box in the space of their part.
+fn Stage.bounds(t: Stage, lines: Set<u64>, frame: f32) -> Option<(Option<u64>, math.Vec3, math.Vec3)> {
+    for l in t.layers {
+        if !t.is_seen(l, frame) { continue }
+        let (low, high, is_any) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9), false)
+        let (by, within) = (grid_of(t.trace.by, l.part, l.cel), grid_of(t.trace.within, l.part, l.cel))
+        by.each() { p, line => if lines.len() == 0 || lines.contains(line.to_u64()) || lines.contains(within.at(p[0], p[1], p[2]).to_u64()) {
+            let at = math.Vec3.new(p[0].to_f32(), p[1].to_f32(), p[2].to_f32())
+            low = low.min(at)
+            high = high.max(at.add(math.Vec3.ONE))
+            is_any = true
+        } }
+        if is_any && (lines.len() > 0 || l.part is .None) { return .Some((l.part, low, high)) }
+    }
+    .None
+}
+/// All that there is, in the space of the world.
+fn Stage.whole(t: Stage, frame: f32) -> (math.Vec3, math.Vec3) {
+    let (low, high) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+    for l in t.layers {
+        if !t.is_seen(l, frame) { continue }
+        let .Some((a, b)) = grid_of(t.shape, l.part, l.cel).bounds() else { continue }
+        let at = t.place(l.part, frame)
+        for i in 0..8u32 {
+            let p = at.transform_point3(math.Vec3.new((if i & 1 == 0 { a[0] } else { b[0] + 1 }).to_f32(), (if i & 2 == 0 { a[1] } else { b[1] + 1 }).to_f32(), (if i & 4 == 0 { a[2] } else { b[2] + 1 }).to_f32()))
+            low = low.min(p)
+            high = high.max(p)
+        }
+    }
+    if low.x > high.x { (math.Vec3.splat(-4.0), math.Vec3.splat(4.0)) } else { (low, high) }
+}
+
+/// What a line has made, before any other line went over it, as lines of boxes with materials by name.
+fn boxes_of(text: str, n: u64, models: [bve.voxel.Model]) -> Vec<str> {
+    let before = split(text).slice(0, n)
+    let hidden: Set<u64> = Set.new()
+    let palette = bve.voxel.Palette.new()
+    let (now, trace) = bve.voxel.trace(std.text.join(before, ""), mut palette, models, hidden)
+    let _ = hidden.insert(n)
+    let (was, _) = bve.voxel.trace(std.text.join(before, ""), mut palette, models, hidden)
+    let part: Option<u64> = if now.parts.is_empty() { .None } else { .Some(now.parts.len() - 1) }
+    let cels = if part is .Some(i) { now.parts[i].cels.len() } else { now.cels.len() }
+    let cel: Option<u64> = if cels == 0 { .None } else { .Some(cels - 1) }
+    let (grid, by, old) = (grid_of(now, part, cel), grid_of(trace.by, part, cel), grid_of(was, part, cel))
+    let (put, gone) = (bve.voxel.Grid.new(), bve.voxel.Grid.new())
+    by.each() { p, line => if line.to_u64() == n { put.set(p[0], p[1], p[2], grid.at(p[0], p[1], p[2])) } }
+    old.each() { p, _ => if grid.at(p[0], p[1], p[2]) == bve.voxel.AIR { gone.set(p[0], p[1], p[2], 1) } }
+    let out: Vec<str> = ["carve box ${b.text()}" for b in gone.boxes()]
+    for b in put.boxes() { out.push("box ${b.text()}  ${palette.name_of(b.voxel)}") }
+    out
+}

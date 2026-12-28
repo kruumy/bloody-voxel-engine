@@ -32,7 +32,7 @@ impl Game for Yard {
     fn facts(g: Yard, e: Engine, mut f: Facts) { f.number("half", g.steps.to_f32() * 0.5) }
 }
 
-/// A window of 1600 by 900, where a dot is two pixels.
+/// A window of 1600 by 900, where a point is a pixel.
 priv struct Bench { g: Running<Yard>, t: Inspecting<Yard>, d: bve.input.Devices, s: bve.render.Scene }
 priv fn bench() -> Bench fails { Trouble } {
     let g = Yard { things: Things { entities: bve.ecs.Entities.new(), places: bve.ecs.Pool.new(), drums: bve.ecs.Pool.new() } }
@@ -66,10 +66,10 @@ priv fn Bench.tap(mut b: Bench, k: bve.input.Key) {
     let _ = b.frame()
     b.d.set_key(k, false)
 }
-/// Points at a place in the picture, in dots.
+/// Points at a place in the picture.
 priv fn Bench.point(mut b: Bench, x: f32, y: f32) {
-    b.d.at_x = (x * 2.0 - 800.0) / 900.0
-    b.d.at_y = (y * 2.0 - 450.0) / 900.0
+    b.d.at_x = (x - 800.0) / 900.0
+    b.d.at_y = (y - 450.0) / 900.0
 }
 priv fn Bench.click(mut b: Bench, x: f32, y: f32) {
     b.point(x, y)
@@ -81,16 +81,16 @@ priv fn Bench.click(mut b: Bench, x: f32, y: f32) {
 /// Pulls the end of the x axis of a place that is picked.
 priv fn Bench.pull(mut b: Bench, at: math.Vec3) {
     let .Some(q) = b.s.camera.project(at.add(math.Vec3.X.scale(at.distance(b.s.camera.eye) * 0.13)), 1600.0, 900.0) else { assert false }
-    b.point(q.x / 2.0, q.y / 2.0)
+    b.point(q.x, q.y)
     b.d.set_button(0, true)
     let _ = b.frame()
-    b.point(q.x / 2.0 + 20.0, q.y / 2.0 + 5.0)
+    b.point(q.x + 40.0, q.y + 10.0)
     let _ = b.frame()
     b.d.set_button(0, false)
     let _ = b.frame()
 }
 /// The middle of a row of the list.
-priv fn row(i: u64) -> f32 { 73.0 + i.to_f32() * 11.0 + 5.0 }
+priv fn row(i: u64) -> f32 { 169.0 + i.to_f32() * 24.0 }
 
 test "the keys stop the time, go one step on, and make it slow" {
     let b = bench()?
@@ -111,7 +111,7 @@ test "files are read again once it is asked for" {
     let b = bench()?
     b.tap(.F(9))
     assert !b.t.is_reloading()
-    b.click(150.0, 9.0)
+    b.click(310.0, 23.0)
     assert b.t.is_reloading() && !b.t.is_reloading()
 }
 
@@ -119,32 +119,32 @@ test "values are opened, dragged, written, switched and chosen" {
     let b = bench()?
     b.tap(.F(9))
     // The rows are at, hearts, is_up, mood, names, things, steps, facts and engine.
-    b.click(20.0, row(0))
+    b.click(60.0, row(0))
     assert b.t.it.picked == "at" && b.t.it.open.contains("at")
     // Now x, y and z are below the first.
-    b.point(145.0, row(1))
+    b.point(280.0, row(1))
     b.d.set_button(0, true)
     let _ = b.frame()
-    b.point(245.0, row(1))
+    b.point(580.0, row(1))
     let _ = b.frame()
     b.d.set_button(0, false)
     let _ = b.frame()
     assert (b.g.game.at.x - 0.5).abs() < 0.001 && b.t.it.edits.len() == 1 && b.t.it.edits[0].was == "0"
-    b.click(145.0, row(2))
+    b.click(280.0, row(2))
     assert b.t.it.gui.field == "value at.y"
     for k in [bve.input.Key.Backspace, .Char('-'), .Char('4'), .Enter] { b.tap(k) }
     assert b.g.game.at.y == -4.0 && b.t.it.gui.field.is_empty()
-    b.click(142.0, row(5))
+    b.click(195.0, row(5))
     assert b.g.game.is_up
-    b.click(145.0, row(6))
-    b.click(145.0, row(8))
+    b.click(280.0, row(6))
+    b.click(220.0, row(6) + 58.0)
     assert b.g.game.mood is .Wild { much } && much == 0.0
-    b.click(272.0, row(7))
+    b.click(370.0, row(7))
     assert b.g.game.names == [""]
     // The buttons for the edits, and that for all of them.
-    b.click(90.0, 51.0)
+    b.click(247.0, 101.0)
     assert b.t.it.tab == .Edits && b.t.it.edits.len() == 4
-    b.click(20.0, 64.0)
+    b.click(200.0, 137.0)
     assert b.t.it.edits.is_empty() && b.g.game.at == math.Vec3.ZERO && !b.g.game.is_up && b.g.game.mood is .Calm
 }
 
@@ -169,7 +169,7 @@ test "a click into the world finds who is there" {
     let b = bench()?
     b.tap(.F(9))
     let .Some(p) = b.s.camera.project(math.Vec3.new(6.0, 0.0, 0.0), 1600.0, 900.0) else { assert false }
-    b.click(p.x / 2.0, p.y / 2.0)
+    b.click(p.x, p.y)
     assert b.t.it.tab == .World && b.t.it.picked == "things.places[#1]" && b.t.it.near == ["things.places[#1]"]
     // Its axes are there now: along x it is moved by the end of that.
     b.pull(b.g.game.things.places.items[1])
@@ -203,7 +203,7 @@ test "text and the camera that flies take the keys from the game" {
     let _ = b.frame()
     assert b.t.left_of(b.d).keys[bve.input.Key.Char('W').index()]
     b.d.set_key(.Char('W'), false)
-    b.click(40.0, 64.0)
+    b.click(200.0, 137.0)
     b.tap(.Char('H'))
     b.tap(.Char('E'))
     assert b.t.it.find == "he"

@@ -1,0 +1,152 @@
+/// The time at the lower edge: what moves when, for sculptures whose parts move or that have several frames of voxels.
+namespace bve.editor
+
+priv const ROW_HIGH: f32 = 22.0
+/// Parts with something that happens, in order. The first is the whole, if it has frames.
+priv fn Editor.time_rows(e: Editor) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in e.plan.entries {
+        if !x.spot.define.is_empty() { continue }
+        let name = x.line.name()
+        if (name == "move" || name == "frame" || name == "part") && !out.contains(x.spot.part) { out.push(x.spot.part.clone()) }
+    }
+    out
+}
+fn Editor.time_height(e: Editor) -> f32 { 66.0 + (e.time_rows().len().to_f32() * ROW_HIGH).clamp(ROW_HIGH, ROW_HIGH * 6.0) + 8.0 }
+
+/// The line of a command that there is once for all, if there is one.
+priv fn Editor.only(e: Editor, name: str) -> Option<u64> {
+    for x in e.plan.entries { if x.line.name() == name && x.spot.define.is_empty() { return .Some(x.n) } }
+    .None
+}
+/// Sets a word of `loop` or `snap`, which are written if they are not there yet.
+priv fn Editor.set_only(mut e: Editor, name: str, i: u64, to: str, gesture: str) {
+    if e.only(name) is .Some(n) { e.change("the time", n, e.doc.line(n).with(i, to), gesture) } else {
+        let main = e.doc.main
+        let first = if name == "loop" { if i == 1 { "loop $to" } else { "loop ${e.stage.shape.length} $to" } } else { "$name $to" }
+        let at = e.plan.end_of(Spot {})
+        e.doc.begin("the time", gesture)
+        e.doc.insert(at, [first])
+        e.doc.choose(if main > at { main + 1 } else { main })
+        e.planned = 0
+    }
+}
+
+/// Writes down where a part is at this frame.
+fn Editor.add_key(mut e: Editor) {
+    let part = e.home.part.clone()
+    let .Some(i) = e.stage.shape.part(part) else {
+        e.say("choose a part first: only parts move")
+        return
+    }
+    let frame = e.frame.round().to_i32()
+    let after: u64 = 0
+    for x in e.plan.entries {
+        if x.spot.part != part || !x.spot.define.is_empty() { continue }
+        if x.line.name() == "move" && x.line.number(1).to_i32() == frame {
+            e.choose(x.n)
+            e.say("there is one at frame $frame already")
+            return
+        }
+        if x.line.name() == "part" || x.line.name() == "move" && x.line.number(1).to_i32() < frame { after = x.n }
+    }
+    let (to, turn) = bve.voxel.place_at(e.stage.shape.parts[i].path(), frame.to_f32(), e.stage.shape.snaps)
+    let text = "move $frame ${bve.gui.short(to.x)} ${bve.gui.short(to.y)} ${bve.gui.short(to.z)}"
+    let much = turn.w.clamp(-1.0, 1.0).acos() * 2.0
+    if much > 0.001 {
+        let axis = math.Vec3.new(turn.x, turn.y, turn.z).normalize_or_zero()
+        text = "$text  ${bve.gui.short(axis.x)} ${bve.gui.short(axis.y)} ${bve.gui.short(axis.z)} ${bve.gui.short(much * 57.29578)}"
+    }
+    e.has_time = true
+    e.doc.begin("a new move")
+    e.doc.insert(after, [text])
+    e.replan()
+    e.dressed = false
+}
+
+fn Editor.show_time(mut e: Editor) {
+    let a = bve.gui.Area { x: 0.0, y: e.gui.height - e.time_height(), w: e.gui.width, h: e.time_height() }
+    e.gui.fill(a, bve.gui.PANEL)
+    e.gui.fill(bve.gui.Area { h: 1.0, ..a }, bve.gui.EDGE)
+    let body = a.within(8.0, 6.0)
+    let bar = body.cut_top(28.0, 6.0)
+    let last = e.stage.shape.length.to_f32() - 1.0
+    if e.gui.pick(bar.cut_left(28.0, 2.0), bve.render.Icon.FIRST, "First frame") { e.go_to(0.0) }
+    if e.gui.pick(bar.cut_left(28.0, 2.0), if e.is_playing { bve.render.Icon.PAUSE } else { bve.render.Icon.PLAY }, "Play  Space", e.is_playing) { e.is_playing = !e.is_playing }
+    if e.gui.pick(bar.cut_left(28.0, 10.0), bve.render.Icon.LAST, "Last frame") { e.go_to(last) }
+    if e.gui.number(bar.cut_left(86.0, 14.0), "frame now", "frame", (e.frame * 10.0).floor() / 10.0) is .Some(c) { e.go_to(c.to) }
+    if e.gui.number(bar.cut_left(86.0, 6.0), "loop", "of", e.stage.shape.length.to_f32()) is .Some(c) {
+        e.set_only("loop", 1, bve.gui.short(c.to.round().max(1.0)), "loop")
+        if !c.is_held { e.doc.rest() }
+    }
+    if e.gui.number(bar.cut_left(96.0, 14.0), "rate", "a second", e.stage.shape.rate) is .Some(c) {
+        e.set_only("loop", 2, bve.gui.short(c.to.max(0.5)), "rate")
+        if !c.is_held { e.doc.rest() }
+    }
+    e.gui.label(bar.cut_left(118.0, 6.0), "By whole voxels", color: bve.gui.FAINT)
+    let snaps = e.stage.shape.snaps
+    if e.gui.switch(bar.cut_left(32.0, 14.0), snaps) {
+        e.set_only("snap", 1, if snaps { "off" } else { "on" }, "")
+        e.doc.rest()
+    }
+    let name = e.home.part.clone()
+    if e.gui.button(bar.cut_left(120.0, 6.0), "Add a move", icon: .Some(bve.render.Icon.KEY), is_off: e.stage.shape.part(name) is .None, hint: "Where $name is now, at this frame  K") { e.add_key() }
+
+    let names = body.cut_left(140.0, 8.0)
+    let ruler = body.cut_top(16.0, 2.0)
+    let _ = names.cut_top(16.0, 2.0)
+    // Some room after the last frame, to drag to.
+    let shown = (last + 1.0).max(8.0) * 1.08
+    let step = (ruler.w - 16.0) / shown
+    let left = ruler.x + 8.0
+    let each: f32 = if step > 26.0 { 1.0 } else if step > 6.0 { 5.0 } else if step > 1.5 { 20.0 } else { 100.0 }
+    let f: f32 = 0.0
+    while f <= shown {
+        let x = left + f * step
+        e.gui.fill(bve.gui.Area { x, y: ruler.y, w: 1.0, h: body.bottom() - ruler.y }, bve.gui.RAISED)
+        e.gui.write(x + 3.0, ruler.y + 1.0, bve.gui.short(f), bve.gui.DIM, bve.gui.SMALL)
+        f += each
+    }
+    if e.gui.holds_on("ruler", ruler) { e.go_to(((e.gui.x - left) / step).round()) }
+
+    let rows = e.time_rows()
+    let y = body.y - e.gui.scroll("time", body, rows.len().to_f32() * ROW_HIGH)
+    let moved: Option<(u64, f32)> = .None
+    for k in 0..rows.len() {
+        let row = bve.gui.Area { x: body.x, y: y + k.to_f32() * ROW_HIGH, w: body.w, h: ROW_HIGH }
+        if row.y < body.y - 1.0 || row.bottom() > body.bottom() + 1.0 { continue }
+        let label = bve.gui.Area { x: names.x, w: names.w, ..row }
+        let is_home = e.home.part == rows[k]
+        if is_home { e.gui.fill(bve.gui.Area { x: names.x, w: row.right() - names.x, ..row }, math.Vec4 { w: 0.6, ..bve.gui.RAISED }, 4.0) }
+        e.gui.label(label.within(6.0, 0.0), if rows[k].is_empty() { "The whole" } else { rows[k].clone() }, color: if is_home { bve.gui.INK } else { bve.gui.FAINT }, size: 12.0)
+        for x in e.plan.entries {
+            if !x.spot.define.is_empty() || x.spot.part != rows[k] { continue }
+            let name = x.line.name()
+            if e.gui.takes_click(label) && name == "part" { moved = .Some((x.n, -1.0)) }
+            if !(name == "move" || name == "frame") { continue }
+            let at = left + x.line.number(1) * step
+            let is_chosen = e.doc.is_chosen(x.n)
+            let color = if is_chosen { bve.gui.GOLD } else if name == "move" { bve.gui.BLUE } else { bve.gui.GREEN }
+            let body = bve.gui.Area { x: at - 5.0, y: row.y + 6.0, w: 10.0, h: 10.0 }
+            // Moves are round, and frames of voxels square.
+            e.gui.fill(body, color, if name == "move" { 5.0 } else { 2.0 })
+            let near = body.within(-3.0, -4.0)
+            e.gui.hint(near, "${x.line.text.trim()}")
+            if e.gui.is_over(near) && e.gui.clicked[0] { moved = .Some((x.n, -1.0)) }
+            if e.gui.holds_on("key ${x.n}", near) && e.gui.pulled() != (0.0, 0.0) {
+                let to = ((e.gui.x - left) / step).round().max(0.0)
+                if to != x.line.number(1) { moved = .Some((x.n, to)) }
+            }
+            if e.gui.let_go("key ${x.n}", true) { e.doc.rest() }
+        }
+    }
+    if moved is .Some((n, to)) {
+        if to < 0.0 { e.choose(n) } else {
+            e.change("when it is", n, e.doc.line(n).with(1, bve.gui.short(to)), "key $n")
+            e.frame = to
+        }
+    }
+    let now = left + e.frame * step
+    e.gui.fill(bve.gui.Area { x: now - 1.0, y: ruler.y, w: 2.0, h: body.bottom() - ruler.y }, bve.gui.GOLD)
+    e.gui.fill(bve.gui.Area { x: now - 5.0, y: ruler.y, w: 10.0, h: 7.0 }, bve.gui.GOLD, 3.0)
+}

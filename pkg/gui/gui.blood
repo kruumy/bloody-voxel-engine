@@ -1,0 +1,340 @@
+/// A GUI that is drawn and asked at the same time, so that nothing has to be kept in step:
+///
+/// ```blood
+/// g.take(devices, width, height, passed)
+/// if g.button(area, "Save") { ... }
+/// g.show(mut scene.ui)
+/// ```
+///
+/// Lengths are in points, which are pixels on a screen of usual size and more on a larger one.
+namespace bve.gui
+
+/// Behind everything, that of panels, of what is in them, and of what the mouse is over.
+pub const NIGHT: math.Vec4 = math.Vec4 { x: 0.078, y: 0.086, z: 0.106, w: 1.0 }
+pub const PANEL: math.Vec4 = math.Vec4 { x: 0.106, y: 0.118, z: 0.145, w: 1.0 }
+pub const RAISED: math.Vec4 = math.Vec4 { x: 0.153, y: 0.169, z: 0.208, w: 1.0 }
+pub const LIT: math.Vec4 = math.Vec4 { x: 0.204, y: 0.227, z: 0.278, w: 1.0 }
+/// Fields that are written in, and lines between things.
+pub const SUNK: math.Vec4 = math.Vec4 { x: 0.071, y: 0.078, z: 0.098, w: 1.0 }
+pub const EDGE: math.Vec4 = math.Vec4 { x: 0.176, y: 0.196, z: 0.239, w: 1.0 }
+/// Text, that which matters less, and that which hardly does.
+pub const INK: math.Vec4 = math.Vec4 { x: 0.894, y: 0.91, z: 0.937, w: 1.0 }
+pub const FAINT: math.Vec4 = math.Vec4 { x: 0.596, y: 0.631, z: 0.698, w: 1.0 }
+pub const DIM: math.Vec4 = math.Vec4 { x: 0.392, y: 0.427, z: 0.494, w: 1.0 }
+/// What is chosen, and what lies behind that.
+pub const BLUE: math.Vec4 = math.Vec4 { x: 0.357, y: 0.616, z: 1.0, w: 1.0 }
+pub const CHOSEN: math.Vec4 = math.Vec4 { x: 0.149, y: 0.263, z: 0.435, w: 1.0 }
+pub const GOLD: math.Vec4 = math.Vec4 { x: 1.0, y: 0.773, z: 0.333, w: 1.0 }
+pub const GREEN: math.Vec4 = math.Vec4 { x: 0.42, y: 0.839, z: 0.533, w: 1.0 }
+pub const RED: math.Vec4 = math.Vec4 { x: 1.0, y: 0.431, z: 0.404, w: 1.0 }
+
+/// How large text is, and how high a row with something in it.
+pub const TEXT: f32 = 13.0
+pub const SMALL: f32 = 11.0
+pub const ROW: f32 = 26.0
+
+pub struct Gui {
+    pub letters: bve.render.Letters
+    /// How many pixels a point is, and how large the picture is.
+    pub k: f32 = 1.0
+    pub width: f32 = 0.0
+    pub height: f32 = 0.0
+    /// Where the mouse is, and how far it went.
+    pub x: f32 = -1000.0
+    pub y: f32 = -1000.0
+    pub by_x: f32 = 0.0
+    pub by_y: f32 = 0.0
+    pub wheel: f32 = 0.0
+    /// Left, right and middle.
+    pub buttons: [bool; 3] = [false; 3]
+    /// Only the first to ask is told of a click.
+    pub clicked: [bool; 3] = [false; 3]
+    pub is_twice: bool = false
+    pub shift: bool = false
+    pub ctrl: bool = false
+    pub alt: bool = false
+    pub cursor: bve.input.Cursor = .Arrow
+    /// The field that is written in, and what is in it.
+    pub field: str = ""
+    pub text: str = ""
+    /// What is held with the mouse.
+    pub drag: str = ""
+    /// What the drag began with, where that was, and whether the mouse went on from there.
+    start: f32 = 0.0
+    from_x: f32 = 0.0
+    from_y: f32 = 0.0
+    is_moved: bool = false
+    /// What a field had when it was left.
+    left: Option<(str, str)> = .None
+    /// The caret, the other end of what is chosen, and how far the text is moved to the left.
+    caret: u64 = 0
+    anchor: u64 = 0
+    slid: f32 = 0.0
+    typed: str = ""
+    tapped: [bool; 128] = [false; 128]
+    keys: [bool; 128] = [false; 128]
+    wait: f32 = 0.0
+    seconds: f32 = 0.0
+    last_click: f32 = -10.0
+    /// What was cut or copied. Whoever has a clipboard gives it to that if `has_copied`, and puts here what is in there.
+    pub clip: str = ""
+    pub has_copied: bool = false
+    /// The menu that is open.
+    pub menu: str = ""
+    /// What is drawn, and what of it is over the rest. That keeps the mouse from what is below.
+    ink: bve.render.Ui
+    over: bve.render.Ui
+    is_above: bool = false
+    shields: Vec<Area> = []
+    next: Vec<Area> = []
+    /// Only what is in here is seen and can be clicked.
+    window: Option<Area> = .None
+    scrolls: Map<str, f32> = Map.new()
+    /// What the mouse rests on, and since when.
+    tip: str = ""
+    tip_at: Area = Area {}
+    tip_was: str = ""
+    rested: f32 = 0.0
+}
+
+pub fn Gui.new() -> Gui { Gui { letters: bve.render.Letters.new(), ink: bve.render.Ui.new(), over: bve.render.Ui.new() } }
+
+/// Is for a picture of so many pixels from now on.
+pub fn Gui.resize(mut g: Gui, width: f32, height: f32) {
+    g.k = ((height / 900.0 * 4.0).round() * 0.25).max(1.0)
+    g.width = width / g.k
+    g.height = height / g.k
+}
+/// Sees what the devices say, for a picture of so many pixels.
+pub fn Gui.take(mut g: Gui, d: bve.input.Devices, width: f32, height: f32, passed: f32) {
+    g.resize(width, height)
+    let (x, y) = ((width * 0.5 + d.at_x * height) / g.k, (height * 0.5 + d.at_y * height) / g.k)
+    g.by_x = x - g.x
+    g.by_y = y - g.y
+    g.x = x
+    g.y = y
+    g.wheel = d.wheel
+    g.buttons = d.buttons
+    g.clicked = d.clicked
+    g.seconds += passed
+    if d.clicked[0] {
+        g.is_twice = g.seconds - g.last_click < 0.35 && (x - g.from_x).abs() + (y - g.from_y).abs() < 4.0
+        g.last_click = if g.is_twice { -10.0 } else { g.seconds }
+        g.from_x = x
+        g.from_y = y
+        g.is_moved = false
+    } else { g.is_twice = false }
+    if (x - g.from_x).abs() + (y - g.from_y).abs() > 3.0 { g.is_moved = true }
+    g.keys = d.keys
+    g.tapped = d.tapped
+    g.shift = d.is_with(.Shift)
+    g.ctrl = d.is_with(.Control)
+    g.alt = d.is_with(.Alt)
+    g.typed = if g.field.is_empty() { "" } else { d.typed() }
+    // Held for a while, a key goes on by itself.
+    let is_held = false
+    for key in REPEATED { is_held = is_held || d.keys[key.index()] }
+    g.wait = if is_held { g.wait - passed } else { 0.4 }
+    if g.wait < 0.0 {
+        g.wait = 0.035
+        for key in REPEATED { if d.keys[key.index()] { g.tapped[key.index()] = true } }
+    }
+    g.cursor = .Arrow
+    g.has_copied = false
+    g.rested = if g.by_x == 0.0 && g.by_y == 0.0 && !d.buttons[0] { g.rested + passed } else { 0.0 }
+    g.tip = ""
+    g.ink.clear()
+    g.over.clear()
+}
+priv const REPEATED: [bve.input.Key; 6] = [.Backspace, .Delete, .Left, .Right, .Up, .Down]
+
+/// Puts all that was drawn since [[Gui.take]] over what is in `ui`.
+pub fn Gui.show(mut g: Gui, mut ui: bve.render.Ui) {
+    g.show_tip()
+    ui.add(g.ink)
+    ui.add(g.over)
+    g.ink.clear()
+    g.over.clear()
+}
+/// Forgets what nobody asked for. That comes after [[Gui.show]], or without it.
+pub fn Gui.settle(mut g: Gui) {
+    if g.clicked[0] {
+        g.leave()
+        g.menu = ""
+    }
+    g.clicked = [false; 3]
+    g.typed = ""
+    g.tapped = [false; 128]
+    g.wheel = 0.0
+    if !g.buttons[0] { g.drag = "" }
+    g.shields = std.mem.replace(mut g.next, [])
+    g.is_above = false
+    g.window = .None
+}
+
+/// Whether a key was pressed, which only the first to ask is told, and nobody while a text is written.
+pub fn Gui.tap(mut g: Gui, k: bve.input.Key, ctrl: bool = false, shift: bool = false, alt: bool = false) -> bool {
+    if !g.field.is_empty() || g.ctrl != ctrl || g.shift != shift || g.alt != alt { return false }
+    g.take_tap(k)
+}
+fn Gui.take_tap(mut g: Gui, k: bve.input.Key) -> bool {
+    let was = g.tapped[k.index()]
+    g.tapped[k.index()] = false
+    was
+}
+/// Whether it is held, unless a text is written.
+pub fn Gui.holds(g: Gui, k: bve.input.Key) -> bool { g.field.is_empty() && g.keys[k.index()] }
+
+/// Whether the mouse can reach what is drawn now at its place.
+priv fn Gui.is_free(g: Gui) -> bool {
+    if g.window is .Some(w) && !w.has(g.x, g.y) { return false }
+    if g.is_above { return true }
+    for a in g.shields { if a.has(g.x, g.y) { return false } }
+    true
+}
+/// Whether the mouse is over it, and holds nothing else.
+pub fn Gui.is_over(g: Gui, a: Area) -> bool { g.drag.is_empty() && a.has(g.x, g.y) && g.is_free() }
+pub fn Gui.takes_click(mut g: Gui, a: Area, button: u64 = 0) -> bool {
+    let is_so = g.clicked[button] && g.is_over(a)
+    if is_so {
+        g.clicked[button] = false
+        if button == 0 && !g.field.is_empty() { g.leave() }
+    }
+    is_so
+}
+/// Whether the mouse holds this, which begins with a click on it and ends once the button is let go.
+pub fn Gui.holds_on(mut g: Gui, id: str, a: Area) -> bool {
+    if g.takes_click(a) { g.drag = id.clone() }
+    g.drag == id
+}
+/// Whether it was let go in this frame. `is_moved` is whether the mouse had to go elsewhere meanwhile, or not to.
+pub fn Gui.let_go(g: Gui, id: str, is_moved: bool) -> bool { g.drag == id && !g.buttons[0] && g.is_moved == is_moved }
+/// How far the mouse went since it was clicked.
+pub fn Gui.pulled(g: Gui) -> (f32, f32) { if g.is_moved { (g.x - g.from_x, g.y - g.from_y) } else { (0.0, 0.0) } }
+
+/// What is drawn from now until [[Gui.below]] is over all else, and keeps the mouse from what is under this area.
+pub fn Gui.above(mut g: Gui, a: Area) {
+    g.next.push(a)
+    g.is_above = true
+}
+pub fn Gui.below(mut g: Gui) { g.is_above = false }
+/// The same over the whole picture, which gets darker: for a question that has to be answered first.
+pub fn Gui.veil(mut g: Gui) {
+    let all = Area { w: g.width, h: g.height }
+    g.above(all)
+    g.fill(all, math.Vec4 { x: 0.02, y: 0.025, z: 0.04, w: 0.62 })
+}
+
+/// Has only what is in an area be seen and clicked, until it is called with `.None`.
+pub fn Gui.look_through(mut g: Gui, a: Option<Area>) {
+    g.window = a
+    let clip = if a is .Some(w) { [w.x * g.k, w.y * g.k, w.right() * g.k, w.bottom() * g.k] } else { [-1.0e6f32, -1.0e6, 1.0e6, 1.0e6] }
+    g.ink.clip = clip
+    g.over.clip = clip
+}
+
+// To pixels, which are whole, so that all edges are sharp.
+priv fn Gui.px(g: Gui, v: f32) -> f32 { (v * g.k).round() }
+/// Draws with pixels in place of points. What is there is drawn in turn.
+pub fn Gui.draw(mut g: Gui, f: (mut bve.render.Ui, f32) -> ()) { if g.is_above { f(mut g.over, g.k) } else { f(mut g.ink, g.k) } }
+
+pub fn Gui.fill(mut g: Gui, a: Area, color: math.Vec4, radius: f32 = 0.0) {
+    let (x, y) = (g.px(a.x), g.px(a.y))
+    let (w, h) = (g.px(a.right()) - x, g.px(a.bottom()) - y)
+    g.draw() { ui, k => ui.rect(x, y, w, h, color, radius * k) }
+}
+pub fn Gui.rim(mut g: Gui, a: Area, color: math.Vec4, radius: f32 = 0.0, wide: f32 = 1.0) {
+    let (x, y) = (g.px(a.x), g.px(a.y))
+    let (w, h) = (g.px(a.right()) - x, g.px(a.bottom()) - y)
+    g.draw() { ui, k => ui.rim(x, y, w, h, color, radius * k, (wide * k).round().max(1.0)) }
+}
+pub fn Gui.line(mut g: Gui, x: f32, y: f32, to_x: f32, to_y: f32, color: math.Vec4, wide: f32 = 1.0) { g.draw() { ui, k => ui.line(x * k, y * k, to_x * k, to_y * k, color, wide * k) } }
+/// An icon in the middle of an area.
+pub fn Gui.icon(mut g: Gui, a: Area, icon: bve.render.Icon, color: math.Vec4 = INK, size: f32 = 16.0) {
+    let at = a.middle(size, size)
+    let (x, y) = (g.px(at.x), g.px(at.y))
+    if g.is_above { g.over.icon(g.letters, x, y, size * g.k, color, icon) } else { g.ink.icon(g.letters, x, y, size * g.k, color, icon) }
+}
+
+/// Which side of its area a text is at.
+@derive(Copy, Eq) pub enum Side { Left, Middle, Right }
+/// How a text is written: with the color and the size of most, unless it says otherwise.
+@derive(Copy) pub struct Ink { pub color: math.Vec4 = INK, pub size: f32 = TEXT, pub face: bve.render.Face = .Regular, pub side: Side = .Left }
+/// How wide a text is.
+pub fn Gui.wide(g: Gui, text: str, size: f32 = TEXT, face: bve.render.Face = .Regular) -> f32 { g.letters.width(text, size, face) }
+/// Writes a line of text at the middle of the height of an area, and as much of it as there is room for.
+pub fn Gui.label(mut g: Gui, a: Area, text: str, i: Ink = Ink {}) {
+    let shown = g.fit(text, a.w, i.size, i.face)
+    let w = g.wide(shown, i.size, i.face)
+    let x = match i.side { .Left => a.x, .Middle => a.x + (a.w - w).max(0.0) * 0.5, .Right => a.x + (a.w - w).max(0.0) }
+    g.write(x, a.y + (a.h - i.size) * 0.5, shown, i.color, i.size, i.face)
+}
+/// Writes from a place on.
+pub fn Gui.write(mut g: Gui, x: f32, y: f32, text: str, color: math.Vec4 = INK, size: f32 = TEXT, face: bve.render.Face = .Regular) {
+    let (px, py, k) = (g.px(x), g.px(y), g.k)
+    let _ = if g.is_above { g.over.write(g.letters, px, py, size * k, color, text, face) } else { g.ink.write(g.letters, px, py, size * k, color, text, face) }
+}
+/// The beginning of a text that there is room for, with `…` if that is not all.
+pub fn Gui.fit(g: Gui, text: str, w: f32, size: f32 = TEXT, face: bve.render.Face = .Regular) -> str {
+    if g.wide(text, size, face) <= w + 0.5 { return text.clone() }
+    let (out, room) = ("", w - g.wide("…", size, face))
+    for c in text.chars() {
+        let one = std.text.from_scalar(c)
+        room -= g.wide(one, size, face)
+        if room < 0.0 { break }
+        out.push(one)
+    }
+    "$out…"
+}
+/// The end of a text that has to fit, as of a path, whose last part says the most.
+pub fn Gui.fit_end(g: Gui, text: str, w: f32, size: f32 = TEXT, face: bve.render.Face = .Regular) -> str {
+    let from: u64 = 0
+    while from < text.len() && g.wide(text[from..], size, face) + if from > 0 { g.wide("...", size, face) } else { 0.0 } > w {
+        from += 1
+        while !text.is_char_boundary(from) { from += 1 }
+    }
+    if from == 0 { text.clone() } else { "...${text[from..]}" }
+}
+/// A text in lines as wide as an area, and how high all of them are.
+pub fn Gui.paragraph(mut g: Gui, a: Area, text: str, color: math.Vec4 = INK, size: f32 = TEXT) -> f32 {
+    let (line, y) = ("", a.y)
+    for word in text.split(" ") {
+        let more = if line.is_empty() { word.clone() } else { "$line $word" }
+        if g.wide(more, size) > a.w && !line.is_empty() {
+            g.write(a.x, y, line, color, size)
+            y += size * 1.45
+            line = word.clone()
+        } else { line = more }
+    }
+    g.write(a.x, y, line, color, size)
+    y + size * 1.45 - a.y
+}
+
+/// A panel over the picture, with a shadow.
+pub fn Gui.panel(mut g: Gui, a: Area, radius: f32 = 10.0) {
+    let (x, y, w, h) = (a.x, a.y, a.w, a.h)
+    g.draw() { ui, k => ui.shadow(x * k, (y + 6.0) * k, w * k, h * k, math.Vec4 { x: 0.0, y: 0.0, z: 0.0, w: 0.5 }, radius * k, 18.0 * k) }
+    g.fill(a, PANEL, radius)
+    g.rim(a, EDGE, radius)
+}
+
+/// Says what something is for, once the mouse rests on it.
+pub fn Gui.hint(mut g: Gui, a: Area, text: str) {
+    if text.is_empty() || !g.is_over(a) { return }
+    g.tip = text.clone()
+    g.tip_at = a
+}
+priv fn Gui.show_tip(mut g: Gui) {
+    if g.tip != g.tip_was { g.rested = 0.0 }
+    g.tip_was = g.tip.clone()
+    if g.tip.is_empty() || g.rested < 0.45 { return }
+    let (text, at) = (g.tip.clone(), g.tip_at)
+    let w = g.wide(text, 12.0) + 16.0
+    let y = if at.bottom() + 32.0 < g.height { at.bottom() + 6.0 } else { at.y - 30.0 }
+    let a = Area { x: (at.x + (at.w - w) * 0.5).clamp(6.0, (g.width - w - 6.0).max(6.0)), y, w, h: 24.0 }
+    g.is_above = true
+    g.look_through(.None)
+    g.fill(a, math.Vec4 { x: 0.227, y: 0.255, z: 0.314, w: 1.0 }, 6.0)
+    g.label(a.within(8.0, 0.0), text, size: 12.0)
+    g.is_above = false
+}

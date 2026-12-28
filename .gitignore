@@ -11,3 +11,4 @@ out/
 !pkg/sdl/lib/windows/SDL3-static.lib
 
 /examples/*/run
+/sculpt

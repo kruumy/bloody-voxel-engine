@@ -100,6 +100,7 @@ pub struct Sculpture {
     /// Whether what moves goes from voxel to voxel, and not evenly.
     pub snaps: bool = false
 }
+pub fn Sculpture.empty() -> Sculpture { Sculpture { grid: Grid.new() } }
 /// Which part has this name.
 pub fn Sculpture.part(s: Sculpture, name: str) -> Option<u64> {
     for i in 0..s.parts.len() { if s.parts[i].name == name { return .Some(i) } }
@@ -202,13 +203,45 @@ priv struct Sculptor {
     noise: noise.Noise
     /// How deep the stamps are within each other.
     depth: u32 = 0
+    /// Only kept up if it is asked for.
+    is_traced: bool = false
+    trace: Trace
+    /// The line that runs, and that of the file which it is because of: a stamp, for what is within that.
+    line: u64 = 0
+    outer: u64 = 0
+}
+
+/// How a sculpture came to be, for whoever edits it.
+pub struct Trace {
+    /// What is wrong, by lines. All others are done nonetheless.
+    pub faults: Vec<SculptError> = []
+    /// Lines that are left out, counted from 1.
+    pub hidden: Set<u64> = Set.new()
+    /// The same sculpture, where each voxel is the number of the line that put or painted it last. For what was stamped that is the line of
+    /// the stamp in `by`, and in `within` the line of the definition.
+    pub by: Sculpture
+    pub within: Sculpture
+}
+pub fn Trace.new() -> Trace { Trace { by: Sculpture.empty(), within: Sculpture.empty() } }
+/// What a text comes to, whatever is wrong with it. A line that cannot be done is left out.
+pub fn trace(text: str, mut palette: Palette, models: [Model], hidden: Set<u64>) -> (Sculpture, Trace) {
+    let s = Sculptor {
+        lines: text.lines(), out: Sculpture.empty(), stamps: Map.new(), noise: noise.Noise { seed: 7 }, is_traced: true, trace: Trace.new(),
+    }
+    s.trace.hidden = hidden.clone()
+    let n = s.lines.len()
+    let failed = try s.run(Span { from: 0, to: n }, Frame {}, models, mut palette)
+    let Sculptor { out, trace, .. } = move s
+    if failed is .Err(e) { trace.faults.push(e) }
+    if out.length == 1 { out.length = (out.last_frame() + 1).to_u32() }
+    (out, trace)
 }
 
 /// Runs a sculpture. Its colors go to `palette`, where other sculptures can find them. `models` are those that it can name, by
 /// their files.
 pub fn sculpt(text: str, mut palette: Palette, models: [Model] = []) -> Sculpture fails { SculptError } {
     let s = Sculptor {
-        lines: text.lines(), out: Sculpture { grid: Grid.new() }, stamps: Map.new(), noise: noise.Noise { seed: 7 },
+        lines: text.lines(), out: Sculpture.empty(), stamps: Map.new(), noise: noise.Noise { seed: 7 }, trace: Trace.new(),
     }
     let n = s.lines.len()
     s.run(Span { from: 0, to: n }, Frame {}, models, mut palette)?
@@ -246,7 +279,15 @@ priv fn Sculptor.run(mut s: Sculptor, span: Span, frame: Frame, models: [Model],
             i += 1
             continue
         }
-        s.command(Words { words: move words, line }, frame, models, mut palette)?
+        s.line = line
+        if s.depth == 0 { s.outer = line }
+        if !s.is_traced {
+            s.command(Words { words: move words, line }, frame, models, mut palette)?
+            continue
+        }
+        if s.trace.hidden.contains(line) { continue }
+        let went = try s.command(Words { words: move words, line }, frame, models, mut palette)
+        if went is .Err(e) && !s.trace.faults.contains(e) { s.trace.faults.push(e) }
     }
 }
 
@@ -312,15 +353,23 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             let under = w.word("a parent")?
             let parent = s.out.part(under)
             if under != "-" && parent is .None { fail w.fault("there is no part `$under`") }
-            s.out.parts.push(Part { name: what, parent, joint: w.point()?, grid: Grid.new() })
+            let part = Part { name: what, parent, joint: w.point()?, grid: Grid.new() }
+            if s.is_traced {
+                s.trace.by.parts.push(part.clone())
+                s.trace.within.parts.push(part.clone())
+            }
+            s.out.parts.push(move part)
         }
         "frame" => {
             let at = w.whole("a frame")?
             let count = s.out.parts.len()
             let last = if count > 0 { last_of(s.out.parts[count - 1].cels) } else { last_of(s.out.cels) }
             if at <= last { fail w.fault("frame $at has to be after $last") }
-            let cel = Cel { at, grid: Grid.new() }
-            if count > 0 { s.out.parts[count - 1].cels.push(move cel) } else { s.out.cels.push(move cel) }
+            s.out.begin_cel(at)
+            if s.is_traced {
+                s.trace.by.begin_cel(at)
+                s.trace.within.begin_cel(at)
+            }
         }
         "move" => {
             let count = s.out.parts.len()
@@ -412,11 +461,12 @@ priv fn Sculptor.stamp(mut s: Sculptor, name: str, frame: Frame, w: Words, model
 }
 
 /// What the shapes go into now: the last frame of the last part.
-priv fn Sculptor.grid(s: Sculptor) -> view Grid from { s } {
-    let count = s.out.parts.len()
-    let cels = if count > 0 { s.out.parts[count - 1].cels.view_of() } else { s.out.cels.view_of() }
-    if cels.len() > 0 { cels[cels.len() - 1].grid } else if count > 0 { s.out.parts[count - 1].grid } else { s.out.grid }
+priv fn Sculpture.last_grid(s: Sculpture) -> view Grid from { s } {
+    let count = s.parts.len()
+    let cels = if count > 0 { s.parts[count - 1].cels.view_of() } else { s.cels.view_of() }
+    if cels.len() > 0 { cels[cels.len() - 1].grid } else if count > 0 { s.parts[count - 1].grid } else { s.grid }
 }
+priv fn Sculptor.grid(s: Sculptor) -> view Grid from { s } { s.out.last_grid() }
 /// The highest voxel of a column that is in the open, if it is one of `on`.
 priv fn Sculptor.top(s: Sculptor, x: i32, z: i32, on: [u16]) -> Option<i32> {
     let best: Option<i32> = .None
@@ -633,13 +683,29 @@ priv fn Sculptor.put_once(mut s: Sculptor, frame: Frame, how: How, lx: i32, ly: 
         let patch = s.noise.simplex3(x.to_f32() * 0.21, y.to_f32() * 0.34, z.to_f32() * 0.21).value * 0.5 + 0.5 + s.noise.signed(x, y, z, 1) * 0.09
         voxel = of[(patch.clamp(0.0, 0.999) * of.len().to_f32()).to_u64()]
     }
-    let count = s.out.parts.len()
-    if count > 0 { place_in(mut s.out.parts[count - 1].grid, mut s.out.parts[count - 1].cels, how, x, y, z, voxel) } else { place_in(mut s.out.grid, mut s.out.cels, how, x, y, z, voxel) }
+    if s.is_traced {
+        // Before the voxel itself, for whether it goes there depends on what is there.
+        let grid = s.out.last_grid()
+        let is_there = grid.at(x, y, z) != AIR
+        if !(how is .Fill && is_there || how is .Paint && !is_there) {
+            s.trace.by.place(.Put, x, y, z, if voxel == AIR { AIR } else { s.outer.to_u16() })
+            s.trace.within.place(.Put, x, y, z, if voxel == AIR { AIR } else { s.line.to_u16() })
+        }
+    }
+    s.out.place(how, x, y, z, voxel)
 }
-/// Into the last frame that there is.
+/// Into the last frame of the last part.
+priv fn Sculpture.place(mut s: Sculpture, how: How, x: i32, y: i32, z: i32, voxel: u16) {
+    let count = s.parts.len()
+    if count > 0 { place_in(mut s.parts[count - 1].grid, mut s.parts[count - 1].cels, how, x, y, z, voxel) } else { place_in(mut s.grid, mut s.cels, how, x, y, z, voxel) }
+}
 priv fn place_in(mut g: Grid, mut cels: Vec<Cel>, how: How, x: i32, y: i32, z: i32, voxel: u16) {
     let n = cels.len()
     if n > 0 { place(mut cels[n - 1].grid, how, x, y, z, voxel) } else { place(mut g, how, x, y, z, voxel) }
+}
+priv fn Sculpture.begin_cel(mut s: Sculpture, at: i32) {
+    let (count, cel) = (s.parts.len(), Cel { at, grid: Grid.new() })
+    if count > 0 { s.parts[count - 1].cels.push(move cel) } else { s.cels.push(move cel) }
 }
 priv fn last_of(cels: [Cel]) -> i32 { if cels.is_empty() { 0 } else { cels[cels.len() - 1].at } }
 
@@ -647,4 +713,14 @@ priv fn place(mut g: Grid, how: How, x: i32, y: i32, z: i32, voxel: u16) {
     if how is .Fill && g.at(x, y, z) != AIR { return }
     if how is .Paint && g.at(x, y, z) == AIR { return }
     g.set(x, y, z, voxel)
+}
+
+test "each voxel knows its line, and what is wrong keeps nothing else away" {
+    let p = Palette.new()
+    let text = "color a FF0000\ndefine hut\nbox 0 0 0 1 1 1 a\nend\nstamp hut 5 0 0\nball 0 0 x 1 1 1 a\nbox 0 0 0 2 1 1 a\npaint box 1 0 0 1 1 1 a\nbox 9 0 0 1 1 1 a"
+    let hidden: Set<u64> = Set.new()
+    let _ = hidden.insert(9)
+    let (s, t) = trace(text, mut p, [], hidden)
+    assert t.faults.len() == 1 && t.faults[0].line == 6 && s.grid.at(9, 0, 0) == AIR
+    assert t.by.grid.at(5, 0, 0) == 5 && t.within.grid.at(5, 0, 0) == 3 && t.by.grid.at(0, 0, 0) == 7 && t.by.grid.at(1, 0, 0) == 8
 }

@@ -37,6 +37,28 @@ pub fn snap(d: bgpu.Device, mut r: bve.render.Renderer, s: bve.render.Scene, wid
     Picture { width, height, bytes }
 }
 
+/// Draws so many scenes of one size, without a window. `set` puts into each what there is to see.
+pub fn pictures(mut meshes: bve.render.Store, width: u32, height: u32, count: u64, set: (u64, mut bve.render.Scene) -> ()) -> Vec<Picture> needs { System } fails { bgpu.Error } {
+    let instance = bve.render.instance_for()
+    defer instance.close()
+    let adapter = bve.render.adapter_for(instance, .None)?
+    defer adapter.close()
+    let device = adapter.request_device(bve.render.needs_of(adapter))?
+    defer device.close()
+    let r = bve.render.Renderer.new(device, width, height, .Rgba8Unorm)
+    meshes.fit(device)
+    r.load(device, mut meshes)
+    let (scene, out): (bve.render.Scene, Vec<Picture>) = (bve.render.Scene.new(), [])
+    for i in 0..count {
+        scene.clear()
+        scene.width = width.to_f32()
+        scene.height = height.to_f32()
+        set(i, mut scene)
+        out.push(snap(device, mut r, scene, width, height, .Rgba8Unorm)?)
+    }
+    out
+}
+
 /// Half as wide and as high.
 pub fn Picture.half(p: Picture) -> Picture {
     let (w, h, row) = ((p.width / 2).to_u64(), (p.height / 2).to_u64(), p.width.to_u64() * 4)

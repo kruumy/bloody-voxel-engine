@@ -114,6 +114,13 @@ pub fn Column.chunk(c: Column, n: u64) -> Chunk {
     out
 }
 
+/// A number that is another one for almost any other voxels.
+pub fn Column.digest(c: Column) -> u64 {
+    let out: u64 = 0x9E37_79B9_7F4A_7C15
+    for x in c.cells { out = std.hash.wymix(out ^ x.to_u64(), 0xD6E8_FEB8_6659_FD93) }
+    out
+}
+
 /// The voxels of a chunk, with those around it.
 pub fn Grid.padded(g: Grid, at: ChunkAt) -> Column {
     let c = Column.of(at.x * 32, at.y * 32, at.z * 32, 1)

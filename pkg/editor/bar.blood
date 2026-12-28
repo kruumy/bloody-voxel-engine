@@ -1,0 +1,233 @@
+/// The bar at the top, the keys, and what stands before everything else until it is answered.
+namespace bve.editor
+
+/// All keys, for the help.
+priv const KEYS: [(str, str); 24] = [
+    ("Right button", "turn the view"), ("Middle button", "move it, as Shift and right"), ("Wheel", "nearer to the mouse"), ("F", "all of what is chosen in sight"),
+    ("V B E P", "choose, put, carve, paint"), ("1 to 9", "shapes, stamps and marks"), ("[ ]", "a smaller or larger brush"), ("Alt+click", "take the color from there"),
+    ("Arrows, PgUp PgDn", "move by one voxel"), ("Shift, Alt", "pull by whole steps, or finely"), ("Ctrl+D", "double"), ("Del", "delete"),
+    ("Enter", "edit the line as text"), ("N", "a new line below"), ("Alt+Up Down", "earlier or later in the text"), ("H", "hide or show"),
+    ("X", "turn a shape into voxels"), ("C", "copy where it is, for an agent"), ("U", "the text itself"), ("T", "the time"),
+    ("Space , .", "play, a frame back and on"), ("K", "write down where a part is"), ("Ctrl+Z Y", "undo, redo"), ("Ctrl+S O", "save, open"),
+]
+
+fn Editor.keys(mut e: Editor, mut d: bve.app.Desk) {
+    if !(e.asking is .Nothing) || e.doc.clash is .Some(_) { return }
+    // These work while something is written as well.
+    if e.gui.tap(.Char('S'), true) { e.save(mut d) }
+    if e.gui.tap(.Char('O'), true) { e.asking = .Open }
+    if e.gui.tap(.Char('Z'), true) { e.undo(true) }
+    if e.gui.tap(.Char('Y'), true) || e.gui.tap(.Char('Z'), true, true) { e.undo(false) }
+    if e.gui.tap(.Char('D'), true) { e.do_with_lines("Double") }
+    if e.gui.tap(.Char('C'), true) && !e.doc.chosen.is_empty() {
+        let text = std.text.join([e.bare(n) for n in e.plan.whole(e.doc.chosen)], "\n")
+        e.gui.keep(text)
+        e.say("copied")
+    }
+    if e.gui.tap(.Char('V'), true) && !e.gui.clip.trim().is_empty() {
+        let lines = [x.trim_end() for x in e.gui.clip.split("\n") if !x.trim().is_empty()]
+        e.doc.begin("what was pasted")
+        e.doc.insert(if e.doc.main == 0 { e.plan.end_of(e.spot()) } else { e.doc.chosen[e.doc.chosen.len() - 1] }, lines)
+        e.dressed = false
+    }
+    if e.gui.ctrl || e.pull is .Some(_) || e.draft is .Some(_) || e.stroke.is_held { return }
+    if e.gui.alt {
+        if e.gui.tap(.Up, false, false, true) { e.do_with_lines("Earlier") }
+        if e.gui.tap(.Down, false, false, true) { e.do_with_lines("Later") }
+        return
+    }
+    for t in tools() { if e.gui.tap(.Char(t.key)) { e.tool = t.tool } }
+    if e.gui.tap(.Escape) { if e.tool is .Choose { if e.doc.main > 0 { e.choose(0) } else if !e.focus.is_empty() { e.enter("") } } else { e.tool = .Choose } }
+    for (key, deed) in [(bve.input.Key.Char('C'), "Copy where it is"), (.Enter, "Edit as text"), (.Char('H'), "Hide or show"), (.Char('X'), "Turn into voxels"), (.Char('N'), "New line below"), (.Delete, "Delete"), (.Backspace, "Delete")] { if e.gui.tap(key) { e.do_with_lines(deed) } }
+    if e.gui.tap(.Char('F')) { e.see_chosen() }
+    if e.gui.tap(.Char('U')) { e.has_source = !e.has_source }
+    if e.gui.tap(.Char('T')) { e.has_time = !e.has_time }
+    if e.gui.tap(.Char('G')) { e.has_grid = !e.has_grid }
+    if e.gui.tap(.Char('L')) { e.has_sun = !e.has_sun }
+    if e.gui.tap(.Char('K')) { e.add_key() }
+    if e.gui.tap(.F(1)) { e.asking = .Help }
+    if e.gui.tap(.Space) {
+        e.is_playing = !e.is_playing && e.stage.shape.length > 1
+        if e.is_playing { e.has_time = true }
+    }
+    if e.gui.tap(.Char(',')) { e.go_to(e.frame.ceil() - 1.0) }
+    if e.gui.tap(.Char('.')) { e.go_to(e.frame.floor() + 1.0) }
+    for (key, by) in [(bve.input.Key.Char('['), -1i32), (.Char(']'), 1)] { if e.gui.tap(key) { e.size = std.num.min(std.num.max(e.size + by, 1), 32) } }
+    for (key, by) in [(bve.input.Key.Left, math.Vec3.NEG_X), (.Right, math.Vec3.X), (.Up, math.Vec3.NEG_Z), (.Down, math.Vec3.Z), (.PageUp, math.Vec3.Y), (.PageDown, math.Vec3.NEG_Y)] {
+        if !e.gui.tap(key) { continue }
+        for n in e.moved_together() {
+            let l = e.doc.line(n).moved(by)
+            if l.text != e.doc.lines[n - 1] { e.change("a step", n, l, "step") }
+        }
+    }
+}
+fn Editor.undo(mut e: Editor, is_back: bool) {
+    let what = e.doc.undo(is_back)
+    e.hidden = Set.new()
+    e.dressed = false
+    if what.is_empty() { e.say(if is_back { "there is nothing to undo" } else { "there is nothing to redo" }) } else { e.say("${if is_back { "undone" } else { "done again" }}: $what") }
+}
+priv fn Editor.see_chosen(mut e: Editor) {
+    let lines: Set<u64> = Set.new()
+    for n in e.plan.whole(e.doc.chosen) { let _ = lines.insert(n) }
+    let box: Option<(Option<u64>, math.Vec3, math.Vec3)> = if lines.len() == 0 { .None } else { e.stage.bounds(lines, e.frame) }
+    let (low, high) = if box is .Some((part, low, high)) {
+        let at = e.stage.place(part, e.frame)
+        let half = high.sub(low).length() * 0.5
+        let middle = at.transform_point3(low.lerp(high, 0.5))
+        (middle.sub(math.Vec3.splat(half * 0.7)), middle.add(math.Vec3.splat(half * 0.7)))
+    } else { e.stage.whole(e.frame) }
+    let (view, height) = (e.clear_view(), e.gui.height)
+    e.eye.frame(low, high, view, height)
+}
+
+fn Editor.show_top(mut e: Editor, mut d: bve.app.Desk) {
+    let a = bve.gui.Area { w: e.gui.width, h: TOP }
+    e.gui.fill(a, bve.gui.PANEL)
+    e.gui.fill(bve.gui.Area { y: TOP - 1.0, h: 1.0, ..a }, bve.gui.EDGE)
+    let row = a.within(8.0, 7.0)
+    if e.gui.pick(row.cut_left(28.0, 4.0), bve.render.Icon.FOLDER, "Open  Ctrl+O") { e.asking = .Open }
+    let name = std.path.file_name(e.doc.path) ?? e.doc.path
+    let is_dirty = e.doc.is_dirty()
+    let w = e.gui.wide(name, 14.0, .Bold)
+    let title = row.cut_left(w, 8.0)
+    e.gui.label(title, name, face: .Bold, size: 14.0)
+    e.gui.hint(title, e.doc.path)
+    if is_dirty { e.gui.fill(row.cut_left(8.0, 6.0).middle(7.0, 7.0), bve.gui.GOLD, 3.5) } else { e.gui.label(row.cut_left(60.0, 6.0), "saved", color: bve.gui.DIM, size: bve.gui.SMALL) }
+    let faults = e.stage.trace.faults.len() + e.shelf.troubles.len()
+    if faults > 0 {
+        if e.gui.button(row.cut_left(118.0, 8.0), if faults == 1 { "1 is wrong" } else { "$faults are wrong" }, icon: .Some(bve.render.Icon.WARNING), hint: if e.stage.trace.faults.is_empty() { "a model cannot be read" } else { e.stage.trace.faults[0].text() }) {
+            if !e.stage.trace.faults.is_empty() { e.choose(e.stage.trace.faults[0].line) } else { for x in e.plan.entries.clone() { if x.line.name() == "model" && !e.fault_of(x.n).is_empty() { e.choose(x.n) } } }
+        }
+    }
+    if e.gui.button(row.cut_right(78.0, 10.0), "Save", icon: .Some(bve.render.Icon.SAVE), look: .Strong, is_off: !is_dirty, hint: "Ctrl+S") { e.save(mut d) }
+    let (back, forth) = (e.doc.can_undo(), e.doc.can_redo())
+    if e.gui.pick(row.cut_right(28.0, 14.0), bve.render.Icon.REDO, if forth.is_empty() { "" } else { "Again: $forth  Ctrl+Y" }, false, forth.is_empty()) { e.undo(false) }
+    if e.gui.pick(row.cut_right(28.0, 2.0), bve.render.Icon.UNDO, if back.is_empty() { "" } else { "Undo $back  Ctrl+Z" }, false, back.is_empty()) { e.undo(true) }
+    if e.gui.pick(row.cut_right(28.0, 14.0), bve.render.Icon.SEARCH, "What is chosen in sight  F") { e.see_chosen() }
+    if e.gui.pick(row.cut_right(28.0, 2.0), bve.render.Icon.CLOCK, "The time  T", e.has_time) { e.has_time = !e.has_time }
+    if e.gui.pick(row.cut_right(28.0, 2.0), bve.render.Icon.SUN, "Light as outdoors  L", e.has_sun) { e.has_sun = !e.has_sun }
+    if e.gui.pick(row.cut_right(28.0, 2.0), bve.render.Icon.GRID, "The ground  G", e.has_grid) { e.has_grid = !e.has_grid }
+    if e.gui.button(row.cut_right(28.0, 2.0), "?", look: .Bare, hint: "All keys  F1") { e.asking = .Help }
+}
+
+fn Editor.answer(mut e: Editor, a: Answer) {
+    e.learn(match a { .Reload => "the file is as it was written by others: Ctrl+Z brings yours back", .Keep => "kept yours: saving writes over the other", .Merge => "both are in it now, and not saved yet" }, { x => {
+        x.doc.settle(a)
+        true
+    } })
+}
+/// A window over everything, and what is in it.
+priv fn Editor.window(mut e: Editor, w: f32, h: f32) -> bve.gui.Area {
+    let (width, height) = (e.gui.width, e.gui.height)
+    e.gui.veil()
+    let a = bve.gui.Area { w: width, h: height }.middle(w.min(width - 20.0), h.min(height - 20.0))
+    e.gui.panel(a, 12.0)
+    a.within(20.0, 18.0)
+}
+
+fn Editor.show_asking(mut e: Editor, mut d: bve.app.Desk) {
+    if e.doc.clash is .Some(c) {
+        let (lines, can_merge) = (c.lines.clone(), c.merged is .Some(_))
+        let body = e.window(520.0, 214.0)
+        let head = body.cut_top(24.0, 8.0)
+        e.gui.icon(head.cut_left(22.0, 8.0), bve.render.Icon.WARNING, bve.gui.GOLD, 20.0)
+        e.gui.label(head, "The file has changed", face: .Bold, size: 16.0)
+        let buttons = body.cut_bottom(32.0)
+        let _ = e.gui.paragraph(body.cut_top(40.0, 6.0), "Something else has written ${std.path.file_name(e.doc.path) ?? e.doc.path}, and you have changes that are not saved.", bve.gui.FAINT)
+        let named = std.text.join(["$n" for n in lines.slice(0, std.num.min(lines.len(), 8))], ", ")
+        let _ = e.gui.paragraph(body, if can_merge { "Both changed other lines, so they can be put together." } else { "Both changed the same: of yours that is line $named${if lines.len() > 8 { " and more" } else { "" }}." }, if can_merge { bve.gui.GREEN } else { bve.gui.GOLD })
+        if e.gui.button(buttons.cut_left(200.0, 8.0), "Reload, lose my changes", look: if can_merge { .Usual } else { .Harmful }) { e.answer(.Reload) }
+        if e.gui.button(buttons.cut_left(110.0, 8.0), "Keep mine") { e.answer(.Keep) }
+        if e.gui.button(buttons, "Merge both", look: .Strong, is_off: !can_merge) { e.answer(.Merge) }
+        e.gui.below()
+        return
+    }
+    match e.asking {
+        .Nothing => (),
+        .Close => {
+            let body = e.window(430.0, 140.0)
+            e.gui.label(body.cut_top(24.0, 8.0), "There are changes that are not saved", face: .Bold, size: 16.0)
+            e.gui.label(body.cut_top(20.0), e.doc.path, color: bve.gui.FAINT)
+            let buttons = body.cut_bottom(32.0)
+            if e.gui.button(buttons.share(0, 3, 8.0), "Save and close", look: .Strong) {
+                e.save(mut d)
+                e.closes = true
+                e.asking = .Nothing
+            }
+            if e.gui.button(buttons.share(1, 3, 8.0), "Lose them", look: .Harmful) { e.is_over = true }
+            if e.gui.button(buttons.share(2, 3, 8.0), "Go on") || e.gui.tap(.Escape) { e.asking = .Nothing }
+            e.gui.below()
+        }
+        .Open => e.show_opening(mut d),
+        .Help => {
+            let body = e.window(720.0, 24.0 * 12.0 + 90.0)
+            e.gui.label(body.cut_top(24.0, 10.0), "Keys", face: .Bold, size: 16.0)
+            for i in 0..KEYS.len() {
+                let half = body.share(i / 12, 2, 24.0)
+                let row = bve.gui.Area { y: half.y + (i % 12).to_f32() * 24.0, h: 24.0, ..half }
+                e.gui.label(row.cut_left(128.0, 6.0), KEYS[i].0, color: bve.gui.BLUE)
+                e.gui.label(row, KEYS[i].1, color: bve.gui.FAINT)
+            }
+            if e.gui.tap(.Escape) || e.gui.tap(.F(1)) || e.gui.clicked[0] {
+                e.asking = .Nothing
+                e.gui.clicked = [false; 3]
+            }
+            e.gui.below()
+        }
+    }
+}
+
+/// What can be opened: all sculptures in the folder that the editor was started in, and below.
+priv fn Editor.show_opening(mut e: Editor, mut d: bve.app.Desk) {
+    d.find(".sculpt")
+    let body = e.window(620.0, 520.0)
+    let head = body.cut_top(26.0, 10.0)
+    let can_leave = !e.doc.path.is_empty()
+    if can_leave && (e.gui.pick(head.cut_right(26.0), bve.render.Icon.CLOSE, "") || e.gui.field.is_empty() && e.gui.tap(.Escape)) { e.asking = .Nothing }
+    e.gui.label(head, "Open a sculpture", face: .Bold, size: 16.0)
+    let _ = e.gui.sought(body.cut_top(28.0, 8.0), "open find", mut e.wanted, "Find, or write the path of a new one")
+    let low = body.cut_bottom(30.0)
+    let _ = body.cut_bottom(8.0)
+    let what = e.wanted.trim().lower()
+    let all = [p.clone() for p in d.found if what.is_empty() || p.lower().contains(what)]
+    let y = body.y - e.gui.scroll("found", body, all.len().to_f32() * 28.0)
+    e.gui.look_through(.Some(body))
+    let chosen: Option<str> = .None
+    for i in 0..all.len() {
+        let row = bve.gui.Area { y: y + i.to_f32() * 28.0, h: 28.0, w: body.w - 8.0, ..body }
+        if row.bottom() < body.y || row.y > body.bottom() { continue }
+        if e.gui.is_over(row) { e.gui.fill(row, bve.gui.LIT, 6.0) }
+        let inner = row.within(8.0, 0.0)
+        e.gui.icon(inner.cut_left(18.0, 8.0), bve.render.Icon.FILE, bve.gui.BLUE)
+        let name = std.path.file_name(all[i]) ?? all[i].clone()
+        let w = e.gui.wide(name)
+        e.gui.label(inner.cut_left(w, 10.0), name)
+        e.gui.label(inner, std.path.parent(all[i]) ?? "", color: bve.gui.DIM, size: bve.gui.SMALL)
+        if e.gui.takes_click(row) { chosen = .Some(all[i].clone()) }
+    }
+    if all.is_empty() { let _ = e.gui.paragraph(body.within(8.0, 8.0), "There is none here with that in its name. A file can be dropped on this window as well.", bve.gui.DIM) }
+    e.gui.look_through(.None)
+    if bve.app.can_pick() && e.gui.button(low.cut_left(160.0), "From the disk", icon: .Some(bve.render.Icon.FOLDER)) { d.pick(".sculpt") }
+    let path = e.wanted.trim()
+    let is_new = path.ends_with(".sculpt") && !all.contains(path)
+    if e.gui.button(low.cut_right(160.0), if is_new { "Make a new one" } else { "Open" }, look: .Strong, is_off: !is_new && all.len() != 1) { chosen = .Some(if is_new { path.clone() } else { all[0].clone() }) }
+    e.gui.below()
+    if chosen is .Some(p) {
+        e.gui.give_up()
+        e.wanted = ""
+        e.open(p)
+        if can_leave { e.asking = .Nothing }
+    }
+}
+
+/// What was done last, for a moment.
+fn Editor.show_said(mut e: Editor) {
+    if e.said_for <= 0.0 || e.said.is_empty() { return }
+    let much = e.said_for.min(1.0)
+    let text = e.gui.fit(e.said.replace("\n", "  "), e.gui.width * 0.6)
+    let w = e.gui.wide(text) + 28.0
+    let a = bve.gui.Area { x: (e.gui.width - w) * 0.5, y: TOP + 12.0, w, h: 30.0 }
+    e.gui.fill(a, math.Vec4 { w: 0.95 * much, ..bve.gui.RAISED }, 15.0)
+    e.gui.label(a, text, color: math.Vec4 { w: much, ..bve.gui.INK }, side: .Middle)
+}

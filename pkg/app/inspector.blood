@@ -30,8 +30,6 @@ struct Watch { path: str, text: str = "", past: Vec<f32> = [] }
 @derive(Copy) struct Flight { eye: math.Vec3, yaw: f32, pitch: f32, pace: f32 = 12.0 }
 /// A text that was shown, for how long it is still told that it was another one, and for how long it was the same.
 struct Past { text: str, left: f32 = 0.0, calm: f32 = 1.0 }
-/// The choices of a value, while they are open.
-struct Choices { path: str, all: Vec<str>, x: f32, y: f32 }
 /// Who has which components.
 struct Someone { world: str, slot: u32, paths: Vec<str> }
 
@@ -46,18 +44,17 @@ struct Inspector {
     /// Turning the camera takes the mouse.
     is_turning: bool = false
     is_typing: bool = false
-    gui: Gui = Gui {}
+    gui: bve.gui.Gui
+    /// How wide the panel is.
+    wide: f32 = 400.0
     tab: Tab = .State
     /// The value that is looked at, and whether to go to where it is in the list.
     picked: str = ""
     is_sought: bool = false
     find: str = ""
-    /// How far each tab was moved, in lines.
-    scroll: [f32; 4] = [0.0; 4]
     open: Set<str>
     pages: Map<str, u64>
     past: Map<str, Past>
-    choices: Option<Choices> = .None
     edits: Vec<Edit> = []
     /// Whether the files of the game are to be read again.
     is_reloading: bool = false
@@ -69,8 +66,6 @@ struct Inspector {
     wait: f32 = 0.0
     /// What is near to where the world was clicked.
     near: Vec<str> = []
-    /// The axis of a place that is being moved.
-    axis: Option<u64> = .None
     frames: Vec<f32> = []
     passed: f32 = 0.0
     log: Vec<str> = []
@@ -78,7 +73,7 @@ struct Inspector {
     message_left: f32 = 0.0
 }
 
-fn Inspector.new() -> Inspector { Inspector { known: Known { facts: Map.new() }, open: Set.new(), pages: Map.new(), past: Map.new() } }
+fn Inspector.new() -> Inspector { Inspector { gui: bve.gui.Gui.new(), known: Known { facts: Map.new() }, open: Set.new(), pages: Map.new(), past: Map.new() } }
 
 fn Inspector.say(mut t: Inspector, text: str) {
     if text.is_empty() { return }
@@ -203,7 +198,7 @@ fn Inspector.fly_to(mut t: Inspector, at: math.Vec3) {
     let way = if at.distance(f.eye) > 0.5 { at.sub(f.eye).normalize_or_zero() } else { f.way() }
     let to = Flight.from(bve.render.Camera { eye: at.sub(way.scale(far)), way })
     // Beside the panel, there is less of the picture to be in the middle of.
-    let aside = if t.is_open { (WIDE * t.gui.dot / t.frame.size.y.max(1.0) * (0.5f32).tan()).atan() } else { 0.0 }
+    let aside = if t.is_open { (t.wide * t.gui.k / t.frame.size.y.max(1.0) * (0.5f32).tan()).atan() } else { 0.0 }
     t.flight = .Some(Flight { pace: f.pace, yaw: to.yaw + aside, ..to })
 }
 priv fn Inspector.steer(mut t: Inspector, d: bve.input.Devices, passed: f32) {
@@ -236,12 +231,12 @@ impl<G: Game + bve.inspect.Inspect> Tools<G> for Inspecting<G> {
         if d.take_tap(.F(8)) { t.it.toggle_flight() }
         if d.take_tap(.F(9)) {
             t.it.is_open = !t.it.is_open
-            t.it.choices = .None
-            t.it.gui.leave()
+            t.it.gui.give_up()
         }
         // A key that ended a field is not for the game either, for as long as it is held.
         t.it.is_typing = !t.it.gui.field.is_empty() || t.it.is_typing && d.keys.any({ k => k })
-        if t.it.is_open || t.it.flight is .Some(_) { t.it.gui.take(mut d, t.it.frame.size.x, t.it.frame.size.y, t.it.passed) }
+        // It is drawn even if it is closed, for there can be something to watch.
+        t.it.gui.take(if t.it.is_open || t.it.flight is .Some(_) { d } else { bve.input.Devices { at_x: -9.0 } }, t.it.frame.size.x, t.it.frame.size.y, t.it.passed)
         t.it.steer(d, t.it.passed)
         if t.it.is_open || t.it.flight is .Some(_) {
             d.clicked = [false; 3]
@@ -249,7 +244,10 @@ impl<G: Game + bve.inspect.Inspect> Tools<G> for Inspecting<G> {
             d.mouse_y = 0.0
             d.wheel = 0.0
         }
-        if t.it.is_typing || t.it.flight is .Some(_) { d.tapped = [false; 128] }
+        if t.it.is_typing || t.it.flight is .Some(_) {
+            d.tapped = [false; 128]
+            d.written = .None
+        }
         if std.mem.replace(mut t.it.is_stepping, false) {
             t.it.is_still = true
             return step
@@ -266,6 +264,8 @@ impl<G: Game + bve.inspect.Inspect> Tools<G> for Inspecting<G> {
         if t.it.is_typing || t.it.flight is .Some(_) { out.keys = [false; 128] }
         out
     }
+    fn writes(t: Inspecting<G>) -> bool { !t.it.gui.field.is_empty() }
+    fn is_asked(t: Inspecting<G>) -> bool { t.it.is_open }
     fn mouse(t: Inspecting<G>, is_wanted: bool) -> bool { if t.it.flight is .Some(_) { t.it.is_turning } else { is_wanted && !t.it.is_open } }
 
     fn stepped(mut t: Inspecting<G>, mut g: Running<G>) { t.it.hold(mut g, false) }

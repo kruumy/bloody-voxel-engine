@@ -1,0 +1,159 @@
+/// One line of a sculpture: what its words mean, and how one of them is changed while all else stays byte for byte.
+namespace bve.editor
+
+/// What the words of a group are.
+@derive(Copy, Eq) enum Kind {
+    /// Numbers, whole or not, that are a place, and those that are not.
+    Place, WholePlace, Number, Whole,
+    /// Materials, a color, and what kind of one.
+    Material, Hex, ColorKind,
+    /// `on` or `off`, and `flip` or nothing.
+    OnOff, Flip,
+    /// The names of a part, or of something that is stamped.
+    Part, Piece,
+    /// Any word, and all that is left.
+    Word, Rest,
+}
+/// Words that belong together: what they are called, and one name for each.
+struct Group { title: str, kind: Kind, names: Vec<str>, is_optional: bool = false }
+
+/// What each command takes. A group is `TITLE:KIND:NAMES`, and `?` before it says that it can be left out. In kinds a capital is for
+/// numbers with fractions.
+priv const COMMANDS: [(str, str); 23] = [
+    ("box", "Corner:p:x,y,z|Size:i:w,h,d|Material:m"), ("ball", "Middle:P:x,y,z|Radius:N:x,y,z|Material:m"),
+    ("cone", "Bottom:P:x,y,z|Radius:N:low,high|Height:i:h|Material:m"), ("line", "From:P:x,y,z|To:P:x,y,z|Radius:N:r|Material:m"),
+    ("island", "Middle:P:x,y,z|Radius:N:x,z|Depth:N:d|Top:m|Soil:m|Rock:m"), ("hill", "Middle:P:x,y,z|Radius:N:x,z|Height:N:h|Top:m|Soil:m|Rock:m"),
+    ("copy", "Part:part|Corner:p:x,y,z|Size:i:w,h,d"), ("bridge", "From:P:x,y,z|To:P:x,y,z|Sag:N:s|Width:N:w|Deck:m|Rope:m"),
+    ("ramp", "From:P:x,y,z|To:P:x,y,z|Width:N:w|Material:m"), ("trail", "From:P:x,z|To:P:x,z|Radius:N:r|Material:m"),
+    ("stream", "From:P:x,z|To:P:x,z|Radius:N:r|Depth:N:d|Liquid:m|Bed:m"),
+    ("stamp", "Piece:piece|Place:p:x,y,z|?Turns:i:n|?Flip:flip"), ("strew", "Piece:piece|Count:i:n|Middle:P:x,z|Radius:N:x,z|Seed:i:n|?On:m"),
+    ("part", "Name:w|Parent:part|Joint:P:x,y,z"), ("frame", "Frame:i:n"), ("move", "Frame:i:n|Place:P:x,y,z|?Axis:N:x,y,z|?Degrees:N:°"),
+    ("loop", "Frames:i:n|?In a second:N:n"), ("snap", "By whole voxels:on"), ("mirror", "Mirrored:on"), ("mark", "Name:w|Place:P:x,y,z|?Values:rest"),
+    ("model", "Name:w|File:w|?Scale:N:x|?Values:rest"), ("color", "Name:w|Color:hex|?Kind:kind"), ("seed", "Seed:i:n"),
+]
+const SHAPES: [str; 11] = ["box", "ball", "cone", "line", "island", "hill", "bridge", "ramp", "trail", "stream", "copy"]
+/// How a shape can go where it goes, besides just being there.
+const MODES: [str; 3] = ["fill", "paint", "carve"]
+
+/// The groups of a command. Of one that is not known there are none.
+priv fn groups_of(name: str) -> Vec<Group> {
+    let out: Vec<Group> = []
+    for (command, text) in COMMANDS {
+        if command != name { continue }
+        for one in text.split("|") {
+            let parts = one.split(":")
+            let is_optional = parts[0].starts_with("?")
+            let kind: Kind = match parts[1] {
+                "p" => .WholePlace, "P" => .Place, "i" => .Whole, "N" => .Number, "m" => .Material, "hex" => .Hex, "kind" => .ColorKind, "on" => .OnOff, "flip" => .Flip,
+                "part" => .Part, "piece" => .Piece, "rest" => .Rest, _ => .Word,
+            }
+            out.push(Group { title: if is_optional { parts[0][1..].clone() } else { parts[0].clone() }, kind, names: if parts.len() > 2 { parts[2].split(",") } else { [""] }, is_optional })
+        }
+    }
+    out
+}
+
+@derive(Copy) priv struct Word { from: u64, to: u64 }
+
+/// A line of the text, with its end.
+struct Line {
+    text: str
+    priv words: Vec<Word> = []
+    /// Where its comment begins, or its end if it has none.
+    priv end: u64 = 0
+}
+fn Line.of(text: str) -> Line {
+    let out = Line { text: text.clone(), end: text.find("//") ?? text.len() }
+    let from: u64 = 0
+    for i in 0..out.end + 1 {
+        if i < out.end && text.byte(i) > ' ' { continue }
+        if i > from { out.words.push(Word { from, to: i }) }
+        from = i + 1
+    }
+    out
+}
+fn Line.len(l: Line) -> u64 { l.words.len() }
+fn Line.word(l: Line, i: u64) -> str { if i < l.words.len() { l.text[l.words[i].from..l.words[i].to].clone() } else { "" } }
+fn Line.number(l: Line, i: u64) -> f32 { (std.num.parse_f64(l.word(i)) ?? 0.0).to_f32() }
+fn Line.words_all(l: Line) -> Vec<str> { [l.word(i) for i in 0..l.len()] }
+/// Its comment, without the `//`.
+fn Line.note(l: Line) -> str { if l.end < l.text.len() { l.text[l.end + 2..].trim() } else { "" } }
+
+/// Whether it carves, fills or paints: then all its words are one further on.
+fn Line.mode(l: Line) -> str { if MODES.to_vec().contains(l.word(0)) { l.word(0) } else { "" } }
+fn Line.skipped(l: Line) -> u64 { if l.mode().is_empty() { 0 } else { 1 } }
+fn Line.name(l: Line) -> str { l.word(l.skipped()) }
+fn Line.is_shape(l: Line) -> bool { SHAPES.to_vec().contains(l.name()) }
+/// Its groups, and which word each of them begins with.
+fn Line.groups(l: Line) -> Vec<(Group, u64)> {
+    let out: Vec<(Group, u64)> = []
+    let at = l.skipped() + 1
+    for g in move groups_of(l.name()) {
+        // What carves has no materials.
+        if g.kind is .Material && l.mode() == "carve" { continue }
+        let n = g.names.len()
+        out.push((move g, at))
+        at += n
+    }
+    out
+}
+
+/// The same line with another word at a place. If it did not go so far yet, what is between is what it was without being said.
+fn Line.with(l: Line, i: u64, word: str) -> Line {
+    if i < l.words.len() { return Line.of("${l.text[..l.words[i].from]}$word${l.text[l.words[i].to..]}") }
+    let at = if l.words.is_empty() { 0 } else { l.words[l.words.len() - 1].to }
+    let more: str = ""
+    for k in l.words.len()..i { more.push(" ${usual(l.name(), k)}") }
+    Line.of("${l.text[..at]}$more $word${l.text[at..]}")
+}
+/// What a word means that is not there: a turn goes around the axis that points up.
+fn usual(name: str, i: u64) -> str { if name == "move" && i == 6 { "1" } else if name == "model" && i == 3 { "1" } else { "0" } }
+/// The same line without the words from a place on.
+fn Line.cut(l: Line, i: u64) -> Line { if i == 0 || i >= l.words.len() { Line.of(l.text) } else { Line.of("${l.text[..l.words[i - 1].to]}${l.text[l.words[l.words.len() - 1].to..]}") } }
+/// The same with another mode, or none.
+fn Line.moded(l: Line, mode: str) -> Line {
+    if l.words.is_empty() || l.mode() == mode { return Line.of(l.text) }
+    let (from, to) = (l.words[0].from, l.words[l.skipped()].from)
+    Line.of("${l.text[..from]}${if mode.is_empty() { "" } else { "$mode " }}${l.text[to..]}")
+}
+
+/// A place that a line names, or where something else of it is that can be pulled.
+@derive(Copy) struct Handle {
+    /// Which words are x, y and z. There may be no y.
+    x: u64
+    y: Option<u64>
+    z: u64
+    is_whole: bool
+}
+fn Line.handles(l: Line) -> Vec<Handle> {
+    let out: Vec<Handle> = []
+    for (g, at) in l.groups() {
+        if !(g.kind is .Place | .WholePlace) || at + g.names.len() > l.len() { continue }
+        out.push(if g.names.len() == 3 { Handle { x: at, y: .Some(at + 1), z: at + 2, is_whole: g.kind is .WholePlace } } else { Handle { x: at, y: .None, z: at + 1, is_whole: false } })
+    }
+    out
+}
+fn Line.point(l: Line, h: Handle) -> math.Vec3 { math.Vec3.new(l.number(h.x), if h.y is .Some(y) { l.number(y) } else { 0.0 }, l.number(h.z)) }
+fn Line.with_point(l: Line, h: Handle, p: math.Vec3) -> Line {
+    let out = l.with(h.x, bve.gui.short(p.x)).with(h.z, bve.gui.short(p.z))
+    if h.y is .Some(y) { out.with(y, bve.gui.short(p.y)) } else { out }
+}
+/// Moved as a whole.
+fn Line.moved(l: Line, by: math.Vec3) -> Line {
+    let out = Line.of(l.text)
+    // A copy stays what it is a copy of.
+    if l.name() == "copy" { return out }
+    for h in l.handles() { out = out.with_point(h, out.point(h).add(by)) }
+    out
+}
+
+test "a word is changed, and all else stays as it was" {
+    let l = Line.of("  carve  ball 1 2 3   1 1 1  // the mouth\r\n")
+    assert l.name() == "ball" && l.mode() == "carve" && l.note() == "the mouth" && l.groups().len() == 2
+    assert l.with(3, "2.5").text == "  carve  ball 1 2.5 3   1 1 1  // the mouth\r\n"
+    assert l.moved(math.Vec3.new(1.0, 0.0, -3.0)).text == "  carve  ball 2 2 0   1 1 1  // the mouth\r\n"
+    assert l.moded("").text == "  ball 1 2 3   1 1 1  // the mouth\r\n" && l.moded("paint").text == "  paint ball 1 2 3   1 1 1  // the mouth\r\n"
+    assert Line.of("stamp tree 1 2 3 // a\n").with(6, "flip").text == "stamp tree 1 2 3 0 flip // a\n"
+    assert Line.of("move 4 0 5 0").with(8, "90").text == "move 4 0 5 0 0 1 0 90" && Line.of("stamp a 1 2 3 1 flip\n").cut(5).text == "stamp a 1 2 3\n"
+    assert Line.of("// only a note").len() == 0 && Line.of("wobble 1 2").groups().is_empty()
+}

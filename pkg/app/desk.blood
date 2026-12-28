@@ -1,0 +1,173 @@
+/// What a program for work has of the system, and a game has no use for: the devices as they are, a clipboard, and files of the person.
+///
+/// It is asked for in a step, and is there in one of the next, for all that a step does is to go on from what it has.
+namespace bve.app
+
+/// A file that is watched, as it is now.
+pub struct Watched {
+    pub path: str
+    pub bytes: Vec<u8> = []
+    /// Whether there is one that can be read.
+    pub is_there: bool = false
+    /// How many times it was found to be another than before. Until it was looked at that is 0.
+    pub changes: u64 = 0
+}
+
+/// Something to be written.
+priv struct Writing { path: str, bytes: Vec<u8>, over: Option<Vec<u8>> }
+
+pub struct Desk {
+    /// What the devices say in this step, whatever the actions of the program are.
+    pub devices: bve.input.Devices = bve.input.Devices {}
+    /// How large the picture is, in pixels.
+    pub width: f32 = 1600.0
+    pub height: f32 = 900.0
+    /// What the window is called, if it is not `Setup.title`.
+    pub title: str = ""
+    /// Whether a text is written now, and what the mouse looks like.
+    pub writes: bool = false
+    pub cursor: bve.input.Cursor = .Arrow
+    /// What is on the clipboard, as it is looked at with Ctrl+V. [[Desk.copy_text]] sets it.
+    pub clipboard: str = ""
+    priv copies: bool = false
+    /// Whether somebody asked to close the window while `Wishes.stays`. Whoever has seen that sets it back.
+    pub is_closing: bool = false
+    /// A file that was dropped on the window. Whoever has seen that empties it.
+    pub dropped: str = ""
+    /// What could not be written, and why. Whoever has seen that empties it.
+    pub trouble: str = ""
+    /// All files with the ending that [[Desk.find]] was asked for.
+    pub found: Vec<str> = []
+    priv sought: str = ""
+    priv was_sought: str = ""
+    priv picks: str = ""
+    files: Vec<Watched> = []
+    priv writings: Vec<Writing> = []
+    priv waited: u32 = 0
+}
+
+pub fn Desk.new() -> Desk { Desk {} }
+pub fn Desk.copy_text(mut d: Desk, text: str) {
+    d.clipboard = text.clone()
+    d.copies = true
+}
+
+/// Begins to look at a file again and again. It need not be there yet.
+pub fn Desk.watch(mut d: Desk, path: str) {
+    if d.file(path) is .Some(_) { return }
+    d.files.push(Watched { path: path.clone() })
+    d.waited = LOOKS
+}
+pub fn Desk.forget(mut d: Desk, path: str) { d.files.retain({ f => f.path != path }) }
+pub fn Desk.file(d: Desk, path: str) -> Option<view Watched> from { d } {
+    for i in 0..d.files.len() { if d.files[i].path == path { return d.files.get_view(i) } }
+    .None
+}
+/// Writes a file after this step. If it is watched, it is only written if it is still as it was seen last: else it changes in
+/// [[Desk.file]], and what was to be written is lost.
+pub fn Desk.write(mut d: Desk, path: str, move bytes: Vec<u8>) {
+    let over: Option<Vec<u8>> = if d.file(path) is .Some(f) { if f.is_there { .Some(f.bytes.clone()) } else { .None } } else { .None }
+    d.writings.push(Writing { path: path.clone(), bytes, over })
+}
+
+/// Looks once for all files whose names end so, in the folder that the program was started in and below. They are in `found` after this step.
+pub fn Desk.find(mut d: Desk, ending: str) { d.sought = ending.clone() }
+
+/// Whether [[Desk.pick]] does anything: in browsers, where no program sees what files there are.
+pub fn can_pick() -> bool { std.os.target() is .Wasm }
+/// Lets the person choose files with an ending. Each comes as one that was dropped.
+pub fn Desk.pick(mut d: Desk, ending: str) { d.picks = ending.clone() }
+
+// The files themselves: on the disk, or those that a page in a browser was given.
+
+priv fn read_now(path: str) -> Option<Vec<u8>> needs { Shelf } { if std.os.target() is .Wasm { bve.page.look(path) } else { (try std.sys.Fs.read(path)).ok() } }
+priv fn write_now(path: str, bytes: Vec<u8>) -> bool needs { Shelf } {
+    if std.os.target() is .Wasm { return bve.page.write(path, bytes) }
+    try {
+        make_folder_of(path)?
+        std.sys.Fs.write_atomic(path, bytes)?
+        true
+    } catch { _ => false }
+}
+priv fn all_now(ending: str) -> Vec<str> needs { Shelf } {
+    if std.os.target() is .Wasm { return bve.page.list().filter { x => x.ends_with(ending) } }
+    let out: Vec<str> = []
+    gather(".", ending, 0, mut out)
+    out
+}
+
+/// How deep folders are looked into, and how many files are enough.
+priv const DEEPEST: u64 = 6
+priv const MOST_FOUND: u64 = 2000
+priv fn gather(folder: str, ending: str, depth: u64, mut out: Vec<str>) needs { std.sys.Fs } {
+    let (names, folders): (Vec<str>, Vec<str>) = ([], [])
+    for x in std.sys.Fs.list(folder) ?? [] {
+        let name = x.name.clone()
+        // Neither what is hidden nor what others have made.
+        if name.starts_with(".") || name == "node_modules" { continue }
+        let path = if folder == "." { name } else { "$folder/$name" }
+        if x.kind is .Dir { folders.push(path) } else if path.ends_with(ending) { names.push(path) }
+    }
+    names.sort()
+    folders.sort()
+    for x in names { if out.len() < MOST_FOUND { out.push(x.clone()) } }
+    if depth < DEEPEST { for x in folders { gather(x, ending, depth + 1, mut out) } }
+}
+
+/// How many steps there are from one look at the files to the next.
+priv const LOOKS: u32 = 30
+
+/// Has the next [[Desk.serve]] look at all files.
+pub fn Desk.look_now(mut d: Desk) { d.waited = LOOKS }
+/// Does what was asked for in a step. Whoever runs a [[Game]] does this: only what does without one has to.
+pub fn Desk.serve(mut d: Desk) needs { Shelf } {
+    if !d.picks.is_empty() { bve.page.pick(std.mem.replace(mut d.picks, "")) }
+    if d.sought != d.was_sought {
+        d.was_sought = d.sought.clone()
+        d.found = all_now(d.sought)
+    }
+    for w in std.mem.replace(mut d.writings, []) {
+        if w.over is .Some(was) && (read_now(w.path) ?? []) != was {
+            d.waited = LOOKS
+            continue
+        }
+        if write_now(w.path, w.bytes) { for i in 0..d.files.len() { if d.files[i].path == w.path { d.files[i].see(.Some(w.bytes.clone())) } } } else { d.trouble = "${w.path} cannot be written" }
+    }
+    d.waited += 1
+    if d.waited < LOOKS { return }
+    d.waited = 0
+    for i in 0..d.files.len() { d.files[i].see(read_now(d.files[i].path)) }
+}
+priv fn Watched.see(mut f: Watched, move now: Option<Vec<u8>>) {
+    let is_there = now is .Some(_)
+    let bytes = move now ?? []
+    if f.changes > 0 && f.is_there == is_there && f.bytes == bytes { return }
+    f.is_there = is_there
+    f.bytes = bytes
+    f.changes += 1
+}
+/// Whether something was copied since the last time.
+fn Desk.take_copy(mut d: Desk) -> bool {
+    let was = d.copies
+    d.copies = false
+    was
+}
+
+test "a file is seen as it changes, and never written over one that is newer" {
+    provide { std.sys.MemFs, bve.page.Page } {
+        let d = Desk {}
+        d.watch("/a")
+        d.serve()
+        assert d.file("/a") is .Some(f) && !f.is_there && f.changes == 1
+        d.write("/a", std.bytes.of_str("one"))
+        d.serve()
+        assert d.file("/a") is .Some(f) && f.is_there && f.changes == 2 && f.bytes == std.bytes.of_str("one")
+        std.sys.Fs.write("/a", std.bytes.of_str("other"))?
+        d.write("/a", std.bytes.of_str("two"))
+        d.serve()
+        assert d.file("/a") is .Some(f) && f.changes == 3 && f.bytes == std.bytes.of_str("other") && std.sys.Fs.read_text("/a")? == "other"
+        d.write("/a", std.bytes.of_str("two"))
+        d.serve()
+        assert std.sys.Fs.read_text("/a")? == "two"
+    }
+}
