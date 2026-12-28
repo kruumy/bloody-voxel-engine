@@ -1,0 +1,6 @@
+/// The example for whoever works on it: `dev help` tells more.
+namespace endless.dev
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, bve.platform.Native, std.Log.Null, std.tasks.PoolTasks } { bve.app.run_dev(endless.Flight.new(), endless.setup()) } }
+}

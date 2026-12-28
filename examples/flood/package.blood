@@ -1,0 +1,21 @@
+/// An example: a skull full of blood, and somebody who punches holes in it.
+Package {
+    name: "flood"
+    deps: [
+        Dep { name: "hands", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bve.app", allow_ffi: true, caps: [.Stdio, .Env, .Fs, .Process, .Clock, .Scheduler] }
+        Dep { name: "bve.input" }
+        Dep { name: "bve.inspect" }
+        Dep { name: "bve.motion", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bve.sound", caps: [.Fs] }
+        Dep { name: "bve.voxel" }
+        Dep { name: "bve.terrain", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bve.render", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bve.platform", allow_ffi: true, caps: [.Env, .Fs] }
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "math", source: .Blood }
+        Dep { name: "noise", source: .Blood }
+    ]
+    caps: [.Stdio, .Env, .Fs, .Process, .Clock, .Scheduler]
+    ffi: Ffi {}
+}

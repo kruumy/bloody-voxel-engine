@@ -1,0 +1,275 @@
+/// Whoever flies, and the days that go by meanwhile.
+namespace endless
+
+/// How many seconds a day takes, and when the first one begins.
+priv const DAY: f64 = 96.0
+priv const START: f64 = 20.3 / 24.0
+priv const SKY: bve.render.Almanac = bve.render.Almanac { summer: 0.15, moon_summer: 0.2, month: 1.0 }
+priv const HOURS: [(f32, str); 8] = [(4.0, "night"), (5.6, "dawn"), (7.6, "day"), (15.5, "day"), (17.8, "dusk"), (19.0, "ember"), (20.4, "night"), (23.0, "night")]
+
+priv const CRUISE: f32 = 21.0
+priv const RUSH: f32 = 44.0
+
+@derive(bve.inspect.Inspect) pub struct Flight {
+    pub at: math.Vec3 = math.Vec3 { x: 0.0, y: 40.0, z: 0.0 }
+    pub was: math.Vec3 = math.Vec3 { x: 0.0, y: 40.0, z: 0.0 }
+    pub yaw: f32 = 0.6
+    pub pitch: f32 = 0.0
+    /// How far it leans into a turn.
+    pub roll: f32 = 0.0
+    pub pace: f32 = 21.0
+    pub beat: f32 = 0.0
+    pub hurries: bool = false
+    pub day: f64 = START
+    pub hand: hands.Hand = hands.Hand.new()
+    pub eye: bve.motion.Follow = bve.motion.Follow.new()
+    pub bits: bve.motion.Bits = bve.motion.Bits.new()
+    /// The bones that it means to fly through, by the middle of the gate, and whether it is in there already.
+    pub goal: Option<math.Vec3> = .None
+    pub goal_way: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+    pub is_through: bool = false
+    pub gates: u64 = 0
+    clock: f32 = 0.0
+    @bve.inspect.Inspect(skip) looks: Map<str, bve.render.Look> = Map.new()
+    @bve.inspect.Inspect(skip) stuff: Option<Stuff> = .None
+    @bve.inspect.Inspect(skip) sounds: Sounds = Sounds {}
+}
+
+pub fn Flight.new() -> Flight {
+    let g = Flight {}
+    g.eye.far = 10.5
+    g.eye.lowest = -0.9
+    g.eye.margin = 0.8
+    g.eye.jump_to(g.yaw)
+    g
+}
+
+/// Which way it wants to go, as a turn and a tilt from -1 to 1, and whether it hurries.
+priv fn Flight.wish(mut g: Flight, a: bve.input.Actions) -> (f32, f32, bool) {
+    if g.hand.is_away() { return g.roam() }
+    g.goal = .None
+    let (x, y) = (a.value(hands.MOVE_X), a.value(hands.MOVE_Y))
+    let is_steered = x.abs() + y.abs() > 0.05 || a.is_pad
+    (if is_steered { x } else { pull(g.hand.at.x) }, if is_steered { y } else { pull(-g.hand.at.y) }, a.is_down(hands.ACT))
+}
+/// How much a pointer so far from the middle asks for. Near it that is nothing.
+priv fn pull(far: f32) -> f32 { ((far.abs() - 0.04).max(0.0) * 2.8).min(1.0) * if far < 0.0 { -1.0 } else { 1.0 } }
+
+/// Without anybody it goes from bones to bones.
+priv fn Flight.roam(mut g: Flight) -> (f32, f32, bool) {
+    if g.goal is .None { g.look_for_bones() }
+    let .Some(goal) = g.goal else {
+        // Then it goes where the land is lower.
+        let turn = ((g.high(0.7) - g.high(-0.7)) * 0.06).clamp(-0.7, 0.7)
+        return (turn + (g.clock * 0.23).sin() * 0.2, ((height(g.at.x, g.at.z).max(0.0) + 17.0 - g.at.y) * 0.05).clamp(-0.6, 0.6), false)
+    }
+    let way = g.goal_way
+    let left = goal.sub(g.at)
+    let along = left.dot(way)
+    if along < -44.0 {
+        g.goal = .None
+        return (0.0, 0.3, false)
+    }
+    if !g.is_through && along < 0.0 {
+        g.is_through = true
+        g.gates += 1
+    }
+    // It comes in on the line that goes through the gate, from as far out as it can.
+    let to = if along > 0.0 { goal.sub(way.scale((along - 26.0).max(0.0) * 0.75)) } else { goal.add(way.scale(60.0)).add(math.Vec3.new(0.0, 12.0, 0.0)) }
+    let by = to.sub(g.at)
+    let turn = bve.motion.wrapped(g.yaw - bve.motion.yaw_of(by))
+    let tilt = (by.y / bve.motion.flat_length(by).max(6.0)).atan() - g.pitch
+    ((turn * 2.2).clamp(-1.0, 1.0), (tilt * 3.0).clamp(-1.0, 1.0), along > 0.0 && along < 40.0)
+}
+
+/// How high the land is some way ahead, so far to the left.
+priv fn Flight.high(g: Flight, left: f32) -> f32 {
+    let to = g.at.add(bve.motion.way_of(g.yaw + left).scale(70.0))
+    height(to.x, to.z).max(0.0)
+}
+
+/// The next bones are those ahead that lie best on its way.
+priv fn Flight.look_for_bones(mut g: Flight) {
+    let ahead = bve.motion.way_of(g.yaw)
+    let best: f32 = 0.35
+    for b in bones_near(g.at.x + ahead.x * 160.0, g.at.z + ahead.z * 160.0) {
+        let (middle, axis) = b.gate()
+        let by = middle.sub(g.at)
+        let far = bve.motion.flat_length(by)
+        if far < 90.0 || far > 380.0 { continue }
+        let way = if axis.dot(by) < 0.0 { axis.neg() } else { axis }
+        let much = by.dot(ahead) / far * way.dot(by) / far
+        if much <= best { continue }
+        best = much
+        g.goal = .Some(middle)
+        g.goal_way = way
+        g.is_through = false
+    }
+}
+
+/// The least height that is safe from here on.
+priv fn Flight.floor(g: Flight) -> f32 {
+    let way = bve.motion.way_of(g.yaw)
+    let out: f32 = 0.0
+    for far in [0.0f32, 7.0, 15.0, 26.0, 40.0] { out = out.max(height(g.at.x + way.x * far, g.at.z + way.z * far) - far * 0.45) }
+    out + 3.6
+}
+
+/// Goes on by a step. What it flies over it knows without the ground being there.
+priv fn Flight.fly(mut g: Flight, a: bve.input.Actions, dt: f32) {
+    g.clock += dt
+    g.day += dt.to_f64() / DAY
+    g.hand.step(a, dt)
+    let (turn, tilt, hurries) = g.wish(a)
+    g.hurries = hurries
+    g.was = g.at
+    g.roll = bve.motion.ease(g.roll, turn, 3.2, dt)
+    g.yaw = bve.motion.wrapped(g.yaw - g.roll * 1.15 * dt)
+    g.pitch = bve.motion.ease(g.pitch, tilt * 0.75, 2.6, dt)
+    // Down goes faster than up.
+    g.pace = bve.motion.ease(g.pace, (if g.hurries { RUSH } else { CRUISE }) - g.pitch * 13.0, 1.4, dt)
+    g.at = g.at.add(bve.motion.look_of(g.yaw, g.pitch).scale(g.pace * dt))
+    let (floor, roof) = (g.floor(), 92.0f32)
+    if g.at.y < floor { g.at.y = bve.motion.ease(g.at.y, floor, 5.0, dt).max(height(g.at.x, g.at.z) + 1.6) }
+    if g.at.y > roof { g.at.y = bve.motion.ease(g.at.y, roof, 2.0, dt) }
+}
+
+priv fn Flight.sky(g: Flight) -> bve.render.Look { SKY.look_at([(h.0, g.looks.lookup_str(h.1) ?? bve.render.Look {}) for h in HOURS], g.day) }
+
+impl bve.app.Game for Flight {
+    fn take(mut g: Flight, mut e: bve.app.Engine, path: str, bytes: [u8]) -> str {
+        g.looks = try { bve.render.read_looks(std.text.from_utf8_lossy(bytes))? } catch { x => return x.text() }
+        for (_, name) in HOURS { if g.looks.lookup_str(name) is .None { return "there is no look `$name`" } }
+        g.stuff = .Some(Stuff.new(mut e.terrain.palette))
+        g.sounds.prepare(mut e.sound)
+        ""
+    }
+
+    fn fill(g: Flight, t: bve.terrain.Terrain, mut c: bve.voxel.Column) { if g.stuff is .Some(s) { fill(mut c, s) } }
+
+    fn step(mut g: Flight, mut e: bve.app.Engine) {
+        let dt = bve.app.DT
+        g.fly(e.actions, dt)
+        // Wings work when it goes up, and rest when it dives.
+        let was = g.beat
+        g.beat += dt * (1.1 + (g.pitch * 3.0).max(-0.8) + if g.hurries { 1.4 } else { 0.0 })
+        if was.floor() != g.beat.floor() { g.sounds.flap(mut e.sound, g.pace / RUSH) }
+        g.trail(e.terrain, dt)
+
+        g.eye.yaw = bve.motion.ease_angle(g.eye.yaw, g.yaw, 3.0, dt)
+        g.eye.pitch = bve.motion.ease(g.eye.pitch, g.pitch * 0.7 - 0.2, 2.5, dt)
+        g.eye.angle = 1.0 + (g.pace - CRUISE) * 0.011
+        g.eye.step(g.at.add(math.Vec3.new(0.0, 1.3, 0.0)), math.Vec3.splat(14.0), e.terrain, dt)
+        e.terrain.follow(g.at)
+        g.sounds.step(mut e.sound, g.pace / RUSH, -SKY.sun_at(g.day).y)
+    }
+
+    fn draw(g: Flight, e: bve.app.Engine, mut s: bve.render.Scene, between: f32) {
+        s.camera = g.eye.camera(between)
+        s.look = g.sky()
+        s.look.rush = ((g.pace - 30.0) / 60.0).clamp(0.0, 0.2)
+        s.sunlight = .SunOrMoon { full: 0.16 }
+        g.draw_bat(mut s, g.was.lerp(g.at, between))
+        g.bits.draw(mut s, e.terrain, between)
+    }
+
+    fn orders(g: Flight) -> Vec<str> { ["hour HOUR", "go X Y Z [YAW]"] }
+    fn tell(mut g: Flight, mut e: bve.app.Engine, o: bve.app.Order) -> str {
+        match o.name {
+            "hour" => g.day = g.day.floor() + o.number(0, 12.0).to_f64() / 24.0,
+            _ => {
+                g.at = math.Vec3.new(o.number(0, 0.0), o.number(1, 40.0), o.number(2, 0.0))
+                g.was = g.at
+                g.yaw = o.number(3, g.yaw)
+                g.goal = .None
+                g.eye.jump_to(g.yaw)
+            }
+        }
+        ""
+    }
+    fn facts(g: Flight, e: bve.app.Engine, mut f: bve.app.Facts) {
+        f.number("hour", SKY.hour_of(g.day))
+        f.number("above", g.at.y - height(g.at.x, g.at.z).max(0.0))
+        f.number("gates", g.gates.to_f32())
+        f.number("goal.far", if g.goal is .Some(p) { p.distance(g.at) } else { -1.0 })
+        f.number("chunks", e.terrain.grid.chunk_count().to_f32())
+    }
+    // The middle picture of the sun is what most is seen in, so that is what the land can do with less.
+    fn wishes(g: Flight) -> bve.app.Wishes { bve.app.Wishes { quality: bve.render.Quality { shadows: 1536, lamp_pictures: 0 } } }
+}
+
+/// Air that comes off its wings when it is fast, and what floats in the air.
+priv fn Flight.trail(mut g: Flight, t: bve.terrain.Terrain, dt: f32) {
+    if g.pace > 27.0 && (g.clock * 40.0).to_u64() != ((g.clock - dt) * 40.0).to_u64() {
+        let side = bve.motion.way_of(g.yaw - 1.5707964)
+        for k in [-1.0f32, 1.0] { g.bits.push(bve.motion.Bit { at: g.at.add(side.scale(k * 3.0)), size: 0.07, left: 0.32, life: 0.32, weight: 0.0501, color: math.Vec3.new(0.95, 0.9, 0.84), glow: 0.5 }) }
+    }
+    if g.bits.all.len() < 130 {
+        let at = g.at.add(bve.motion.way_of(g.yaw).scale(34.0)).add(g.bits.dice3().mul(math.Vec3.new(34.0, 14.0, 34.0)))
+        let one = bve.motion.Bit { at, speed: g.bits.dice3().scale(1.2), size: 0.055, left: 3.0, life: 3.0, weight: 0.0501, drag: 0.9, turn: g.bits.dice() * 4.0, color: math.Vec3.new(0.86, 0.12, 0.23), glow: 0.35 }
+        g.bits.push(one)
+    }
+    g.bits.step(t, dt)
+}
+
+/// The bat, out of boxes: a body, a head with ears, and two wings that fold in the middle.
+priv fn Flight.draw_bat(g: Flight, mut s: bve.render.Scene, at: math.Vec3) {
+    let outline = s.new_outline()
+    let (fur, skin, eye) = (hide(0x2A2024, outline), hide(0xC81D37, outline), bve.render.Paint { glow: 1.1, ..hide(0xFFF3EC, outline) })
+    let turn = math.Quat.from_rotation_y(g.yaw).mul(math.Quat.from_rotation_x(g.pitch)).mul(math.Quat.from_rotation_z(-g.roll * 0.85))
+    let body = math.Transform.from_scale_rotation_translation(math.Vec3.ONE, turn, at.add(math.Vec3.new(0.0, (g.beat * TAU).cos() * -0.16, 0.0)))
+    s.limb(body, [0.0, 0.0, 0.1], [0.36, 0.34, 0.62], fur)
+    s.limb(body, [0.0, 0.0, 0.9], [0.2, 0.16, 0.24], fur)
+    s.limb(body, [0.0, 0.18, -0.75], [0.34, 0.32, 0.32], fur)
+    s.limb(body, [0.0, 0.06, -1.12], [0.16, 0.12, 0.08], skin)
+    for k in [-1.0f32, 1.0] {
+        s.limb(body, [0.24 * k, 0.68, -0.7], [0.11, 0.24, 0.08], fur)
+        s.limb(body, [0.17 * k, 0.26, -1.07], [0.07, 0.07, 0.03], eye)
+        let inner = joint(body, [0.34 * k, 0.12, -0.1], k * (0.12 + (g.beat * TAU).sin() * 0.62))
+        s.limb(inner, [0.75 * k, 0.05, -0.42], [0.75, 0.09, 0.09], fur)
+        for (x, long) in [(0.25f32, 0.62f32), (0.75, 0.5), (1.25, 0.66)] { s.limb(inner, [x * k, 0.0, long - 0.42], [0.25, 0.045, long], skin) }
+        // The tips come after.
+        let outer = joint(inner, [1.5 * k, 0.0, 0.0], k * ((g.beat * TAU - 0.9).sin() * 0.55 - 0.1))
+        s.limb(outer, [0.8 * k, 0.05, -0.36], [0.8, 0.08, 0.08], fur)
+        for (x, long) in [(0.25f32, 0.5f32), (0.75, 0.36), (1.25, 0.24)] { s.limb(outer, [x * k, 0.0, long - 0.38], [0.25, 0.04, long], skin) }
+    }
+}
+priv fn hide(color: u32, outline: u32) -> bve.render.Paint { bve.render.Paint { tint: bve.render.hex(color).extend(1.0), outline } }
+/// A box in the space of what it hangs on.
+priv fn bve.render.Scene.limb(mut s: bve.render.Scene, on: math.Transform, middle: [f32; 3], half: [f32; 3], paint: bve.render.Paint) {
+    s.cube(math.Transform.mul(on, math.Transform.from_scale_rotation_translation(math.Vec3.new(half[0], half[1], half[2]), math.Quat.IDENTITY, math.Vec3.new(middle[0], middle[1], middle[2]))), paint)
+}
+/// Where the next part begins that is turned up or down.
+priv fn joint(on: math.Transform, at: [f32; 3], turn: f32) -> math.Transform {
+    math.Transform.mul(on, math.Transform.from_scale_rotation_translation(math.Vec3.ONE, math.Quat.from_rotation_z(turn), math.Vec3.new(at[0], at[1], at[2])))
+}
+priv const TAU: f32 = 6.2831855
+
+/// All that is to be heard, made at the start: wind, wings, and a low chord by night.
+priv struct Sounds { wings: Option<bve.sound.Sound> = .None, wind: Option<bve.sound.Voice> = .None, choir: Option<bve.sound.Voice> = .None }
+priv fn Sounds.prepare(mut s: Sounds, mut m: bve.sound.Mixer) {
+    if s.wings is .Some(_) { return }
+    s.wings = .Some(m.add(bve.sound.dull(bve.sound.make(0.3, |t: f32, n: f32| -> f32 { n * (t / 0.3 * 3.1415927).sin().pow(2.0) }), 0.12)))
+    let wind = m.add(bve.sound.looped(bve.sound.dull(bve.sound.make(4.0, |t: f32, n: f32| -> f32 { n * (0.75 + 0.25 * bve.sound.sine(t, 0.5)) }), 0.05)))
+    s.wind = .Some(m.play(wind, bve.sound.How { gain: 0.0, is_loop: true }))
+    let choir = m.add(bve.sound.looped(bve.sound.make(8.0, |t: f32, _n: f32| -> f32 {
+        let all: f32 = 0.0
+        for (hz, slow) in [(55.0f32, 0.125f32), (82.5, 0.25), (110.25, 0.375), (130.75, 0.125), (164.875, 0.25)] { all += bve.sound.sine(t, hz) * (0.6 + 0.4 * bve.sound.sine(t, slow)) }
+        all * 0.12
+    })))
+    s.choir = .Some(m.play(choir, bve.sound.How { gain: 0.0, is_loop: true, bus: bve.sound.MUSIC }))
+}
+priv fn Sounds.flap(s: Sounds, mut m: bve.sound.Mixer, much: f32) { if s.wings is .Some(w) { let _ = m.play(w, bve.sound.How { gain: 0.35 + much * 0.4, rate: 0.8 + much * 0.4 }) } }
+priv fn Sounds.step(s: Sounds, mut m: bve.sound.Mixer, much: f32, night: f32) {
+    if s.wind is .Some(v) { m.change(v, bve.sound.How { gain: 0.2 + much * much * 0.9, rate: 0.7 + much * 0.7, is_loop: true }) }
+    if s.choir is .Some(v) { m.change(v, bve.sound.How { gain: 0.25 + bve.motion.smooth(night * 2.0 + 0.5) * 0.45, is_loop: true, bus: bve.sound.MUSIC }) }
+}
+
+test "whoever is left alone flies through bones, and never into the land" {
+    let (g, a) = (Flight.new(), bve.input.Actions.new(hands.actions())?)
+    for _ in 0..120 * 90 {
+        g.fly(a, bve.app.DT)
+        assert g.hand.is_away() && g.at.y > height(g.at.x, g.at.z)
+    }
+    assert g.gates > 0
+}

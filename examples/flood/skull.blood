@@ -1,0 +1,320 @@
+/// A skull that is full of blood, what is done to it, and what floats in what comes out.
+namespace flood
+
+/// How far a blow reaches, and a lump of bone.
+priv const BLOW: f32 = 2.3
+priv const LUMP: f32 = 2.4
+/// So many seconds until bone grows back, or a lump of it is gone.
+priv const HEALS: f32 = 11.0
+priv const HULL: bve.voxel.Body = bve.voxel.Body { radius: 0.55, height: 0.9 }
+priv const BOATS: u64 = 9
+/// How far down something may fall.
+priv const DEEP: f32 = -58.0
+
+@derive(Copy, Eq, Hash) priv struct Cell { x: i32, y: i32, z: i32 }
+/// A voxel that is not what it was, and for how long.
+@derive(Copy, bve.inspect.Inspect) pub struct Wound { pub x: i32, pub y: i32, pub z: i32, pub was: u16, pub left: f32 }
+
+@derive(Copy, bve.inspect.Inspect) pub struct Boat {
+    pub at: math.Vec3
+    pub before: math.Vec3
+    pub speed: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub yaw: f32 = 0.0
+    pub age: f32 = 0.0
+    /// How long it has not got on.
+    pub stuck: f32 = 0.0
+    pub floats: bool = false
+}
+
+@derive(bve.inspect.Inspect) pub struct Skull {
+    pub hand: hands.Hand = hands.Hand.new()
+    pub orbit: hands.Orbit
+    pub wounds: Vec<Wound> = []
+    pub boats: Vec<Boat> = []
+    pub bits: bve.motion.Bits = bve.motion.Bits.new()
+    /// How much the picture still shakes.
+    pub shake: f32 = 0.0
+    pub blows: u64 = 0
+    clock: f32 = 0.0
+    @bve.inspect.Inspect(skip) look: bve.render.Look = bve.render.Look {}
+    @bve.inspect.Inspect(skip) stuff: Option<Stuff> = .None
+    @bve.inspect.Inspect(skip) sounds: Sounds = Sounds {}
+}
+
+@derive(Copy) priv struct Stuff { bone: u16, clot: u16, blood: math.Vec3 }
+
+pub fn Skull.new() -> Skull {
+    let g = Skull { orbit: hands.Orbit.around(math.Vec3.new(0.0, 12.0, 6.0), 0.42, -0.2, 68.0, 34.0, 110.0) }
+    g.orbit.drift = 0.045
+    g
+}
+
+/// Everything within reach of a place that `is_it`.
+priv fn near(at: math.Vec3, reach: f32) -> Vec<Cell> {
+    let out: Vec<Cell> = []
+    let r = reach.ceil().to_i32()
+    let (cx, cy, cz) = (at.x.floor().to_i32(), at.y.floor().to_i32(), at.z.floor().to_i32())
+    for y in cy - r..cy + r + 1 { for z in cz - r..cz + r + 1 { for x in cx - r..cx + r + 1 {
+        if middle(x, y, z).distance(at) <= reach { out.push(Cell { x, y, z }) }
+    } } }
+    out
+}
+priv fn middle(x: i32, y: i32, z: i32) -> math.Vec3 { math.Vec3.new(x.to_f32() + 0.5, y.to_f32() + 0.5, z.to_f32() + 0.5) }
+
+/// Changes a voxel for a while. What it was before all that was done to it comes back.
+priv fn Skull.change(mut g: Skull, mut t: bve.terrain.Terrain, c: Cell, to: u16, left: f32) {
+    let was = t.at(c.x, c.y, c.z)
+    t.set(c.x, c.y, c.z, to)
+    for w in mut g.wounds {
+        if w.x == c.x && w.y == c.y && w.z == c.z {
+            w.left = left
+            return
+        }
+    }
+    g.wounds.push(Wound { x: c.x, y: c.y, z: c.z, was: if t.palette.is_solid(was) { was } else { bve.voxel.AIR }, left })
+}
+
+/// Breaks all that is solid around a place, down to the clot.
+pub fn Skull.punch(mut g: Skull, mut e: bve.app.Engine, hit: bve.voxel.Hit) {
+    let .Some(s) = g.stuff else { return }
+    let at = hit.at.sub(hit.normal.scale(0.7))
+    let broken: u64 = 0
+    for c in near(at, BLOW) {
+        let voxel = e.terrain.at(c.x, c.y, c.z)
+        if !e.terrain.palette.is_solid(voxel) || voxel == s.clot { continue }
+        let from = middle(c.x, c.y, c.z)
+        // The rim heals first.
+        g.change(mut e.terrain, c, bve.voxel.AIR, HEALS + (BLOW - from.distance(at)) * 1.1)
+        broken += 1
+        if broken % 2 == 0 {
+            let speed = hit.normal.scale(9.0).add(from.sub(at).scale(3.0)).add(g.bits.dice3().scale(3.5))
+            let one = bve.motion.Bit { at: from, speed, color: e.terrain.color(voxel), size: 0.62 + g.bits.dice() * 0.25, left: 2.4, life: 2.4, weight: 0.9, turn: g.bits.dice() * 7.0, is_solid: true }
+            g.bits.push(one)
+        }
+    }
+    g.blows += 1
+    if broken == 0 {
+        g.sounds.knock(mut e.sound, hit.at)
+        return
+    }
+    g.bits.spray(46, hit.at, hit.normal.scale(8.0), 6.0, bve.motion.Bit { color: s.blood, size: 0.3, left: 1.1, weight: 0.9 })
+    g.bits.star(hit.at, 9, 26.0, math.Vec3.new(1.0, 0.9, 0.8))
+    for b in mut g.boats {
+        let by = b.at.sub(hit.at)
+        if by.length() < 9.0 { b.speed = b.speed.add(by.normalize_or_zero().scale(9.0)) }
+    }
+    e.terrain.splash(hit.at, 1.0, 2.4)
+    g.shake = 1.0
+    g.sounds.smash(mut e.sound, hit.at)
+}
+
+/// Puts a lump of bone where there is only air, or blood that runs.
+pub fn Skull.plug(mut g: Skull, mut e: bve.app.Engine, hit: bve.voxel.Hit) {
+    let .Some(s) = g.stuff else { return }
+    for c in near(hit.at.add(hit.normal.scale(0.6)), LUMP) {
+        let voxel = e.terrain.at(c.x, c.y, c.z)
+        if e.terrain.palette.is_solid(voxel) || (voxel != bve.voxel.AIR && e.terrain.grid.wet_at(c.x, c.y, c.z).is_spring()) { continue }
+        g.change(mut e.terrain, c, s.bone, HEALS * 1.4)
+    }
+    g.bits.gust(hit.at, 10, 4.0, math.Vec3.new(0.8, 0.74, 0.64))
+    g.sounds.knock(mut e.sound, hit.at)
+}
+
+priv fn Skull.heal(mut g: Skull, mut t: bve.terrain.Terrain, dt: f32) {
+    for w in mut g.wounds {
+        w.left -= dt
+        if w.left <= 0.0 { t.set(w.x, w.y, w.z, w.was) }
+    }
+    g.wounds = g.wounds.filter { w => w.left > 0.0 }
+}
+
+/// What a hand does, and what the skull does to itself while there is none.
+priv fn Skull.act(mut g: Skull, mut e: bve.app.Engine, dt: f32) {
+    let c = g.orbit.camera(1.0, e.aspect)
+    let is_away = g.hand.is_away()
+    if is_away {
+        // Three blows, time to look at them, and time for the face to dry.
+        let beat = g.clock % 23.0
+        let is_due = [4.0f32, 5.2, 7.0].any({ x => beat >= x && beat - dt < x })
+        if !is_due { return }
+    } else if !g.hand.clicked && !g.hand.other { return }
+    let way = if is_away {
+        let to = math.Vec3.new(g.bits.dice() * 11.0, 20.0 + g.bits.dice() * 9.0, 2.0 + g.bits.dice() * 8.0)
+        to.sub(c.eye).normalize_or_zero()
+    } else { g.hand.ray(c) }
+    let .Some(hit) = e.terrain.cast(c.eye, way, 260.0) else { return }
+    if !is_away && g.hand.other { g.plug(mut e, hit) } else { g.punch(mut e, hit) }
+}
+
+/// Boats go where the blood goes: out of the eyes, over the cheeks, down the river, and off the edge of the world.
+priv fn Skull.sail(mut g: Skull, mut t: bve.terrain.Terrain, dt: f32) {
+    if g.boats.len() < BOATS && (g.clock * 0.7).floor() != ((g.clock - dt) * 0.7).floor() { g.boats.push(launched(mut g.bits)) }
+    for b in mut g.boats {
+        b.before = b.at
+        b.age += dt
+        let was = b.floats
+        let pool = t.pool_around(b.at)
+        b.floats = pool is .Some(_)
+        if pool is .Some((p, high)) {
+            if !was && b.speed.y < -5.0 { t.splash(b.at, 0.9, 1.4) }
+            let to = p.flow.scale(1.25)
+            let up = (high - 0.1) * 9.0
+            b.speed = bve.motion.ease3(b.speed, math.Vec3.new(to.x, up, to.z), if up > 0.0 { 5.0 } else { 9.0 }, dt)
+        } else {
+            b.speed.y = (b.speed.y - 22.0 * dt).max(-26.0)
+        }
+        if t.ground(b.at, 0.6, 0.02) is .Some(floor) && b.speed.y < 0.0 {
+            b.at.y = b.at.y.max(floor.y)
+            b.speed = bve.motion.ease3(b.speed, math.Vec3.ZERO, 4.0, dt)
+        }
+        let flat = bve.motion.flat(b.speed)
+        if flat.length() > 0.4 { b.yaw = bve.motion.ease_angle(b.yaw, bve.motion.yaw_of(flat), 2.5, dt) }
+        let _ = t.move_body(HULL, mut b.at, b.speed.scale(dt))
+        b.stuck = if b.at.distance(b.before) < 0.3 * dt { b.stuck + dt } else { 0.0 }
+        if b.at.y < DEEP || b.stuck > 5.0 || b.age > 90.0 { b = launched(mut g.bits) }
+    }
+}
+/// The blood that a boat is in, and how high above its keel that goes. One that plunged down to the bed has its keel in that.
+priv fn bve.terrain.Terrain.pool_around(t: bve.terrain.Terrain, keel: math.Vec3) -> Option<(bve.terrain.Pool, f32)> {
+    for up in [-0.25f32, 0.5] { if t.pool(keel.add(math.Vec3.new(0.0, up, 0.0))) is .Some(p) && !p.is_fall { return .Some((p, p.deep + up)) } }
+    .None
+}
+priv fn launched(mut b: bve.motion.Bits) -> Boat {
+    let side: f32 = if b.dice() < 0.0 { -1.0 } else { 1.0 }
+    let at = math.Vec3.new(side * 6.0, 15.0, 14.5)
+    Boat { at, before: at, speed: math.Vec3.new(b.dice() * 0.5, 0.0, 4.0 + b.dice() * 2.0), yaw: 3.14 }
+}
+
+impl bve.app.Game for Skull {
+    fn take(mut g: Skull, mut e: bve.app.Engine, path: str, bytes: [u8]) -> str {
+        let text = std.text.from_utf8_lossy(bytes)
+        if path.ends_with(".json") {
+            let .Some(look) = (try { bve.render.read_looks(text)? } catch { x => return x.text() }).lookup_str("void") else { return "there is no look `void`" }
+            g.look = look
+            return ""
+        }
+        let p = bve.voxel.Palette.new()
+        let island = try { bve.voxel.sculpt(text, mut p)? } catch { x => return x.text() }
+        let (.Some(bone), .Some(clot), .Some(blood)) = (p.find("bone"), p.find("clot"), p.find("blood")) else { return "it takes bone, clot and blood" }
+        g.stuff = .Some(Stuff { bone, clot, blood: bve.render.hex(p.material(blood).color) })
+        g.wounds.clear()
+        let bve.voxel.Sculpture { grid, .. } = move island
+        e.terrain.set_ground(move grid, move p)
+        g.sounds.prepare(mut e.sound)
+        ""
+    }
+
+    fn step(mut g: Skull, mut e: bve.app.Engine) {
+        let dt = bve.app.DT
+        g.clock += dt
+        g.hand.step(e.actions, dt)
+        g.orbit.step(g.hand, e.actions, dt)
+        g.act(mut e, dt)
+        g.heal(mut e.terrain, dt)
+        g.sail(mut e.terrain, dt)
+        g.foam(mut e.terrain)
+        g.bits.step(e.terrain, dt)
+        g.shake = bve.motion.ease(g.shake, 0.0, 6.0, dt)
+        e.terrain.follow(math.Vec3.new(0.0, 0.0, 12.0))
+        let c = g.orbit.camera(1.0, e.aspect)
+        e.sound.listen(c.eye.lerp(g.orbit.middle, 0.6), c.way)
+        g.sounds.step(mut e.sound, e.terrain.falls().len().to_f32())
+    }
+
+    fn draw(g: Skull, e: bve.app.Engine, mut s: bve.render.Scene, between: f32) {
+        s.camera = g.orbit.camera(between, s.aspect())
+        let t = g.clock * 47.0
+        s.camera.eye = s.camera.eye.add(math.Vec3.new(t.sin(), (t * 1.3).cos(), (t * 0.9).sin()).scale(g.shake * 0.35))
+        s.look = g.look
+        for b in g.boats { draw_boat(mut s, b, between) }
+        g.bits.draw(mut s, e.terrain, between)
+    }
+
+    fn orders(g: Skull) -> Vec<str> { ["punch X Y Z", "turn YAW PITCH FAR"] }
+    fn tell(mut g: Skull, mut e: bve.app.Engine, o: bve.app.Order) -> str {
+        if o.name == "turn" {
+            g.orbit.yaw = o.number(0, g.orbit.yaw)
+            g.orbit.pitch = o.number(1, g.orbit.pitch)
+            g.orbit.far = o.number(2, g.orbit.far)
+            return ""
+        }
+        let (to, eye) = (math.Vec3.new(o.number(0, 0.0), o.number(1, 24.0), o.number(2, 0.0)), g.orbit.camera(1.0, e.aspect).eye)
+        let .Some(hit) = e.terrain.cast(eye, to.sub(eye).normalize_or_zero(), 260.0) else { return "there is nothing to punch" }
+        g.punch(mut e, hit)
+        ""
+    }
+    fn facts(g: Skull, e: bve.app.Engine, mut f: bve.app.Facts) {
+        f.number("wounds", g.wounds.len().to_f32())
+        f.number("falls", e.terrain.falls().len().to_f32())
+        f.number("afloat", g.boats.count({ b => b.floats }).to_f32())
+        f.number("blows", g.blows.to_f32())
+    }
+    fn wishes(g: Skull) -> bve.app.Wishes { bve.app.Wishes { quality: bve.render.Quality { lamp_pictures: 0 } } }
+}
+
+/// Where blood lands it is stirred, and there is a red mist.
+priv fn Skull.foam(mut g: Skull, mut t: bve.terrain.Terrain) {
+    let .Some(s) = g.stuff else { return }
+    let n = t.falls().len()
+    if n == 0 { return }
+    let f = t.falls()[((g.bits.dice() * 0.5 + 0.5) * (n - 1).to_f32()).round().to_u64()]
+    if f.is_open || f.high < 2.0 { return }
+    t.splash(f.at, 0.3, 0.8)
+    if g.bits.dice() < 0.2 { return }
+    if g.bits.dice() < 0.3 { g.bits.steam(f.at, 1, 1.4, s.blood.scale(1.4)) } else { g.bits.spray(2, f.at, math.Vec3.new(0.0, 4.5, 0.0), 2.4, bve.motion.Bit { color: s.blood, size: 0.18, left: 0.6 }) }
+}
+
+/// A boat of folded bone, with a sail.
+priv fn draw_boat(mut s: bve.render.Scene, b: Boat, between: f32) {
+    let outline = s.new_outline()
+    let hull = bve.render.Paint { tint: bve.render.hex(0xF6EEDD).extend(1.0), outline }
+    let dark = bve.render.Paint { tint: bve.render.hex(0x231A1C).extend(1.0), outline }
+    let at = b.before.lerp(b.at, between)
+    let turn = math.Quat.from_rotation_y(b.yaw).mul(math.Quat.from_rotation_z((b.age * 2.1).sin() * 0.08)).mul(math.Quat.from_rotation_x((b.age * 1.7).sin() * 0.06))
+    for (x, y, z, w, h, d) in [(0.0f32, 0.12f32, 0.0f32, 0.42f32, 0.12f32, 0.8f32), (0.5, 0.36, 0.05, 0.1, 0.2, 0.85), (-0.5, 0.36, 0.05, 0.1, 0.2, 0.85), (0.0, 0.42, -0.95, 0.32, 0.22, 0.16), (0.0, 0.36, 0.9, 0.42, 0.18, 0.1)] {
+        s.block(at.add(turn.mul_vec3(math.Vec3.new(x, y, z))), math.Vec3.new(w, h, d), hull, turn)
+    }
+    s.block(at.add(turn.mul_vec3(math.Vec3.new(0.0, 1.2, 0.0))), math.Vec3.new(0.07, 1.1, 0.07), dark, turn)
+    s.block(at.add(turn.mul_vec3(math.Vec3.new(0.0, 1.6, -0.14))), math.Vec3.new(0.62, 0.55, 0.05), hull, turn)
+}
+
+/// All that is to be heard: blood that falls, more of it the more there is, and bone that breaks.
+priv struct Sounds { smash: Option<bve.sound.Sound> = .None, knock: Option<bve.sound.Sound> = .None, roar: Option<bve.sound.Voice> = .None, much: f32 = 0.0, turn: u32 = 0 }
+priv fn Sounds.prepare(mut s: Sounds, mut m: bve.sound.Mixer) {
+    if s.smash is .Some(_) { return }
+    s.smash = .Some(m.add(bve.sound.dull(bve.sound.make(0.7, |t: f32, n: f32| -> f32 { (n * (-t * 9.0).exp() + bve.sound.sine(t, 62.0 - t * 30.0) * (-t * 7.0).exp()) * 0.8 }), 0.35)))
+    s.knock = .Some(m.add(bve.sound.make(0.25, |t: f32, n: f32| -> f32 { (bve.sound.sine(t, 180.0) + n * 0.3) * (-t * 26.0).exp() * 0.7 })))
+    let roar = m.add(bve.sound.looped(bve.sound.dull(bve.sound.make(3.0, |t: f32, n: f32| -> f32 { n * (0.8 + 0.2 * bve.sound.sine(t, 1.0)) }), 0.09)))
+    s.roar = .Some(m.play(roar, bve.sound.How { gain: 0.0, is_loop: true }))
+}
+priv fn Sounds.smash(mut s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3) {
+    s.turn = (s.turn + 1) % 5
+    if s.smash is .Some(x) { let _ = m.play(x, bve.sound.How { rate: 0.8 + s.turn.to_f32() * 0.09, at: .Some(at), reach: 140.0 }) }
+}
+priv fn Sounds.knock(s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3) { if s.knock is .Some(x) { let _ = m.play(x, bve.sound.How { at: .Some(at), reach: 140.0 }) } }
+priv fn Sounds.step(mut s: Sounds, mut m: bve.sound.Mixer, falls: f32) {
+    s.much = bve.motion.ease(s.much, (falls / 90.0).min(1.0), 1.5, bve.app.DT)
+    if s.roar is .Some(v) { m.change(v, bve.sound.How { gain: 0.12 + s.much * 0.8, rate: 0.75 + s.much * 0.3, is_loop: true }) }
+}
+
+priv fn played(mut g: Skull, mut e: bve.app.Engine, seconds: u64) { for _ in 0..seconds * 120 {
+    g.step(mut e)
+    e.terrain.flow(bve.app.DT)
+} }
+/// Bone, two voxels of blood behind it, and a clot.
+priv const SCRAP: str = "color bone FFFFFF\ncolor clot 300000\ncolor blood A00000 water\nbox -20 0 -20 40 1 40 clot\nbox -8 1 -8 16 12 9 bone\nbox -7 2 -7 14 10 7 blood\nbox -6 3 -6 12 8 4 clot"
+
+test "what is punched bleeds, and heals" {
+    let (g, e) = (Skull.new(), bve.app.Engine.new(setup())?)
+    g.hand.rest = 0.0
+    assert g.take(mut e, "data/island.sculpt", std.bytes.of_str(SCRAP)) == ""
+    let hit = e.terrain.cast(math.Vec3.new(0.5, 7.5, 30.0), math.Vec3.NEG_Z, 80.0)
+    assert hit is .Some(_)
+    if hit is .Some(x) { g.punch(mut e, x) }
+    for _ in 0..240 { e.terrain.flow(bve.app.DT) }
+    assert e.terrain.at(0, 7, 0) == bve.voxel.AIR || e.terrain.palette.is_liquid(e.terrain.at(0, 7, 0))
+    assert e.terrain.falls().len() > 3
+    g.heal(mut e.terrain, HEALS * 2.0)
+    for _ in 0..600 { e.terrain.flow(bve.app.DT) }
+    assert g.wounds.is_empty() && e.terrain.at(0, 7, 0) == 1 && e.terrain.falls().is_empty()
+}

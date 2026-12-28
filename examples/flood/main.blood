@@ -1,0 +1,11 @@
+/// Flood: a skull full of blood on an island in the dark. Punch a hole anywhere, and it pours.
+namespace flood
+
+pub fn setup() -> bve.app.Setup {
+    // What falls off the island goes on for a while in the dark.
+    bve.app.Setup { title: "Flood", actions: hands.actions(), files: ["data/looks.json", "data/island.sculpt"], reach: bve.terrain.Reach { lowest: -3 } }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, bve.platform.Native, std.Log.Null, std.tasks.PoolTasks } { bve.app.run(Skull.new(), setup()) } }
+}

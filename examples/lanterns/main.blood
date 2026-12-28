@@ -1,0 +1,10 @@
+/// Lanterns: a drowned cathedral in the dark. Throw lanterns into it, and they wake its candles.
+namespace lanterns
+
+pub fn setup() -> bve.app.Setup {
+    bve.app.Setup { title: "Lanterns", actions: hands.actions(), files: ["data/looks.json", "data/cathedral.sculpt"], shader: .Some("data/ink.wgsl") }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, bve.platform.Native, std.Log.Null, std.tasks.PoolTasks } { bve.app.run(Crypt.new(), setup()) } }
+}

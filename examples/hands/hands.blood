@@ -1,0 +1,118 @@
+/// A pointer that clicks, drags and rests, be it a mouse, a finger, keys or a pad, and a camera that goes around a place.
+///
+/// A toy plays by itself until somebody touches it, and does so again once it was left alone: [[Hand.is_away]] tells which.
+namespace hands
+
+pub const AT_X: bve.input.Action = bve.input.Action { name: "at.x", controls: "mouse.at.x" }
+pub const AT_Y: bve.input.Action = bve.input.Action { name: "at.y", controls: "mouse.at.y" }
+pub const MOVE_X: bve.input.Action = bve.input.Action { name: "move.x", controls: "pad.left.x +key.d -key.a +key.right -key.left" }
+pub const MOVE_Y: bve.input.Action = bve.input.Action { name: "move.y", controls: "pad.left.y +key.w -key.s +key.up -key.down" }
+/// Whether the pointer went anywhere.
+pub const STIR_X: bve.input.Action = bve.input.Action { name: "stir.x", controls: "mouse.x" }
+pub const STIR_Y: bve.input.Action = bve.input.Action { name: "stir.y", controls: "mouse.y" }
+pub const ACT: bve.input.Action = bve.input.Action { name: "act", controls: "mouse.left key.space pad.a" }
+pub const OTHER: bve.input.Action = bve.input.Action { name: "other", controls: "mouse.right key.e pad.b" }
+pub const ZOOM: bve.input.Action = bve.input.Action { name: "zoom", controls: "mouse.wheel pad.rb*0.05 -pad.lb*0.05" }
+
+pub fn actions() -> Vec<bve.input.Action> { [AT_X, AT_Y, MOVE_X, MOVE_Y, STIR_X, STIR_Y, ACT, OTHER, ZOOM] }
+
+/// How far a click may go, in heights of the picture, and how long it may take. All else is a drag.
+priv const STILL: f32 = 0.015
+priv const QUICK: f32 = 0.35
+/// Whoever does nothing for so many seconds has gone.
+priv const PATIENCE: f32 = 10.0
+
+@derive(Copy, bve.inspect.Inspect) pub struct Hand {
+    /// Where it points: from the middle of the picture, right and down, in heights of it.
+    pub at: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
+    /// How far it dragged in this step, in the same.
+    pub drag: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
+    /// Whether it clicked in this step, and with the other button.
+    pub clicked: bool = false
+    pub other: bool = false
+    /// How long nobody has done anything.
+    pub rest: f32 = 1000.0
+    priv held: f32 = 0.0
+    priv far: f32 = 0.0
+}
+
+pub fn Hand.new() -> Hand { Hand {} }
+pub fn Hand.is_away(h: Hand) -> bool { h.rest > PATIENCE }
+
+pub fn Hand.step(mut h: Hand, a: bve.input.Actions, dt: f32) {
+    let at = if a.is_pad { math.Vec2 { x: 0.0, y: 0.0 } } else { math.Vec2 { x: a.value(AT_X), y: a.value(AT_Y) } }
+    let by = math.Vec2 { x: at.x - h.at.x, y: at.y - h.at.y }
+    h.at = at
+    h.drag = math.Vec2 { x: 0.0, y: 0.0 }
+    h.other = a.is_pressed(OTHER)
+    if a.is_pressed(ACT) {
+        h.held = 0.0
+        h.far = 0.0
+    } else if a.is_down(ACT) {
+        h.held += dt
+        h.far += (by.x * by.x + by.y * by.y).sqrt()
+        if h.far > STILL { h.drag = by }
+    }
+    h.clicked = a.is_released(ACT) && h.far <= STILL && h.held <= QUICK
+    let is_stirred = [a.value(STIR_X), a.value(STIR_Y), a.value(MOVE_X), a.value(MOVE_Y), a.value(ZOOM)].any({ x => x.abs() > 0.3 })
+    h.rest = if is_stirred || a.is_down(ACT) || a.is_down(OTHER) { 0.0 } else { h.rest + dt }
+}
+
+/// A camera that looks at a place and goes around it: by hand, or slowly by itself.
+@derive(Copy, bve.inspect.Inspect) pub struct Orbit {
+    pub middle: math.Vec3
+    pub yaw: f32
+    pub pitch: f32
+    pub far: f32
+    pub nearest: f32
+    pub farthest: f32
+    pub lowest: f32 = -1.3
+    pub highest: f32 = -0.12
+    /// How fast it goes around while nobody is there, in radians a second.
+    pub drift: f32 = 0.05
+    pub angle: f32 = 0.8
+    priv now: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    priv before: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    priv is_new: bool = true
+}
+
+pub fn Orbit.around(middle: math.Vec3, yaw: f32, pitch: f32, far: f32, nearest: f32, farthest: f32) -> Orbit { Orbit { middle, yaw, pitch, far, nearest, farthest } }
+
+pub fn Orbit.step(mut o: Orbit, h: Hand, a: bve.input.Actions, dt: f32) {
+    o.yaw -= h.drag.x * 3.0 + a.value(MOVE_X) * 1.4 * dt
+    o.pitch = (o.pitch - h.drag.y * 2.0 + a.value(MOVE_Y) * 0.9 * dt).clamp(o.lowest, o.highest)
+    o.far = (o.far * (1.0 - a.value(ZOOM) * 0.08)).clamp(o.nearest, o.farthest)
+    if h.is_away() { o.yaw += o.drift * dt }
+    let to = math.Vec3.new(o.yaw, o.pitch, o.far)
+    o.before = if o.is_new { to } else { o.now }
+    o.now = if o.is_new { to } else { bve.motion.ease3(o.now, to, 9.0, dt) }
+    o.is_new = false
+}
+
+/// A picture that is higher than wide needs more room to show as much.
+pub fn Orbit.camera(o: Orbit, between: f32, aspect: f32) -> bve.render.Camera {
+    let p = o.before.lerp(o.now, between)
+    let way = bve.motion.look_of(p.x, p.y)
+    bve.render.Camera { eye: o.middle.sub(way.scale(p.z * (1.3 / aspect.max(0.4)).max(1.0))), way, angle: o.angle }
+}
+
+/// The way from the eye through where the hand points.
+pub fn Hand.ray(h: Hand, c: bve.render.Camera) -> math.Vec3 { c.ray(h.at.x + 0.5, h.at.y + 0.5, 1.0, 1.0) }
+
+priv fn go(mut a: bve.input.Actions, mut h: Hand, x: f32, is_down: bool) {
+    a.step_to([x, 0.0, 0.0, 0.0, 0.0, 0.0, if is_down { 1.0 } else { 0.0 }, 0.0, 0.0])
+    h.step(a, 0.01)
+}
+test "a click is quick and stays where it is, and all else is a drag" {
+    let (a, h) = (bve.input.Actions.new(actions())?, Hand {})
+    assert h.is_away()
+    go(mut a, mut h, 0.1, true)
+    assert !h.is_away()
+    go(mut a, mut h, 0.1, false)
+    assert h.clicked
+    go(mut a, mut h, 0.1, true)
+    go(mut a, mut h, 0.3, true)
+    assert (h.drag.x - 0.2).abs() < 0.001
+    go(mut a, mut h, 0.3, false)
+    assert !h.clicked
+}
