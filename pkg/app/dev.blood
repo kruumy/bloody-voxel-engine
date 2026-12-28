@@ -20,7 +20,13 @@ const ARGUMENTS: str = "Without arguments the game runs in a window. With them i
       puts the PROGRAM for players into a folder to give to them, with its files beside it, or with them inside;
       one for browsers becomes a page with all of them inside
   sculpt MODEL OUT
-      writes a model, such as a .vox, as a sculpture with nothing but boxes, one for each block of one color"
+      writes a model, such as a .vox, as a sculpture with nothing but boxes, one for each block of one color
+
+To see a `.sculpt` by itself, build the editor for them once, with `blood build bve.editor.main -o sculpt --release`:
+  ./sculpt picture FILE OUT.png [WORD ...]
+      draws it without a window, from several sides, at a frame or with some of its lines marked; look at it after each change
+  ./sculpt FILE
+      opens it for a person, who sees at once what is written into it; `./sculpt --help` tells more"
 
 /// Runs a game as the arguments of the program say, which `ARGUMENTS` lists, and gives the exit status: 1 if something went
 /// wrong or was not as a script expects. The game needs `@derive(bve.inspect.Inspect)` for the inspector to look into it.

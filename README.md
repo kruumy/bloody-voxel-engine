@@ -224,6 +224,7 @@ model fire data/models/fire.vox 0.1 rate=12 snap=on
 ./dev play SCRIPT.track       # plays a script without a window, the same way each time
 ./dev watch SCRIPT.track      # plays a script in a window
 ./dev record SCRIPT.track     # writes what you do as a script, so that an agent can play a fault that you ran into
+./sculpt picture IN.sculpt OUT.png   # shows a model by itself, without a window: see "The editor"
 ./dev help                    # everything else, and all that a script can use: tell your agent to begin here
 ```
 
