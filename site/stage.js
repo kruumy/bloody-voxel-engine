@@ -30,7 +30,7 @@ function start(stage, src) {
       // Whatever it says now is why it does not run. Only whoever asked for it wants to know.
       if (says.textContent && frame.inert) return stop(stage);
       // A world takes a moment to be made. One that nobody asked for can take its time.
-      setTimeout(() => stage.classList.add("runs"), says.textContent ? 0 : frame.inert ? 2500 : 500);
+      setTimeout(() => { if (says.textContent && frame.inert) stop(stage); else if (frame.isConnected) stage.classList.add("runs"); }, says.textContent ? 0 : frame.inert ? 2500 : 500);
     }, 100);
   });
   return frame;

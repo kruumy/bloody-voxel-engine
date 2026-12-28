@@ -68,18 +68,28 @@ i { font-style: normal; }
 kbd { color: var(--white); font: inherit; }
 
 /* The first is as wide as the window, and what is written on it goes away for whoever flies. */
-.hero { position: relative; display: flex; flex-direction: column; justify-content: flex-end; min-height: min(82svh, 860px); margin: 0 calc(50% - 50vw) var(--apart); padding: 72px max(var(--gutter), calc(50vw - var(--wide) / 2)) 56px; }
+.hero { position: relative; z-index: 1; display: flex; flex-direction: column; justify-content: flex-end; min-height: min(82svh, 860px); margin: 0 calc(50% - 50vw) var(--apart); padding: 72px max(var(--gutter), calc(50vw - var(--wide) / 2)) 56px; }
 .hero .stage { position: absolute; inset: 0; aspect-ratio: auto; }
-.hero .stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to top, var(--page), transparent 28%), linear-gradient(to right, #0c0c0ce6, #0c0c0c99 42%, transparent 78%); transition: opacity 0.6s; }
+.hero .stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to top, var(--page), transparent 28%), linear-gradient(to right, var(--page) 20%, #0c0c0c80 45%, transparent 75%); transition: opacity 0.6s; }
 .front { position: relative; pointer-events: none; transition: opacity 0.4s; }
 .front a { pointer-events: auto; }
-.hero h1 { display: flex; gap: 0.45em; align-items: center; margin: 0 0 0.75em; color: var(--white); font: 700 clamp(38px, 6.4vw, 74px)/0.98 "OpenMono Cond", "OpenMono Kinky", monospace; letter-spacing: 0.01em; text-transform: uppercase; }
-.hero h1 img { width: auto; height: 3.1em; }
-.lead { max-width: 84ch; margin-bottom: 2em; line-height: 1.8; color: #b4b4b4; }
+.mark { position: absolute; z-index: 1; top: 18px; left: max(var(--gutter), calc(50vw - var(--wide) / 2)); width: auto; height: 84px; }
+/* It is as large as the voxels that `blood.js` puts in the place of its letters. */
+.hero h1 { container-type: inline-size; width: min(100%, 800px); aspect-ratio: 158 / 58; margin: 0 0 1.5rem; color: var(--red); font: 700 1em/0.95 "OpenMono Cond", "OpenMono Kinky", monospace; text-transform: uppercase; }
+.hero h1::first-line { font-size: 25cqw; }
+.hero h1 span { display: block; color: var(--white); font-size: 12cqw; }
+.bleeds-out h1 { opacity: 0; }
+.gore { position: absolute; z-index: 0; inset: 0 auto auto 0; pointer-events: none; image-rendering: pixelated; transition: opacity 0.4s; }
+.held .gore { opacity: 0; }
+.lead { margin-bottom: 0.6em; color: var(--white); font: 500 clamp(24px, 3.4vw, 40px)/1.25 "OpenMono Cond", "OpenMono Kinky", monospace; }
+.also { margin-bottom: 1.8em; color: var(--white); text-shadow: 0 0 6px #000, 0 0 2px #000; }
 .acts { display: flex; flex-wrap: wrap; gap: 0.6em 3ch; align-items: center; margin: 0; }
-.hero .keys { position: absolute; bottom: 24px; opacity: 0; pointer-events: none; transition: opacity 0.4s; }
+.hero .keys { position: absolute; bottom: 52px; opacity: 0; pointer-events: none; transition: opacity 0.4s; }
 .held .front { visibility: hidden; opacity: 0; }
 .held .stage::after { opacity: 0; }
+/* The demo flies beside the title, until somebody takes it. */
+@media (min-width: 1001px) { .hero:not(.held) .stage > * { transform: translateX(20%); } }
+.hero .stage > * { transition: transform 0.6s, opacity 0.6s; }
 .held .keys { opacity: 1; text-shadow: 0 0 6px #000; color: var(--white); }
 
 section { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 0 51px; padding: 0 0 var(--apart); }
@@ -102,8 +112,7 @@ h2 { margin: 0 0 0.75em; color: var(--white); font: 500 1.3em/1.25 "OpenMono Con
 .checks figcaption { display: flex; justify-content: space-between; margin-top: 0.6em; }
 .checks code { font-weight: 400; }
 .checks span { color: var(--red-text); font-weight: 500; }
-.strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
-.strip img, .checks img, .frame img { display: block; width: 100%; height: auto; }
+.checks img, .frame img { display: block; width: 100%; height: auto; }
 .frame img { max-height: 320px; object-fit: cover; }
 .pair { display: grid; grid-template-columns: minmax(0, 12fr) minmax(0, 13fr); gap: 0 51px; }
 .pair section { grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0.6em; }
@@ -141,8 +150,6 @@ footer a { color: var(--text); }
   :root { --size: 14.5px; }
   :root { --apart: 48px; }
   .hero .stage::after { background: linear-gradient(to top, var(--page), #0c0c0cb3 60%, transparent); }
-  .lead br { display: none; }
   .show .stage { width: auto; margin: 0 calc(-1 * var(--gutter)); aspect-ratio: 1; }
-  .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .checks { grid-template-columns: minmax(0, 1fr); }
+    .checks { grid-template-columns: minmax(0, 1fr); }
 }
