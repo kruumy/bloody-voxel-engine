@@ -16,6 +16,8 @@
   --red-text: #e8324c;
   --gold: #cdb67f;
   --gutter: clamp(20px, 4vw, 48px);
+  --wide: 1360px;
+  --apart: 60px;
   --size: 15px;
   --leading: 1.68;
 }
@@ -23,7 +25,7 @@
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; background: var(--page); }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
-body { position: relative; margin: 0 auto; max-width: calc(1184px + 2 * var(--gutter)); padding: 0 var(--gutter); color: var(--text); font: 400 var(--size)/var(--leading) "OpenMono Kinky", ui-monospace, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums lining-nums; }
+body { position: relative; margin: 0 auto; max-width: calc(var(--wide) + 2 * var(--gutter)); padding: 0 var(--gutter); color: var(--text); font: 400 var(--size)/var(--leading) "OpenMono Kinky", ui-monospace, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums lining-nums; }
 /* The grain of the paper. */
 body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='g' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 .05 0 0 0 -.0195'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23g)'/%3E%3C/svg%3E"); }
 b, dt { color: var(--white); font-weight: 500; }
@@ -40,6 +42,8 @@ i { font-style: normal; }
 .stamp::before { content: ""; position: absolute; inset: -1px 0; z-index: -1; border-radius: 2px; background: var(--red); filter: url(#ink-1); }
 .stamp:nth-of-type(3n + 2)::before { filter: url(#ink-2); }
 .stamp:nth-of-type(3n + 3)::before { filter: url(#ink-3); }
+/* Drops of whole voxels run out of it, like those of the logo. */
+.bleeds::after { content: ""; position: absolute; inset: calc(100% - 2px) 0 auto; height: 16px; --drop: linear-gradient(var(--red) 0 0) no-repeat; background: var(--drop) 7% 0 / 4px 9px, var(--drop) 11% 0 / 4px 5px, var(--drop) 34% 0 / 4px 16px, var(--drop) 38% 0 / 4px 7px, var(--drop) 63% 0 / 4px 6px, var(--drop) 85% 0 / 4px 12px, var(--drop) 89% 0 / 4px 4px; }
 .stamp.quiet { color: var(--white); }
 .stamp.quiet::before { background: #242428; }
 
@@ -64,7 +68,7 @@ i { font-style: normal; }
 kbd { color: var(--white); font: inherit; }
 
 /* The first is as wide as the window, and what is written on it goes away for whoever flies. */
-.hero { position: relative; display: flex; flex-direction: column; justify-content: flex-end; min-height: min(100svh, 1080px); margin: 0 calc(50% - 50vw) 92px; padding: 110px max(var(--gutter), calc(50vw - 592px)) 56px; }
+.hero { position: relative; display: flex; flex-direction: column; justify-content: flex-end; min-height: min(82svh, 860px); margin: 0 calc(50% - 50vw) var(--apart); padding: 72px max(var(--gutter), calc(50vw - var(--wide) / 2)) 56px; }
 .hero .stage { position: absolute; inset: 0; aspect-ratio: auto; }
 .hero .stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to top, var(--page), transparent 28%), linear-gradient(to right, #0c0c0ce6, #0c0c0c99 42%, transparent 78%); transition: opacity 0.6s; }
 .front { position: relative; pointer-events: none; transition: opacity 0.4s; }
@@ -80,17 +84,25 @@ kbd { color: var(--white); font: inherit; }
 .held .stage::after { opacity: 0; }
 .held .keys { opacity: 1; text-shadow: 0 0 6px #000; color: var(--white); }
 
-section { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 0 51px; padding: 0 0 92px; }
+section { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 0 51px; padding: 0 0 var(--apart); }
 section > * { min-width: 0; }
 h2 { margin: 0 0 0.75em; color: var(--white); font: 500 1.3em/1.25 "OpenMono Cond", "OpenMono Kinky", monospace; letter-spacing: 0.04em; text-transform: uppercase; text-wrap: balance; scroll-margin-top: 2rem; }
 
-.show > :first-child { grid-column: 1 / -1; margin-bottom: 38px; }
-.show .stage { margin: 0 min(0px, calc(592px - 50vw + var(--gutter) / 2)); max-height: 86svh; width: auto; }
+/* What there is to say is on the left, and the demo beside all of it. */
+.show { grid-template: auto 1fr / minmax(0, 4fr) minmax(0, 9fr); }
+.show figure { grid-area: 1 / 2 / span 2; }
+.show .facts-of { grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0.9em; }
+.show .facts-of dt { margin-bottom: 0.2em; }
 .facts-of { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.4em 34px; margin: 0; }
 .facts-of dd { margin: 0; }
 .facts-of dt { font: 500 1.3em/1.25 "OpenMono Cond", "OpenMono Kinky", monospace; letter-spacing: 0.02em; margin-bottom: 0.5em; }
-.strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 1.4em; }
 .strip img, .frame img { display: block; width: 100%; height: auto; }
+.frame img { max-height: 320px; object-fit: cover; }
+.pair { display: grid; grid-template-columns: minmax(0, 12fr) minmax(0, 13fr); gap: 0 51px; }
+/* Agents have more to be told. */
+.pair + .pair { grid-template-columns: minmax(0, 13fr) minmax(0, 12fr); }
+.pair section { grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0.6em; }
 
 .foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.2em 2ch; margin: 1.1em 0 0; color: var(--dim); }
 .foot a:not(.red) { color: var(--text); }
@@ -122,17 +134,18 @@ footer p { margin: 0; }
 footer a { color: var(--text); }
 
 @media (max-width: 1000px) {
-  section { grid-template-columns: minmax(0, 1fr); gap: 1.6em; }
-  .show > :first-child { margin-bottom: 0; }
+  section, .show, .pair, .pair + .pair { grid-template: none / minmax(0, 1fr); gap: 1.6em; }
+  .pair { gap: 0; }
+  .show figure { grid-area: auto; }
+  .show .facts-of { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 720px) {
   :root { --size: 14.5px; }
-  .hero { margin-bottom: 64px; }
+  :root { --apart: 48px; }
   .hero .stage::after { background: linear-gradient(to top, var(--page), #0c0c0cb3 60%, transparent); }
   .lead br { display: none; }
-  section { padding-bottom: 64px; }
-  .show .stage { margin: 0 calc(-1 * var(--gutter)); aspect-ratio: 4 / 5; }
-  .facts-of { grid-template-columns: minmax(0, 1fr); }
+  .show .stage { margin: 0 calc(-1 * var(--gutter)); aspect-ratio: 1; }
+  .facts-of, .show .facts-of { grid-template-columns: minmax(0, 1fr); }
   .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .status div { grid-template-columns: minmax(0, 1fr); padding: 0.45em 0; }
 }

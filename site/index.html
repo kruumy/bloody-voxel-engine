@@ -45,17 +45,17 @@
 
 <main>
 <section class="show" aria-labelledby="lights">
+  <div class="rail">
+    <h2 id="lights">Every light throws shadows</h2>
+    <p>Throw a lantern into the dark. The candles that it passes catch fire, and hand it on.</p>
+  </div>
   <figure>
     <div class="stage" data-name="Lanterns">
       <img src="images/lanterns.webp" width="1920" height="1080" alt="A ruined cathedral of bone in the dark, lit by more than a hundred candles and lanterns." loading="lazy">
       <a class="start" href="play/lanterns/">throw a lantern</a>
     </div>
-    <figcaption class="keys"><b>Lanterns</b><span>click or tap to throw</span><span>drag to look around</span><span>scroll or pinch to come closer</span><a href="play/lanterns/">whole window</a></figcaption>
+    <figcaption class="keys"><b>Lanterns</b><span>click or tap to throw</span><span>drag to look around</span><span>scroll or pinch to zoom</span><a href="play/lanterns/">whole window</a></figcaption>
   </figure>
-  <div class="rail">
-    <h2 id="lights">Every light throws shadows</h2>
-    <p>Throw a lantern into the dark. The candles that it passes catch fire, and hand it on.</p>
-  </div>
   <dl class="facts-of">
     <div><dt>128 lights</dt><dd>at once, near the camera. they shine all around or in a cone, and may move, flicker and go out in every frame</dd></div>
     <div><dt>768 shadow pictures</dt><dd>six for each light, so that none has to go without. one is drawn again only when something in it moves</dd></div>
@@ -64,6 +64,10 @@
 </section>
 
 <section class="show" aria-labelledby="liquids">
+  <div class="rail">
+    <h2 id="liquids">Liquids that flow</h2>
+    <p>A skull that is full to the brim. Where you break it, it bleeds, until the bone has grown back.</p>
+  </div>
   <figure>
     <div class="stage" data-name="Flood">
       <img src="images/flood.webp" width="1920" height="1080" alt="A giant skull bleeds from a hole in its brow, over its face and into a lake." loading="lazy">
@@ -71,10 +75,6 @@
     </div>
     <figcaption class="keys"><b>Flood</b><span>click or tap to punch</span><span>right button or two fingers to stop the bleeding</span><span>drag to look around</span><a href="play/flood/">whole window</a></figcaption>
   </figure>
-  <div class="rail">
-    <h2 id="liquids">Liquids that flow</h2>
-    <p>A skull that is full to the brim. Where you break it, it bleeds, until the bone has grown back.</p>
-  </div>
   <dl class="facts-of">
     <div><dt>they find a way</dt><dd>over the voxels that are there now. they fall, spread, run on, and turn aside when something is put before them</dd></div>
     <div><dt>they carry</dt><dd>every place in them has a depth and a current. the boats ask for both, and that is all of their steering</dd></div>
@@ -82,33 +82,36 @@
   </dl>
 </section>
 
-<section class="show" aria-labelledby="worlds">
-  <div class="strip">
-    <img src="images/dawn.webp" width="960" height="540" alt="Dawn over a red shore, with the moon still up." loading="lazy">
-    <img src="images/day.webp" width="960" height="540" alt="A pale day over a lake with a giant's bones in it." loading="lazy">
-    <img src="images/dusk.webp" width="960" height="540" alt="The sun goes down behind the mountains." loading="lazy">
-    <img src="images/night.webp" width="960" height="540" alt="Night, under a river of stars." loading="lazy">
-  </div>
+<section aria-labelledby="worlds">
   <div class="rail">
     <h2 id="worlds">Worlds without an end</h2>
     <p><b>Endless</b> is the one at the top of this page. <a href="play/endless/">Open it in a window of its own ↗</a></p>
   </div>
-  <dl class="facts-of">
-    <div><dt>made as you go</dt><dd>a game says what one column of the land is. the engine makes and meshes it ahead of you, on other threads where there are any</dd></div>
-    <div><dt>days go by</dt><dd>with a sun, a moon that has phases, stars that turn, and twilight. the shadows can be those of whichever is up</dd></div>
-    <div><dt>looks are data</dt><dd>sky, mist, bloom, wind and water are numbers in a file. blend them, or add a shader of your own</dd></div>
-  </dl>
+  <div>
+    <div class="strip">
+      <img src="images/dawn.webp" width="960" height="540" alt="Dawn over a red shore, with the moon still up." loading="lazy">
+      <img src="images/day.webp" width="960" height="540" alt="A pale day over a lake with a giant's bones in it." loading="lazy">
+      <img src="images/dusk.webp" width="960" height="540" alt="The sun goes down behind the mountains." loading="lazy">
+      <img src="images/night.webp" width="960" height="540" alt="Night, under a river of stars." loading="lazy">
+    </div>
+    <dl class="facts-of">
+      <div><dt>made as you go</dt><dd>a game says what one column of the land is. the engine makes and meshes it ahead of you, on other threads where there are any</dd></div>
+      <div><dt>days go by</dt><dd>with a sun, a moon that has phases, stars that turn, and twilight. the shadows can be those of whichever is up</dd></div>
+      <div><dt>looks are data</dt><dd>sky, mist, bloom, wind and water are numbers in a file. blend them, or add a shader of your own</dd></div>
+    </dl>
+  </div>
 </section>
 
 <section aria-labelledby="game">
   <div class="rail">
-    <h2 id="game">A whole game</h2>
-    <p>The demos are toys. This is what they grow into: <b>rooLick, the game!</b> is made with the engine.</p>
-    <p><a class="start" href="https://kruumy.github.io/rooLick-the-game/">play rooLick</a></p>
+    <h2 id="game">Looking for something less scary?</h2>
+    <p>Try out <b>rooLick, the game!</b> It is made with the same engine.</p>
+    <p><a class="start" href="https://kruumy.github.io/rooLick-the-game/">play rooLick, the game!</a></p>
   </div>
   <a class="frame" href="https://kruumy.github.io/rooLick-the-game/"><img src="images/roolick.webp" width="1680" height="735" alt="rooLick, the game!" loading="lazy"></a>
 </section>
 
+<div class="pair">
 <section aria-labelledby="code">
   <div class="rail">
     <h2 id="code">Little to write</h2>
@@ -159,10 +162,34 @@ s.light(bve.render.<i class="w">Light</i> {
   </div>
 </section>
 
+<section aria-labelledby="start">
+  <div class="rail">
+    <h2 id="start">Start</h2>
+    <p>You need <a href="https://blood-lang.org">Blood</a>.</p>
+  </div>
+  <div>
+    <p class="file">sh</p>
+<pre class="shell"><i class="c"># get it</i>
+<i class="w">git</i> clone --recursive https://github.com/kruumy/bloody-voxel-engine
+<i class="w">cd</i> bloody-voxel-engine
+
+<i class="c"># a demo in a window, with the inspector on F9</i>
+<i class="w">blood</i> build <i class="n">lanterns.dev.main</i> -o examples/lanterns/run --dev
+<i class="k">examples/lanterns/run</i>
+
+<i class="c"># the same one for a browser, as one file</i>
+<i class="w">blood</i> build <i class="n">lanterns.main</i> -o lanterns.wasm --target wasm32-unknown-unknown
+<i class="k">examples/lanterns/run</i> pack lanterns.wasm web</pre>
+    <p class="foot"><a class="red" href="https://github.com/kruumy/bloody-voxel-engine#readme">all else is in the readme ↗</a></p>
+  </div>
+</section>
+</div>
+
+<div class="pair">
 <section aria-labelledby="agents">
   <div class="rail">
     <h2 id="agents">Made with agents</h2>
-    <p>For games that a person and an AI agent make together. An agent cannot feel whether a jump is right, but it can be given a way to look.</p>
+    <p>For games that a person and an AI agent make together. These give the agent a way to <span class="stamp bleeds">check its work</span></p>
   </div>
   <dl class="status">
     <div><dt>scripts</dt><dd><b>play the game without a window,</b> the same way each time, take pictures, and fail if something is not as expected</dd></div>
@@ -183,27 +210,7 @@ s.light(bve.render.<i class="w">Light</i> {
     <div><dt>hands</dt><dd><b>keys, mouse, pads and touch.</b> players can bind the buttons anew</dd></div>
   </dl>
 </section>
-
-<section aria-labelledby="start">
-  <div class="rail">
-    <h2 id="start">Start</h2>
-    <p>You need <a href="https://blood-lang.org">Blood</a> 0.0.25. The engine is in prealpha: whatever is in the way of something better goes.</p>
-  </div>
-  <div>
-    <p class="file">sh</p>
-<pre class="shell"><i class="c"># get it</i>
-<i class="w">git</i> clone --recursive https://github.com/kruumy/bloody-voxel-engine &amp;&amp; <i class="w">cd</i> bloody-voxel-engine
-
-<i class="c"># a demo in a window, with the inspector on F9</i>
-<i class="w">blood</i> build <i class="n">lanterns.dev.main</i> -o examples/lanterns/run --dev
-<i class="k">examples/lanterns/run</i>
-
-<i class="c"># the same one for a browser, as one file</i>
-<i class="w">blood</i> build <i class="n">lanterns.main</i> -o lanterns.wasm --target wasm32-unknown-unknown
-<i class="k">examples/lanterns/run</i> pack lanterns.wasm web</pre>
-    <p class="foot"><a class="red" href="https://github.com/kruumy/bloody-voxel-engine#readme">all else is in the readme ↗</a></p>
-  </div>
-</section>
+</div>
 </main>
 
 <footer>
