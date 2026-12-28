@@ -81,12 +81,12 @@
 <section aria-labelledby="agents">
   <div class="rail">
     <h2 id="agents">Made with agents</h2>
-    <p>Give your agent a way to <span class="stamp bleeds">check its work</span></p>
+    <p>Your agent plays the game to <span class="stamp bleeds">check its work</span></p>
   </div>
-  <div class="checks">
-    <figure><img src="images/calm.webp" width="960" height="540" alt="The skull is whole." loading="lazy"><figcaption><code><i class="k">!expect</i> wounds = <i class="n">0</i></code><span>ok</span></figcaption></figure>
-    <figure><img src="images/bleeds.webp" width="960" height="540" alt="The skull bleeds from its brow." loading="lazy"><figcaption><code><i class="k">!tell</i> punch <i class="n">3 28 10</i><br><i class="k">!expect</i> wounds &gt; <i class="n">8</i></code><span>ok</span></figcaption></figure>
-    <figure><img src="images/heals.webp" width="960" height="540" alt="The skull is whole again, and its lake is fuller." loading="lazy"><figcaption><code><i class="k">!until</i> wounds = <i class="n">0</i><br><i class="k">!expect</i> afloat &gt; <i class="n">0</i></code><span>ok</span></figcaption></figure>
+  <div class="story">
+    <figure><figcaption><b>You ask</b>“When I punch the skull, make it bleed. Then let it heal.”</figcaption><img src="images/calm.webp" width="960" height="540" alt="A skull of bone, whole." loading="lazy"></figure>
+    <figure><figcaption><b>Your agent plays</b>It writes the code, starts the game and throws the punch.</figcaption><img src="images/bleeds.webp" width="960" height="540" alt="The skull bleeds from its brow." loading="lazy"></figure>
+    <figure><figcaption><b>Your agent looks</b>“It bled, and now it’s whole again. Done.”</figcaption><img src="images/heals.webp" width="960" height="540" alt="The skull is whole again, seen from its side." loading="lazy"></figure>
   </div>
 </section>
 

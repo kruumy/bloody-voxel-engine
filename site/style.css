@@ -113,11 +113,11 @@ h2 { margin: 0 0 0.75em; color: var(--white); font: 500 1.3em/1.25 "OpenMono Con
 .hands dt { font-weight: 400; color: var(--dim); }
 .hands dd { margin: 0; }
 @media (pointer: coarse) { .hands [data-touch] { font-size: 0; } .hands [data-touch]::after { content: attr(data-touch); font-size: var(--size); } }
-.checks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-.checks figcaption { display: flex; justify-content: space-between; margin-top: 0.6em; }
-.checks code { font-weight: 400; }
-.checks span { color: var(--red-text); font-weight: 500; }
-.checks img, .frame img { display: block; width: 100%; height: auto; }
+.story { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.story figure { display: flex; flex-direction: column; justify-content: space-between; gap: 0.8em; }
+.story figcaption { color: var(--white); }
+.story b { display: block; color: var(--red-text); font-weight: 500; }
+.story img, .frame img { display: block; width: 100%; height: auto; }
 .frame img { max-height: 320px; object-fit: cover; }
 .pair { display: grid; grid-template-columns: minmax(0, 12fr) minmax(0, 13fr); gap: 0 51px; }
 .pair section { grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0.6em; }
@@ -137,8 +137,8 @@ section [role="tablist"] { margin-bottom: 1.4em; }
 [role="tabpanel"] + [role="tabpanel"] .file { margin-top: 0; }
 pre { margin: 0; overflow: auto; max-height: 34em; color: var(--dim); font: inherit; scrollbar-color: #333 transparent; }
 pre .c { color: var(--dim); font-style: italic; }
-pre .k, .checks .k { color: var(--red-text); }
-pre .n, .checks .n { color: var(--gold); }
+pre .k { color: var(--red-text); }
+pre .n { color: var(--gold); }
 pre .w { color: var(--white); font-weight: 500; }
 .shell { color: var(--text); }
 
@@ -156,5 +156,5 @@ footer a { color: var(--text); }
   :root { --apart: 48px; }
   .hero .stage::after { background: linear-gradient(to top, var(--page), #0c0c0cb3 60%, transparent); }
   .show .stage { width: auto; margin: 0 calc(-1 * var(--gutter)); aspect-ratio: 1; }
-  .checks { grid-template-columns: minmax(0, 1fr); }
+  .story { grid-template-columns: minmax(0, 1fr); gap: 28px; }
 }
