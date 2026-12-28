@@ -1,0 +1,8 @@
+/// `bve.page`: a page in a browser, which is there in place of a system: `page.js` does what SDL3 and a disk do elsewhere.
+Package {
+    name: "bve.page"
+    ffi: Ffi {
+        symbols: ["bve_page_*"]
+        common: Link { c_sources: ["page.c"], include_dirs: ["."] }
+    }
+}

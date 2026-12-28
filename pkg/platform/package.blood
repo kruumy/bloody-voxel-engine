@@ -4,6 +4,7 @@ Package {
     deps: [
         Dep { name: "bve.input" }
         Dep { name: "bve.sdl", allow_ffi: true }
+        Dep { name: "bve.page", allow_ffi: true }
         Dep { name: "bve.sound", caps: [.Fs] }
         Dep { name: "bgpu_types", caps: [.Env] }
         Dep { name: "bgpu_core", allow_ffi: true, caps: [.Env] }

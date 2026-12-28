@@ -1,0 +1,12 @@
+namespace bve.app
+
+test "a damaged save is set aside, whatever the game would make of it" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(std.sys.EnvMap.from([("APPDATA", "C:/config"), ("HOME", "/config")])?), bve.page.Page } {
+        let g = running(Ball {}, Setup { title: "ball", actions: [], save: .Some("save.json") })?
+        let (path, damaged): (str, Vec<u8>) = (save_path("ball", "save.json"), ['a', 0xFF])
+        make_folder_of(path)?
+        std.sys.Fs.write(path, damaged)?
+        let (_, notice) = Saves.open(mut g)
+        assert notice.contains("it is damaged") && std.sys.Fs.read("$path.broken")? == damaged
+    }
+}

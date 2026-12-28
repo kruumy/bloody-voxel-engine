@@ -17,7 +17,8 @@ const ARGUMENTS: str = "Without arguments the game runs in a window. With them i
   help
       lists this, and all that a script can use
   pack PROGRAM FOLDER [--single]
-      puts the PROGRAM for players into a folder to give to them, with its files beside it, or with them inside
+      puts the PROGRAM for players into a folder to give to them, with its files beside it, or with them inside;
+      one for browsers becomes a page with all of them inside
   vox SCULPTURE OUT
       writes a sculpture as a model for MagicaVoxel
   sculpt MODEL OUT

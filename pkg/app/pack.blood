@@ -1,0 +1,135 @@
+/// Makes what players get, from the program that was built for them.
+///
+/// For a system that is a folder with the program and its files, or a single program with them inside. For browsers it is one page
+/// with everything inside, which can be opened from a disk or put on any site.
+namespace bve.app
+
+/// `from` was made with [[run]]. Only what the game reads goes with it.
+fn Files.pack(f: Files, s: Setup, from: str, to: str, is_single: bool) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Trouble } {
+    let name = std.path.file_name(from.replace("\\", "/")) ?? ""
+    if name == (std.path.file_name(f.program) ?? "") { fail Trouble { message: "$from is this program, which is not for players" } }
+    let program = read_bytes(from)?
+    let is_page = program.len() > 8 && program.view_of()[..4] == WASM
+    if (if is_page { section(program, INSIDE_PAGE) is .Some(_) } else { !(try { ending(from)? } catch { _ => fail Trouble { message: "$from cannot be read" } }).is_empty() }) { fail Trouble { message: "$from is packed already" } }
+    if std.sys.Fs.exists(to) ?? true { fail Trouble { message: "$to is there already: take it away first" } }
+    if is_page { write("$to/index.html", page_of(program, s.title, f.all(s)?)?)? } else { f.pack_native(s, from, "$to/$name", to, is_single)? }
+    print("$to is ready. Before you give it to anyone, put the licenses into it: of the game, the engine, bgpu and Blood, with their third-party notices")
+}
+
+/// All files of a game in one piece, for [[pieces]].
+priv fn Files.all(f: Files, s: Setup) -> std.bytes.Bytes needs { std.sys.Fs } fails { Trouble } {
+    let all = std.bytes.Bytes.new()
+    for path in s.paths() {
+        let bytes = f.read(path)?
+        all.push_u64_le(path.len())
+        all.push_str(path)
+        all.push_u64_le(bytes.len())
+        all.push_bytes(bytes)
+    }
+    all
+}
+
+priv fn Files.pack_native(f: Files, s: Setup, from: str, program: str, to: str, is_single: bool) needs { std.sys.Fs, std.sys.Env } fails { Trouble } {
+    copy(from, program)?
+    if is_single {
+        let all = f.all(s)?
+        let n = all.len()
+        all.push_u64_le(n)
+        all.push_str(INSIDE)
+        try {
+            let fd = std.sys.Fs.open(program, .Append)?
+            defer std.sys.Fs.close_quiet(move fd)
+            std.sys.Fs.write_all(fd, all.view_of())?
+        } catch { _ => fail Trouble { message: "$program cannot be written" } }
+    } else { for path in s.paths() { write("$to/$path", f.read(path)?)? } }
+    if std.os.target() is std.os.Os.Windows {
+        // Not every PC has it, and without it the program does not start.
+        let runtime = "vcruntime140.dll"
+        copy("${(std.sys.Env.var("SystemRoot") ?? "C:/Windows").replace("\\", "/")}/System32/$runtime", "$to/$runtime")?
+    }
+}
+priv fn copy(from: str, to: str) needs { std.sys.Fs } fails { Trouble } {
+    try {
+        make_folder_of(to)?
+        let _ = std.sys.Fs.copy_file(from, to)?
+    } catch { _ => fail Trouble { message: "$from cannot be copied to $to" } }
+}
+
+/// How a program for browsers begins.
+priv const WASM: [u8; 4] = [0, 'a', 's', 'm']
+/// The section of one that has the files, which `page.js` looks for.
+priv const INSIDE_PAGE: str = "files"
+
+/// A page that is the whole game. `bve.page` has put the page itself into the program, as a section of its own.
+priv fn page_of(program: Vec<u8>, title: str, files: [u8]) -> Vec<u8> fails { Trouble } {
+    let .Some(page) = section(program, "page.html") else { fail Trouble { message: "this program for browsers does not have the page of the engine inside" } }
+    let all = std.bytes.Bytes.with_capacity(program.len() + files.len() + 32)
+    all.push_bytes(program)
+    all.push_byte(0)
+    push_length(mut all, 1 + INSIDE_PAGE.len() + files.len())
+    push_length(mut all, INSIDE_PAGE.len())
+    all.push_str(INSIDE_PAGE)
+    all.push_bytes(files)
+    let small = std.compress.gzip.compress_level(all.view_of(), 9)
+    let text: Vec<u8> = Vec.filled(std.enc.base64_encoded_len(small.len(), .Standard), 0)
+    let _ = std.enc.base64_encode_into(small, .Standard, mut text)
+    let safe = title.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;")
+    std.bytes.of_str(std.text.from_utf8_lossy(page).replace("@@title@@", safe).replace("@@program@@", std.text.from_utf8_lossy(text)))
+}
+
+/// What is in the section of its own that a program for browsers has under a name.
+priv fn section(program: [u8], name: str) -> Option<Vec<u8>> {
+    let r = std.bytes.Reader.new(program)
+    // After what every one of them begins with.
+    let _ = r.skip(8)
+    while r.u8() is .Some(kind) {
+        let .Some(n) = length_in(mut r) else { return .None }
+        let .Some(body) = r.take(n) else { return .None }
+        if kind != 0 { continue }
+        let b = std.bytes.Reader.new(body)
+        let .Some(k) = length_in(mut b) else { return .None }
+        let .Some(own) = b.take(k) else { return .None }
+        if own == std.bytes.of_str(name).view_of() { return .Some(b.view_of()[b.pos()..].to_vec()) }
+    }
+    .None
+}
+/// Lengths have seven bits in each byte there, the lowest first, and one that says whether there are more.
+priv fn length_in(mut r: std.bytes.Reader) -> Option<u64> {
+    let n: u64 = 0
+    for i in 0..5u64 {
+        let .Some(b) = r.u8() else { return .None }
+        n |= (b & 127).to_u64() << (i * 7)
+        if b < 128 { return .Some(n) }
+    }
+    .None
+}
+priv fn push_length(mut out: std.bytes.Bytes, n: u64) {
+    let left = n
+    while left >= 128 {
+        out.push_byte((left & 127).to_u8() | 128)
+        left = left >> 7
+    }
+    out.push_byte(left.to_u8())
+}
+
+test "a page has the program inside, with the files of the game" {
+    let program = std.bytes.Bytes.new()
+    program.push_bytes(WASM)
+    program.push_u32_le(1)
+    for (name, text) in [("page.js", "run()"), ("page.html", "<title>@@title@@</title>@@program@@")] {
+        program.push_byte(0)
+        push_length(mut program, 1 + name.len() + text.len())
+        push_length(mut program, name.len())
+        program.push_str(name)
+        program.push_str(text)
+    }
+    assert section(program.view_of(), "page.js") == .Some(std.bytes.of_str("run()")) && section(program.view_of(), INSIDE_PAGE) is .None
+    // Long enough for a length of several bytes.
+    let files: Vec<u8> = Vec.filled(70000, 7)
+    let page = page_of(program.view_of().to_vec(), "\"Me\" & <you>", files)?.to_str()?
+    let head = "<title>&quot;Me&quot; &amp; &lt;you></title>"
+    assert page.starts_with(head)
+    let packed = std.enc.base64_decode_vec(std.bytes.of_str(page[head.len()..].clone()), .Standard)?
+    let whole = std.compress.gzip.decompress(packed, 1 << 20)?
+    assert section(whole, INSIDE_PAGE) == .Some(files) && section(whole, "page.js") is .Some(_)
+}

@@ -1,0 +1,36 @@
+/// The files of a game in a browser, and what it saves there. It is only there on wasm, and nothing else may call it.
+namespace bve.page
+
+pub shareable extern service Page {
+    /// How many bytes there are of what `bve.app` packed into the program, for [[take]].
+    @target(os: "wasm") fn files() -> i32 = "bve_page_files"
+    /// The same for what was kept by a name, or -1 if nothing was.
+    @target(os: "wasm") fn kept(name: [u8]) -> i32 = "bve_page_kept"
+    /// Gets what [[files]] or [[kept]] found.
+    @target(os: "wasm") fn take(mut to: [u8]) = "bve_page_take"
+    /// Keeps a text by a name until the next time, in place of the one before, and says whether it could.
+    @target(os: "wasm") fn keep(name: [u8], text: [u8]) -> bool = "bve_page_keep"
+}
+
+/// All that was packed into the program.
+pub fn files() -> Vec<u8> needs { Page } { if std.os.target() is .Wasm { found(Page.files()) } else { [] } }
+
+/// What was kept by a name, if anything was.
+pub fn kept(name: str) -> Option<Vec<u8>> needs { Page } {
+    if std.os.target() is .Wasm {
+        let n = Page.kept(std.bytes.of_str(name))
+        if n >= 0 { return .Some(found(n)) }
+    }
+    .None
+}
+
+/// Keeps a text by a name, and says whether it could. It is taken as UTF-8.
+pub fn keep(name: str, text: [u8]) -> bool needs { Page } {
+    if std.os.target() is .Wasm { Page.keep(std.bytes.of_str(name), text) } else { false }
+}
+
+priv fn found(n: i32) -> Vec<u8> needs { Page } {
+    let out: Vec<u8> = Vec.filled(n.to_u64(), 0)
+    if std.os.target() is .Wasm { Page.take(mut out) }
+    out
+}

@@ -25,19 +25,24 @@ It is designed for games that an AI agent develops together with a person, provi
 - `bve.ui`: menus for pads, keys and the mouse: pages, sliders, switches, and rows to bind buttons with.
 - `bve.platform`: what the system has to give: the window, the whole screen, the mouse, pads, and speakers.
 - `bve.sdl`: the part of [SDL3](https://github.com/libsdl-org/SDL) that `bve.platform` stands on. It needs nothing else of the engine.
+- `bve.page`: a page in a browser, which does there what SDL3 and a disk do elsewhere.
 - `bve.app`: runs a game, in a window or from a script, keeps what is saved, and has the inspector.
 - `bve.inspect`: goes through all that a game is, by name: what the inspector and scripts see it with.
 
 ## Systems
 
-| | Windows | Linux | macOS |
-|---|---|---|---|
-| Window | Win32 | X11, which Wayland has too with XWayland | AppKit |
-| Sound | WASAPI | ALSA, for which PipeWire and PulseAudio stand in | Core Audio |
-| Gamepads | XInput, DirectInput | `/dev/input` | Game Controller |
+| | Windows | Linux | macOS | Browsers |
+|---|---|---|---|---|
+| Window | Win32 | X11, which Wayland has too with XWayland | AppKit | a canvas |
+| Sound | WASAPI | ALSA, for which PipeWire and PulseAudio stand in | Core Audio | Web Audio |
+| Gamepads | XInput, DirectInput | `/dev/input` | Game Controller | Gamepad API |
 
-SDL3 does all of these. It is in `pkg/sdl/lib`, built for x86-64 Windows and Linux and for macOS, and becomes part of the program: there is
-nothing to install, or to ship with a game. `.github/workflows/sdl.yml` builds it, and says how to change it.
+SDL3 does all of these but those of browsers, which `pkg/page/page.js` does. It is in `pkg/sdl/lib`, built for x86-64 Windows and Linux
+and for macOS, and becomes part of the program: there is nothing to install, or to ship with a game. `.github/workflows/sdl.yml`
+builds it, and says how to change it.
+
+Browsers need WebGPU and WebAssembly JSPI, whichever browser it is: Chrome and Edge have both from version 137 on, Firefox from 153 and
+Safari from 27, though not yet on every system. Players without them are told what is lacking. A site has to be on https.
 
 ## Making a game
 
@@ -155,6 +160,26 @@ blood build island.dev.main -o dev.exe --dev
 ./dev check                                       # is anything wrong with the files of the game?
 ./dev pack island.exe out/island                  # or with --single at the end, to have the files inside the program
 ```
+
+### In a browser
+
+The same program for players also runs in a browser, without a change to the game:
+
+```sh
+blood build island.main -o island.wasm --target wasm32-unknown-unknown
+./dev pack island.wasm out/web
+```
+
+`out/web/index.html` is the whole game in one file. Open it from the disk, send it to somebody, or put it on any site. It takes a Clang
+that can make WebAssembly and its `wasm-ld`, which those from llvm.org have and Apple's has not. `--dev` does not go with it.
+
+Some things are not as elsewhere:
+
+- **The mouse, fullscreen and sound** come once the player has clicked or pressed a key, as browsers want it. A game asks for them as always.
+- **Escape** lets go of the mouse. The game is told of it as of any key, so that its menu opens.
+- **Ctrl+W** closes the page, whatever it is bound to. The browser asks first.
+- **Saves** are kept by the browser, for the site that the page is on.
+- **There is one thread**, so `Game.fill` makes one column after the other.
 
 ## Games using Bloody Voxel Engine
 

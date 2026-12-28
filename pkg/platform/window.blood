@@ -2,7 +2,7 @@
 namespace bve.platform
 
 /// What is asked of the system.
-pub bundle Native = { bve.sdl.Sdl }
+pub bundle Native = { bve.sdl.Sdl, bve.page.Page }
 
 /// Why there is no window.
 @derive(Eq) pub struct Error { pub message: str }
@@ -85,6 +85,7 @@ pub fn Window.handle(w: Window) -> bgpu_core.WindowHandle needs { Native } {
     let p = bve.sdl.Sdl.properties(w.at)
     let (display, window): (bgpu_types.RawDisplayHandle, bgpu_types.RawWindowHandle) = match std.os.target() {
         .Windows => (.Windows, .Win32 { hwnd: bve.sdl.Sdl.pointer(p, c"SDL.window.win32.hwnd", 0), hinstance: bve.sdl.Sdl.pointer(p, c"SDL.window.win32.instance", 0) }),
+        .Wasm => (.Web, .Web { id: bve.sdl.Sdl.number(p, c"SDL.window.web.canvas", 0).to_u32() }),
         .MacOs => (.AppKit, .AppKit { ns_view: if w.view_ is .Some(v) { v.address() } else { 0 } }),
         _ => (
             .Xlib { display: bve.sdl.Sdl.pointer(p, c"SDL.window.x11.display", 0), screen: bve.sdl.Sdl.number(p, c"SDL.window.x11.screen", 0).to_i32() },

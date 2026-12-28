@@ -1,7 +1,7 @@
 namespace bve.app
 
 /// A ball that jumps, which is all that a script needs of a game.
-@derive(Copy, bve.inspect.Inspect) priv struct Ball { y: f32 = 0.0, speed: f32 = 0.0, jumps: u64 = 0 }
+@derive(Copy, bve.inspect.Inspect) struct Ball { y: f32 = 0.0, speed: f32 = 0.0, jumps: u64 = 0 }
 
 priv const JUMP: bve.input.Action = bve.input.Action { name: "jump", controls: "key.space" }
 

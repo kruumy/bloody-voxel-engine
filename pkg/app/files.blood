@@ -1,7 +1,7 @@
 /// Where the files of a game are.
 ///
 /// They are beside the program, at the paths that `Setup` names, or inside the program if it was packed as a single one. No other
-/// folder is looked at. `blood build` puts a program into the folder it is run in: that of the files.
+/// folder is looked at. `blood build` puts a program into the folder it is run in: that of the files. In a browser they are always inside.
 namespace bve.app
 
 /// Something that kept a game from running.
@@ -14,7 +14,7 @@ fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Trouble } {
     try { std.sys.Fs.read(path)? } catch { _ => fail Trouble { message: "$path cannot be read" } }
 }
 /// Makes the folder that a file is to be in. A path from the command line has the separators of the system, or is only a name.
-priv fn make_folder_of(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+fn make_folder_of(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let folder = std.path.parent_in(std.path.host_flavor(), path) ?? ""
     if !folder.is_empty() { std.sys.Fs.make_dir_all(folder)? }
 }
@@ -32,30 +32,24 @@ fn Note.write(n: Note) needs { std.sys.Fs } {
     let _ = std.sys.write_at_non_append_fd(fd, n.from, std.bytes.of_str(n.text)) ?? 0
 }
 
-/// The last bytes of a program with files inside. Before them is how long the files are together, in eight bytes. Of each file
-/// there is the length of its path, the path, the length of the file, and the file.
-priv const INSIDE: str = "BVEFILES"
+/// The last bytes of a program with files inside. Before them is how long the files are together, in eight bytes.
+const INSIDE: str = "BVEFILES"
 
 struct Files {
     /// Where the program is.
     folder: str
-    priv program: str
+    program: str
     priv inside: Map<str, Vec<u8>> = Map.new()
 }
 
 fn Files.find() -> Files needs { System } fails { Trouble } {
+    if std.os.target() is .Wasm { return Files { folder: "", program: "", inside: pieces(bve.page.files())? } }
     let program = try { std.sys.Process.self_path()?.replace("\\", "/") } catch { _ => fail Trouble { message: "the system does not tell where this program is" } }
-    let f = Files { folder: std.path.parent(program) ?? ".", program: program.clone() }
     let end = try { ending(program)? } catch { _ => fail Trouble { message: "$program cannot be read" } }
-    let r = std.bytes.Reader.new(end)
-    while !r.is_empty() {
-        let (path, bytes) = (piece(mut r)?, piece(mut r)?)
-        f.inside.insert(std.text.from_utf8_lossy(path), bytes)
-    }
-    f
+    Files { folder: std.path.parent(program) ?? ".", program, inside: pieces(end)? }
 }
 /// The files at the end of a program, which most have not.
-priv fn ending(program: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+fn ending(program: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
     let long = std.sys.Fs.stat(program)?.len
     let fd = std.sys.Fs.open(program, .Read)?
     defer std.sys.Fs.close_quiet(move fd)
@@ -64,59 +58,26 @@ priv fn ending(program: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoE
     let n = std.bytes.load_u64_le(mark, 0)
     std.sys.Fs.read_exact_at(fd, long - 16 - n, n)?
 }
+/// Files in one piece. Of each there is the length of its path, the path, the length of the file, and the file.
+priv fn pieces(all: [u8]) -> Map<str, Vec<u8>> fails { Trouble } {
+    let out: Map<str, Vec<u8>> = Map.new()
+    let r = std.bytes.Reader.new(all)
+    while !r.is_empty() {
+        let (path, bytes) = (piece(mut r)?, piece(mut r)?)
+        out.insert(std.text.from_utf8_lossy(path), bytes)
+    }
+    out
+}
 priv fn piece(mut r: std.bytes.Reader) -> Vec<u8> fails { Trouble } {
     if r.u64_le() is .Some(n) { if r.take(n) is .Some(bytes) { return bytes.to_vec() } }
     fail Trouble { message: "the files inside the program are damaged" }
 }
 
 fn Files.read(f: Files, path: str) -> Vec<u8> needs { std.sys.Fs } fails { Trouble } {
-    if !f.inside.is_empty() {
-        let .Some(bytes) = f.inside.get_cloned_str(path) else { fail Trouble { message: "$path is not inside the program" } }
-        return bytes
-    }
+    if f.inside.get_cloned_str(path) is .Some(bytes) { return bytes }
+    if std.os.target() is .Wasm { fail Trouble { message: "$path is not inside the program" } }
+    if !f.inside.is_empty() { fail Trouble { message: "$path is not inside the program" } }
     try { std.sys.Fs.read("${f.folder}/$path")? } catch { _ => fail Trouble { message: "$path should be beside the program, in ${f.folder}, but it cannot be read there" } }
-}
-
-/// Makes the folder that players get, from the program made with [[run]]. It has only what the game reads.
-fn Files.pack(f: Files, s: Setup, from: str, to: str, is_single: bool) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Trouble } {
-    let name = std.path.file_name(from.replace("\\", "/")) ?? ""
-    if name == (std.path.file_name(f.program) ?? "") { fail Trouble { message: "$from is this program, which is not for players" } }
-    if !(try { ending(from)? } catch { _ => fail Trouble { message: "$from cannot be read" } }).is_empty() { fail Trouble { message: "$from is packed already" } }
-    if std.sys.Fs.exists(to) ?? true { fail Trouble { message: "$to is there already: take it away first" } }
-    let program = "$to/$name"
-    copy(from, program)?
-    let all = std.bytes.Bytes.new()
-    for path in s.paths() {
-        let bytes = f.read(path)?
-        if is_single {
-            all.push_u64_le(path.len())
-            all.push_str(path)
-            all.push_u64_le(bytes.len())
-            all.push_bytes(bytes)
-        } else { write("$to/$path", bytes)? }
-    }
-    if is_single {
-        let n = all.len()
-        all.push_u64_le(n)
-        all.push_str(INSIDE)
-        try {
-            let fd = std.sys.Fs.open(program, .Append)?
-            defer std.sys.Fs.close_quiet(move fd)
-            std.sys.Fs.write_all(fd, all.view_of())?
-        } catch { _ => fail Trouble { message: "$program cannot be written" } }
-    }
-    if std.os.target() is std.os.Os.Windows {
-        // Not every PC has it, and without it the program does not start.
-        let runtime = "vcruntime140.dll"
-        copy("${(std.sys.Env.var("SystemRoot") ?? "C:/Windows").replace("\\", "/")}/System32/$runtime", "$to/$runtime")?
-    }
-    print("$to is ready. Before you give it to anyone, put the licenses into it: of the game, the engine, bgpu and Blood, with their third-party notices")
-}
-priv fn copy(from: str, to: str) needs { std.sys.Fs } fails { Trouble } {
-    try {
-        make_folder_of(to)?
-        let _ = std.sys.Fs.copy_file(from, to)?
-    } catch { _ => fail Trouble { message: "$from cannot be copied to $to" } }
 }
 
 /// Where a game is kept from one time to the next, and the buttons that the player has bound, in a file of their own beside it.
@@ -132,34 +93,50 @@ struct Saves {
 /// How long it waits after something could not be written.
 priv const PAUSE: u64 = 10000000000
 
+/// Where that is kept: on the disk, or by the browser.
+priv bundle Shelf = { std.sys.Fs, bve.page.Page }
+
+/// What was kept at a path, if anything was.
+priv fn kept(path: str) -> Option<Vec<u8>> needs { Shelf } fails { std.sys.IoError } {
+    if std.os.target() is .Wasm { return bve.page.kept(path) }
+    if std.sys.Fs.exists(path)? { .Some(std.sys.Fs.read(path)?) } else { .None }
+}
+/// Either all of it is kept, or what was there stays as it was. Says whether it could.
+priv fn keep(path: str, bytes: Vec<u8>) -> bool needs { Shelf } {
+    if std.os.target() is .Wasm { return bve.page.keep(path, bytes) }
+    try {
+        make_folder_of(path)?
+        std.sys.Fs.write_atomic(path, bytes)?
+        true
+    } catch { _ => false }
+}
+
 /// Loads what was saved, if anything was, and says what went wrong. What the game cannot read is set aside: the next save
 /// must not be the end of it.
-fn Saves.open<G: Game>(mut g: Running<G>) -> (Saves, str) needs { std.sys.Fs, std.sys.Env } {
+fn Saves.open<G: Game>(mut g: Running<G>) -> (Saves, str) needs { Shelf, std.sys.Env } {
     let .Some(name) = g.setup.save else { return (Saves {}, "") }
     let (path, buttons) = (save_path(g.setup.title, name), save_path(g.setup.title, "bindings.json"))
     let notice = try {
-        if std.sys.Fs.exists(buttons)? { g.engine.actions.bind_own(std.sys.Fs.read_text(buttons)?)? }
+        if kept(buttons)? is .Some(bytes) { g.engine.actions.bind_own(std.text.from_utf8(bytes)?)? }
         ""
     } catch {
         bve.input.Unbound { message } => "The buttons that you chose could not be loaded: $message"
         _ => "The buttons that you chose could not be loaded: $buttons cannot be read"
     }
-    if !(std.sys.Fs.exists(path) ?? false) { return (Saves { path, buttons }, notice) }
+    let found = try { kept(path)? } catch { _ => return (Saves { buttons }, "What was saved cannot be read, so nothing is saved now. It is in $path") }
+    let .Some(saved) = found else { return (Saves { path, buttons }, notice) }
     let wrong = try {
-        let text = std.sys.Fs.read_text(path)?
+        let text = std.text.from_utf8_slice(saved)?
         if text.is_empty() { "it is empty" } else { g.game.load(mut g.engine, text) }
-    } catch { _ => "it cannot be read" }
+    } catch { _ => "it is damaged" }
     if wrong.is_empty() { return (Saves { path, buttons }, notice) }
     let aside = "$path.broken"
-    try {
-        std.sys.Fs.write_atomic(aside, std.sys.Fs.read(path)?)?
-        (Saves { path, buttons }, "What was saved could not be loaded: $wrong. It is kept as $aside")
-    } catch { _ => (Saves { buttons }, "What was saved could not be loaded, so nothing is saved now: $wrong. It is in $path") }
+    if keep(aside, saved) { return (Saves { path, buttons }, "What was saved could not be loaded: $wrong. It is kept as $aside") }
+    (Saves { buttons }, "What was saved could not be loaded, so nothing is saved now: $wrong. It is in $path")
 }
 
-/// Writes what is not saved yet, and says what went wrong. Either all of a file is written, or it stays as it was, and is tried
-/// again after a while.
-fn Saves.keep(mut s: Saves, mut e: Engine, now: u64) -> str needs { std.sys.Fs } {
+/// Writes what is not saved yet, and says what went wrong. It is tried again after a while.
+fn Saves.keep(mut s: Saves, mut e: Engine, now: u64) -> str needs { Shelf } {
     if now < s.next { return "" }
     let wrong = ""
     if e.unsaved is .Some(text) {
@@ -173,14 +150,7 @@ fn Saves.keep(mut s: Saves, mut e: Engine, now: u64) -> str needs { std.sys.Fs }
     if !wrong.is_empty() { s.next = now.saturating_add(PAUSE) }
     wrong
 }
-priv fn write_whole(path: str, text: str) -> str needs { std.sys.Fs } {
-    if path.is_empty() { return "" }
-    try {
-        make_folder_of(path)?
-        std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
-        ""
-    } catch { _ => "The game could not be saved: $path cannot be written" }
-}
+priv fn write_whole(path: str, text: str) -> str needs { Shelf } { if path.is_empty() || keep(path, std.bytes.of_str(text)) { "" } else { "The game could not be saved: $path cannot be written" } }
 
 /// Where a game is saved: in the player's own folder, which stays when the game is updated or cannot write beside itself.
 fn save_path(title: str, name: str) -> str needs { std.sys.Env } {
@@ -189,6 +159,7 @@ fn save_path(title: str, name: str) -> str needs { std.sys.Env } {
         let c = title.byte(i)
         if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '-' { game.push(title[i..i + 1]) }
     }
+    if std.os.target() is .Wasm { return "$game/$name" }
     "${(std.sys.config_dir() ?? ".").replace("\\", "/")}/$game/$name"
 }
 
@@ -197,7 +168,7 @@ test "a save has a folder named as the game, without what folders cannot have" {
 }
 
 test "what cannot be saved is kept, and tried again" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, bve.page.Page } {
         let dir = std.r#test.TempDir.with_prefix("bve")?
         defer dir.close_quiet()
         let (e, folder) = (Engine.new(Setup { title: "save", actions: [] })?, dir.join("saves")?)
