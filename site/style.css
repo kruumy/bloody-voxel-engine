@@ -76,9 +76,17 @@ kbd { color: var(--white); font: inherit; }
 .hero h1 { display: flex; gap: 0.45em; align-items: center; margin: 0 0 0.6em; color: var(--white); font: 700 clamp(38px, 6.4vw, 74px)/0.98 "OpenMono Cond", "OpenMono Kinky", monospace; letter-spacing: 0.01em; text-transform: uppercase; }
 .hero h1 img { width: auto; height: 3.1em; }
 .lead { margin-bottom: 0.9em; color: var(--white); font: 500 clamp(24px, 3.4vw, 40px)/1.25 "OpenMono Cond", "OpenMono Kinky", monospace; }
-.lead .stamp { font-size: 1.2em; line-height: 1.15; text-decoration: none; }
-.lead .stamp::after { transform: scaleY(1.7); transform-origin: top; }
-.lead .stamp:hover { color: var(--white); }
+/* Slapped on askew, with letters that do not stand in line. What drips still falls straight down. */
+.slapped { margin: 0.12em 0.1em 0; padding: 0 0.3em; font-size: 1.45em; line-height: 1.05; transform: rotate(-6deg); transition: transform 0.15s; }
+.slapped::before { inset: 0; box-shadow: 0.1em 0.1em 0 #62061a; }
+.slapped::after { content: ""; position: absolute; z-index: -1; inset: 60% 0 -0.62em; transform: rotate(6deg); --drop: linear-gradient(var(--red) 0 0) no-repeat; background: var(--drop) 9% 0 / 0.09em 72%, var(--drop) 14% 0 / 0.09em 52%, var(--drop) 37% 0 / 0.09em 100%, var(--drop) 42% 0 / 0.09em 66%, var(--drop) 68% 0 / 0.09em 60%, var(--drop) 88% 0 / 0.09em 84%, var(--drop) 14% 82% / 0.09em 0.09em, var(--drop) 68% 92% / 0.09em 0.09em; }
+.slapped i { display: inline-block; }
+.slapped i:nth-child(1) { transform: rotate(-5deg) scale(1.12); }
+.slapped i:nth-child(2) { transform: translateY(0.04em) rotate(4deg); }
+.slapped i:nth-child(3) { transform: translateY(-0.05em) rotate(-7deg); }
+.slapped i:nth-child(4) { transform: translateY(0.04em) rotate(6deg) scale(1.06); }
+.slapped i:nth-child(5) { transform: rotate(-4deg) scale(1.1); }
+.slapped:hover { color: var(--white); text-decoration: none; transform: rotate(-2deg) scale(1.06); }
 .also { margin-bottom: 1.8em; color: var(--white); text-shadow: 0 0 6px #000, 0 0 2px #000; }
 .acts { display: flex; flex-wrap: wrap; gap: 0.6em 3ch; align-items: center; margin: 0; }
 .hero .keys { position: absolute; bottom: 52px; opacity: 0; pointer-events: none; transition: opacity 0.4s; }
