@@ -113,8 +113,11 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
   ones are just so, and squares take no more of it than they need, unless `Quality.shadow_fit` is 0.
 - **How the world looks** is a `bve.render.Look`: light, sky, mist, bloom, wind, grain, outlines, water. A game can keep its looks
   in a JSON file (`read_looks`), blend them (`Look.lerp`), or lay a mood over any of them (`Look.moved`). What a look cannot do, a
-  shader of its own can: `Setup.shader` names a `.wgsl` file with any of the functions `own_place`, `own_color`, `own_air`, `own_sky`,
-  `own_uv` and `own_picture`.
+  shader of its own can: `Setup.shader` names a `.wgsl` file with any of the functions `own_place`, `own_edge`, `own_color`, `own_air`,
+  `own_sky`, `own_uv` and `own_picture`.
+- **Lines**: the edges of voxels are `Look.edge_light`, `edge_dark` and `edge_width`, with `ground_edge_light` and `ground_edge_dark` for
+  the ground, and `own_edge` draws others. What has a `Paint.outline` gets a line around it, as `Look.outline`, `outline_width` and
+  `outline_color` say.
 - **The sky** has a sun, and also a moon, stars and twilight if the look says so. `own_air` is another light of the air, which all that
   is far away fades into, and `own_sky` another sky, also in water. It can use what the engine has, such as `sky_moon` and `sky_stars`.
 - **Days** go by only if a game wants that: a `bve.render.Almanac` says how the sun, the moon and the stars go and how many hours there
@@ -210,6 +213,7 @@ What belongs to a model can move in its file, and needs no code:
 | In a `.sculpt` | What it is |
 |---|---|
 | `frame N`, and then its voxels | other voxels from a frame on: a flame, or eyes that shut |
+| `morph N`, and then its voxels | the same shapes with other numbers, and all frames on the way there: a mouth that opens |
 | `move N X Y Z [AX AY AZ DEGREES]` | a part that goes from place to place, and turns |
 | `loop N [RATE]` | when it begins again, and how many frames there are in a second |
 | `snap on` | it goes from voxel to voxel, and turns all at once, not evenly from one `move` to the next |
