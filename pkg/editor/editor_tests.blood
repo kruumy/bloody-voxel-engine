@@ -50,6 +50,17 @@ test "the first frame of voxels is gone to before it is seen" {
     assert e.frame == 3.0 && e.spot() == Spot { part: "_a", cel: 3 }
 }
 
+test "on the way to a frame what is new goes into that" {
+    let e = with_text("color a FF0000\nbox 0 0 0 1 1 1 a\nframe 2\nbox 0 0 0 1 2 1 a\nmorph 6\nbox 0 0 0 1 6 1 a\n")
+    for (frame, cel) in [(0.0f32, 0i32), (2.5, 2), (3.0, 6), (6.0, 6)] {
+        e.go_to(frame)
+        assert e.spot() == Spot { cel }
+    }
+    e.go_to(4.0)
+    e.choose(6)
+    assert e.frame == 6.0 && e.room_of(e.plan.entries[4]).0 == 3.0
+}
+
 test "a move stays between those next to it" {
     let e = with_text("part _a - 0 0 0\nmove 2 0 0 0\nmove 5 0 0 0\nmove 9 0 0 0\npart _b - 0 0 0\nmove 1 0 0 0\n")
     let rooms = [e.room_of(x) for x in e.plan.entries if x.line.name() == "move"]
