@@ -44,7 +44,7 @@ const TONED: bgpu_types.TextureFormat = .Rgba8Unorm
 priv const SHADOWS: u64 = 3 + LAMP_PICTURES
 /// Where the way of each is that they are drawn from, and up to the lights, which follow.
 priv const SHADOWS_AT: u64 = 128
-priv const PLAIN_SIZE: u64 = 592 + SHADOWS * 64
+priv const PLAIN_SIZE: u64 = 608 + SHADOWS * 64
 priv const WORLD_SIZE: u64 = PLAIN_SIZE + LIGHTS * 64
 /// How far apart what a pass is told has to be.
 priv const WHICH_STEP: u64 = 256
@@ -634,6 +634,7 @@ priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec
     push_vec(mut out, d.at.x, d.at.y, d.at.z, d.radius)
     push_vec(mut out, d.floor, d.depth, d.dark, d.squares)
     push_vec(mut out, d.rim.x, d.rim.y, d.rim.z, d.rim.w)
+    push_vec(mut out, d.soft, d.sunny, 0.0, 0.0)
     push_vec(mut out, l.sun.x, l.sun.y, l.sun.z, l.sun_size)
     push_vec(mut out, l.sun_color.x, l.sun_color.y, l.sun_color.z, 0.0)
     push_vec(mut out, l.moon.x, l.moon.y, l.moon.z, l.moon_size)

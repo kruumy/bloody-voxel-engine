@@ -37,6 +37,7 @@ struct World {
     drop: vec4<f32>,       // the feet above the drop shadow, and its radius, which is 0 if there is none
     drop_on: vec4<f32>,    // how high it lies, how far below that it ends, how dark it is, and how many squares there are along a block
     drop_rim: vec4<f32>,   // the color of the line around it, and how much of that there is
+    drop_how: vec4<f32>,   // how much of its radius fades out, how much of it keeps only the sun away, and nothing
     sun_at: vec4<f32>,     // the way to the sun in the sky, and how wide it is there
     sun_face: vec4<f32>,   // its color, and nothing
     moon: vec4<f32>,       // the way to it, and how wide it is
@@ -312,10 +313,11 @@ fn lamplight(at: vec3<f32>, n: vec3<f32>, far: f32, many: f32, which: vec4<u32>)
     return sum;
 }
 
-fn lit(color: vec3<f32>, at: vec3<f32>, n: vec3<f32>, light: f32, far: f32, many: f32, lamps: vec4<u32>) -> vec3<f32> {
+// `sunny` is the most that there can be of the sun.
+fn lit(color: vec3<f32>, at: vec3<f32>, n: vec3<f32>, light: f32, far: f32, many: f32, lamps: vec4<u32>, sunny: f32) -> vec3<f32> {
     let ndl = max(dot(n, w.sun.xyz), 0.0);
     var sun = 0.0;
-    if (ndl > 0.0) { sun = ndl * sunlight(at, n, far, many); }
+    if (ndl > 0.0) { sun = ndl * min(sunlight(at, n, far, many), sunny); }
     let up = n.y * 0.5 + 0.5;
     let shade = 0.42 + 0.58 * light;
     // From below comes what the sunny ground throws back.
@@ -330,18 +332,24 @@ fn hazy(color: vec3<f32>, at: vec3<f32>, far: f32) -> vec3<f32> {
     return mix(mix(color, w.mist.rgb, deep), own_air(way), air);
 }
 
-// The drop shadow, on what looks up between the feet and a little below where they would land.
-fn dropped(color: vec3<f32>, at: vec3<f32>, n: vec3<f32>, far: f32) -> vec3<f32> {
+// How much of the drop shadow is on what looks up between the feet and a little below where they would land, and how much of its line.
+fn dropped(at: vec3<f32>, n: vec3<f32>, far: f32) -> vec2<f32> {
     let r = w.drop.w;
     let out = distance(squared(at, vec3<f32>(0.0, 1.0, 0.0), w.drop_on.w).xz, w.drop.xz);
-    if (out >= r || at.y > w.drop.y + 0.6) { return color; }
+    if (out >= r || at.y > w.drop.y + 0.6) { return vec2<f32>(0.0); }
     let much = smoothstep(0.2, 0.6, n.y) * smoothstep(w.drop_on.x - w.drop_on.y, w.drop_on.x - w.drop_on.y * 0.5, at.y);
     // Its line is never thinner than what can be seen from here.
     let soft = 0.03 + far * 0.0015;
     let line = r - max(0.08, far * 0.004) - soft;
-    let inside = 1.0 - smoothstep(r - soft, r, out);
-    let rim = inside * smoothstep(line - soft, line, out) * w.drop_rim.a;
-    return mix(color * (1.0 - w.drop_on.z * inside * much), w.drop_rim.rgb, rim * much);
+    let inside = 1.0 - smoothstep(r - max(soft, r * w.drop_how.x), r, out);
+    return vec2<f32>(inside, inside * smoothstep(line - soft, line, out) * w.drop_rim.a) * much;
+}
+
+// How much of the sun is left there.
+fn drop_sun(drop: vec2<f32>) -> f32 { return 1.0 - drop.x * w.drop_how.y; }
+
+fn drop_on(color: vec3<f32>, drop: vec2<f32>) -> vec3<f32> {
+    return mix(color * (1.0 - w.drop_on.z * (1.0 - w.drop_how.y) * drop.x), w.drop_rim.rgb, drop.y);
 }
 
 @fragment fn fs(v: Seen) -> @location(0) vec4<f32> {
@@ -359,7 +367,9 @@ fn dropped(color: vec3<f32>, at: vec3<f32>, n: vec3<f32>, far: f32) -> vec3<f32>
     color = own_edge(color, cell, fract(v.uv), n, max(fwidth(v.uv.x), fwidth(v.uv.y)) * size, is_ground);
     color = mix(color, to_linear(o.tint.rgb), o.tint.a);
     color = own_color(color, cell, v.at, is_ground);
-    var out = lit(color, v.at, n, v.light, far, select(0.0, w.edges.w, is_ground), o.lights);
+    var drop = vec2<f32>(0.0);
+    if (o.look.z > -0.5) { drop = dropped(v.at, n, far); }
+    var out = lit(color, v.at, n, v.light, far, select(0.0, w.edges.w, is_ground), o.lights, drop_sun(drop));
     if (v.look.y == 1u) { out = color * w.matter.x; }
     out += color * o.look.x * w.matter.y;
     if (o.look.y > 0.0) {
@@ -367,8 +377,7 @@ fn dropped(color: vec3<f32>, at: vec3<f32>, n: vec3<f32>, far: f32) -> vec3<f32>
         let way = normalize(w.eye.xyz - v.at);
         out += w.sky_low.rgb * pow(1.0 - max(dot(n, way), 0.0), 3.0) * 0.22 * w.edges.z + color * max(dot(n, way), 0.0) * 0.16 * w.edges.z;
     }
-    if (o.look.z > -0.5) { out = dropped(out, v.at, n, far); }
-    return vec4<f32>(hazy(out, v.at, far), o.look.y);
+    return vec4<f32>(hazy(drop_on(out, drop), v.at, far), o.look.y);
 }
 
 // A ball of dust in its box: the longer the way through it, the less can be seen behind. It is ragged, so that many are one cloud.
@@ -388,7 +397,7 @@ fn dropped(color: vec3<f32>, at: vec3<f32>, n: vec3<f32>, far: f32) -> vec3<f32>
     let much = smoothstep(0.0, 0.8, deep * 1.25 - ragged * 0.95);
     // Light goes a little way into it, so that no side is as dark as that of a stone.
     let color = to_linear(o.tint.rgb);
-    let out = lit(color, v.at, normalize(n + vec3<f32>(0.0, 0.8, 0.0)), 0.6 + 0.4 * ragged, far, 0.0, o.lights) + color * o.look.x * w.matter.y;
+    let out = lit(color, v.at, normalize(n + vec3<f32>(0.0, 0.8, 0.0)), 0.6 + 0.4 * ragged, far, 0.0, o.lights, 1.0) + color * o.look.x * w.matter.y;
     // It lies on the ground, and does not end where it goes into it.
     return vec4<f32>(hazy(out, v.at, far), much * o.tint.a * smoothstep(-1.0, -0.2, n.y));
 }
@@ -521,7 +530,8 @@ fn mirrored(from_: vec3<f32>, way: vec3<f32>) -> vec4<f32> {
     let thick = min((there - own) * far / own, 60.0);
     var back = textureLoad(behind, pixel, 0).rgb;
 
-    let sun = sunlight(v.at, vec3<f32>(0.0, 1.0, 0.0), far, w.edges.w);
+    let drop = dropped(v.at, v.normal, far);
+    let sun = min(sunlight(v.at, vec3<f32>(0.0, 1.0, 0.0), far, w.edges.w), drop_sun(drop));
     // The sun draws a net on the ground below.
     let bed = v.at + way * thick;
     if (thick < 14.0 && v.normal.y > 0.01) {
@@ -543,9 +553,9 @@ fn mirrored(from_: vec3<f32>, way: vec3<f32>) -> vec4<f32> {
     }
     let edge_on = pow(1.0 - max(dot(-way, tilt), 0.0), 4.0);
     let glint = w.sun_color.rgb * pow(max(dot(up, w.sun.xyz), 0.0), 90.0) * 1.6 * sun;
-    let light = lit(vec3<f32>(1.0), v.at, n, 1.0, far, w.edges.w, o.lights);
+    let light = lit(vec3<f32>(1.0), v.at, n, 1.0, far, w.edges.w, o.lights, drop_sun(drop));
     let out = own_liquid(m, Shine(back, thick, light, veil, image, edge_on, glint, tone, foam));
-    return vec4<f32>(hazy(dropped(out, v.at, v.normal, far), v.at, far), 0.0);
+    return vec4<f32>(hazy(drop_on(out, drop), v.at, far), 0.0);
 }
 "
 
