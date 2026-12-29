@@ -5,17 +5,18 @@ Package {
         Dep { name: "bve.gui", allow_ffi: true, caps: [.Env] }
         Dep { name: "bve.inspect" }
         Dep { name: "bve.input" }
-        Dep { name: "bve.sound", caps: [.Fs] }
+        Dep { name: "bve.sound" }
         Dep { name: "bve.page", allow_ffi: true }
         Dep { name: "bve.voxel" }
         Dep { name: "bve.terrain", allow_ffi: true, caps: [.Env] }
         Dep { name: "bve.render", allow_ffi: true, caps: [.Env] }
-        Dep { name: "bve.platform", allow_ffi: true, caps: [.Env, .Fs] }
+        Dep { name: "bve.platform", allow_ffi: true, caps: [.Env] }
         Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
         Dep { name: "bgpu_core", allow_ffi: true, caps: [.Env] }
         Dep { name: "bgpu_types", caps: [.Env] }
         Dep { name: "math", source: .Blood }
     ]
+    test_deps: [Dep { name: "bve.ecs" }]
     caps: [.Stdio, .Env, .Fs, .Process, .Clock, .Scheduler]
     ffi: Ffi {}
 }

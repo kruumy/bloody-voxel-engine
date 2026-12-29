@@ -5,11 +5,11 @@ Package {
         Dep { name: "bve.input" }
         Dep { name: "bve.sdl", allow_ffi: true }
         Dep { name: "bve.page", allow_ffi: true }
-        Dep { name: "bve.sound", caps: [.Fs] }
+        Dep { name: "bve.sound" }
         Dep { name: "bgpu_types", caps: [.Env] }
         Dep { name: "bgpu_core", allow_ffi: true, caps: [.Env] }
     ]
-    caps: [.Env, .Fs]
+    caps: [.Env]
     // Only for its tests, which hold a pad that is not there.
     ffi: Ffi { symbols: ["SDL_*"] }
 }
