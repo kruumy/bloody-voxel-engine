@@ -37,7 +37,7 @@ examples/lanterns/run             # or `play examples/lanterns/check.track`, or 
   somebody would land, and hooks for shaders of the game.
 - `bve.input`: actions that are bound to pads, keys and the mouse alike, that players can bind anew, and tracks that play them.
 - `bve.motion`: springs, paths, rigs of voxel parts, bits that fly about, and a camera that follows and never goes into a wall.
-- `bve.sound`: makes sounds or reads WAV files, also in stereo, and mixes them, on buses and from places in the world.
+- `bve.sound`: makes sounds or reads WAV files, also in stereo, mixes them, on buses and from places in the world, and keeps the beat of music.
 - `bve.ui`: menus for pads, keys and the mouse: pages, sliders, switches, and rows to bind buttons with.
 - `bve.platform`: what the system has to give: the window, the whole screen, the mouse, pads, and speakers.
 - `bve.sdl`: the part of [SDL3](https://github.com/libsdl-org/SDL) that `bve.platform` stands on. It needs nothing else of the engine.

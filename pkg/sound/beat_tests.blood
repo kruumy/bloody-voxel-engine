@@ -1,0 +1,19 @@
+namespace bve.sound
+
+test "every beat is hit once, and so is every part of one, also while the tempo changes" {
+    let b = Beat { at: -1.0 }
+    let (beats, parts): (u64, u64) = (0, 0)
+    while b.at < 8.5 {
+        b.tempo = 90.0 + 60.0 * b.part()
+        b.step(1.0 / 60.0)
+        if b.hit() is .Some(n) {
+            assert n == beats && b.part() < 0.05 && b.hit(4) is .Some(_)
+            beats += 1
+        }
+        if b.hit(4) is .Some(n) {
+            assert n == parts
+            parts += 1
+        }
+    }
+    assert beats == 9 && parts == 35
+}

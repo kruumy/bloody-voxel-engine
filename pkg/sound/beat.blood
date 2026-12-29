@@ -1,0 +1,28 @@
+/// The beat of music that a game plays note by note, so that what is seen can keep to it as well.
+///
+/// ```text
+/// g.beat.tempo = 104.0
+/// g.beat.step(dt)
+/// if g.beat.hit(4) is .Some(n) { ... }    // A sixteenth: the `n`th of them.
+/// if g.beat.hit() is .Some(_) { ... }     // A beat: something bounces.
+/// ```
+namespace bve.sound
+
+@derive(Copy, bve.inspect.Inspect) pub struct Beat {
+    /// Beats a minute. It may change at any time.
+    pub tempo: f32 = 120.0
+    /// How many beats there were, and how many before the last step. Below 0 the music is yet to begin.
+    pub at: f64 = 0.0, pub was: f64 = 0.0
+}
+
+pub fn Beat.step(mut b: Beat, dt: f32) {
+    b.was = b.at
+    b.at += (dt * b.tempo / 60.0).to_f64()
+}
+/// Which beat the last step came to, if it came to one: or which part, of so many to a beat.
+pub fn Beat.hit(b: Beat, parts: u64 = 1) -> Option<u64> {
+    let n = (b.at * parts.to_f64()).floor()
+    if n >= 0.0 && n > (b.was * parts.to_f64()).floor() { .Some(n.to_u64()) } else { .None }
+}
+/// How far it is from one beat to the next, from 0 to 1.
+pub fn Beat.part(b: Beat) -> f32 { (b.at - b.at.floor()).to_f32() }
