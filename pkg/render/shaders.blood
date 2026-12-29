@@ -26,7 +26,8 @@ struct World {
     tone: vec4<f32>,       // saturation, vignette, flash, rush
     matter: vec4<f32>,     // light of voxels, light of glowing things, how much voxels differ, and those of the ground
     edges: vec4<f32>,      // light and dark ones, light from behind, and how many squares of a shadow there are along a block
-    line: vec4<f32>,       // the color of outlines, and nothing
+    ground_edges: vec4<f32>, // light and dark ones of the ground, how wide all of them are, and nothing
+    line: vec4<f32>,       // the color of outlines, and how wide they are
     wind: vec4<f32>,       // and how many pixels a picture of a lamp is wide
     water: vec4<f32>,      // how dense, how much of a mirror, foam, and nothing
     bright: vec4<f32>,     // from where to where it glows, and nothing
@@ -56,6 +57,15 @@ fn hash3(p: vec3<f32>) -> f32 {
 // How far away a depth is, along the way that the camera looks. The sky has 0.
 fn far_of(depth: f32) -> f32 { return NEAR / max(depth, 0.00001); }
 
+// The edges of a voxel catch the light on top, and are dark on the sides. From far away there are none, as they would flicker.
+fn usual_edge(color: vec3<f32>, cell: vec3<f32>, uv: vec2<f32>, n: vec3<f32>, wide: f32, is_ground: bool) -> vec3<f32> {
+    let inside = min(uv, 1.0 - uv);
+    let from_edge = w.ground_edges.z;
+    let edge = 1.0 - smoothstep(from_edge, from_edge + max(wide, from_edge), min(inside.x, inside.y));
+    let much = select(w.edges.xy, w.ground_edges.xy, is_ground);
+    return color * (1.0 + edge * clamp(1.0 - wide * 5.0, 0.0, 1.0) * select(-much.y, much.x, n.y > 0.5));
+}
+
 // Goes softly from 0 to 1 and back between places that are 1 apart.
 fn billow(p: vec3<f32>) -> f32 {
     let c = floor(p);
@@ -70,8 +80,9 @@ fn billow(p: vec3<f32>) -> f32 {
 "
 
 /// What a game can put in place of these with a shader of its own: see [[Renderer.take_shader]].
-const HOOKS: [(str, str); 6] = [
+const HOOKS: [(str, str); 7] = [
     ("fn own_place(", "p: vec3<f32>, is_ground: bool) -> vec3<f32> { return p; }"),
+    ("fn own_edge(", "color: vec3<f32>, cell: vec3<f32>, uv: vec2<f32>, n: vec3<f32>, wide: f32, is_ground: bool) -> vec3<f32> { return usual_edge(color, cell, uv, n, wide, is_ground); }"),
     ("fn own_color(", "color: vec3<f32>, cell: vec3<f32>, at: vec3<f32>, is_ground: bool) -> vec3<f32> { return color; }"),
     ("fn own_air(", "way: vec3<f32>) -> vec3<f32> { return usual_air(way); }"),
     ("fn own_sky(", "way: vec3<f32>, is_mirrored: bool) -> vec3<f32> { return usual_sky(way, is_mirrored); }"),
@@ -335,13 +346,10 @@ fn dropped(color: vec3<f32>, at: vec3<f32>, n: vec3<f32>, far: f32) -> vec3<f32>
     let far = distance(v.at, w.eye.xyz);
     let is_ground = o.look.z > 0.5;
     var color = color_of(v.look.x);
-    // Each voxel is one color, a little unlike the next, with an edge that catches the light.
+    // Each voxel is one color, a little unlike the next, with edges.
     let cell = floor(select(v.local, v.local + vec3<f32>(o.row0.w, o.row1.w, o.row2.w), is_ground));
     color *= 1.0 + (hash3(cell + o.look.w) - 0.5) * select(w.matter.z, w.matter.w, is_ground);
-    let inside = min(fract(v.uv), 1.0 - fract(v.uv));
-    let wide = max(fwidth(v.uv.x), fwidth(v.uv.y));
-    let rim = 1.0 - smoothstep(0.03, 0.03 + max(wide, 0.03), min(inside.x, inside.y));
-    color *= 1.0 + rim * clamp(1.0 - wide * 5.0, 0.0, 1.0) * select(-w.edges.y, w.edges.x, n.y > 0.5);
+    color = own_edge(color, cell, fract(v.uv), n, max(fwidth(v.uv.x), fwidth(v.uv.y)), is_ground);
     color = mix(color, to_linear(o.tint.rgb), o.tint.a);
     color = own_color(color, cell, v.at, is_ground);
     var out = lit(color, v.at, n, v.light, far, select(0.0, w.edges.w, is_ground), o.lights);
@@ -678,13 +686,20 @@ fn neutral(c0: vec3<f32>) -> vec3<f32> {
     let own = textureLoad(picture, here, 0).a;
     let own_depth = textureLoad(depth, here, 0).r;
     var edge = 0.0;
-    let thick = max(1, i32(round(size.y / 720.0)));
-    for (var i = 0; i < 8; i++) {
-        var step_to = array<vec2<i32>, 8>(vec2<i32>(1, 0), vec2<i32>(-1, 0), vec2<i32>(0, 1), vec2<i32>(0, -1), vec2<i32>(1, 1), vec2<i32>(-1, -1), vec2<i32>(1, -1), vec2<i32>(-1, 1));
-        let p = clamp(here + step_to[i] * thick, vec2<i32>(0), vec2<i32>(size) - 1);
-        let other = textureLoad(picture, p, 0).a;
-        let other_depth = textureLoad(depth, p, 0).r;
-        if (abs(other - own) > 0.01 && other > 0.0 && other_depth > own_depth) { edge = max(edge, clamp(other_depth * 420.0 - 0.15, 0.0, 1.0)); }
+    // It looks around in squares, as far as the line is wide and nearer. The wider the line, the farther apart are the places, so that
+    // it never takes many: only what is thinner than these gaps can be missed.
+    let reach = clamp(i32(round(w.line.w * size.y / 720.0)), 1, 32);
+    let gap = max(min(reach, 2), (reach + 3) / 4);
+    for (var r = reach; r > 0; r -= gap) {
+        for (var i = 0; i < 8 * r; i += gap) {
+            let along = i % (2 * r) - r;
+            var to = select(vec2<i32>(along, -r), vec2<i32>(r, along), (i / (2 * r)) % 2 == 1);
+            if (i >= 4 * r) { to = -to; }
+            let p = clamp(here + to, vec2<i32>(0), vec2<i32>(size) - 1);
+            let other = textureLoad(picture, p, 0).a;
+            let other_depth = textureLoad(depth, p, 0).r;
+            if (abs(other - own) > 0.01 && other > 0.0 && other_depth > own_depth) { edge = max(edge, clamp(other_depth * 420.0 - 0.15, 0.0, 1.0)); }
+        }
     }
     c = mix(c, w.line.rgb, edge * w.screen.w);
     // An eye in a liquid does not see far.
