@@ -31,7 +31,7 @@
 ///   stands with its origin in the middle of the bottom of the block that is named. Bodies stop at the blocks that it fills a
 ///   quarter of. Only a world can have finer models, and not another model. Its parts and marks are left out, as they are for the
 ///   game. It is stamped as it is at the start, and only a finer one moves. `rate=12` and `snap=on` go before what it says itself
-///   with `loop` and `snap`.
+///   with `loop` and `snap`. With `solid=off` bodies go through a finer one.
 /// - `strew NAME COUNT X Z RX RZ SEED [ON]` stamps on the ground here and there, on the material `ON` if one is named.
 /// - `part NAME PARENT X Y Z` begins another part, whose joint is at that place of the parent. `-` is no parent.
 ///   One whose name begins with `_` is not for the game: it is drawn with what it hangs on.
@@ -71,7 +71,8 @@ pub fn Mark.number(m: Mark, key: str, fallback: f32) -> f32 {
 }
 pub fn Mark.word(m: Mark, key: str, fallback: str) -> str { m.values.lookup_str(key) ?? fallback.clone() }
 
-/// Where a model stands that is finer than the ground. In the grid there are clear voxels in its place.
+/// Where a model stands that is finer than the ground. In the grid there are clear voxels in its place, unless bodies go
+/// through it.
 @derive(bve.inspect.Inspect) pub struct Prop {
     /// The file it is from.
     pub model: str
@@ -440,7 +441,7 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             let file = w.word("a file")?
             let scale = if w.has_more() { w.number("a scale")? } else { 1.0 }
             let values = w.values()?
-            for key in values.keys_view() { if key != "rate" && key != "snap" { fail w.fault("a model has no `$key`, only `rate` and `snap`") } }
+            for key in values.keys_view() { if key != "rate" && key != "snap" && key != "solid" { fail w.fault("a model has no `$key`, only `rate`, `snap` and `solid`") } }
             if !(scale > 0.0 && scale <= 1.0) { fail w.fault("a scale is more than 0, and 1 at most") }
             let i = index_of(models, file)
             if i == models.len() { fail w.fault("there is no model `$file` that was read before this") }
@@ -449,7 +450,11 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             if is_empty { fail w.fault("all of `$file` is in its parts, which are left to the game") }
             let rate = if values.lookup_str("rate") is .Some(x) { (std.num.parse_f64(x) ?? 0.0).to_f32() } else { models[i].shape.rate }
             if !(rate > 0.0) { fail w.fault("a rate is more than 0") }
-            s.stamps.insert(what, if scale == 1.0 { .Voxels(models[i].blocks(mut palette), .None) } else { .Voxels(models[i].filled(scale, mut palette), .Some(Prop {
+            let is_solid = values.lookup_str("solid") != .Some("off")
+            if !is_solid && scale == 1.0 { fail w.fault("only a model with a scale can have `solid=off`, for without one it is blocks") }
+            // Whoever edits it can still point at it.
+            let blocks = if is_solid || s.is_traced { models[i].filled(scale, mut palette) } else { [] }
+            s.stamps.insert(what, if scale == 1.0 { .Voxels(models[i].blocks(mut palette), .None) } else { .Voxels(move blocks, .Some(Prop {
                 model: file, at: math.Vec3.ZERO, turns: 0, scale, rate: rate, snaps: if values.lookup_str("snap") is .Some(x) { x == "on" } else { models[i].shape.snaps },
             })) })
         }
