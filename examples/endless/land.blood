@@ -63,15 +63,15 @@ pub fn bones_near(x: f32, z: f32) -> Vec<Bones> {
     out
 }
 
-/// Fills a column of the land.
+/// Fills a column of the land. Seen from afar, it has fewer and larger voxels.
 pub fn fill(mut c: bve.voxel.Column, s: Stuff) {
     // How steep it is somewhere shows two voxels farther on.
     let (x0, z0, wide) = (c.from[0], c.from[2], c.end[0] - c.from[0] + 2)
-    let high: Vec<f32> = [height((x0 + i % wide).to_f32(), (z0 + i / wide).to_f32()) for i in 0i32..wide * wide]
+    let high: Vec<f32> = [height(c.block(x0 + i % wide).to_f32(), c.block(z0 + i / wide).to_f32()) for i in 0i32..wide * wide]
     let least = high[0]
     for y in high { least = least.min(y) }
     // Below all of the surface there are whole layers of rock.
-    let deep = std.num.clamp(least.floor().to_i32() - 1, c.from[1], c.end[1])
+    let deep = std.num.clamp(c.first(least.floor().to_i32() + 1) - 2, c.from[1], c.end[1])
     for k in c.from[1]..deep { for z in z0..c.end[2] {
         let x = x0
         while x < c.end[0] {
@@ -82,13 +82,15 @@ pub fn fill(mut c: bve.voxel.Column, s: Stuff) {
     } }
     for z in z0..c.end[2] { for x in x0..c.end[0] {
         let i = ((z - z0) * wide + x - x0).to_u64()
-        c.ground(x, z, deep, high[i], (high[i + 2] - high[i]).abs() + (high[i + 2 * wide.to_u64()] - high[i]).abs(), s)
+        c.ground(x, z, deep, high[i], ((high[i + 2] - high[i]).abs() + (high[i + 2 * wide.to_u64()] - high[i]).abs()) / c.size.to_f32(), s)
     } }
+    // Farther away than that they are only colors of the land.
+    if c.size > SHAPES { return }
     // A tree reaches into the columns beside its own.
-    let (cx0, cz0) = (down(c.from[0] - 5, TREES), down(c.from[2] - 5, TREES))
-    let (cx1, cz1) = (down(c.end[0] + 5, TREES), down(c.end[2] + 5, TREES))
+    let (cx0, cz0) = (down(c.from[0] * c.size - 5, TREES), down(c.from[2] * c.size - 5, TREES))
+    let (cx1, cz1) = (down(c.end[0] * c.size + 5, TREES), down(c.end[2] * c.size + 5, TREES))
     for cz in cz0..cz1 + 1 { for cx in cx0..cx1 + 1 { c.plant(cx, cz, s) } }
-    for b in bones_near(c.from[0].to_f32() + 17.0, c.from[2].to_f32() + 17.0) { c.lay(b, s) }
+    for b in bones_near(c.block(c.from[0] + 17).to_f32(), c.block(c.from[2] + 17).to_f32()) { c.lay(b, s) }
 }
 
 /// Rock in blocks of two kinds.
@@ -96,44 +98,66 @@ pub fn fill(mut c: bve.voxel.Column, s: Stuff) {
 
 /// One place of the land from `deep` on, which is `y` high there.
 priv fn bve.voxel.Column.ground(mut c: bve.voxel.Column, x: i32, z: i32, deep: i32, y: f32, steep: f32, s: Stuff) {
-    let (fx, fz) = (x.to_f32(), z.to_f32())
-    let top = std.num.min(y.floor().to_i32(), c.end[1] - 1)
-    let any = (LAND.hash(x, 0, z, 1) % 3).to_u64()
+    let (fx, fz) = (c.block(x).to_f32(), c.block(z).to_f32())
+    let top = std.num.min(c.first(y.floor().to_i32() + 1), c.end[1]) - 1
+    // Where nobody can tell the kinds apart there is one, for that takes far fewer faces.
+    let any = if c.size > SHAPES { 0 } else { (LAND.hash(x, 0, z, 1) % 3).to_u64() }
     let patch = LAND.perlin2(fx * 0.05, fz * 0.05).value * 9.0
     let skin = if y < 1.5 { s.ash } else if steep > 5.0 { s.rock[any] } else if y > 44.0 + patch { s.snow[any % 2] } else if y > 34.0 + patch || patch > 3.2 { s.rock[any] } else if patch < -3.4 { s.ash } else { s.grass[any] }
+    if c.size > SHAPES && crown_over(c.block(x), c.block(z)) is .Some(n) { skin = s.leaf[n] }
     for k in deep..top - 1 { c.set(x, k, z, s.rock_at(x, k, z)) }
     for k in std.num.max(top - 1, c.from[1])..top + 1 { c.set(x, k, z, skin) }
-    for k in std.num.max(top + 1, c.from[1])..1 { c.set(x, k, z, s.blood) }
+    for k in std.num.max(top + 1, c.from[1])..c.first(1) { c.set(x, k, z, s.blood) }
 }
 
 /// How far apart trees are at least.
 priv const TREES: i32 = 9
-priv fn bve.voxel.Column.plant(mut c: bve.voxel.Column, cx: i32, cz: i32, s: Stuff) {
+/// Trees and bones are there in voxels up to so large.
+priv const SHAPES: i32 = 4
+
+/// Where the tree of a cell stands, and how high the land is there.
+priv fn tree_in(cx: i32, cz: i32) -> Option<(i32, i32, f32)> {
     let (x, z) = (cx * TREES + (chance(cx, cz, 11) * 8.0).to_i32(), cz * TREES + (chance(cx, cz, 12) * 8.0).to_i32())
     let (fx, fz) = (x.to_f32(), z.to_f32())
     let y = height(fx, fz)
-    if y < 2.0 || y > 33.0 || chance(cx, cz, 13) > 0.18 + LAND.perlin2(fx * 0.012 + 5.0, fz * 0.012).value * 1.7 { return }
+    if y < 2.0 || y > 33.0 || chance(cx, cz, 13) > 0.18 + LAND.perlin2(fx * 0.012 + 5.0, fz * 0.012).value * 1.7 { .None } else { .Some((x, z, y)) }
+}
+/// How wide its crown is, and which leaves it has.
+priv fn crown_in(cx: i32, cz: i32) -> (f32, u64) { (2.2 + chance(cx, cz, 16) * 1.9, (chance(cx, cz, 17) * 2.99).to_u64()) }
+/// The leaves over a place, if the tree of its cell has some there.
+priv fn crown_over(x: i32, z: i32) -> Option<u64> {
+    let (cx, cz) = (down(x, TREES), down(z, TREES))
+    let (r, leaf) = crown_in(cx, cz)
+    let (dx, dz) = (cx * TREES + (chance(cx, cz, 11) * 8.0).to_i32() - x, cz * TREES + (chance(cx, cz, 12) * 8.0).to_i32() - z)
+    if (dx * dx + dz * dz).to_f32() < r * r && chance(cx, cz, 14) >= 0.07 && tree_in(cx, cz) is .Some(_) { .Some(leaf) } else { .None }
+}
+priv fn bve.voxel.Column.plant(mut c: bve.voxel.Column, cx: i32, cz: i32, s: Stuff) {
+    let .Some((x, z, y)) = tree_in(cx, cz) else { return }
     let base = y.floor().to_i32() + 1
     // Now and then something cold shines there instead.
     if chance(cx, cz, 14) < 0.07 {
-        for k in 0i32..2 + (chance(cx, cz, 15) * 3.0).to_i32() { c.dot(x, base + k, z, s.cold) }
+        for k in 0i32..2 + (chance(cx, cz, 15) * 3.0).to_i32() { c.put_block(x, base + k, z, s.cold) }
         return
     }
     let high = 4 + (chance(cx, cz, 15) * 5.0).to_i32()
-    for k in 0..high { c.dot(x, base + k, z, s.bark) }
-    let r = 2.2 + chance(cx, cz, 16) * 1.9
-    let leaf = s.leaf[(chance(cx, cz, 17) * 2.99).to_u64()]
+    for k in 0..high { c.put_block(x, base + k, z, s.bark) }
+    let (r, kind) = crown_in(cx, cz)
+    let leaf = s.leaf[kind]
     let n = r.ceil().to_i32()
-    for dy in -n..n + 1 { for dz in -n..n + 1 { for dx in -n..n + 1 {
-        let far = (dx * dx + dz * dz).to_f32() + (dy * dy).to_f32() * 1.7
-        if far < r * r + chance(x + dx, z + dz, dy) * 2.0 - 1.0 { c.dot(x + dx, base + high + dy, z + dz, leaf) }
-    } } }
+    for dy in -n..n + 1 { for dz in -n..n + 1 {
+        if !c.shows(base + high + dy) || !c.shows(z + dz) { continue }
+        for dx in -n..n + 1 {
+            if !c.shows(x + dx) { continue }
+            let far = (dx * dx + dz * dz).to_f32() + (dy * dy).to_f32() * 1.7
+            if far < r * r + chance(x + dx, z + dz, dy) * 2.0 - 1.0 { c.put_block(x + dx, base + high + dy, z + dz, leaf) }
+        }
+    } }
 }
 
 /// Lays an animal down: its ribs, its spine, and a skull at one end.
 priv fn bve.voxel.Column.lay(mut c: bve.voxel.Column, b: Bones, s: Stuff) {
     let reach = b.half() + b.radius + 6
-    if b.x + reach < c.from[0] || b.x - reach >= c.end[0] || b.z + reach < c.from[2] || b.z - reach >= c.end[2] { return }
+    if b.x + reach < c.from[0] * c.size || b.x - reach >= c.end[0] * c.size || b.z + reach < c.from[2] * c.size || b.z - reach >= c.end[2] * c.size { return }
     let top = b.radius
     for along in -b.half() - 9..b.half() + 1 { for side in -1i32..2 { c.bone(b, s, along, top + 1 - (along.abs() / 9), side) } }
     for i in 0..b.ribs {
@@ -158,9 +182,8 @@ priv fn bve.voxel.Column.lay(mut c: bve.voxel.Column, b: Bones, s: Stuff) {
 }
 /// One voxel of them, by how far it is along the spine, above the ground and to the side.
 priv fn bve.voxel.Column.bone(mut c: bve.voxel.Column, b: Bones, s: Stuff, along: i32, up: i32, side: i32) {
-    if b.along_x { c.dot(b.x + along, b.y + up, b.z + side, s.bone) } else { c.dot(b.x + side, b.y + up, b.z + along, s.bone) }
+    if b.along_x { c.put_block(b.x + along, b.y + up, b.z + side, s.bone) } else { c.put_block(b.x + side, b.y + up, b.z + along, s.bone) }
 }
-priv fn bve.voxel.Column.dot(mut c: bve.voxel.Column, x: i32, y: i32, z: i32, v: u16) { if c.holds(x, y, z) { c.set(x, y, z, v) } }
 
 /// The layer of a column that is at one x or z of the world.
 priv fn cut(at: bve.voxel.ColumnAt, x: i32, s: Stuff) -> Vec<u16> {

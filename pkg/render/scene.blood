@@ -420,7 +420,7 @@ priv fn Order.fill(mut o: Order, s: Scene, sight: Sight, most: u64) {
         for k in 0..3u64 { if shades[k] { put_solid(mut o.draws[k], t, object, lit) } }
         if !is_seen { continue }
         o.seen += 1
-        put_solid(mut o.draws[SOLID_PASS], t, object, toward(s.camera.eye.sub(t.middle), m.half.add(math.Vec3.splat(radius - m.radius + SOFT))))
+        put_solid(mut o.draws[SOLID_PASS], t, object, toward(s.camera.eye.sub(t.middle), m.half.scale(t.radius / m.radius.max(0.001)).add(math.Vec3.splat(radius - t.radius + SOFT))))
         put(mut o.draws[WATER_PASS], m.first + m.solid, m.water, object)
         put(mut o.draws[DUST_PASS], m.first, m.soft, object)
     }

@@ -14,6 +14,10 @@ namespace bve.terrain
     /// So many chunks to each side are seen, but no fewer than are there. Those farther out have faces only: their voxels are gone
     /// as soon as they are meshed, and liquids lie still there.
     pub sight: i32 = 0
+    /// So many chunks to each side are seen from afar, or 0 if none are but those above. Their voxels are larger the farther away they
+    /// are, so that to see twice as far costs only a little more: thousands are fine. `Game.fill` has to heed `Column.size` for that. What
+    /// regions have is not seen from afar.
+    pub far: i32 = 0
     /// The lowest and the highest layer of chunks that can have anything in them.
     pub lowest: i32 = -2
     pub highest: i32 = 3
@@ -27,8 +31,10 @@ namespace bve.terrain
     pub arrival: f32 = 0.77
 }
 
-/// The faces of a chunk, where they are, and since when that is in sight.
-@derive(Copy) priv struct Piece { mesh: bve.render.Mesh, at: math.Vec3, since: f32 }
+/// The faces of a chunk, where they are, how large its voxels are, and since when that is in sight. It is hidden while other pieces show the
+/// same ground.
+@derive(Copy) priv struct Piece { mesh: bve.render.Mesh, at: math.Vec3, size: f32, since: f32, is_hidden: bool = false }
+priv fn Piece.place(p: Piece) -> math.Transform { math.Transform.from_scale_rotation_translation(math.Vec3.splat(p.size), math.Quat.IDENTITY, p.at) }
 /// What was there from the first does not have to come.
 priv const ALWAYS: f32 = -1.0e9
 /// What the props of one file look like: the model until they are drawn first, and then its figure.
@@ -40,9 +46,9 @@ priv struct Kind { file: str, model: Option<bve.voxel.Model>, figure: bve.render
     pub reach: Reach = Reach {}
     pub props: Vec<bve.voxel.Prop> = []
     @bve.inspect.Inspect(skip) priv kinds: Vec<Kind> = []
-    @bve.inspect.Inspect(skip) priv pieces: Map<bve.voxel.ChunkAt, Piece> = Map.new()
+    @bve.inspect.Inspect(skip) priv pieces: Map<Spot, Piece> = Map.new()
     /// Faces that were made since the last picture.
-    @bve.inspect.Inspect(skip) priv meshed: Map<bve.voxel.ChunkAt, bve.render.Packed> = Map.new()
+    @bve.inspect.Inspect(skip) priv meshed: Map<Spot, bve.render.Packed> = Map.new()
     /// One block of each voxel, for those that jump up.
     @bve.inspect.Inspect(skip) priv blocks: Vec<bve.render.Mesh> = []
     @bve.inspect.Inspect(skip) priv gone: Vec<bve.render.Mesh> = []
@@ -55,16 +61,18 @@ priv struct Kind { file: str, model: Option<bve.voxel.Model>, figure: bve.render
     @bve.inspect.Inspect(skip) changes: Changes = Changes {}
     /// Chunks that are to be meshed again, and columns that are to be made again, as too little is there to mesh them.
     @bve.inspect.Inspect(skip) priv dirty: Set<bve.voxel.ChunkAt> = Set.new()
-    @bve.inspect.Inspect(skip) priv stale: Set<bve.voxel.ColumnAt> = Set.new()
+    @bve.inspect.Inspect(skip) priv stale: Set<Plot> = Set.new()
     /// Whether all of the ground is there, and nothing comes or goes.
     @bve.inspect.Inspect(skip) priv is_whole: bool = true
     /// The columns that were made, even if there is nothing in them, and what is there of them.
-    @bve.inspect.Inspect(skip) priv made: Map<bve.voxel.ColumnAt, Extent> = Map.new()
+    @bve.inspect.Inspect(skip) priv made: Map<Plot, Extent> = Map.new()
+    /// Whether others are made since it was found out which are drawn.
+    @bve.inspect.Inspect(skip) priv is_chosen: bool = true
     /// Since when they are in sight.
-    @bve.inspect.Inspect(skip) priv since: Map<bve.voxel.ColumnAt, f32> = Map.new()
+    @bve.inspect.Inspect(skip) priv since: Map<Plot, f32> = Map.new()
     /// Those that are kept, until they are made.
     @bve.inspect.Inspect(skip) priv first: Vec<bve.voxel.ColumnAt> = []
-    /// All columns in sight as seen from a middle one, the nearest first, and how many of them were looked at since those moved.
+    /// All plots of a level as seen from a middle one, the nearest first, and how many of them were looked at since those moved, one level after another.
     @bve.inspect.Inspect(skip) priv around: Vec<bve.voxel.ColumnAt> = []
     priv next: u64 = 0
     /// How many chunks with anything in them were made since the beginning.
@@ -83,8 +91,10 @@ pub fn Terrain.new(reach: Reach = Reach {}) -> Terrain {
     t.begin()
     t
 }
-/// How many columns of chunks are there now, near and far.
+/// How many columns of chunks are there now, near and far, whatever the size of their voxels.
 pub fn Terrain.column_count(t: Terrain) -> u64 { t.made.len() }
+/// How many blocks away ground can be seen.
+pub fn Terrain.view(t: Terrain) -> i32 { t.reach.wide() * size_on(t.reach.levels()) * bve.voxel.CHUNK }
 
 /// Starts over with other ground, as large as it may be, to which nothing was done yet. `props` stand on it, and `models` has what they look like, by the files that they name.
 /// `regions` are parts of it that come and go by themselves, for which `Setup.reach` has to say how much there is at once.
@@ -180,15 +190,19 @@ pub fn Terrain.draw(mut t: Terrain, mut meshes: bve.render.Store, mut s: bve.ren
         t.blocks.push(meshes.add(bve.voxel.mesh(one.padded_from(0, 0, 0), t.palette)))
     }
     t.take_meshed(mut meshes, s.time)
+    if !t.is_chosen { t.choose() }
+    t.is_chosen = true
     let (paint, sight) = (bve.render.Paint { is_ground: true }, s.sight())
     for p in t.pieces.values_view() {
+        if p.is_hidden { continue }
+        let place = p.place()
         let .Some(part) = t.reach.part(s.time, p.since) else {
-            if sight.has(p.mesh, p.at) { s.draw(p.mesh, math.Transform.from_translation(p.at), paint) }
+            if sight.has_moved(p.mesh, place) { s.draw(p.mesh, place, paint) }
             continue
         }
-        let middle = middle_of(p.at)
+        let middle = middle_of(p.at, p.size)
         let (by, look) = how(Arrival { at: middle, part, eye: s.camera.eye })
-        let at = math.Transform.mul(about(middle, by), math.Transform.from_translation(p.at))
+        let at = math.Transform.mul(about(middle, by), place)
         if sight.has_moved(p.mesh, at) { s.draw(p.mesh, at, bve.render.Paint { is_ground: true, ..look }) }
     }
     t.draw_props(mut meshes, mut s, how)
@@ -198,14 +212,15 @@ priv fn Terrain.take_meshed(mut t: Terrain, mut meshes: bve.render.Store, now: f
     let new = std.mem.replace(mut t.meshed, Map.new())
     for at in new.keys() {
         let .Some(m) = new.remove(at) else { continue }
-        let column = at.column()
-        if t.streams() && !t.made.contains(column) { continue }
-        if !t.since.contains(column) { t.since.insert(column, if t.is_kept(column) { ALWAYS } else { now }) }
+        let plot = at.plot()
+        if t.streams() && !t.made.contains(plot) { continue }
+        if !t.since.contains(plot) { t.since.insert(plot, if t.stays(plot) || t.is_covered(plot) { ALWAYS } else { now }) }
         let was = t.pieces.lookup(at)
         if was is .None && m.is_empty() { continue }
         if was is .Some(p) { meshes.free(p.mesh) }
-        let place = math.Vec3.new((at.x * 32).to_f32(), (at.y * 32).to_f32(), (at.z * 32).to_f32())
-        t.pieces.insert(at, Piece { mesh: meshes.take(move m), at: place, since: t.since.lookup(column) ?? ALWAYS })
+        let size = plot.size().to_f32()
+        let place = math.Vec3.new((at.at.x * 32).to_f32(), (at.at.y * 32).to_f32(), (at.at.z * 32).to_f32()).scale(size)
+        t.pieces.insert(at, Piece { mesh: meshes.take(move m), at: place, size, since: t.since.lookup(plot) ?? ALWAYS, is_hidden: if was is .Some(p) { p.is_hidden } else { false } })
     }
 }
 
@@ -213,9 +228,9 @@ priv fn Terrain.take_meshed(mut t: Terrain, mut meshes: bve.render.Store, now: f
 priv fn Terrain.seen_at(t: Terrain, p: bve.voxel.Prop, s: bve.render.Scene, how: Arrival -> (math.Transform, bve.render.Paint)) -> Option<(math.Transform, bve.render.Paint)> {
     if !t.streams() { return .Some((p.place(), bve.render.Paint {})) }
     let on = bve.voxel.ChunkAt.of(p.at.x.floor().to_i32(), (p.at.y - 0.5).floor().to_i32(), p.at.z.floor().to_i32())
-    let .Some(since) = t.since.lookup(on.column()) else { return .None }
+    let .Some(since) = t.since.lookup(plot_of(on.column())) else { return .None }
     let .Some(part) = t.reach.part(s.time, since) else { return .Some((p.place(), bve.render.Paint {})) }
-    let middle = middle_of(math.Vec3.new((on.x * 32).to_f32(), (on.y * 32).to_f32(), (on.z * 32).to_f32()))
+    let middle = middle_of(math.Vec3.new((on.x * 32).to_f32(), (on.y * 32).to_f32(), (on.z * 32).to_f32()), 1.0)
     let (by, look) = how(Arrival { at: middle, part, eye: s.camera.eye })
     .Some((math.Transform.mul(about(middle, by), p.place()), look))
 }

@@ -19,7 +19,7 @@ Each is a toy that shows one thing, and plays by itself until somebody touches i
 
 - `examples/lanterns`: more than a hundred lights, all of them moving or flickering, and all with shadows.
 - `examples/flood`: a skull full of blood. Punch it, and it flows wherever it can.
-- `examples/endless`: a flight over land without an end, through days and nights.
+- `examples/endless`: a flight over land without an end, seen to the horizon, through days and nights.
 
 ```sh
 blood build lanterns.dev.main -o examples/lanterns/run --dev
@@ -30,7 +30,7 @@ examples/lanterns/run             # or `play examples/lanterns/check.track`, or 
 
 - `bve.ecs`: entities, and a pool for each kind of them, which are all tidied up by one `@derive`.
 - `bve.voxel`: chunks, materials, greedy meshing, worlds and models sculpted from text, models from MagicaVoxel, rays and collision.
-- `bve.terrain`: ground to walk on, which can go on without an end: pieces of it are made and meshed on other threads.
+- `bve.terrain`: ground to walk on, which can go on without an end and be seen from afar: pieces of it are made and meshed on other threads.
   Liquids flow over it: they fall, run on, and find a new way when it changes, with currents, and waves of whatever moves in them.
 - `bve.render`: a voxel renderer with shadows, soft light, lamps, outlines, bloom, wind and water, text, a shadow that tells where
   somebody would land, and hooks for shaders of the game.
@@ -94,6 +94,12 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
   changed since. So it can all be changed with `Terrain.set`, near or far, and is forgotten once nobody is near, but for the changes.
   `Reach.kept` is how much around the origin never goes. The game gives `Terrain.saved` to its save, and `Terrain.redo` takes it back;
   `Terrain.saved_column` has one column, to send it to somebody.
+- **Seeing far**: `Reach.far` is how many chunks away ground is still seen, which can be thousands. Around what `Reach.sight` has lie rings
+  of ground whose voxels are twice as large from one to the next, so to see twice as far costs one ring more. A smaller `sight` pays for them:
+  `examples/endless` sees 49 km for about what 400 m cost it. `Game.fill` makes these rings too, and has to heed
+  `Column.size`, which is how many blocks a voxel of the column is wide: `Column.block` tells which block one stands for, and
+  `Column.put_block` leaves out what is too small to be seen. What was given to `Terrain.set_ground` and what changed is seen from afar by
+  itself, but what regions have is not. `Look.air` has to be thin enough to see that far.
 - **Hand-made worlds of any size**: a world's `.sculpt` can leave parts of itself to other files, with a line such as
   `region data/town.sculpt 512 0 128 128`. The game hands `Sculpture.regions` to `Terrain.set_ground`, and names only the world in
   `Setup.files`. Each region is read and built beside the game before anybody can see it, and is forgotten when nobody is near.

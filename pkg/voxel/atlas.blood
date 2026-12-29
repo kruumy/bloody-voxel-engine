@@ -76,6 +76,7 @@ pub fn Atlas.size(a: Atlas) -> u64 {
 
 /// Puts what there is of a world where this column is into it, also at its edge.
 pub fn Column.put(mut c: Column, a: Atlas) {
+    if c.size > 1 { return c.put_far(a) }
     for cy in c.from[1] >> 5..(c.end[1] - 1 >> 5) + 1 {
         for cz in c.from[2] >> 5..(c.end[2] - 1 >> 5) + 1 {
             for cx in c.from[0] >> 5..(c.end[0] - 1 >> 5) + 1 {
@@ -102,6 +103,52 @@ pub fn Column.put(mut c: Column, a: Atlas) {
             }
         }
     }
+}
+
+/// The same if its voxels are larger than blocks. It goes chunk by chunk, for to find one takes longer than to ask for a block.
+priv fn Column.put_far(mut c: Column, a: Atlas) {
+    if a.chunks.is_empty() { return }
+    let y = c.from[1]
+    while y < c.end[1] {
+        let y_end = c.within(y, 1)
+        let z = c.from[2]
+        while z < c.end[2] {
+            let z_end = c.within(z, 2)
+            let x = c.from[0]
+            while x < c.end[0] {
+                let x_end = c.within(x, 0)
+                if a.chunks.get_view(ChunkAt.of(c.block(x), c.block(y), c.block(z))) is .Some(s) {
+                    for j in y..y_end { for k in z..z_end { for i in x..x_end {
+                        let voxel = s.at(cell_index(c.block(i), c.block(j), c.block(k))).0
+                        if voxel != AIR { c.set(i, j, k, voxel) }
+                    } } }
+                }
+                x = x_end
+            }
+            z = z_end
+        }
+        y = y_end
+    }
+}
+/// The first voxel behind this one that stands for a block of another chunk, or the end of the column.
+priv fn Column.within(c: Column, voxel: i32, axis: u64) -> i32 { std.num.min(c.first(((c.block(voxel) >> 5) + 1) * 32), c.end[axis]) }
+
+test "from afar each voxel is the block in its middle, however it comes there" {
+    let g = Grid.new()
+    for n in 0i32..70 * 70 * 40 {
+        let (x, y, z) = (n % 70 - 35, n / 4900 - 20, n / 70 % 70 - 35)
+        if (x * 7 + y * 5 + z * 3) % 4 != 0 { g.set(x, y, z, ((x + y + z) & 3).to_u16() + 1) }
+    }
+    let a = Atlas.of(g, { _ => true })
+    for size in [2i32, 4, 32, 64] { for at in [ColumnAt { x: 0, z: 0 }, ColumnAt { x: -1, z: 0 }] {
+        let (c, by_block) = (Column.empty(at, -1, 0, size), Column.empty(at, -1, 0, size))
+        c.put(a)
+        for x in -35i32..35 { for y in -20i32..20 { for z in -35i32..35 { by_block.put_block(x, y, z, g.at(x, y, z)) } } }
+        assert c.cells == by_block.cells && c.block(c.end[1] - 1) < 32 && c.block(c.end[1]) >= 32
+        for y in c.from[1]..c.end[1] { for z in c.from[2]..c.end[2] { for x in c.from[0]..c.end[0] {
+            assert c.cells[c.index(x, y, z)] == g.at(c.block(x), c.block(y), c.block(z)) && c.first(c.block(x)) == x && c.first(c.block(x) + 1) == x + 1
+        } } }
+    } }
 }
 
 test "a world that was put away is the same, however many kinds of voxels there are in a chunk" {

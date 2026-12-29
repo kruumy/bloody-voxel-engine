@@ -81,7 +81,6 @@ priv fn Terrain.nearest(t: Terrain, r: bve.voxel.Region) -> i32 {
     far
 }
 priv fn squared(x: i32) -> i32 { x * x }
-priv fn Terrain.horizon(t: Terrain) -> i32 { std.num.max(t.reach.chunks, t.reach.sight) }
 
 /// Whether the world has any, near or far.
 pub fn Terrain.has_regions(t: Terrain) -> bool { !t.regions.all.is_empty() }
@@ -94,7 +93,7 @@ pub fn Terrain.asks(mut t: Terrain) -> Vec<Ask> {
     let (ahead, near): (Vec<(i32, u64)>, i32) = ([], squared(t.reach.chunks + 2))
     for i in 0..t.regions.all.len() {
         let far = t.nearest(t.regions.all[i])
-        if far <= squared(t.horizon() + AHEAD) && !t.regions.there.contains(i) && !t.regions.asked.any({ a => a.i == i }) { ahead.push((far, i)) }
+        if far <= squared(t.reach.wide() + AHEAD) && !t.regions.there.contains(i) && !t.regions.asked.any({ a => a.i == i }) { ahead.push((far, i)) }
     }
     ahead.sort_by_key({ x => x })
     let out: Vec<Ask> = []
@@ -114,7 +113,7 @@ pub fn Terrain.asks(mut t: Terrain) -> Vec<Ask> {
 pub fn Terrain.left(mut t: Terrain) -> Vec<bve.voxel.Region> {
     let out: Vec<bve.voxel.Region> = []
     for i in t.regions.there.keys() {
-        if t.nearest(t.regions.all[i]) <= squared(t.horizon() + BEHIND) { continue }
+        if t.nearest(t.regions.all[i]) <= squared(t.reach.wide() + BEHIND) { continue }
         let _ = t.regions.there.remove(i)
         out.push(t.regions.all[i].clone())
     }

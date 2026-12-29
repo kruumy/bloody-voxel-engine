@@ -58,17 +58,56 @@ pub struct Column {
     priv wet: Vec<u32> = []
     /// Whether liquids have a surface that is lower than their voxel. Those of models are glass.
     priv has_surface: bool = true
+    /// How many blocks each of its voxels is wide: a power of two, which is 1 but for ground that is seen from afar. All places in a column
+    /// are counted in its own voxels, each of which looks as the block in its middle does: see [[Column.block]].
+    pub size: i32 = 1
 }
 /// So many chunks from a voxel on.
 priv fn Column.of(x: i32, y: i32, z: i32, count: i32) -> Column {
     Column { from: [x - 1, y - 1, z - 1], end: [x + 33, y + count * 32 + 1, z + 33], low: y - 1, cells: Vec.filled((count * 32 + 2).to_u64() * LAYER, AIR) }
 }
-/// The chunks of a column from `lowest` to `highest`, with nothing in them.
-pub fn Column.empty(at: ColumnAt, lowest: i32, highest: i32) -> Column {
-    let c = Column.of(at.x * 32, lowest * 32, at.z * 32, highest - lowest + 1)
+/// The chunks of a column from `lowest` to `highest`, with nothing in them. If its voxels are larger than blocks, `at` is counted in columns
+/// as large as it is, and it goes on below the lowest chunk to where one of its own begins.
+pub fn Column.empty(at: ColumnAt, lowest: i32, highest: i32, size: i32 = 1) -> Column {
+    let level = size.to_u32().trailing_zeros().to_i32()
+    let low = lowest >> level
+    let c = Column.of(at.x * 32, low * 32, at.z * 32, (highest >> level) - low + 1)
+    c.size = size
     c.from[1] += 1
-    c.end[1] -= 1
+    c.end[1] = c.first(highest * 32 + 32)
     c
+}
+/// The block that a voxel stands for, along any axis.
+@inline pub fn Column.block(c: Column, voxel: i32) -> i32 { voxel * c.size + c.size / 2 }
+/// The first voxel that stands for this block or for one behind it, along any axis.
+@inline pub fn Column.first(c: Column, block: i32) -> i32 { (block + c.size - 1 - c.size / 2) >> c.size.to_u32().trailing_zeros().to_i32() }
+/// Whether there are voxels that stand for a block here, along any axis: there is no need to work out others.
+@inline pub fn Column.shows(c: Column, block: i32) -> bool { c.size == 1 || block & c.size - 1 == c.size / 2 }
+/// Puts a block of the world where it belongs, if the column has a voxel that stands for it.
+@inline pub fn Column.put_block(mut c: Column, x: i32, y: i32, z: i32, voxel: u16) {
+    if !c.shows(x) || !c.shows(y) || !c.shows(z) { return }
+    let (i, j, k) = (c.first(x), c.first(y), c.first(z))
+    if c.holds(i, j, k) { c.set(i, j, k, voxel) }
+}
+/// Has the ground around it end so many voxels lower, so that its own has sides there: finer ground beside it can be lower, and nobody
+/// should see into it.
+pub fn Column.hem(mut c: Column, p: Palette, deep: u32) {
+    let layers = c.cells.len() / LAYER
+    for k in 0..LAYER {
+        if k / 34 != 0 && k / 34 != 33 && k % 34 != 0 && k % 34 != 33 { continue }
+        let (above, left) = (AIR, deep)
+        for y in 1..layers + 1 {
+            let i = (layers - y) * LAYER + k
+            let voxel = c.cells[i]
+            if voxel == AIR || p.is_liquid(voxel) {
+                above = voxel
+                left = deep
+            } else if left > 0 {
+                c.cells[i] = above
+                left -= 1
+            }
+        }
+    }
 }
 @inline @overflow(wrap) fn Column.index(c: Column, x: i32, y: i32, z: i32) -> u64 { ((y - c.low) * PAD * PAD + (z - c.from[2]) * PAD + x - c.from[0]).to_u64() }
 
@@ -193,7 +232,7 @@ priv fn Column.wet_at(c: Column, at: u64) -> Wet { if c.wet.is_empty() { Wet {} 
 
 /// How low the surface of a liquid is at its corners: 0 where it goes on above.
 priv fn Column.drops(c: Column, at: u64) -> [u32; 4] {
-    if !c.has_surface { return [0; 4] }
+    if !c.has_surface || c.size > 1 { return [0; 4] }
     let above = at + LAYER
     if c.cells[above] != c.cells[at] { return c.wet_at(at).drops() }
     // What slopes above it can come down into it.
@@ -222,7 +261,7 @@ priv fn Column.look(c: Column, at: u64, d: u64, t: Traits) -> u64 {
         drops = if from == to { [from; 4] } else { [0, 0, to, from] }
     }
     let banks: u32 = 0
-    for (i, side) in [(0u32, 0u64), (1, 1), (2, 4), (3, 5)] { if t.is(c.cells[ahead_of(at, side)], HIDES | LEAF) { banks |= 1u32 << i } }
+    if c.size == 1 { for (i, side) in [(0u32, 0u64), (1, 1), (2, 4), (3, 5)] { if t.is(c.cells[ahead_of(at, side)], HIDES | LEAF) { banks |= 1u32 << i } } }
     let (current, color) = (c.wet_at(at).bits >> 4 & 0xFF, (t.looks[voxel.to_u64()] >> 8 & 0xFF_FFFF).to_u32())
     let look = WET | ((color >> 19 & 31) << 27 | (color >> 10 & 63) << 21 | (color >> 3 & 31) << 16 | current << 3 | banks << 11).to_u64()
     if drops == [drops[0]; 4] && drops[0] < PARTS { return look | drops[0].to_u64() }

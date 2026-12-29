@@ -1,0 +1,126 @@
+/// Ground that is seen from afar.
+///
+/// It is made of the same columns of chunks as all other ground, but their voxels are larger: twice as large on each further level. On every
+/// level there are as many of them around whoever is followed, so to see twice as far takes only one level more, and always as much of it.
+/// All that is near is there on every level. What is drawn of it is the finest that has no gaps.
+namespace bve.terrain
+
+/// A column of chunks of one level. On level 0 a voxel is a block. Each plot covers four of the level below.
+@derive(Copy, Eq, Hash, Show) pub struct Plot { pub level: u32 = 0, pub at: bve.voxel.ColumnAt }
+/// One chunk of it.
+@derive(Copy, Eq, Hash) struct Spot { level: u32, at: bve.voxel.ChunkAt }
+
+fn plot_of(at: bve.voxel.ColumnAt) -> Plot { Plot { at } }
+fn spot_of(at: bve.voxel.ChunkAt) -> Spot { Spot { level: 0, at } }
+fn Plot.spot(p: Plot, y: i32) -> Spot { Spot { level: p.level, at: p.at.chunk(y) } }
+fn Spot.plot(s: Spot) -> Plot { Plot { level: s.level, at: s.at.column() } }
+/// How many blocks each of its voxels is wide.
+fn Plot.size(p: Plot) -> i32 { size_on(p.level) }
+fn size_on(level: u32) -> i32 { 1i32 << level.to_i32() }
+/// Which one of a level a column is in.
+fn part_on(c: bve.voxel.ColumnAt, level: u32) -> Plot { Plot { level, at: bve.voxel.ColumnAt { x: c.x >> level.to_i32(), z: c.z >> level.to_i32() } } }
+/// The one of the next level that covers it.
+fn Plot.above(p: Plot) -> Plot { Plot { level: p.level + 1, at: part_on(p.at, 1).at } }
+/// The lowest and the highest layer of its chunks.
+fn Plot.lowest(p: Plot, r: Reach) -> i32 { r.lowest >> p.level.to_i32() }
+fn Plot.highest(p: Plot, r: Reach) -> i32 { r.highest >> p.level.to_i32() }
+/// How far it is from the nearest of these columns, squared, in plots of its level.
+fn Plot.away(p: Plot, here: [bve.voxel.ColumnAt]) -> i32 {
+    let far = std.i32.MAX
+    for h in here { far = std.num.min(far, p.at.away(part_on(h, p.level).at)) }
+    far
+}
+
+/// So many plots to each side there are on every level.
+fn Reach.wide(r: Reach) -> i32 { std.num.max(r.chunks, r.sight) }
+/// The last level, or 0 if nothing is seen from afar.
+fn Reach.levels(r: Reach) -> u32 {
+    let level: u32 = 0
+    // Farther out, places would no longer fit into their numbers.
+    while level < 16 && r.wide() << level.to_i32() < r.far { level += 1 }
+    level
+}
+
+/// So many of its voxels the ground around a plot is lowered: see `bve.voxel.Column.hem`.
+priv const HEM: u32 = 2
+/// Makes a column ready to be meshed whose ground does not go on beside it as it does in it.
+fn Terrain.close(t: Terrain, mut c: bve.voxel.Column) { if c.size > 1 { c.hem(t.palette, HEM) } }
+
+/// Puts what changed since the ground was made into a column of a plot, also at its edge.
+fn Terrain.lay(t: Terrain, p: Plot, mut c: bve.voxel.Column) {
+    if p.level == 0 {
+        for z in -1i32..2 { for x in -1i32..2 { for y in t.reach.lowest..t.reach.highest + 1 {
+            let at = bve.voxel.ChunkAt { x: p.at.x + x, y, z: p.at.z + z }
+            if t.changes.has(at) { lay_changes(mut c, at, t.changes.of(at, t.grid)) }
+        } } }
+        return
+    }
+    // It covers so much that there are fewer changes than chunks in it.
+    for at in t.changes.chunks() {
+        if !stands_in(c, at) { continue }
+        for r in t.changes.of(at, t.grid) { for i in r.from..r.from + r.count {
+            let q = cell_of(at, i)
+            c.put_block(q.x, q.y, q.z, r.voxel)
+        } }
+    }
+}
+/// Whether a column has a voxel that stands for a block of this chunk.
+priv fn stands_in(c: bve.voxel.Column, at: bve.voxel.ChunkAt) -> bool {
+    for (axis, k) in [(0u64, at.x), (1, at.y), (2, at.z)] {
+        let (from, end) = (std.num.max(c.first(k * 32), c.from[axis]), std.num.min(c.first(k * 32 + 32), c.end[axis]))
+        if from >= end { return false }
+    }
+    true
+}
+/// Has the plots made again that show some of these blocks from afar.
+fn Terrain.look_from_afar(mut t: Terrain, from: Cell, to: Cell) {
+    for level in 1..t.reach.levels() + 1 {
+        let size = size_on(level)
+        // Each voxel stands for one block only.
+        if [(from.x, to.x), (from.y, to.y), (from.z, to.z)].any({ k => stood_for(k.1, size) == stood_for(k.0 - 1, size) }) { continue }
+        let by = level.to_i32() + 5
+        for z in from.z - size >> by..(to.z + size >> by) + 1 { for x in from.x - size >> by..(to.x + size >> by) + 1 {
+            let p = Plot { level, at: bve.voxel.ColumnAt { x, z } }
+            if t.made.contains(p) { t.stale.insert(p) }
+        } }
+    }
+}
+/// A number that is one more behind each block that a voxel stands for.
+priv fn stood_for(block: i32, size: i32) -> i32 { block + size / 2 >> size.to_u32().trailing_zeros().to_i32() }
+
+/// Whether all four are made that a plot covers, so that they are seen in its place.
+fn Terrain.is_open(t: Terrain, p: Plot) -> bool {
+    if p.level == 0 { return false }
+    for z in 0i32..2 { for x in 0i32..2 { if !t.made.contains(Plot { level: p.level - 1, at: bve.voxel.ColumnAt { x: p.at.x * 2 + x, z: p.at.z * 2 + z } }) { return false } } }
+    true
+}
+/// Whether other plots have some of the same ground: then one takes the place of the other at once.
+fn Terrain.is_covered(t: Terrain, p: Plot) -> bool {
+    let q = p
+    while q.level < t.reach.levels() {
+        q = q.above()
+        if t.made.contains(q) { return true }
+    }
+    if p.level == 0 { return false }
+    for z in 0i32..2 { for x in 0i32..2 { if t.made.contains(Plot { level: p.level - 1, at: bve.voxel.ColumnAt { x: p.at.x * 2 + x, z: p.at.z * 2 + z } }) { return true } } }
+    false
+}
+/// Finds out which plots are drawn: those that are not open, and in none that is made but not open.
+fn Terrain.choose(mut t: Terrain) {
+    let levels = t.reach.levels()
+    if levels == 0 || !t.streams() { return }
+    let closed: Set<Plot> = Set.new()
+    for p in t.made.keys_view() { if p.level > 0 && !t.is_open(p) { closed.insert(p) } }
+    let hidden: Set<Plot> = Set.new()
+    for p in t.made.keys_view() {
+        let (q, is_hidden) = (p, p.level > 0 && !closed.contains(p))
+        while q.level < levels && !is_hidden {
+            q = q.above()
+            is_hidden = closed.contains(q)
+        }
+        if is_hidden { hidden.insert(p) }
+    }
+    let at = t.pieces.keys()
+    let all = t.pieces.values_view_mut()
+    for i in 0..at.len() { all[i].is_hidden = hidden.contains(at[i].plot()) }
+}
