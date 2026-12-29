@@ -73,6 +73,11 @@ priv fn Terrain.liquid_at(t: Terrain, c: Cell) -> Option<(u16, bve.voxel.Wet)> {
     let voxel = t.at(c.x, c.y, c.z)
     if voxel != bve.voxel.AIR && t.palette.is_liquid(voxel) { .Some((voxel, t.grid.wet_at(c.x, c.y, c.z))) } else { .None }
 }
+/// The same if it can go on from there.
+priv fn Terrain.source_at(t: Terrain, c: Cell) -> Option<(u16, bve.voxel.Wet)> {
+    let .Some((voxel, wet)) = t.liquid_at(c) else { return .None }
+    if t.palette.material(voxel).liquid.flows() { .Some((voxel, wet)) } else { .None }
+}
 /// Whether a liquid rests on a voxel. It does on what is not there.
 priv fn Terrain.holds(t: Terrain, c: Cell) -> bool { t.is_solid(c.x, c.y, c.z) || !t.is_made(bve.voxel.ChunkAt.of(c.x, c.y, c.z)) }
 /// Below this there is nothing, and liquids are gone.
@@ -98,11 +103,11 @@ fn Terrain.stir(mut t: Terrain, c: Cell) {
 priv fn Terrain.turns_to(t: Terrain, c: Cell) -> Option<(u16, bve.voxel.Wet)> {
     let (voxel, wet) = (t.at(c.x, c.y, c.z), t.grid.wet_at(c.x, c.y, c.z))
     let is_air = voxel == bve.voxel.AIR
-    if (!is_air && (!t.palette.is_liquid(voxel) || wet.is_spring())) || c.y < t.depth() { return .None }
+    if (!is_air && (t.source_at(c) is .None || wet.is_spring())) || c.y < t.depth() { return .None }
     let (to, best) = (bve.voxel.AIR, 0u32)
-    if t.liquid_at(c.above()) is .Some((v, _)) { to = v } else {
+    if t.source_at(c.above()) is .Some((v, _)) { to = v } else {
         for n in c.sides() {
-            let .Some((v, w)) = t.liquid_at(n) else { continue }
+            let .Some((v, w)) = t.source_at(n) else { continue }
             let next = t.palette.material(v).liquid.next(w.run())
             if next > best && (w.is_spring() || t.holds(n.below())) {
                 best = next
@@ -128,10 +133,8 @@ priv fn Terrain.spread(mut t: Terrain, dt: f64) -> Set<u16> {
         let .Some((v, w)) = t.turns_to(c) else { continue }
         // What runs dry does so as fast as it flowed.
         let whose = if v == bve.voxel.AIR { t.at(c.x, c.y, c.z) } else { v }
-        let l = t.palette.material(whose).liquid
-        if l.speed <= 0.0 { continue }
         let _ = moving.insert(whose)
-        if t.flood.goes_on(l, dt) { all.push((c, v, w)) } else { t.flood.due.push(c) }
+        if t.flood.goes_on(t.palette.material(whose).liquid, dt) { all.push((c, v, w)) } else { t.flood.due.push(c) }
     }
     for (c, v, w) in all {
         t.change(c, v, w)
@@ -158,7 +161,9 @@ fn Terrain.resume(mut t: Terrain, at: bve.voxel.ColumnAt) {
 pub fn Terrain.flow(mut t: Terrain, dt: f32) {
     if t.has_liquid({ _ => true }) { t.wave(t.middle, dt) }
     t.flood.time += dt.to_f64()
-    if t.flood.due.is_empty() && t.flood.stale.is_empty() || !t.has_liquid({ l => t.flood.goes_on(l, dt.to_f64()) }) { return }
+    if t.flood.due.is_empty() && t.flood.stale.is_empty() { return }
+    // Only what flows is worth waiting for.
+    if t.has_liquid({ l => l.flows() }) && !t.has_liquid({ l => t.flood.goes_on(l, dt.to_f64()) }) { return }
     let moving = t.spread(dt.to_f64())
     t.waves.is_new = true
     t.find_currents(moving)
@@ -467,6 +472,32 @@ test "each liquid flows as fast and as far as it says, and none waits for anothe
     let .Some(q) = t.pool(math.Vec3.new(6.5, 0.1, 8.5)) else { assert false }
     assert q.flow.x < -0.1 && q.flow.x > -0.4
     assert t.flood.due.is_empty() && t.flood.stale.is_empty()
+}
+
+test "what does not flow leaves room for what does" {
+    let t = table(12)
+    let jelly = t.palette.define("jelly", bve.voxel.Material { color: 0x40FF40, kind: .Water, liquid: bve.voxel.Liquid { speed: 0.0 } })
+    // One in the way, and one that hangs above it.
+    t.set(3, 0, 0, jelly)
+    t.set(2, 1, 0, jelly)
+    t.set(0, 0, 0, 2)
+    for _ in 0..200 { t.flow(0.1) }
+    assert t.at(2, 0, 0) == 2 && t.at(3, 0, 1) == 2 && t.at(3, 0, 0) == jelly
+    t.set(0, 0, 0, 0)
+    for _ in 0..200 { t.flow(0.1) }
+    assert t.at(2, 0, 0) == 0 && t.at(3, 0, 1) == 0 && t.at(3, 0, 0) == jelly && t.at(2, 1, 0) == jelly
+}
+
+test "nothing is left to do where nothing flows" {
+    let jelly = bve.voxel.Material { color: 0x40FF40, kind: .Water, liquid: bve.voxel.Liquid { speed: 0.0 } }
+    for m in [jelly, bve.voxel.Material { color: 0x808080 }] {
+        let t = Terrain.new()
+        let voxel = t.palette.define("stuff", m)
+        t.set(0, 0, 0, voxel)
+        t.stir(Cell { x: 0, y: 0, z: 0 })
+        t.flow(0.01)
+        assert t.flood.due.is_empty() && t.flood.stale.is_empty() && t.at(0, 0, 0) == voxel && t.at(1, 0, 0) == 0
+    }
 }
 
 test "it falls over an edge and out of the world, and through a hole that is dug" {

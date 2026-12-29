@@ -54,6 +54,8 @@ priv fn Liquid.set_number(mut l: Liquid, i: u64, x: f32) {
     match i { 0 => l.dense = x, 1 => l.mirror = x, 2 => l.foam = x, 3 => l.cover = x, 4 => l.swell = x, 5 => l.speed = x, 6 => l.glow = x, _ => l.own = x }
 }
 
+/// Whether it goes anywhere, and does not just stay where it was put.
+@inline pub fn Liquid.flows(l: Liquid) -> bool { l.speed > 0.0 }
 /// How far it still goes from a voxel with so far to go, or 0 if it ends there. Its surface sinks evenly on the way, however far that is.
 pub fn Liquid.next(l: Liquid, run: u32) -> u32 {
     for k in 0..l.reach {
@@ -104,7 +106,8 @@ pub fn Material.learn(mut m: Material, word: str) -> str {
     }
     for i in 0..NUMBERS.len() {
         if NUMBERS[i] != key { continue }
-        if key != "own" && !(x >= 0.0 && x <= 1000.0) { return "`$key` goes from 0 to 1000" }
+        let least: f32 = if key == "own" { -1000.0 } else { 0.0 }
+        if !(x >= least && x <= 1000.0) { return "`$key` goes from ${plain(least)} to 1000" }
         m.liquid.set_number(i, x)
         return ""
     }
@@ -117,7 +120,7 @@ test "a liquid is written as it is read, and says what is wrong with it" {
     assert m.liquid == Liquid { dense: 6.0, speed: 0.15, own: -2.0, foam_color: 0x2A0A04, reach: 3 }
     assert m.words() == "water dense=6 speed=0.15 own=-2 foam_color=2A0A04 reach=3"
     assert Material { color: 1 }.words() == "" && Material { color: 1, kind: .Water }.words() == "water"
-    for x in ["lava", "reach=8", "reach=1.5", "dense=-1", "dense=much", "thick=2", "foam_color=red"] { assert m.learn(x) != "" }
+    for x in ["lava", "reach=8", "reach=1.5", "dense=-1", "dense=much", "thick=2", "foam_color=red", "own=nan", "own=inf", "own=1e20", "reach=nan"] { assert m.learn(x) != "" }
     let stone = Material { color: 1 }
     assert stone.learn("dense=2") != ""
 }
