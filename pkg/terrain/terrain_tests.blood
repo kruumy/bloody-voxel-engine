@@ -97,6 +97,18 @@ test "whatever is changed stays so, and is drawn so, near and far, and at every 
     }
 }
 
+test "a change where no ground is shows in the ground beside it at once" {
+    let (t, store, scene) = (plain(Reach { chunks: 1, sight: 3, lowest: -1, highest: 0 }), bve.render.Store.new(), bve.render.Scene.new())
+    go(mut t, mut store, mut scene, 16.0)
+    assert t.is_there(bve.voxel.ColumnAt { x: 1, z: 0 }) && !t.is_there(bve.voxel.ColumnAt { x: 2, z: 0 })
+    t.set(64, -1, 5, bve.voxel.AIR)
+    go(mut t, mut store, mut scene, 16.0)
+    assert is_drawn_right(t)
+    assert t.redo("chunk 2 -1 0\n0 32768 0") == ""
+    go(mut t, mut store, mut scene, 16.0)
+    assert is_drawn_right(t)
+}
+
 test "changes go into a text and back, on other ground of the same kind" {
     let (a, b) = (plain(Reach { chunks: 1, lowest: -1, highest: 0 }), plain(Reach { chunks: 1, lowest: -1, highest: 0 }))
     a.follow(math.Vec3.ZERO)

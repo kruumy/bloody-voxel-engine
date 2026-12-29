@@ -219,17 +219,19 @@ priv fn Terrain.is_settled(t: Terrain, at: bve.voxel.ColumnAt) -> bool {
 fn Terrain.change(mut t: Terrain, c: Cell, voxel: u16, wet: bve.voxel.Wet) {
     let (at, i) = (bve.voxel.ChunkAt.of(c.x, c.y, c.z), bve.voxel.cell_index(c.x, c.y, c.z))
     if !t.has_layer(at.y) { return }
-    if t.has_voxels(at.column()) {
+    let is_there = t.has_voxels(at.column())
+    if is_there {
         t.grid.pour(c.x, c.y, c.z, voxel, wet)
         t.changes.mark(at, i)
     } else { t.changes.put(at, Run { from: i, count: 1, voxel, wet }) }
-    if t.streams() { t.look_again([c.x - 1, c.z - 1], [c.x + 1, c.z + 1]) }
+    if t.streams() { t.look_again([c.x - 1, c.z - 1], [c.x + 1, c.z + 1], is_there) }
 }
-/// Has the columns made again of which only the faces are there, from one voxel to another along x and z.
-priv fn Terrain.look_again(mut t: Terrain, from: [i32; 2], to: [i32; 2]) {
+/// Has the columns made again whose faces a change from one voxel to another along x and z can be seen in. If the change is in the grid,
+/// that has those columns meshed again whose voxels are there.
+priv fn Terrain.look_again(mut t: Terrain, from: [i32; 2], to: [i32; 2], is_in_grid: bool) {
     for z in from[1] >> 5..(to[1] >> 5) + 1 { for x in from[0] >> 5..(to[0] >> 5) + 1 {
         let at = bve.voxel.ColumnAt { x, z }
-        if t.made.lookup(at) == .Some(.Faces) { t.stale.insert(at) }
+        if t.made.lookup(at) is .Some(extent) && (extent == .Faces || !is_in_grid) { t.stale.insert(at) }
     } }
 }
 /// The same for a whole run.
@@ -244,5 +246,5 @@ fn Terrain.change_run(mut t: Terrain, at: bve.voxel.ChunkAt, r: Run) {
     }
     if !t.has_layer(at.y) { return }
     t.changes.put(at, r)
-    t.look_again([at.x * 32 - 1, at.z * 32 - 1], [at.x * 32 + 32, at.z * 32 + 32])
+    t.look_again([at.x * 32 - 1, at.z * 32 - 1], [at.x * 32 + 32, at.z * 32 + 32], false)
 }

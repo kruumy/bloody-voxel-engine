@@ -41,6 +41,8 @@ struct Files {
     folder: str
     program: str
     priv inside: Map<str, Vec<u8>> = Map.new()
+    /// Files as they were when they were read last, for whoever works on a game: they stay so until `reload` reads them again.
+    held: Map<str, Vec<u8>> = Map.new()
 }
 
 fn Files.find() -> Files needs { System } fails { Trouble } {
@@ -76,10 +78,16 @@ priv fn piece(mut r: std.bytes.Reader) -> Vec<u8> fails { Trouble } {
 
 fn Files.read(f: Files, path: str) -> Vec<u8> needs { std.sys.Fs } fails { Trouble } {
     if f.inside.get_cloned_str(path) is .Some(bytes) { return bytes }
+    if f.held.get_cloned_str(path) is .Some(bytes) { return bytes }
     if std.os.target() is .Wasm { fail Trouble { message: "$path is not inside the program" } }
     if !f.inside.is_empty() { fail Trouble { message: "$path is not inside the program" } }
     try { std.sys.Fs.read("${f.folder}/$path")? } catch { _ => fail Trouble { message: "$path should be beside the program, in ${f.folder}, but it cannot be read there" } }
 }
+
+/// Holds all files of a game as they are now.
+fn Files.hold(mut f: Files, s: Setup) needs { std.sys.Fs } fails { Trouble } { for path in f.paths(s) { f.held.insert(path.clone(), f.read(path)?) } }
+/// The same files as they are by now, whatever is held.
+fn Files.anew(f: Files) -> Files { Files { folder: f.folder.clone(), program: f.program.clone(), inside: f.inside.clone() } }
 
 /// The regions that worlds of a game name. What cannot be read has none, for that is told where it is read.
 fn Files.regions(f: Files, s: Setup) -> Vec<str> needs { std.sys.Fs } {

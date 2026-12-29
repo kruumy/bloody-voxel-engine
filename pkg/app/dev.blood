@@ -129,10 +129,7 @@ priv fn check_regions(f: Files, s: Setup, e: Engine) -> Vec<(str, str)> needs { 
     if paths.is_empty() { return [] }
     let wrongs = std.tasks.par_map_dynamic(paths, 1, |path: str| -> str {
         let bytes = f.read(path) catch { Trouble { message } => return message }
-        // Where it is does not matter for that.
-        let r = bve.voxel.Region { file: path.clone(), x: 0, z: 0, wide: 32, deep: 32 }
-        let went = try bve.terrain.build(r, std.text.from_utf8_lossy(bytes), e.models.all, e.terrain.reach)
-        if went is .Err(wrong) { wrong.text() } else { "" }
+        wrong_region(path, bytes, e)
     })
     let out = [(paths[i].clone(), wrongs[i].clone()) for i in 0..paths.len() if !wrongs[i].is_empty()]
     if out.is_empty() { out.push(("${paths.len()} regions", "")) }

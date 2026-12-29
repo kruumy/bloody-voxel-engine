@@ -34,6 +34,13 @@ fn Files.builders(f: Files, s: Setup) -> u64 needs { std.sys.Fs, std.tasks.Tasks
     }
 }
 
+/// What keeps a region from being built, or nothing. Where it is does not matter for that.
+fn wrong_region(path: str, bytes: [u8], e: Engine) -> str {
+    let r = bve.voxel.Region { file: path.clone(), x: 0, z: 0, wide: 32, deep: 32 }
+    let went = try bve.terrain.build(r, std.text.from_utf8_lossy(bytes), e.models.all, e.terrain.reach)
+    if went is .Err(wrong) { wrong.text() } else { "" }
+}
+
 /// Waits for what a ticket stands for. What comes meanwhile for others goes to `built`.
 priv fn Loader.wait(l: Loader, ticket: u64, mut built: Map<u64, Done>) -> Done {
     if built.remove(ticket) is .Some(d) { return d }
