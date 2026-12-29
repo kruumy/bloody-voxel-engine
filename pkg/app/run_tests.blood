@@ -32,7 +32,7 @@ test "what stamps a model is read again with it, and what is wrong is tried agai
 
         // The house cannot stand without its brick, and does again once there is one.
         std.sys.Fs.write("/brick.sculpt", std.bytes.of_str("part loose - 0 0 0"))?
-        for _ in 0..2 { assert (reload(mut g, mut taken) { _ => "" }).contains("house.sculpt: line 1: all of `brick.sculpt` is in its parts") }
+        for _ in 0..2 { assert (reload(mut g, mut taken) { _ => "" }).contains("house.sculpt: line 2: all of `brick.sculpt` is in its parts") }
         std.sys.Fs.write("/brick.sculpt", std.bytes.of_str(brick))?
         assert !(reload(mut g, mut taken) { _ => "" }).contains(":") && g.engine.terrain.is_solid(0, 3, 0)
     }

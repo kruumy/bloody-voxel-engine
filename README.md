@@ -190,6 +190,14 @@ by name with `Rig.part` when it loads the model, so that `./dev check` finds one
 A model can stamp other models too, as blocks, but only those before it in `Setup.models`. So none can be within itself, and `reload`
 reads a model again together with all that stamp it.
 
+A stamp is only what stands still. To make a model of others that move, have a part be one:
+
+```text
+model foot data/models/foot.sculpt
+part left body -4 1 0 foot        // its frames and its parts come along: `toe` is `left.toe`
+part right body 4 1 0 foot
+```
+
 ### Models that move
 
 What belongs to a model can move in its file, and needs no code:
