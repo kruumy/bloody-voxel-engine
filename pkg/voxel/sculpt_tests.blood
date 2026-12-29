@@ -301,6 +301,21 @@ test "a frame can be come to bit by bit" {
     ] { assert (try sculpt("color a FFFFFF\n$text", mut p)) is .Err(e) && e.text() == wrong }
 }
 
+test "what is defined can be come to bit by bit too, and what it marks is there once for each frame that is written" {
+    let p = Palette.new()
+    let head = "color a FFFFFF\ndefine foot\nbox 0 0 0  1 1 1  a\nmorph 4\nbox 0 4 0  1 1 1  a\nend\n"
+    let s = sculpt("$head part left - 0 0 0 foot\nbox 0 9 0  1 1 1  a\nmorph 6\nbox 0 8 0  1 1 1  a\nbox 0 9 0  1 1 1  a", mut p)?
+    let cels = s.parts[0].cels
+    assert [c.at for c in cels] == [1, 2, 3, 4, 5, 6]
+    for (i, low, high) in [(0u64, 1i32, 1i32), (1, 2, 2), (2, 3, 3), (3, 4, 9), (4, 6, 9), (5, 8, 9)] { assert cels[i].grid.bounds() == .Some(([0, low, 0], [0, high, 0])) }
+
+    let lamps = sculpt("color a FFFFFF\ndefine lamp\nbox 0 0 0  1 1 1  a\nmark light 0 1 0\nend\nstamp lamp 0 0 0\nmorph 4\nstamp lamp 0 8 0", mut p)?
+    assert [m.at.y for m in lamps.marks] == [1.0, 9.0] && lamps.cels.len() == 4 && lamps.cels[1].grid.bounds() == .Some(([0, 4, 0], [0, 4, 0]))
+
+    let foot = Model { file: "foot", shape: sculpt("color a FFFFFF\nbox 0 0 0  1 1 1  a", mut p)?, palette: p.clone() }
+    assert (try sculpt("model foot foot\npart left - 0 0 0 foot\nmorph 4", mut p, [foot])) is .Err(e) && e.text() == "line 3: it has 0 shapes, but the frame that it comes from has 1"
+}
+
 test "a stamp has what moves where it is at the start" {
     let p = Palette.new()
     let shape = sculpt("color a FFFFFF\npart _arm - 0 0 0\nmove 0  0 5 0  0 1 0 90\nmove 9  0 9 0\nbox 1 0 0  2 1 1  a\npart _hand _arm 3 0 0\nbox 0 0 0  1 1 1  a", mut p)?

@@ -226,8 +226,10 @@ priv struct Sculptor {
     /// The line that runs, and that of the file which it is because of: a stamp, for what is within that.
     line: u64 = 0
     outer: u64 = 0
-    /// Where the lines of the open frame begin, counted from 0.
-    pose: u64 = 0
+    /// The lines that made the open frame, for a `morph` to go on from, and how deep in definitions these are: what is
+    /// within a stamp is not one of them.
+    pose: Vec<Words> = []
+    depth: u64 = 0
 }
 
 /// As far as lines are told apart: a voxel is no larger number.
@@ -351,6 +353,10 @@ priv fn Sculptor.run(mut s: Sculptor, span: Span, frame: Frame, models: [Model],
         }
         s.line = line
         if s.stamping.is_empty() { s.outer = line }
+        if s.stamping.len() <= s.depth && makes_voxels(words) {
+            s.depth = s.stamping.len()
+            s.pose.push(Words { words: words.clone(), line })
+        }
         if !s.is_traced {
             s.command(Words { words: move words, line }, frame, models, mut palette)?
             continue
@@ -424,7 +430,7 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             let parent = s.out.part(under)
             if under != "-" && parent is .None { fail w.fault("there is no part `$under`") }
             s.begin_part(Part { name: what, parent, joint: w.point()?, grid: Grid.new() })
-            s.pose = w.line
+            s.begin_pose()
             if w.has_more() {
                 let of = w.word("what it is")?
                 s.become(of, w, models, mut palette)?
@@ -435,10 +441,9 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             let last = last_of(if s.out.open is .Some(i) { s.out.parts[i].cels.view_of() } else { s.out.cels.view_of() })
             if at <= last { fail w.fault("frame $at has to be after $last") }
             if at > MOST_FRAMES { fail w.fault("there are $MOST_FRAMES frames at most") }
-            let was = s.pose
-            s.pose = w.line
             // Whatever is wrong on the way there, the frame itself is there.
-            let went = try { if name == "morph" { s.morph(was, w, last, at, frame, models, mut palette)? } }
+            let went = try { if name == "morph" { s.morph(w, last, at, frame, models, mut palette)? } }
+            s.begin_pose()
             s.begin_cel(at)
             if went is .Err(e) { fail e }
         }
@@ -514,7 +519,13 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
     w.end()?
 }
 
-/// The lines from one on that make the voxels of a frame.
+/// Whether a line says something about the voxels of a frame.
+priv fn makes_voxels(words: [str]) -> bool { !BLOCKS.to_vec().contains(words[0]) && !ASIDES.to_vec().contains(words[0]) }
+priv fn Sculptor.begin_pose(mut s: Sculptor) {
+    s.pose = []
+    s.depth = s.stamping.len()
+}
+/// The lines from one on that are to make the voxels of a frame.
 priv fn Sculptor.pose_from(s: Sculptor, from: u64) -> Vec<Words> {
     let (out, is_defining): (Vec<Words>, bool) = ([], false)
     for i in from..s.lines.len() {
@@ -526,18 +537,21 @@ priv fn Sculptor.pose_from(s: Sculptor, from: u64) -> Vec<Words> {
         }
         if words == ["end"] || BLOCKS.to_vec().contains(words[0]) { break }
         is_defining = words[0] == "define"
-        if !is_defining && !ASIDES.to_vec().contains(words[0]) { out.push(Words { words: move words, line: i + 1 }) }
+        if !is_defining && makes_voxels(words) { out.push(Words { words: move words, line: i + 1 }) }
     }
     out
 }
-/// Makes the frames between two, of which the lines of one begin at `was` and those of the other after `w`.
-priv fn Sculptor.morph(mut s: Sculptor, was: u64, w: Words, last: i32, at: i32, frame: Frame, models: [Model], mut palette: Palette) fails { SculptError } {
-    let (from, to) = (s.pose_from(was), s.pose_from(w.line))
+/// Makes the frames between the open one and that whose lines come after `w`.
+priv fn Sculptor.morph(mut s: Sculptor, w: Words, last: i32, at: i32, frame: Frame, models: [Model], mut palette: Palette) fails { SculptError } {
+    let (from, to) = (std.mem.replace(mut s.pose, []), s.pose_from(w.line))
     for i in 0..std.num.min(from.len(), to.len()) { let _ = from[i].toward(to[i], 0.5)? }
     if from.len() != to.len() { fail w.fault("it has ${to.len()} shapes, but the frame that it comes from has ${from.len()}") }
     let (is_mirrored, noise, line, outer) = (s.is_mirrored, s.noise, s.line, s.outer)
-    // The frame itself begins as this one did.
+    let (marks, props) = (s.out.marks.len(), s.out.props.len())
+    // The frame itself begins as this one did. What belongs to no frame is there once, and not for each on the way.
     defer {
+        s.out.marks.truncate(marks)
+        s.out.props.truncate(props)
         s.is_mirrored = is_mirrored
         s.noise = noise
         s.line = line
@@ -606,8 +620,14 @@ priv fn Sculptor.become(mut s: Sculptor, name: str, w: Words, models: [Model], m
     let model = match s.stamps.lookup_str(name) {
         .Some(.Blocks(i, _)) => i,
         .Some(.Finer(_, _)) => fail w.fault(too_fine(name)),
-        _ => return s.stamp(name, Frame {}, w, models, mut palette)?,
+        _ => {
+            // The part is made of the lines of the definition.
+            s.depth = s.stamping.len() + 1
+            return s.stamp(name, Frame {}, w, models, mut palette)?
+        }
     }
+    // It has no lines, so that nothing can come from it bit by bit.
+    s.pose.push(Words { words: w.words.clone(), line: w.line })
     if s.is_mirrored { fail w.fault("a part that is a model cannot be mirrored") }
     let m = models[model]
     let on = s.out.parts.len() - 1
