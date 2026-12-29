@@ -68,6 +68,8 @@ test "regions are read as somebody comes near, by whoever builds or by the game 
             let g = running(Land {}, s)?
             let taken: Map<str, Vec<u8>> = Map.new()
             assert g.files.paths(s) == ["brick.sculpt", "near.sculpt", "far.sculpt", "land.sculpt"]
+            // Nobody is there to build for a game that has no regions.
+            assert builders_for(g.files, s) == std.num.min(std.tasks.Tasks.width().saturating_sub(1), 3) && builders_for(g.files, Setup { title: "land", actions: [] }) == 0
             let _ = reload(mut g, mut taken) { _ => "" }
             scope {
                 let builders = fork { if has_builders { build_all(jobs, done) } }

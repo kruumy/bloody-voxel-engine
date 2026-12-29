@@ -11,8 +11,10 @@ pub fn run<G: Game>(move g: G, s: Setup) -> u8 needs { System } {
         jobs.release()
         done.release()
     }
+    // If the files cannot be found, that is told once the game begins.
+    let many = try { builders_for(Files.find()?, s) } catch { _ => 0 }
     scope {
-        let builders = fork { build_beside(jobs, done) }
+        let builders = fork { build_beside(jobs, done, many) }
         let status = run_with(move g, s, Loader { jobs, done })
         jobs.close()
         builders.join_ok()

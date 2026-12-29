@@ -15,11 +15,13 @@ priv fn Job.run(j: Job) -> Done {
 fn build_all(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>) {
     while (try jobs.recv()).ok() is .Some(j) { let _ = done.send(j.run()) }
 }
-/// The same with several at once, which leave a core to the game.
-fn build_beside(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>) needs { std.tasks.Tasks } {
-    if std.os.target() is .Wasm { return }
-    let all = [i for i in 0..std.num.min(std.tasks.Tasks.width().saturating_sub(1), 3)]
-    std.tasks.par_for(all, |_: u64| -> () { build_all(jobs, done) })
+/// How many build beside a game: nobody if no world of its files has regions, and otherwise as many as leave a core to the game.
+fn builders_for(f: Files, s: Setup) -> u64 needs { std.sys.Fs, std.tasks.Tasks } {
+    if f.regions(s).is_empty() { 0 } else { std.num.min(std.tasks.Tasks.width().saturating_sub(1), 3) }
+}
+/// The same with so many at once.
+fn build_beside(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>, many: u64) needs { std.tasks.Tasks } {
+    std.tasks.par_for([i for i in 0..many], |_: u64| -> () { build_all(jobs, done) })
 }
 
 /// Waits for what a ticket stands for. What comes meanwhile for others goes to `built`.

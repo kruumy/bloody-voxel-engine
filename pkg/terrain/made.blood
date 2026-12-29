@@ -133,8 +133,8 @@ pub fn Terrain.due(mut t: Terrain) -> Vec<bve.voxel.ColumnAt> {
 }
 /// Whether there are still columns to be made that are there from the first. Whoever runs the game goes on until there are none.
 pub fn Terrain.is_beginning(t: Terrain) -> bool { !t.first.is_empty() }
-/// So many of them are made at once: enough for all cores, and not so many that they take much memory.
-priv const FIRST: u64 = 32
+/// So many of them are made at once. Each takes over half a megabyte until it is meshed, and more at once are no faster.
+priv const FIRST: u64 = 8
 /// One of them, with what the game gave as ground.
 pub fn Terrain.column(t: Terrain, at: bve.voxel.ColumnAt) -> bve.voxel.Column {
     let c = bve.voxel.Column.empty(at, t.reach.lowest, t.reach.highest)
