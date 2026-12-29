@@ -16,6 +16,9 @@ Package {
         Dep { name: "bgpu_types", caps: [.Env] }
         Dep { name: "math", source: .Blood }
     ]
+    test_deps: [
+        Dep { name: "bve.ecs" }
+    ]
     caps: [.Stdio, .Env, .Fs, .Process, .Clock, .Scheduler]
     ffi: Ffi {}
 }
