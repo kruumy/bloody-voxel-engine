@@ -119,6 +119,63 @@ test "bodies go through a finer model that is not solid, and an editor still fin
     assert shape.props.len() == 1 && seen.by.grid.at(0, 1, 0) == 2
 }
 
+test "a part can be a model, whose parts come along" {
+    let p = Palette.new()
+    let foot = sculpt("
+        color skin F0C0A0
+        box 0 0 0  2 1 3 skin
+        frame 2
+        box 0 0 0  2 2 3 skin
+        part toe - 0 0 3
+        box 0 0 0  1 1 1 skin
+        move 0  0 0 3
+        move 4  0 1 3
+        part _nail toe 0 1 0
+        box 0 0 0  1 1 1 skin", mut p)?
+    let models = [Model { file: "foot.sculpt", shape: move foot, palette: move p }]
+    let text = "color skin 102030\nmodel foot foot.sculpt\npart body - 0 4 0\nbox 0 0 0 4 4 4 skin\npart left body -2 0 0 foot\nmove 0 -2 0 0\nmove 6 -2 0 4\nframe 6\nbox 0 0 0 1 1 1 skin\npart right body 2 0 0 foot"
+    let q = Palette.new()
+    let s = sculpt(text, mut q, models)?
+    assert [x.name.clone() for x in s.parts] == ["body", "left", "left.toe", "_left.nail", "right", "right.toe", "_right.nail"]
+    assert [x.parent for x in s.parts] == [.None, .Some(0), .Some(1), .Some(2), .Some(0), .Some(4), .Some(5)]
+    // What comes after it is for the part itself, not for the last of those that came along.
+    assert s.parts[1].keys.len() == 2 && s.parts[2].keys.len() == 2 && s.parts[1].cels.len() == 2 && s.parts[1].cels[1].at == 6 && s.parts[4].cels.len() == 1
+    assert s.parts[2].joint == math.Vec3.new(0.0, 0.0, 3.0) && s.goes_along(3) && !s.goes_along(2) && s.length == 7
+    // Its color of the same name is another.
+    assert q.material(s.parts[1].grid.at(0, 0, 0)).color == 0xF0C0A0 && q.material(s.parts[1].cels[1].grid.at(0, 0, 0)).color == 0x102030
+    // An editor finds the line of all of it, and keeps its parts if it is hidden.
+    let (r, hidden) = (Palette.new(), Set.new<u64>())
+    let (_, seen) = trace(text, mut r, models, hidden)
+    assert seen.faults.is_empty() && seen.by.parts[2].grid.at(0, 0, 0) == 5 && seen.by.parts[6].grid.at(0, 0, 0) == 10
+    let _ = hidden.insert(5)
+    let (without, _) = trace(text, mut r, models, hidden)
+    assert without.parts.len() == 7 && without.parts[2].grid.bounds() is .None && without.parts[5].grid.bounds() is .Some(_)
+}
+
+test "a part can be a definition, and what cannot be a part is told" {
+    let p = Palette.new()
+    let s = sculpt("color a FFFFFF\ndefine leg\nbox 0 0 0 1 3 1 a\nend\npart left - 0 0 0 leg\nbox 0 3 0 1 1 1 a", mut p)?
+    assert s.parts.len() == 1 && s.parts[0].grid.bounds() == .Some(([0, 0, 0], [0, 3, 0]))
+    for (text, wrong) in [
+        ("part a - 0 0 0 leg", "line 1: nothing defines `leg`"),
+        ("model post post.vox 0.5\npart a - 0 0 0 post", "line 2: `post` is finer than the ground, so it cannot be flipped or be in a part"),
+        ("model post post.vox\nmirror on\npart a - 0 0 0 post", "line 3: a part that is a model cannot be mirrored"),
+    ] {
+        assert (try sculpt(text, mut p, post())) is .Err(e) && e.text() == wrong
+    }
+}
+
+test "a model that is all parts can be a part, but not be stamped" {
+    let p = Palette.new()
+    let shape = sculpt("color a FFFFFF\npart arm - 0 0 0\nbox 0 0 0 1 1 1 a", mut p)?
+    let models = [Model { file: "arm.sculpt", shape: move shape, palette: move p }]
+    let q = Palette.new()
+    assert sculpt("model arm arm.sculpt\npart left - 0 0 0 arm", mut q, models)?.parts.len() == 2
+    for text in ["model arm arm.sculpt\nstamp arm 0 0 0", "\nmodel arm arm.sculpt 0.5"] {
+        assert (try sculpt(text, mut q, models)) is .Err(e) && e.text() == "line 2: all of `arm.sculpt` is in its parts, which a stamp leaves out"
+    }
+}
+
 test "a model that cannot be used is told" {
     let p = Palette.new()
     for (text, wrong) in [

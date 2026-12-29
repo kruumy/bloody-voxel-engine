@@ -149,11 +149,16 @@ priv fn Editor.show_group(mut e: Editor, mut rows: bve.gui.Area, n: u64, l: Line
             if e.gui.menu(row, id, all, word) is .Some(i) { if i + 1 == all.len() { e.edit_line(n) } else { e.set_word(n, at, all[i]) } }
         }
         .Part | .Piece => {
-            // A part can hang on any other, or on none.
-            let is_part = l.name() == "part"
+            // A part can hang on any other, or on none, and be something that is stamped, or nothing yet.
+            let (is_part, names_part) = (l.name() == "part", g.kind is .Part)
             let all: Vec<str> = if is_part { ["-"] } else { [] }
-            for x in if is_part { e.names_for(.Part) } else { e.stampable(e.plan.spot(n).define) } { if !is_part || x != l.word(1) { all.push(x.clone()) } }
-            if e.gui.menu(row, id, all, word) is .Some(i) { e.set_word(n, at, all[i]) }
+            for x in if names_part { e.names_for(.Part) } else { e.stampable(e.plan.spot(n).define) } { if !is_part || !names_part || x != l.word(1) { all.push(x.clone()) } }
+            if e.gui.menu(row, id, all, if is_there { word } else { "-" }) is .Some(i) {
+                if !names_part && is_part && i == 0 {
+                    e.change("what a part is", n, e.doc.line(n).cut(at))
+                    e.doc.rest()
+                } else { e.set_word(n, at, all[i]) }
+            }
         }
         .ColorKind => {
             let all = ["solid", "glow", "leaf", "water", "clear"]
