@@ -67,13 +67,15 @@ test "the world is made around a place, and forgotten far from it" {
 
 test "ground that the game gave comes and goes like any other, and can be asked for from anywhere" {
     let t = plain(Reach { chunks: 1, lowest: -1, highest: 0 })
-    assert t.grid.chunk_count() == 0 && t.given(31, 4, 0) == 1 && t.given(30, 4, 0) == bve.voxel.AIR
+    let given = t.given()
+    assert t.grid.chunk_count() == 0 && given.at(31, 4, 0) == 1 && given.at(30, 4, 0) == bve.voxel.AIR
     let (store, scene) = (bve.render.Store.new(), bve.render.Scene.new())
     go(mut t, mut store, mut scene, 0.0)
     assert t.is_solid(31, 4, 0) && is_drawn_right(t)
     t.set(31, 4, 0, 0)
     go(mut t, mut store, mut scene, 1000.0)
-    assert !t.is_solid(31, 3, 0) && t.given(31, 4, 0) == 1
+    given = t.given()
+    assert !t.is_solid(31, 3, 0) && given.at(31, 4, 0) == 1
     go(mut t, mut store, mut scene, 0.0)
     assert t.is_solid(31, 3, 0) && !t.is_solid(31, 4, 0) && is_drawn_right(t)
 }

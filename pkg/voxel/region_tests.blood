@@ -33,5 +33,6 @@ test "materials of the same name stay two if they are not alike" {
     g.set(5, 5, 5, 2)
     let a = Atlas.of(g) { _ => true }
     a.renumber([AIR, 2, 3, 4])
-    assert a.at(5, 5, 5) == 3 && a.at(5, 5, 6) == AIR
+    let r = a.reader()
+    assert r.at(5, 5, 5) == 3 && r.at(5, 5, 6) == AIR
 }

@@ -29,7 +29,7 @@ pub fn Store.new() -> Store {
 }
 
 /// The faces of a mesh as the GPU takes them. Making it of many is slow, and can be done on another core.
-pub struct Packed { bytes: Vec<u8>, solid: u32, water: u32, ends: [u32; 6] = [0; 6], sways: bool = false, low: math.Vec3 = math.Vec3 { x: 32.0, y: 32.0, z: 32.0 }, high: math.Vec3 = math.Vec3.ZERO }
+pub struct Packed { bytes: Vec<u8>, solid: u32, water: u32, ends: [u32; 6] = [0; 6], sways: bool = false, low: [i32; 3] = [32; 3], high: [i32; 3] = [0; 3] }
 pub fn Packed.is_empty(p: Packed) -> bool { p.solid + p.water == 0 }
 pub fn pack(m: bve.voxel.Mesh) -> Packed {
     let out = Packed { bytes: Vec.with_capacity((m.solid.len() + m.water.len()) * 8), solid: m.solid.len().to_u32(), water: m.water.len().to_u32() }
@@ -45,9 +45,12 @@ pub fn pack(m: bve.voxel.Mesh) -> Packed {
 @inline priv fn Packed.push(mut p: Packed, f: bve.voxel.Face) {
     p.bytes.push_u64_le(f.place.to_u64() | f.look.to_u64() << 32)
     let (from, to) = f.bounds()
-    p.low = p.low.min(from)
-    p.high = p.high.max(to)
+    for k in 0..3 {
+        p.low[k] = std.num.min(p.low[k], from[k])
+        p.high[k] = std.num.max(p.high[k], to[k])
+    }
 }
+priv fn corner(at: [i32; 3]) -> math.Vec3 { math.Vec3.new(at[0].to_f32(), at[1].to_f32(), at[2].to_f32()) }
 
 /// Takes in a mesh. `pivot` is what of it comes to be where it is drawn, in its own voxels. If there is no room for it even with
 /// all there can be, it is empty, and [[Store.left_out]] counts it.
@@ -66,6 +69,7 @@ pub fn Store.take(mut s: Store, move p: Packed, pivot: math.Vec3 = math.Vec3.ZER
         return Mesh {}
     }
     let Packed { bytes, solid, water, ends, sways, low, high } = move p
+    let (low, high) = (corner(low), corner(high))
     s.loads.push(Load { first, bytes: move bytes })
     s.taken += 1
     // Leaves sway a little beyond.

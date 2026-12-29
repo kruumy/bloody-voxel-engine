@@ -49,9 +49,11 @@ fn Terrain.begin(mut t: Terrain) {
     t.falls = t.falls.filter { f => t.has_voxels(bve.voxel.ChunkAt.of(f.at.x.floor().to_i32(), 0, f.at.z.floor().to_i32()).column()) }
     if reach.kept > 0.0 { t.first = around((reach.kept / 32.0).ceil().to_i32() + 1).filter { at => t.is_kept(at) } }
 }
-/// A voxel as the game gave it to [[Terrain.set_ground]], wherever it is and whatever became of it: for `Game.fill`, which may not ask for
-/// what changes. What regions have is not in it, for they come and go: a column has what there is of them already.
-pub fn Terrain.given(t: Terrain, x: i32, y: i32, z: i32) -> u16 { if t.streams() { t.map.at(x, y, z) } else { t.at(x, y, z) } }
+/// The ground as the game gave it to [[Terrain.set_ground]], wherever it is and whatever became of it: for `Game.fill`, which may not ask
+/// for what changes. What regions have is not in it, for they come and go: a column has what there is of them already.
+pub struct Given { terrain: view Terrain, map: bve.voxel.Reader }
+pub fn Terrain.given(t: Terrain) -> Given from { t } { Given { terrain: t, map: t.map.reader() } }
+@inline pub fn Given.at(mut g: Given, x: i32, y: i32, z: i32) -> u16 { if g.terrain.streams() { g.map.at(x, y, z) } else { g.terrain.at(x, y, z) } }
 
 /// All columns so near to the middle one, the nearest first.
 priv fn around(reach: i32) -> Vec<bve.voxel.ColumnAt> {

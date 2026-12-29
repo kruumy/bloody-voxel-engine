@@ -52,7 +52,16 @@ pub fn Atlas.of(g: Grid, has: ChunkAt -> bool) -> Atlas {
     }
     a
 }
-pub fn Atlas.at(a: Atlas, x: i32, y: i32, z: i32) -> u16 { if a.chunks.index_of_opt(ChunkAt.of(x, y, z)) is .Some(i) { a.chunks.values_view()[i].at(cell_index(x, y, z)).0 } else { AIR } }
+/// Asks a world for one voxel after another. It keeps the chunk of the last one at hand, for the next is most often in the same.
+pub struct Reader { atlas: view Atlas, last: [i32; 3], stored: Option<view Stored> }
+pub fn Atlas.reader(a: Atlas) -> Reader from { a } { Reader { atlas: a, last: [0; 3], stored: a.chunks.get_view(ChunkAt.of(0, 0, 0)) } }
+@inline pub fn Reader.at(mut r: Reader, x: i32, y: i32, z: i32) -> u16 {
+    if (x ^ r.last[0] | y ^ r.last[1] | z ^ r.last[2]) >> 5 != 0 {
+        r.last = [x, y, z]
+        r.stored = r.atlas.chunks.get_view(ChunkAt.of(x, y, z))
+    }
+    if r.stored is .Some(s) { s.at(cell_index(x, y, z)).0 } else { AIR }
+}
 /// Has each voxel be the one that is in `to` at its number.
 pub fn Atlas.renumber(mut a: Atlas, to: [u16]) {
     let all = a.chunks.values_view_mut()
@@ -101,8 +110,10 @@ test "a world that was put away is the same, however many kinds of voxels there 
         for n in 0i32..CELLS.to_i32() { g.pour(n & 31, (n >> 10) - 32, (n >> 5 & 31) + 32, (n % kinds + 1).to_u16(), if n % 7 == 3 && kinds > 1 { Wet.running(3) } else { Wet {} }) }
         g.set(40, 0, 32, 1)
         let a = Atlas.of(g, { at => at.y < 1 })
-        assert a.at(40, 0, 32) == 1 && a.at(41, 0, 32) == AIR && a.at(0, 40, 0) == AIR && Atlas.of(g, { at => at.y == 0 }).at(0, -1, 32) == AIR
-        for n in 0i32..CELLS.to_i32() { assert a.at(n & 31, (n >> 10) - 32, (n >> 5 & 31) + 32) == (n % kinds + 1).to_u16() }
+        let below = Atlas.of(g, { at => at.y == 0 })
+        let (r, without) = (a.reader(), below.reader())
+        assert r.at(40, 0, 32) == 1 && r.at(41, 0, 32) == AIR && r.at(0, 40, 0) == AIR && without.at(0, -1, 32) == AIR
+        for n in 0i32..CELLS.to_i32() { assert r.at(n & 31, (n >> 10) - 32, (n >> 5 & 31) + 32) == (n % kinds + 1).to_u16() }
         assert kinds > 1 || a.size() < 5000
         // With what is at its edge.
         let (c, wanted) = (Column.empty(ColumnAt { x: 1, z: 1 }, -1, 0), Column.empty(ColumnAt { x: 1, z: 1 }, -1, 0))
