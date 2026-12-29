@@ -40,6 +40,8 @@ fn Reach.levels(r: Reach) -> u32 {
     while level < 16 && r.wide() << level.to_i32() < r.far { level += 1 }
     level
 }
+/// The last level of the ground that is there. It was made for so many, so if `reach` is changed since, each only gets wider or narrower.
+fn Terrain.levels(t: Terrain) -> u32 { t.settled.levels() }
 
 /// So many of its voxels the ground around a plot is lowered: see `bve.voxel.Column.hem`.
 priv const HEM: u32 = 2
@@ -74,7 +76,7 @@ priv fn stands_in(c: bve.voxel.Column, at: bve.voxel.ChunkAt) -> bool {
 }
 /// Has the plots made again that show some of these blocks from afar.
 fn Terrain.look_from_afar(mut t: Terrain, from: Cell, to: Cell) {
-    for level in 1..t.reach.levels() + 1 { for p in plots_with(level, from, to) { if t.made.contains(p) { t.stale.insert(p) } } }
+    for level in 1..t.levels() + 1 { for p in plots_with(level, from, to) { if t.made.contains(p) { t.stale.insert(p) } } }
 }
 /// The plots of a level that show some of these blocks, also at their edge.
 fn plots_with(level: u32, from: Cell, to: Cell) -> Vec<Plot> {
@@ -96,7 +98,7 @@ fn Terrain.is_open(t: Terrain, p: Plot) -> bool {
 /// Whether other plots have some of the same ground: then one takes the place of the other at once.
 fn Terrain.is_covered(t: Terrain, p: Plot) -> bool {
     let q = p
-    while q.level < t.reach.levels() {
+    while q.level < t.levels() {
         q = q.above()
         if t.made.contains(q) { return true }
     }
@@ -106,7 +108,7 @@ fn Terrain.is_covered(t: Terrain, p: Plot) -> bool {
 }
 /// Finds out which plots are drawn: those that are not open, and in none that is made but not open.
 fn Terrain.choose(mut t: Terrain) {
-    let levels = t.reach.levels()
+    let levels = t.levels()
     if levels == 0 || !t.streams() { return }
     let closed: Set<Plot> = Set.new()
     for p in t.made.keys_view() { if p.level > 0 && !t.is_open(p) { closed.insert(p) } }

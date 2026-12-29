@@ -55,7 +55,7 @@ fn hash3(p: vec3<f32>) -> f32 {
 }
 
 // How far away a depth is, along the way that the camera looks. The sky has 0.
-fn far_of(depth: f32) -> f32 { return NEAR / max(depth, 0.00001); }
+fn far_of(depth: f32) -> f32 { return NEAR / max(depth, 1e-9); }
 
 // The edges of a voxel catch the light on top, and are dark on the sides. From far away there are none, as they would flicker.
 fn usual_edge(color: vec3<f32>, cell: vec3<f32>, uv: vec2<f32>, n: vec3<f32>, wide: f32, is_ground: bool) -> vec3<f32> {

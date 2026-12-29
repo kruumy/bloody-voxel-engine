@@ -133,6 +133,8 @@ test "whoever plays does not wait for regions that are only seen from afar, but 
             for _ in 0..REST {
                 advance(mut g, Loader { jobs, done, is_live }, mut Cost {})?
                 sizes.push(g.engine.terrain.map_size())
+                // Whoever waits for a near one next would build this first.
+                assert !is_live || jobs.try_recv().ok() is .None
             }
             // It is there from the third step on, or once it was time. Nobody comes to life there.
             assert sizes[REST - 1] > sizes[0] && (sizes[REST - 2] == sizes[0]) == is_live && g.game.homes == 1

@@ -11,10 +11,14 @@ priv fn Job.run(j: Job) -> Done {
 
 /// What goes to those who build, and what comes back. If nobody does, whoever needs something builds it, as in browsers.
 ///
-/// While somebody plays, `is_live`, the game never waits for what is only seen from afar. Scripts do, so that their pictures are always the same.
-@derive(Copy) struct Loader { jobs: view std.sync.Channel<Job>, done: view std.sync.Channel<Done>, has_builders: bool = false, is_live: bool = false }
+/// While somebody plays, `is_live`, the game never waits for what is only seen from afar. Scripts do, and whoever
+/// records one, so that it always goes the same way.
+@derive(Copy) struct Loader { jobs: view std.sync.Channel<Job>, done: view std.sync.Channel<Done>, builders: u64 = 0, is_live: bool = false }
 /// If nobody builds beside the game, so many of its steps go by from one of those to the next.
 priv const REST: u64 = 24
+/// How many regions may be under way in a step that are only seen from afar. While somebody plays that is no more than are begun with at once, so
+/// that nobody who waits for a near one finds them ahead of it.
+priv fn Loader.most_far(l: Loader, step: u64) -> u64 { if !l.is_live { 4 } else if l.builders > 0 { l.builders } else if step % REST == 0 { 1 } else { 0 } }
 /// Builds until there is an end of it.
 fn build_all(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>) {
     while (try jobs.recv()).ok() is .Some(j) { let _ = done.send(j.run()) }
@@ -30,7 +34,7 @@ fn Files.builders(f: Files, s: Setup) -> u64 needs { std.sys.Fs, std.tasks.Tasks
     }
     scope {
         let beside = fork { std.tasks.par_for([i for i in 0..builders], |_: u64| -> () { build_all(jobs, done) }) }
-        let out = play(Loader { jobs, done, has_builders: builders > 0 })
+        let out = play(Loader { jobs, done, builders })
         // They wait for more until there is an end of it.
         jobs.close()
         beside.join_ok()
@@ -63,15 +67,16 @@ priv fn Loader.wait(l: Loader, ticket: u64, mut built: Map<u64, Done>) -> Done {
 fn load<G: Game>(mut g: Running<G>, l: Loader) needs { std.sys.Fs } fails { Trouble } {
     if !g.engine.terrain.has_regions() { return }
     if g.setup.reach.chunks <= 0 { fail Trouble { message: "the world has regions, so `Setup.reach` has to say how much of it there is at once" } }
-    for a in g.engine.terrain.asks() {
+    g.loads += 1
+    for a in g.engine.terrain.asks(l.most_far(g.loads)) {
         let text = std.text.from_utf8_lossy(g.files.read(a.of.file)?)
         let named = bve.voxel.models_in(text)
-        let _ = l.jobs.send(Job { ticket: a.ticket, of: a.of.clone(), models: [m.clone() for m in g.engine.models.all if named.contains(m.file)], reach: g.engine.terrain.reach, text })
+        let _ = l.jobs.send(Job { ticket: a.ticket, of: a.of.clone(), models: [m.clone() for m in g.engine.models.all if named.contains(m.file)], reach: a.reach, text })
     }
     for r in g.engine.terrain.left() { g.game.leave(mut g.engine, r.file) }
     if l.is_live { while l.done.try_recv().ok() is .Some(d) { g.built.insert(d.ticket, move d) } }
-    g.loads += 1
-    let has_time = !l.is_live || (!l.has_builders && g.loads % REST == 0)
+    // If nobody else builds one, it was only asked for because there is time now.
+    let has_time = !l.is_live || l.builders == 0
     let ready = g.built.keys()
     for a in g.engine.terrain.awaited({ ticket => has_time || ready.contains(ticket) }) {
         let Done { built, wrong, .. } = l.wait(a.ticket, mut g.built)

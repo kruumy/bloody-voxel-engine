@@ -12,10 +12,10 @@ priv fn world(is_whole: bool, reach: Reach = REGIONS) -> Terrain {
 }
 /// What whoever runs the game does in each step.
 priv fn Terrain.go_on(mut t: Terrain, mut came: Vec<str>) fails { bve.voxel.SculptError } {
-    let _ = t.asks()
+    let _ = t.asks(4)
     for r in t.left() { came.push("-${r.file}") }
     for a in t.awaited({ _ => true }) {
-        let .Some(marks) = t.place(a, build(a.of, LAND, [], t.reach)?, []) else { continue }
+        let .Some(marks) = t.place(a, build(a.of, LAND, [], a.reach)?, []) else { continue }
         came.push(a.of.file.clone())
         for m in marks { came.push(m.name.clone()) }
     }
@@ -125,27 +125,54 @@ test "regions are seen from afar just as a world in one piece is, before anybody
 test "nobody waits for what is only seen from afar, and it does not hold up what is near" {
     let (t, seen, came) = (world(false, Reach { far: 40, ..REGIONS }), Set<u64>.new(), 0u64)
     t.follow(math.Vec3.new(700.0, 0.0, 0.0))
+    assert t.asks(0).is_empty()
     for _ in 0..50 {
-        for a in t.asks() { seen.insert(a.ticket) }
+        for a in t.asks(4) { seen.insert(a.ticket) }
         assert t.awaited({ _ => false }).is_empty()
     }
     assert seen.len() == 4 && seen.items_view().all({ ticket => t.awaits(ticket) })
     // Somebody comes there first.
     t.follow(math.Vec3.ZERO)
-    assert t.asks().len() == 4
+    assert t.asks(4).len() == 4
     for _ in 0..LEAD + 1 {
-        let _ = t.asks()
+        let _ = t.asks(4)
         for a in t.awaited({ _ => false }) {
-            assert t.place(a, build(a.of, LAND, [], t.reach)?, []) is .Some(_)
+            assert t.place(a, build(a.of, LAND, [], a.reach)?, []) is .Some(_)
             came += 1
         }
     }
     assert came == 4 && t.regions.known.len() == 4
     // What was asked for before still comes, and changes nothing.
     let size = t.map_size()
-    for _ in 0..4 { for a in t.awaited({ _ => true }) { assert t.place(a, build(a.of, LAND, [], t.reach)?, []) is .None } }
+    for _ in 0..4 { for a in t.awaited({ _ => true }) { assert t.place(a, build(a.of, LAND, [], a.reach)?, []) is .None } }
     assert t.map_size() == size && !seen.items_view().any({ ticket => t.awaits(ticket) })
     // Far from all, only their blocks go.
     t.follow(math.Vec3.new(700.0, 0.0, 0.0))
-    assert t.left().len() == 4 && t.map_size() > 0 && t.map_size() < size / 2 && t.asks().is_empty()
+    assert t.left().len() == 4 && t.map_size() > 0 && t.map_size() < size / 2 && t.asks(4).is_empty()
+}
+
+test "sight can change while somebody plays, and all is still seen from afar" {
+    let reach = Reach { far: 40, fills: 9, ..REGIONS }
+    let (whole, parts) = (world(true, reach), world(false, reach))
+    let (store, scene, came) = (bve.render.Store.new(), bve.render.Scene.new(), Vec<str>.new())
+    let levels = whole.levels()
+    for (x, sight) in [(700.0f32, 3i32), (636.0, 1), (572.0, 9), (508.0, 3)] {
+        for t in [0u64, 1] { if t == 0 { whole.reach.sight = sight } else { parts.reach.sight = sight } }
+        // Whether it is wider or narrower, nobody sees that before they move.
+        let at = math.Vec3.new(x, 0.0, 0.0)
+        whole.follow(at)
+        parts.follow(at)
+        for _ in 0..300 {
+            whole.go_on(mut came)?
+            parts.go_on(mut came)?
+        }
+        whole.draw(mut store, mut scene) { a => slide(a) }
+        parts.draw(mut store, mut scene) { a => slide(a) }
+        assert whole.levels() == levels && looks_alike(whole, parts) && whole.made.len() >= whole.around.len() * (levels + 1).to_u64()
+        // The land is there on the last level, and each place of it is drawn once.
+        for x in -60i32..120 { if x % 9 == 0 {
+            let seen = [level for level in 0..levels + 1 if parts.pieces.lookup(part_on(bve.voxel.ChunkAt.of(x, 0, 5).column(), level).spot(-1)) is .Some(p) && !p.is_hidden]
+            assert seen.len() == 1
+        } }
+    }
 }

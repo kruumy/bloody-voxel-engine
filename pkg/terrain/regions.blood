@@ -24,13 +24,13 @@ pub fn build(r: bve.voxel.Region, text: str, models: [bve.voxel.Model], reach: R
     t.palette = move palette
     t.settle()
     Built {
-        atlas: bve.voxel.Atlas.of(t.grid, reach.levels()) { at => at.y >= reach.lowest && at.y <= reach.highest && r.has(at.column()) },
+        atlas: bve.voxel.Atlas.of(t.grid, reach.levels(), reach.lowest, reach.highest) { at => r.has(at) },
         props: [p.clone() for p in props if r.has(column_at(p.at))], marks: [m.clone() for m in marks if r.has(column_at(m.at))], palette: t.palette.clone(),
     }
 }
 
 /// A region that is to be built, or that was. Each time that is another ticket, and the later one has the larger number.
-pub struct Ask { pub ticket: u64, pub of: bve.voxel.Region, priv i: u64, priv step: u64, priv is_far: bool }
+pub struct Ask { pub ticket: u64, pub of: bve.voxel.Region, pub reach: Reach, priv i: u64, priv step: u64, priv is_far: bool }
 /// Regions to be asked for, the nearest last, and those that are being built, the first ones first.
 priv struct Queue { wanted: Vec<(i64, u64)> = [], asked: Vec<Ask> = [] }
 priv fn Queue.has(q: Queue, i: u64) -> bool { q.asked.any({ a => a.i == i }) }
@@ -65,11 +65,9 @@ struct Regions {
 /// itself kept for a little longer than it is seen.
 priv const AHEAD: i32 = 3
 priv const BEHIND: i32 = 6
-/// So many steps after it was asked for it is taken in, and so many are asked for at once.
+/// So many steps after it was asked for it is taken in, and so many are asked for at once to be there ahead of time.
 priv const LEAD: u64 = 24
 priv const MOST: u64 = 16
-/// So many are built at once to be seen from afar: enough to keep all busy who build, and so few that what is near is soon next.
-priv const MOST_FAR: u64 = 4
 
 /// Starts over with others.
 fn Regions.begin(mut r: Regions, move all: Vec<bve.voxel.Region>, reach: Reach) {
@@ -109,7 +107,9 @@ priv fn squared(x: i32) -> i64 { x.to_i64() * x.to_i64() }
 pub fn Terrain.has_regions(t: Terrain) -> bool { !t.regions.all.is_empty() }
 
 /// The regions that are to be built from now on, the nearest first. Each step begins with this, then has [[Terrain.left]] and [[Terrain.awaited]].
-pub fn Terrain.asks(mut t: Terrain) -> Vec<Ask> {
+/// `most_far` is how many may be under way at once that are only seen from afar: no more than somebody begins with at once, or what is near
+/// would have to wait for them.
+pub fn Terrain.asks(mut t: Terrain, most_far: u64) -> Vec<Ask> {
     t.regions.step += 1
     if std.mem.replace(mut t.regions.is_new, false) {
         let (near, far): (Vec<(i64, u64)>, Vec<(i64, u64)>) = ([], [])
@@ -117,7 +117,7 @@ pub fn Terrain.asks(mut t: Terrain) -> Vec<Ask> {
             let away = (t.nearest(i), i)
             if t.shows(i, 0, AHEAD) {
                 if !t.regions.there.contains(i) && !t.regions.near.has(i) { near.push(away) }
-            } else if !t.regions.known.contains(i) && !t.regions.far.has(i) && t.shows(i, t.reach.levels(), AHEAD) { far.push(away) }
+            } else if !t.regions.known.contains(i) && !t.regions.far.has(i) && t.shows(i, t.levels(), AHEAD) { far.push(away) }
         }
         t.regions.near.want(move near)
         t.regions.far.want(move far)
@@ -128,12 +128,12 @@ pub fn Terrain.asks(mut t: Terrain) -> Vec<Ask> {
         out.push(t.ask(i, false))
     }
     // Whoever builds is there for what is near first.
-    while t.regions.near.asked.is_empty() && t.regions.far.asked.len() < MOST_FAR && t.regions.far.next() is .Some((_, i)) { out.push(t.ask(i, true)) }
+    while t.regions.near.asked.is_empty() && t.regions.far.asked.len() < most_far && t.regions.far.next() is .Some((_, i)) { out.push(t.ask(i, true)) }
     out
 }
 priv fn Terrain.ask(mut t: Terrain, i: u64, is_far: bool) -> Ask {
     t.regions.tickets += 1
-    let a = Ask { ticket: t.regions.tickets, of: t.regions.all[i].clone(), i, step: t.regions.step, is_far }
+    let a = Ask { ticket: t.regions.tickets, of: t.regions.all[i].clone(), reach: t.settled, i, step: t.regions.step, is_far }
     if is_far { t.regions.far.ask(a.clone()) } else { t.regions.near.ask(a.clone()) }
     a
 }
@@ -144,7 +144,7 @@ pub fn Terrain.left(mut t: Terrain) -> Vec<bve.voxel.Region> {
         if t.shows(i, 0, BEHIND) { continue }
         let r = t.regions.all[i].clone()
         let _ = t.regions.there.remove(i)
-        t.regions.miss(i, 0, t.reach)
+        t.regions.miss(i, 0, t.settled)
         for z in r.from().z..r.end().z { for x in r.from().x..r.end().x { for y in t.reach.lowest..t.reach.highest + 1 { t.regions.ground.forget(bve.voxel.ChunkAt { x, y, z }) } } }
         out.push(move r)
     }
@@ -175,10 +175,10 @@ pub fn Terrain.place(mut t: Terrain, a: Ask, move b: Built, models: [bve.voxel.M
     let is_known = t.regions.known.contains(a.i)
     atlas.renumber(t.palette.join(palette, a.of.file))
     t.regions.ground.lay(move atlas, if a.is_far { 1 } else { 0 }, if is_known { 1 } else { std.u64.MAX })
-    if !is_known { for level in 1..t.reach.levels() + 1 { t.regions.find(a.i, level, t.reach) } }
+    if !is_known { for level in 1..t.levels() + 1 { t.regions.find(a.i, level, t.settled) } }
     t.regions.known.insert(a.i)
     if a.is_far { return .None }
-    t.regions.find(a.i, 0, t.reach)
+    t.regions.find(a.i, 0, t.settled)
     t.know(props, models)
     t.regions.there.insert(a.i, move props)
     .Some(move marks)

@@ -102,7 +102,7 @@ test "whatever is changed stays so, and is drawn so, near and far, and at every 
 /// How many voxels wide what is drawn at a place is, or 0 if nothing is drawn there, or it is drawn twice.
 priv fn drawn_at(t: Terrain, x: i32, z: i32) -> i32 {
     let out: i32 = 0
-    for level in 0..t.reach.levels() + 1 {
+    for level in 0..t.levels() + 1 {
         let p = part_on(bve.voxel.ChunkAt.of(x, 0, z).column(), level)
         let .Some(piece) = t.pieces.lookup(p.spot(-1)) else { continue }
         if piece.is_hidden { continue }
@@ -115,7 +115,7 @@ priv fn drawn_at(t: Terrain, x: i32, z: i32) -> i32 {
 test "ground goes on far away in larger voxels, once everywhere, also while it is made and wherever one goes" {
     let t = plain(Reach { chunks: 1, sight: 2, far: 30, lowest: -1, highest: 0, fills: 3 })
     let (store, scene) = (bve.render.Store.new(), bve.render.Scene.new())
-    assert t.reach.levels() == 4 && t.view() == 1024
+    assert t.levels() == 4 && t.view() == 1024
     go(mut t, mut store, mut scene, 16.0)
     go(mut t, mut store, mut scene, 16.0)
     assert t.made.len() == 13 * 5 && is_drawn_right(t)

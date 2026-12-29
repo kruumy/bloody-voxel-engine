@@ -16,7 +16,8 @@ namespace bve.terrain
     pub sight: i32 = 0
     /// So many chunks to each side are seen from afar, or 0 if none are but those above. Their voxels are larger the farther away they
     /// are, so that to see twice as far costs only a little more: thousands are fine. `Game.fill` has to heed `Column.size` for that. Each
-    /// region is read once to be seen from afar, so the first look at a world of many takes a while.
+    /// region is read once to be seen from afar, so the first look at a world of many takes a while. How many rings there are is settled when
+    /// ground is given: after that a change of `sight` has each of them wider or narrower, and one of `far` waits for other ground.
     pub far: i32 = 0
     /// The lowest and the highest layer of chunks that can have anything in them.
     pub lowest: i32 = -2
@@ -44,6 +45,8 @@ priv struct Kind { file: str, model: Option<bve.voxel.Model>, figure: bve.render
     pub grid: bve.voxel.Grid
     pub palette: bve.voxel.Palette
     pub reach: Reach = Reach {}
+    /// What that was when the ground was given.
+    @bve.inspect.Inspect(skip) settled: Reach = Reach {}
     pub props: Vec<bve.voxel.Prop> = []
     @bve.inspect.Inspect(skip) priv kinds: Vec<Kind> = []
     @bve.inspect.Inspect(skip) priv pieces: Map<Spot, Piece> = Map.new()
@@ -98,7 +101,7 @@ pub fn Terrain.column_count(t: Terrain) -> u64 { t.made.len() }
 /// About how many bytes the ground takes that was made by hand: all of what was given, and of regions what is near or seen from afar.
 pub fn Terrain.map_size(t: Terrain) -> u64 { t.map.size() + t.regions.ground.size() }
 /// How many blocks away ground can be seen.
-pub fn Terrain.view(t: Terrain) -> i32 { t.reach.wide() * size_on(t.reach.levels()) * bve.voxel.CHUNK }
+pub fn Terrain.view(t: Terrain) -> i32 { t.reach.wide() * size_on(t.levels()) * bve.voxel.CHUNK }
 
 /// Starts over with other ground, as large as it may be, to which nothing was done yet. `props` stand on it, and `models` has what they look like, by the files that they name.
 /// `regions` are parts of it that come and go by themselves, for which `Setup.reach` has to say how much there is at once.

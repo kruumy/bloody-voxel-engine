@@ -67,14 +67,14 @@ priv fn Column.of(x: i32, y: i32, z: i32, count: i32) -> Column {
     Column { from: [x - 1, y - 1, z - 1], end: [x + 33, y + count * 32 + 1, z + 33], low: y - 1, cells: Vec.filled((count * 32 + 2).to_u64() * LAYER, AIR) }
 }
 /// The chunks of a column from `lowest` to `highest`, with nothing in them. If its voxels are larger than blocks, `at` is counted in columns
-/// as large as it is, and it goes on below the lowest chunk to where one of its own begins.
+/// as large as it is, and it goes on below the lowest chunk to where one of its own begins. It is at least one voxel high.
 pub fn Column.empty(at: ColumnAt, lowest: i32, highest: i32, size: i32 = 1) -> Column {
     let level = size.to_u32().trailing_zeros().to_i32()
     let low = lowest >> level
     let c = Column.of(at.x * 32, low * 32, at.z * 32, (highest >> level) - low + 1)
     c.size = size
     c.from[1] += 1
-    c.end[1] = c.first(highest * 32 + 32)
+    c.end[1] = std.num.max(c.first(highest * 32 + 32), c.from[1] + 1)
     c
 }
 /// The block that a voxel stands for, along any axis.

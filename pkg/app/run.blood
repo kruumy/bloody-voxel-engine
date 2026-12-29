@@ -12,7 +12,7 @@ pub fn run<G: Game>(move g: G, s: Setup) -> u8 needs { System } {
 priv fn run_with<G: Game>(move g: G, s: Setup, move files: Files, l: Loader) -> u8 needs { System } {
     let trouble = try {
         let r = begin(move g, s, move files)?
-        let _ = run_window(mut r, l, .None, mut NoTools<G> {})?
+        let _ = run_window(mut r, Loader { is_live: true, ..l }, .None, mut NoTools<G> {})?
         return 0
     } catch {
         Trouble { message } => message
@@ -68,7 +68,6 @@ priv fn named_in(text: str) -> Vec<str> {
 /// Runs it until the window is closed, and says whether all was as the script expects, if there is one.
 fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, asked: Option<Script>, mut tools: T) -> bool needs { System } fails { Trouble, bgpu.Error, bve.platform.Error } {
     let s = g.setup.clone()
-    let l = Loader { is_live: true, ..l }
     let is_dev = tools.are_here()
     if is_dev { g.files.hold(s)? }
     let is_scripted = is_dev && asked is .Some(_)

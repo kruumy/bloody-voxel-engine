@@ -99,7 +99,8 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
   `examples/endless` sees 49 km for about what 400 m cost it. `Game.fill` makes these rings too, and has to heed
   `Column.size`, which is how many blocks a voxel of the column is wide: `Column.block` tells which block one stands for, and
   `Column.put_block` leaves out what is too small to be seen. What is made by hand, in one piece or in regions, and what changed is seen
-  from afar by itself. `Look.air` has to be thin enough to see that far.
+  from afar by itself, and no hand-made ground is too thin for that. `Look.air` has to be thin enough to see that far. `Reach.sight` can change
+  while somebody plays, which makes all rings wider or narrower; `Reach.far` only counts once ground is given.
 - **Hand-made worlds of any size**: a world's `.sculpt` can leave parts of itself to other files, with a line such as
   `region data/town.sculpt 512 0 128 128`. The game hands `Sculpture.regions` to `Terrain.set_ground`, and names only the world in
   `Setup.files`. Each region is read and built beside the game before anybody can see it, and is forgotten when nobody is near. With `Reach.far`, all

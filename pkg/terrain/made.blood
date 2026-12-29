@@ -30,6 +30,7 @@ priv fn Terrain.is_to_stay(t: Terrain, at: Plot) -> bool { at.level == 0 && (t.h
 
 /// Starts over with what is in `grid`.
 fn Terrain.begin(mut t: Terrain) {
+    t.settled = t.reach
     t.meshed = Map.new()
     t.dirty = Set.new()
     t.stale = Set.new()
@@ -46,7 +47,7 @@ fn Terrain.begin(mut t: Terrain) {
     t.changes = Changes {}
     if !t.streams() { return }
     let reach = t.reach
-    t.map = bve.voxel.Atlas.of(t.grid, reach.levels()) { at => at.y >= reach.lowest && at.y <= reach.highest }
+    t.map = bve.voxel.Atlas.of(t.grid, reach.levels(), reach.lowest, reach.highest) { _ => true }
     for at in t.grid.chunks().to_vec() { if !t.is_kept(at.column()) || !t.has_layer(at.y) { t.grid.remove_chunk(at) } }
     let _ = t.grid.take_dirty()
     t.falls = t.falls.filter { f => t.has_voxels(bve.voxel.ChunkAt.of(f.at.x.floor().to_i32(), 0, f.at.z.floor().to_i32()).column()) }
@@ -132,7 +133,7 @@ pub fn Terrain.due(mut t: Terrain) -> Vec<Plot> {
         } else { t.stale.insert(at) }
     }
     let each = t.around.len() * t.here.len()
-    while out.len() < most && t.next < each * (t.reach.levels() + 1).to_u64() {
+    while out.len() < most && t.next < each * (t.levels() + 1).to_u64() {
         let (n, level) = (t.next % each, (t.next / each).to_u32())
         let (by, here) = (t.around[n / t.here.len()], part_on(t.here[n % t.here.len()], level).at)
         t.next += 1
