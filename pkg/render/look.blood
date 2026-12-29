@@ -79,7 +79,8 @@ namespace bve.render
     pub outline_color: math.Vec3 = math.Vec3 { x: 0.012, y: 0.010, z: 0.022 }
     /// How much light from behind there is on what has an outline.
     pub rim: f32 = 1.0
-    /// How little can be seen through water, how much of the sky is in it, and how much foam is on it.
+    /// How little can be seen through liquids, how much of the sky is in them, and how much foam is on them. Each liquid can have more or
+    /// less of that: see `bve.voxel.Liquid`.
     pub water_dense: f32 = 0.80
     pub water_mirror: f32 = 0.5
     pub water_foam: f32 = 1.0

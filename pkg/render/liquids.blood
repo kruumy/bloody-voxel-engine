@@ -1,0 +1,117 @@
+/// How liquids look, as far as a shader of the game can have its own say in it: see [[Renderer.take_shader]].
+///
+/// The renderer finds out where a liquid is, what is behind it and what is mirrored in it. `usual_swell`, `usual_foam` and `usual_liquid`
+/// make of that what is seen, for all liquids alike: only the numbers of `bve.voxel.Liquid` tell them apart.
+namespace bve.render
+
+const LIQUIDS: str = "
+const SMALL = 4.0;  // small voxels along each side of a block
+
+// A liquid, and how it is at one place. Of what its material says, `dense`, `mirror` and `foam` have what the look says in them.
+struct Liquid {
+    color: vec3<f32>, dense: f32,
+    foam_color: vec3<f32>, foam: f32,
+    mirror: f32, glow: f32, swell: f32, own: f32, cover: f32,
+    at: vec3<f32>,   // the very place
+    t: f32,          // the time, which goes by as fast as the liquid does
+    way: vec2<f32>,  // of its current, along x and z
+    pace: f32,       // how fast that is: 0 is none, and from 3 on it falls
+    churn: f32,      // how much it is stirred up, from 0 to 1
+    steep: f32,      // how much it slopes, from 0 to 1
+    banks: u32,      // at which of its sides there are any: 1, 2, 4 and 8 are -x, +x, -z and +z
+    is_side: bool,   // whether it is seen from the side, as what falls is
+    is_top: bool,    // whether there is air above it
+};
+// What light does there.
+struct Shine {
+    behind: vec3<f32>, thick: f32, // what is behind it, and how far away from the surface
+    light: vec3<f32>, veil: f32,   // what falls on it, and how much of what is behind is hidden, however thin it is
+    image: vec3<f32>, edge_on: f32, // what it mirrors, and from 0 to 1 how flat the eye looks at it
+    glint: vec3<f32>, tone: f32,   // of the sun, and how bright this small voxel is beside others
+    foam: f32,                     // what `own_foam` said, as strong as the liquid has it
+};
+
+fn hash2(p: vec2<f32>) -> f32 { return hash3(vec3<f32>(p, 7.0)); }
+fn noise2(p: vec2<f32>) -> f32 {
+    let c = floor(p);
+    let f = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), p - c);
+    return mix(mix(hash2(c), hash2(c + vec2<f32>(1.0, 0.0)), f.x), mix(hash2(c + vec2<f32>(0.0, 1.0)), hash2(c + vec2<f32>(1.0, 1.0)), f.x), f.y);
+}
+// Noise that goes along with a current. It starts over again and again, one of two while the other can be seen, or currents that
+// go different ways would tear it apart.
+fn drift(p: vec2<f32>, by: vec2<f32>, t: f32) -> f32 {
+    let a = fract(t);
+    let b = fract(t + 0.5);
+    return mix(noise2(p - by * (a - 0.5) + floor(t) * 3.7), noise2(p - by * (b - 0.5) + floor(t + 0.5) * 5.3 + 17.0), abs(a * 2.0 - 1.0));
+}
+
+// What falls is made of strands of small voxels, each as fast as it likes: how bright one is, and how much of a fleck it has.
+fn strand_of(c: vec2<f32>, m: Liquid) -> vec2<f32> {
+    let run = c.y + m.t * (7.0 + 5.0 * hash2(vec2<f32>(c.x, 2.0))) * SMALL;
+    let wide = noise2(vec2<f32>(c.x * 0.23 + 40.0, run * 0.013));
+    return vec2<f32>(hash2(vec2<f32>(c.x, floor(run / 9.0) + c.x * 31.0)) * 0.6 + wide * 0.4, hash2(vec2<f32>(c.x, floor(run / 3.0))));
+}
+
+fn usual_swell(c: vec2<f32>, m: Liquid) -> f32 {
+    if (m.is_side) { return strand_of(c, m).x - 0.5; }
+    let slow = sin(c.x * 0.31 + m.t * 1.1) + sin(c.y * 0.37 - m.t * 0.9) + sin((c.x + c.y) * 0.21 + m.t * 1.5);
+    let run = drift(c * 0.42, m.way * m.pace * 2.6, m.t * 0.55) - 0.5;
+    let boil = (hash2(c + floor(m.t * 9.0) * 1.7) - 0.5) * m.churn * m.churn;
+    return slow * 0.10 + run * (0.35 + 0.35 * m.pace) + boil * 0.8;
+}
+
+// At banks, where it is stirred up, on crests, and on what runs fast.
+fn usual_foam(c: vec2<f32>, crest: f32, m: Liquid) -> f32 {
+    if (m.is_side) {
+        let strand = strand_of(c, m);
+        let foam = step(0.66, strand.x) * 0.35 + step(0.86 - m.churn * 0.45, strand.y) * 0.6;
+        let top = 1.0 - fract(m.at.y + 0.18);
+        return select(foam, max(foam, 0.85 * step(top + 0.3 * strand.y, 0.30)), m.is_top);
+    }
+    let p = (c + 0.5) - floor((c + 0.5) / SMALL) * SMALL;
+    var near = 9.0;
+    if ((m.banks & 1u) != 0u) { near = min(near, p.x); }
+    if ((m.banks & 2u) != 0u) { near = min(near, SMALL - p.x); }
+    if ((m.banks & 4u) != 0u) { near = min(near, p.y); }
+    if ((m.banks & 8u) != 0u) { near = min(near, SMALL - p.y); }
+    let bank = max(0.0, 0.72 - near * 0.24) * (0.85 + 0.15 * sin(m.t * 1.7 + (c.x + c.y) * 0.25));
+    let much = max(m.cover, max(max(bank, m.churn * 0.74), max(max(crest, 0.0) * 1.1, (m.pace - 1.0) * 0.20 + 0.16)));
+    var n = drift(c * 0.55, m.way * m.pace * 3.4, m.t * 0.55);
+    if (m.steep > 0.0) {
+        // Down a slope it is drawn out into streaks.
+        var sum = 0.0;
+        for (var i = -2; i <= 2; i++) { sum += drift((c + m.way * f32(i) * 1.6) * 0.8, m.way * m.pace * 5.0, m.t * 0.55 + 0.3); }
+        n = mix(n, clamp((sum / 5.0 - 0.5) * 2.0 + 0.5, 0.0, 1.0), min(m.steep * 3.0, 1.0));
+    }
+    n = n * 0.8 + hash2(c + 3.0) * 0.2;
+    return smoothstep(-0.02, 0.10, much - n);
+}
+
+fn usual_liquid(m: Liquid, s: Shine) -> vec3<f32> {
+    // Red is lost first, and in the end only its own color is left.
+    let deep = min(s.thick * m.dense, 60.0);
+    let pure = m.color / max(max(m.color.r, max(m.color.g, m.color.b)), 0.0001);
+    let left = exp(-deep * (1.0 - sqrt(pure) * vec3<f32>(1.0, 1.12, 0.80)) * 1.1) * (1.0 - s.veil);
+    // Where it is thin it is greener.
+    let thin = mix(m.color * vec3<f32>(1.6, 1.75, 0.95), m.color, smoothstep(0.5, 5.0, s.thick));
+    let body = (thin * s.light + m.color * m.glow * w.matter.y) * s.tone;
+    var out = mix(s.behind * left, body, max(1.0 - exp(-deep * 0.42), s.veil));
+    out = mix(out, s.image, clamp((0.05 + 0.95 * s.edge_on) * m.mirror * 1.5, 0.0, 0.92) * (1.0 - s.veil)) + s.glint * m.mirror;
+    return mix(out, m.foam_color * s.light * (0.9 + 0.1 * s.tone), clamp(s.foam, 0.0, 0.94));
+}
+"
+
+/// How many bytes the shader has for each liquid.
+const LIQUID_SIZE: u64 = 64
+/// What it takes for one, as `Style` in it has that.
+fn push_liquid(mut out: Vec<u8>, m: bve.voxel.Material) {
+    let (l, color, foam) = (m.liquid, linear(m.color), linear(m.liquid.foam_color))
+    push_vec(mut out, color.x, color.y, color.z, l.dense)
+    push_vec(mut out, foam.x, foam.y, foam.z, l.foam)
+    push_vec(mut out, l.mirror, l.glow, l.swell, l.own)
+    push_vec(mut out, l.speed, l.cover, 0.0, 0.0)
+}
+priv fn linear(color: u32) -> math.Vec3 {
+    let c = hex(color)
+    math.Vec3.new(c.x.pow(2.2), c.y.pow(2.2), c.z.pow(2.2))
+}

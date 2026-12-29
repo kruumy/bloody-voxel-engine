@@ -80,12 +80,16 @@ fn billow(p: vec3<f32>) -> f32 {
 "
 
 /// What a game can put in place of these with a shader of its own: see [[Renderer.take_shader]].
-const HOOKS: [(str, str); 7] = [
+const HOOKS: [(str, str); 11] = [
     ("fn own_place(", "p: vec3<f32>, is_ground: bool) -> vec3<f32> { return p; }"),
     ("fn own_edge(", "color: vec3<f32>, cell: vec3<f32>, uv: vec2<f32>, n: vec3<f32>, wide: f32, is_ground: bool) -> vec3<f32> { return usual_edge(color, cell, uv, n, wide, is_ground); }"),
     ("fn own_color(", "color: vec3<f32>, cell: vec3<f32>, at: vec3<f32>, is_ground: bool) -> vec3<f32> { return color; }"),
     ("fn own_air(", "way: vec3<f32>) -> vec3<f32> { return usual_air(way); }"),
     ("fn own_sky(", "way: vec3<f32>, is_mirrored: bool) -> vec3<f32> { return usual_sky(way, is_mirrored); }"),
+    ("fn own_swell(", "c: vec2<f32>, m: Liquid) -> f32 { return usual_swell(c, m); }"),
+    ("fn own_tilt(", "tilt: vec3<f32>, m: Liquid) -> vec3<f32> { return tilt; }"),
+    ("fn own_foam(", "c: vec2<f32>, crest: f32, m: Liquid) -> f32 { return usual_foam(c, crest, m); }"),
+    ("fn own_liquid(", "m: Liquid, s: Shine) -> vec3<f32> { return usual_liquid(m, s); }"),
     ("fn own_uv(", "uv: vec2<f32>) -> vec2<f32> { return uv; }"),
     ("fn own_picture(", "color: vec3<f32>, uv: vec2<f32>, pixel: vec2<i32>) -> vec3<f32> { return color; }"),
 ]
@@ -399,30 +403,21 @@ const WATER: str = "
 @group(2) @binding(1) var behind_depth: texture_2d<f32>;
 @group(2) @binding(2) var<storage, read> ripples: array<u32>;
 
-const SMALL = 4.0;  // small voxels along each side of a block
+@group(2) @binding(3) var<storage, read> styles: array<Style>;
+
 const SWELL = 0.22; // how far down the lowest go
 const STEPS = 5.0;  // of so many heights
 
+// What a material says of its liquid.
+struct Style { color: vec3<f32>, dense: f32, foam_color: vec3<f32>, foam: f32, mirror: f32, glow: f32, swell: f32, own: f32, speed: f32, cover: f32 };
 // What a face has in place of its light: see `Face` in `bve.voxel`.
-struct Wet { color: vec3<f32>, way: vec2<f32>, pace: f32, churn: f32, banks: u32, is_top: bool, steep: f32 };
-fn wet_of(look: u32) -> Wet {
+fn liquid_of(look: u32, at: vec3<f32>, is_side: bool) -> Liquid {
+    let s = styles[look >> 16u];
     let turn = f32((look >> 3u) & 15u) / 16.0 * 6.2831853;
-    let color = vec3<f32>(f32(look >> 27u) / 31.0, f32((look >> 21u) & 63u) / 63.0, f32((look >> 16u) & 31u) / 31.0);
-    return Wet(to_linear(color), vec2<f32>(cos(turn), sin(turn)), f32((look >> 7u) & 3u), f32((look >> 9u) & 3u) / 3.0, (look >> 11u) & 15u, (look & 7u) != 0u, 0.0);
-}
-
-fn hash2(p: vec2<f32>) -> f32 { return hash3(vec3<f32>(p, 7.0)); }
-fn noise2(p: vec2<f32>) -> f32 {
-    let c = floor(p);
-    let f = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), p - c);
-    return mix(mix(hash2(c), hash2(c + vec2<f32>(1.0, 0.0)), f.x), mix(hash2(c + vec2<f32>(0.0, 1.0)), hash2(c + vec2<f32>(1.0, 1.0)), f.x), f.y);
-}
-// Noise that goes along with a current. It starts over again and again, one of two while the other can be seen, or currents that
-// go different ways would tear it apart.
-fn drift(p: vec2<f32>, by: vec2<f32>, t: f32) -> f32 {
-    let a = fract(t);
-    let b = fract(t + 0.5);
-    return mix(noise2(p - by * (a - 0.5) + floor(t) * 3.7), noise2(p - by * (b - 0.5) + floor(t + 0.5) * 5.3 + 17.0), abs(a * 2.0 - 1.0));
+    return Liquid(
+        s.color, s.dense * w.water.x, s.foam_color, s.foam * w.water.z, s.mirror * w.water.y, s.glow, s.swell, s.own, s.cover, at, w.eye.w * s.speed,
+        vec2<f32>(cos(turn), sin(turn)), f32((look >> 7u) & 3u), f32((look >> 9u) & 3u) / 3.0, 0.0, (look >> 11u) & 15u, is_side, (look & 7u) != 0u,
+    );
 }
 
 fn ripple(c: vec2<f32>) -> f32 {
@@ -433,34 +428,10 @@ fn ripple(c: vec2<f32>) -> f32 {
 }
 
 // How high a small voxel is, from 0 to 1. `calm` is how much of its waves is left out, as it is too far away for them.
-fn swell(c: vec2<f32>, m: Wet, t: f32, calm: f32) -> f32 {
-    let slow = sin(c.x * 0.31 + t * 1.1) + sin(c.y * 0.37 - t * 0.9) + sin((c.x + c.y) * 0.21 + t * 1.5);
-    let run = drift(c * 0.42, m.way * m.pace * 2.6, t * 0.55) - 0.5;
-    let boil = (hash2(c + floor(t * 9.0) * 1.7) - 0.5) * m.churn * m.churn;
-    let high = 0.55 + (slow * 0.10 + run * (0.35 + 0.35 * m.pace) + boil * 0.8) * (1.0 - calm) + ripple(c) * 1.5;
+fn height(c: vec2<f32>, m: Liquid, calm: f32) -> f32 {
+    if (m.swell <= 0.0) { return 0.6; }
+    let high = 0.55 + (own_swell(c, m) * (1.0 - calm) + ripple(c) * 1.5) * m.swell;
     return clamp(floor(high * STEPS + 0.5) / STEPS, 0.0, 1.0);
-}
-
-// How much foam is on a small voxel: at banks, where it is stirred up, and on what runs fast.
-fn foam_on(c: vec2<f32>, m: Wet, t: f32) -> f32 {
-    let p = (c + 0.5) - floor((c + 0.5) / SMALL) * SMALL;
-    var near = 9.0;
-    if ((m.banks & 1u) != 0u) { near = min(near, p.x); }
-    if ((m.banks & 2u) != 0u) { near = min(near, SMALL - p.x); }
-    if ((m.banks & 4u) != 0u) { near = min(near, p.y); }
-    if ((m.banks & 8u) != 0u) { near = min(near, SMALL - p.y); }
-    let bank = max(0.0, 0.72 - near * 0.24) * (0.85 + 0.15 * sin(t * 1.7 + (c.x + c.y) * 0.25));
-    let crest = max(ripple(c), 0.0) * 1.1;
-    let much = max(max(bank, m.churn * 0.74), max(crest, (m.pace - 1.0) * 0.20 + 0.16));
-    var n = drift(c * 0.55, m.way * m.pace * 3.4, t * 0.55);
-    if (m.steep > 0.0) {
-        // Down a slope it is drawn out into streaks.
-        var sum = 0.0;
-        for (var i = -2; i <= 2; i++) { sum += drift((c + m.way * f32(i) * 1.6) * 0.8, m.way * m.pace * 5.0, t * 0.55 + 0.3); }
-        n = mix(n, clamp((sum / 5.0 - 0.5) * 2.0 + 0.5, 0.0, 1.0), min(m.steep * 3.0, 1.0));
-    }
-    n = n * 0.8 + hash2(c + 3.0) * 0.2;
-    return smoothstep(-0.02, 0.10, much - n) * w.water.z;
 }
 
 // What can be seen in a mirror: the picture where the way back meets something in it, and how much of it that is.
@@ -487,8 +458,8 @@ fn mirrored(from_: vec3<f32>, way: vec3<f32>) -> vec4<f32> {
 @fragment fn fs_water(v: Seen) -> @location(0) vec4<f32> {
     let far = distance(v.at, w.eye.xyz);
     let way = (v.at - w.eye.xyz) / far;
-    let t = w.eye.w;
-    var m = wet_of(v.look.x);
+    let is_side = abs(v.normal.y) < 0.01;
+    var m = liquid_of(v.look.x, v.at, is_side);
     let o = objects[v.instance];
     let calm = smoothstep(26.0, 70.0, far);
     var n = v.normal;    // of what the light falls on
@@ -496,7 +467,6 @@ fn mirrored(from_: vec3<f32>, way: vec3<f32>) -> vec4<f32> {
     var foam = 0.0;
     var tone = 1.0;
     var veil = 0.0;      // how much of what is behind is hidden, however thin it is
-    let is_side = abs(n.y) < 0.01;
     if (n.y > 0.01) {
         // How much it goes up along x and z, if it slopes.
         let rise = -v.normal.xz / v.normal.y;
@@ -506,45 +476,39 @@ fn mirrored(from_: vec3<f32>, way: vec3<f32>) -> vec4<f32> {
         // Through the relief. `down` is how far below the highest the ray is.
         let start = v.at.xz * SMALL;
         var c = floor(start);
-        var high = swell(c, m, t, calm);
+        var high = height(c, m, calm);
         var is_edge = false;
         let slope = max(dot(rise, way.xz) - way.y, 0.02) / SWELL / SMALL;
         let every = 1.0 / max(abs(way.xz), vec2<f32>(0.0001));
         var next = (select(c + 1.0 - start, start - c, way.xz < vec2<f32>(0.0))) * every;
         for (var i = 0; i < 9; i++) {
             let along = min(next.x, next.y);
-            if (1.0 - along * slope <= high || calm >= 1.0) { break; }
+            if (1.0 - along * slope <= high || calm >= 1.0 || m.swell <= 0.0) { break; }
             let is_x = next.x < next.y;
             if (is_x) { c.x += sign(way.x); next.x += every.x; } else { c.y += sign(way.z); next.y += every.y; }
-            high = swell(c, m, t, calm);
+            high = height(c, m, calm);
             if (1.0 - along * slope <= high) {
                 n = select(vec3<f32>(0.0, 0.0, -sign(way.z)), vec3<f32>(-sign(way.x), 0.0, 0.0), is_x);
                 is_edge = true;
                 break;
             }
         }
-        let lean = vec2<f32>(swell(c + vec2<f32>(1.0, 0.0), m, t, calm) - high, swell(c + vec2<f32>(0.0, 1.0), m, t, calm) - high);
+        let lean = vec2<f32>(height(c + vec2<f32>(1.0, 0.0), m, calm) - high, height(c + vec2<f32>(0.0, 1.0), m, calm) - high);
         tilt = normalize(vec3<f32>(-lean.x * 0.42 - rise.x, 1.0, -lean.y * 0.42 - rise.y));
-        foam = foam_on(c, m, t);
+        if (m.foam > 0.0) { foam = own_foam(c, ripple(c) * m.swell, m) * m.foam; }
         tone = 0.86 + 0.28 * high;
         if (is_edge) { tone *= 0.86; foam *= 0.7; }
     } else if (is_side) {
-        // What falls: strands of small voxels, each as fast as it likes.
-        let side = floor(select(v.at.x, v.at.z, abs(n.x) > 0.5) * SMALL);
-        let pace = 7.0 + 5.0 * hash2(vec2<f32>(side, 2.0));
-        let run = (v.at.y + t * pace) * SMALL;
-        let wide = noise2(vec2<f32>(side * 0.23 + 40.0, run * 0.013));
-        let strand = hash2(vec2<f32>(side, floor(run / 9.0) + side * 31.0)) * 0.6 + wide * 0.4;
-        let fleck = hash2(vec2<f32>(side, floor(run / 3.0)));
-        let top = 1.0 - fract(v.at.y + 0.18);
-        tone = 0.62 + 0.75 * strand;
-        foam = step(0.66, strand) * 0.35 + step(0.86 - m.churn * 0.45, fleck) * 0.6;
-        if (m.is_top) { foam = max(foam, 0.85 * step(top + 0.3 * fleck, 0.30)); }
-        foam *= w.water.z;
+        let c = vec2<f32>(floor(select(v.at.x, v.at.z, abs(n.x) > 0.5) * SMALL), v.at.y * SMALL);
+        let much = own_swell(c, m) * m.swell;
+        let fleck = strand_of(c, m).y;
+        tone = 0.995 + 0.75 * much;
+        if (m.foam > 0.0) { foam = own_foam(c, 0.0, m) * m.foam; }
         veil = 0.45;
-        tilt = normalize(n + vec3<f32>(fleck - 0.5, 0.25, strand - 0.5) * 0.35);
+        tilt = normalize(n + vec3<f32>(fleck - 0.5, 0.25, much) * 0.35);
         n = normalize(n + vec3<f32>(0.0, 0.9, 0.0));
     }
+    tilt = own_tilt(tilt, m);
 
     // What is behind it, bent a little, unless that is in front of it.
     let own = far_of(v.clip.z);
@@ -557,36 +521,30 @@ fn mirrored(from_: vec3<f32>, way: vec3<f32>) -> vec4<f32> {
     let thick = min((there - own) * far / own, 60.0);
     var back = textureLoad(behind, pixel, 0).rgb;
 
-    let shine = sunlight(v.at, vec3<f32>(0.0, 1.0, 0.0), far, w.edges.w);
+    let sun = sunlight(v.at, vec3<f32>(0.0, 1.0, 0.0), far, w.edges.w);
     // The sun draws a net on the ground below.
     let bed = v.at + way * thick;
     if (thick < 14.0 && v.normal.y > 0.01) {
         let q = floor(bed.xz * SMALL + bed.y) * 0.34;
-        let net = 1.0 - abs(noise2(q + vec2<f32>(t * 0.50, t * 0.31)) - noise2(q * 1.13 + vec2<f32>(9.0 - t * 0.37, t * 0.44))) * 2.0;
-        back *= 1.0 + smoothstep(0.72, 0.98, net) * 0.85 * shine * exp(-thick * 0.22) * (1.0 - calm);
+        let net = 1.0 - abs(noise2(q + vec2<f32>(m.t * 0.50, m.t * 0.31)) - noise2(q * 1.13 + vec2<f32>(9.0 - m.t * 0.37, m.t * 0.44))) * 2.0;
+        back *= 1.0 + smoothstep(0.72, 0.98, net) * 0.85 * sun * exp(-thick * 0.22) * (1.0 - calm);
     }
-
-    // Red is lost first, and in the end only its own color is left.
-    let pure = m.color / max(m.color.r, max(m.color.g, m.color.b));
-    let left = exp(-thick * w.water.x * (1.0 - sqrt(pure) * vec3<f32>(1.0, 1.12, 0.80)) * 1.1) * (1.0 - veil);
-    // Where it is thin it is greener.
-    let body = lit(mix(m.color * vec3<f32>(1.6, 1.75, 0.95), m.color, smoothstep(0.5, 5.0, thick)), v.at, n, 1.0, far, w.edges.w, o.lights) * tone;
-    let cloud = 1.0 - exp(-thick * w.water.x * 0.42);
-    var out = mix(back * left, body, max(cloud, veil));
 
     // The sky and what stands around in it.
     let to = reflect(way, tilt);
     let up = normalize(vec3<f32>(to.x, abs(to.y) + 0.02, to.z));
-    var image = own_sky(up, true);
-    if (calm < 1.0 || far < 160.0) {
-        let met = mirrored(v.at + vec3<f32>(0.0, 0.02, 0.0), up);
-        image = mix(image, met.rgb, met.a);
+    var image = vec3<f32>(0.0);
+    if (m.mirror > 0.0) {
+        image = own_sky(up, true);
+        if (calm < 1.0 || far < 160.0) {
+            let met = mirrored(v.at + vec3<f32>(0.0, 0.02, 0.0), up);
+            image = mix(image, met.rgb, met.a);
+        }
     }
     let edge_on = pow(1.0 - max(dot(-way, tilt), 0.0), 4.0);
-    out = mix(out, image, clamp((0.05 + 0.95 * edge_on) * w.water.y * 1.5, 0.0, 0.92) * (1.0 - veil));
-    out += w.sun_color.rgb * pow(max(dot(up, w.sun.xyz), 0.0), 90.0) * 1.6 * shine * w.water.y;
-
-    out = mix(out, lit(vec3<f32>(0.80, 0.92, 0.97), v.at, n, 1.0, far, w.edges.w, o.lights) * (0.9 + 0.1 * tone), clamp(foam, 0.0, 0.94));
+    let glint = w.sun_color.rgb * pow(max(dot(up, w.sun.xyz), 0.0), 90.0) * 1.6 * sun;
+    let light = lit(vec3<f32>(1.0), v.at, n, 1.0, far, w.edges.w, o.lights);
+    let out = own_liquid(m, Shine(back, thick, light, veil, image, edge_on, glint, tone, foam));
     return vec4<f32>(hazy(dropped(out, v.at, v.normal, far), v.at, far), 0.0);
 }
 "

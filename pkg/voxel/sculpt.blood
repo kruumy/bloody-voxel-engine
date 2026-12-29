@@ -10,6 +10,8 @@
 /// ball 4 5 4  3 3 3  leaf       // middle and half sizes, which can have fractions
 /// ```
 ///
+/// - `color NAME RRGGBB water [KEY=VALUE ...]` is any liquid, which is water but for what it says: `color lava FF7A1A water dense=8 mirror=0
+///   foam_color=2A0A06 cover=0.45 glow=0.3 speed=0.2 reach=3`. [[Liquid]] has all that it can say.
 /// - Shapes: `box X Y Z W H D MAT`, `ball X Y Z RX RY RZ MAT`, `cone X Y Z R0 R1 H MAT` (from the middle of the bottom, with the
 ///   radius at each end), `line X Y Z X Y Z R MAT`, `island X Y Z RX RZ DEPTH TOP SOIL ROCK` (flat above, ragged below) and
 ///   `hill X Y Z RX RZ H TOP SOIL ROCK` (terraces, each one voxel high).
@@ -420,13 +422,12 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             let what = w.word("a name")?
             let hex = w.word("a color")?
             let color = try { std.num.parse_u64_radix(hex, 16)?.to_u32() } catch { _ => fail w.fault("`$hex` is not a color such as 5DBB3F") }
-            let kind: Kind = .Solid
-            if w.has_more() {
-                let word = w.word("a kind")?
-                let .Some(k) = Kind.of(word) else { fail w.fault("`$word` is not glow, leaf, water or clear") }
-                kind = k
+            let m = Material { color }
+            while w.has_more() {
+                let wrong = m.learn(w.word("a kind")?)
+                if !wrong.is_empty() { fail w.fault(wrong) }
             }
-            let _ = palette.define(what, Material { color, kind })
+            let _ = palette.define(what, m)
         }
         "seed" => s.noise = noise.Noise { seed: w.whole("a number")?.to_u32() },
         "mirror" => s.is_mirrored = w.word("on or off")? == "on",

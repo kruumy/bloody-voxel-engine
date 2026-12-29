@@ -2,7 +2,7 @@
 /// its surface slopes.
 namespace bve.voxel
 
-/// How many voxels a liquid goes on over flat ground, from a spring or from where it fell.
+/// How many voxels a liquid goes on over flat ground at most, from a spring or from where it fell: see [[Liquid.reach]].
 pub const REACH: u32 = 7
 priv const FALL: u32 = REACH + 1
 /// So many ways of a current there are, all around.

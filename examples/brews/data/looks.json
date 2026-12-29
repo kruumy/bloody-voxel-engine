@@ -1,0 +1,6 @@
+{
+  "dusk": {
+    "sun": [-0.45, 0.6, 0.66], "sun_color": [1.15, 0.92, 0.74], "sun_size": 0, "ambient": 0.55, "sky_high": "#1A2147", "sky_low": "#6B5A86", "mist": "#2A2440",
+    "mist_height": -30, "air": 0.0006, "shadow_reach": [40, 80, 140], "stars": 0.4, "bloom": 0.7, "vignette": 0.4, "ground_grain": 0.1
+  }
+}

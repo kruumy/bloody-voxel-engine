@@ -1,0 +1,96 @@
+/// What can be done with the liquids: one is chosen, and poured wherever somebody points.
+namespace brews
+
+/// So many can be poured before the first of them runs dry again.
+priv const MOST: u64 = 12
+
+@derive(Copy, bve.inspect.Inspect) pub struct Spring { pub x: i32, pub y: i32, pub z: i32 }
+
+@derive(bve.inspect.Inspect) pub struct Brews {
+    pub hand: hands.Hand = hands.Hand.new()
+    pub orbit: hands.Orbit
+    /// Which of [[BREWS]] is poured next.
+    pub chosen: u64 = 1
+    pub springs: Vec<Spring> = []
+    clock: f32 = 0.0
+    @bve.inspect.Inspect(skip) look: bve.render.Look = bve.render.Look {}
+}
+const BREWS: [str; 5] = ["water", "lava", "slime", "tar", "silver"]
+
+pub fn Brews.new() -> Brews {
+    let g = Brews { orbit: hands.Orbit.around(math.Vec3.new(25.0, 3.0, 13.0), 0.3, -0.5, 62.0, 16.0, 100.0) }
+    g.orbit.drift = 0.03
+    g
+}
+
+/// Puts a spring of the chosen liquid on top of what is there, also if that is another one.
+fn Brews.pour(mut g: Brews, mut t: bve.terrain.Terrain, eye: math.Vec3, way: math.Vec3) {
+    let .Some(hit) = t.cast(eye, way, 260.0) else { return }
+    let at = eye.add(way.scale(hit.far - 0.01))
+    let s = Spring { x: at.x.floor().to_i32(), y: at.y.floor().to_i32(), z: at.z.floor().to_i32() }
+    while t.at(s.x, s.y, s.z) != bve.voxel.AIR { s.y += 1 }
+    t.set(s.x, s.y, s.z, t.palette.find(BREWS[g.chosen]) ?? bve.voxel.AIR)
+    g.springs.push(s)
+    if g.springs.len() > MOST {
+        let old = g.springs.remove(0) ?? s
+        t.set(old.x, old.y, old.z, bve.voxel.AIR)
+    }
+}
+
+impl bve.app.Game for Brews {
+    fn take(mut g: Brews, mut e: bve.app.Engine, path: str, bytes: [u8]) -> str {
+        let text = std.text.from_utf8_lossy(bytes)
+        if path.ends_with(".json") {
+            let .Some(look) = (try { bve.render.read_looks(text)? } catch { x => return x.text() }).lookup_str("dusk") else { return "there is no look `dusk`" }
+            g.look = look
+            return ""
+        }
+        let p = bve.voxel.Palette.new()
+        let stairs = try { bve.voxel.sculpt(text, mut p)? } catch { x => return x.text() }
+        for name in BREWS { if p.find(name) is .None { return "there is no `$name`" } }
+        g.springs.clear()
+        let bve.voxel.Sculpture { grid, .. } = move stairs
+        e.terrain.set_ground(move grid, move p)
+        ""
+    }
+
+    fn step(mut g: Brews, mut e: bve.app.Engine) {
+        g.clock += bve.app.DT
+        g.hand.step(e.actions, bve.app.DT)
+        g.orbit.step(g.hand, e.actions, bve.app.DT)
+        if g.hand.other { g.chosen = (g.chosen + 1) % BREWS.len() }
+        let c = g.orbit.camera(1.0, e.aspect)
+        if g.hand.clicked { g.pour(mut e.terrain, c.eye, g.hand.ray(c)) }
+        e.terrain.follow(g.orbit.middle)
+    }
+
+    fn draw(g: Brews, e: bve.app.Engine, mut s: bve.render.Scene, between: f32) {
+        s.camera = g.orbit.camera(between, s.aspect())
+        s.look = g.look.with_shadows(hands.room(s.aspect()))
+        // What glows does not light what is around it by itself.
+        let flicker = 1.0 + 0.12 * (g.clock * 3.1).sin() * (g.clock * 1.7).cos()
+        for (at, reach) in [(math.Vec3.new(15.0, 6.0, 18.0), 17.0f32), (math.Vec3.new(15.0, 14.0, 4.0), 11.0)] {
+            s.light(bve.render.Light { at, reach, color: math.Vec3.new(0.9, 0.3, 0.06).scale(flicker) })
+        }
+        hands.note(mut s, "click to pour ${BREWS[g.chosen]}, right click for the next", e.pace)
+    }
+
+    fn orders(g: Brews) -> Vec<str> { ["pour water|lava|slime|tar|silver X Y Z", "turn YAW PITCH FAR [X Y Z]"] }
+    fn tell(mut g: Brews, mut e: bve.app.Engine, o: bve.app.Order) -> str {
+        if o.name == "turn" {
+            g.orbit.yaw = o.number(0, g.orbit.yaw)
+            g.orbit.pitch = o.number(1, g.orbit.pitch)
+            g.orbit.far = o.number(2, g.orbit.far)
+            g.orbit.middle = math.Vec3.new(o.number(3, g.orbit.middle.x), o.number(4, g.orbit.middle.y), o.number(5, g.orbit.middle.z))
+            return ""
+        }
+        for i in 0..BREWS.len() { if BREWS[i] == o.words[0] { g.chosen = i } }
+        g.pour(mut e.terrain, o.vector(0), math.Vec3.NEG_Y)
+        ""
+    }
+    fn facts(g: Brews, e: bve.app.Engine, mut f: bve.app.Facts) {
+        f.number("springs", g.springs.len().to_f32())
+        f.number("falls", e.terrain.falls().len().to_f32())
+    }
+    fn wishes(g: Brews) -> bve.app.Wishes { bve.app.Wishes { quality: bve.render.Quality { lamp_pictures: 0 } } }
+}

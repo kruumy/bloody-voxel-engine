@@ -151,6 +151,13 @@ test "nobody waits for what is only seen from afar, and it does not hold up what
     assert t.left().len() == 4 && t.map_size() > 0 && t.map_size() < size / 2 && t.asks(4).is_empty()
 }
 
+test "a save knows all that a liquid says of itself" {
+    let m = bve.voxel.Material { color: 0xFF7A1A, kind: .Water, liquid: bve.voxel.Liquid { dense: 8.0, foam_color: 0x240805, reach: 3, own: 2.0 } }
+    let (a, b) = (Terrain.new(), Terrain.new())
+    a.set(3, 4, 5, a.palette.define("hot lava", m))
+    assert b.redo(a.saved()) == "" && b.palette.material(b.palette.find("hot lava") ?? 0) == m
+}
+
 test "sight can change while somebody plays, and all is still seen from afar" {
     let reach = Reach { far: 40, fills: 9, ..REGIONS }
     let (whole, parts) = (world(true, reach), world(false, reach))

@@ -1,35 +1,5 @@
-/// What voxels are made of.
+/// The materials that voxels are made of, by number and by name.
 namespace bve.voxel
-
-/// How a material is drawn, and whether bodies stop at it.
-@derive(Copy, Eq, Show) pub enum Kind {
-    Solid,
-    /// Solid, and gives light of its own.
-    Glow,
-    /// Solid, and moves in the wind.
-    Leaf,
-    /// A liquid: bodies go through it, and the light too, and it flows. Its color is what it takes on where it is deep.
-    Water,
-    /// Bodies stop at it, but nothing is to be seen: it stands in for what is drawn otherwise.
-    Clear,
-}
-/// Those that have a word in a `.sculpt` file, which all but `Solid` do.
-priv const KINDS: [(str, Kind); 4] = [("glow", .Glow), ("leaf", .Leaf), ("water", .Water), ("clear", .Clear)]
-pub fn Kind.of(word: str) -> Option<Kind> {
-    for (name, k) in KINDS { if name == word { return .Some(k) } }
-    .None
-}
-pub fn Kind.word(k: Kind) -> str {
-    for (name, own) in KINDS { if own == k { return name.clone() } }
-    ""
-}
-
-/// One color, as each voxel has only one.
-@derive(Copy, Eq) pub struct Material {
-    /// `0xRRGGBB`, in sRGB.
-    pub color: u32
-    pub kind: Kind = .Solid
-}
 
 /// The voxel that is not there.
 pub const AIR: u16 = 0
@@ -65,7 +35,7 @@ pub fn Palette.find(p: Palette, name: str) -> Option<u16> { p.numbers.lookup_str
 pub fn Palette.len(p: Palette) -> u64 { p.materials.len() }
 
 /// The number of a material that needs no name, as those of a model have none.
-fn Palette.adopt(mut p: Palette, m: Material) -> u16 { p.define("${m.color} ${m.kind}", m) }
+fn Palette.adopt(mut p: Palette, m: Material) -> u16 { p.define("${m.color} ${if m.kind is .Solid { "solid" } else { m.words() }}", m) }
 
 /// Takes in all materials of another palette, and gives the numbers that they have here. One that is another here by the same name gets a
 /// name with `by` before it.

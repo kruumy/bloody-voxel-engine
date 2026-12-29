@@ -70,7 +70,7 @@ test "a move stays between those next to it" {
 test "materials of a model become colors of the text, each once" {
     let e = with_text("color a FF0000\nmodel tree data/tree.sculpt\nstamp tree 0 0 0\nstamp tree 5 0 0\n")
     let own = bve.voxel.Palette.new()
-    let (shape, _) = bve.voxel.trace("color bark 8FB08C\ncolor light FFCC00 glow\nbox 0 0 0 1 2 1 bark\nbox 0 2 0 1 1 1 light\n", mut own, [], Set.new())
+    let (shape, _) = bve.voxel.trace("color bark 8FB08C\ncolor light FFCC00 water glow=2 reach=3\nbox 0 0 0 1 2 1 bark\nbox 0 2 0 1 1 1 light\n", mut own, [], Set.new())
     e.shelf.models.all.push(bve.voxel.Model { file: "data/tree.sculpt", shape, palette: own })
     e.show_text()
     e.doc.chosen = [3, 4]
@@ -78,7 +78,7 @@ test "materials of a model become colors of the text, each once" {
     e.rasterize()
     e.show_text()
     assert e.stage.trace.faults.is_empty() && e.stage.count == 6
-    assert e.plan.colors().len() == 3 && e.doc.text().contains("FFCC00 glow") && !e.doc.text().contains("\nstamp")
+    assert e.plan.colors().len() == 3 && e.doc.text().contains("FFCC00 water glow=2 reach=3") && !e.doc.text().contains("\nstamp")
     // All of it is one thing to undo.
     e.undo(true)
     assert !e.doc.is_dirty()

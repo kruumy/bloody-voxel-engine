@@ -181,15 +181,17 @@ pub fn Terrain.redo(mut t: Terrain, text: str) -> str {
 /// A material as a line has it: a region that is not there may be the only one that knows it.
 priv fn described(p: bve.voxel.Palette, voxel: u16) -> str {
     let m = p.material(voxel)
-    "${bve.voxel.hex_of(m.color)} ${if m.kind is .Solid { SOLID } else { m.kind.word() }} ${p.name_of(voxel)}"
+    "${bve.voxel.hex_of(m.color)} ${if m.kind is .Solid { SOLID } else { m.words() }} ${p.name_of(voxel)}"
 }
 priv fn material_in(line: str) -> Option<(str, bve.voxel.Material)> {
     let words = line.split(" ")
     if words.len() < 4 { return .None }
     let color = (std.num.parse_u64_radix(words[1], 16) ?? return .None).to_u32()
-    let kind: bve.voxel.Kind = if words[2] == SOLID { .Solid } else { bve.voxel.Kind.of(words[2]) ?? return .None }
+    let (m, k) = (bve.voxel.Material { color }, 3u64)
+    if words[2] != SOLID && !m.learn(words[2]).is_empty() { return .None }
+    while m.kind is .Water && k + 1 < words.len() && words[k].contains("=") && m.learn(words[k]).is_empty() { k += 1 }
     // Names can have spaces.
-    .Some((std.text.join(words.slice(3, words.len()), " "), bve.voxel.Material { color, kind }))
+    .Some((std.text.join(words.slice(k, words.len()), " "), m))
 }
 priv const SOLID: str = "solid"
 priv const CELLS: i64 = 32768

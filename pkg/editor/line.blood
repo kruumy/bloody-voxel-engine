@@ -29,7 +29,7 @@ priv const COMMANDS: [(str, str); 25] = [
     ("stamp", "Piece:piece|Place:p:x,y,z|?Turns:i:n|?Flip:flip"), ("strew", "Piece:piece|Count:i:n|Middle:P:x,z|Radius:N:x,z|Seed:i:n|?On:m"),
     ("part", "Name:w|Parent:part|Joint:P:x,y,z|?Is:piece"), ("frame", "Frame:i:n"), ("morph", "Frame:i:n"), ("move", "Frame:i:n|Place:P:x,y,z|?Axis:N:x,y,z|?Degrees:N:°"),
     ("loop", "Frames:i:n|?In a second:N:n"), ("snap", "By whole voxels:on"), ("mirror", "Mirrored:on"), ("mark", "Name:w|Place:P:x,y,z|?Values:rest"),
-    ("model", "Name:w|File:w|?Scale:N:x|?Values:rest"), ("color", "Name:w|Color:hex|?Kind:kind"), ("seed", "Seed:i:n"),
+    ("model", "Name:w|File:w|?Scale:N:x|?Values:rest"), ("color", "Name:w|Color:hex|?Kind:kind|?Liquid:rest"), ("seed", "Seed:i:n"),
     ("region", "File:w|Corner:p:x,z|Size:i:w,d"),
 ]
 const SHAPES: [str; 11] = ["box", "ball", "cone", "line", "island", "hill", "bridge", "ramp", "trail", "stream", "copy"]
@@ -94,6 +94,8 @@ fn Line.groups(l: Line) -> Vec<(Group, u64)> {
     for g in move groups_of(l.name()) {
         // What carves has no materials.
         if g.kind is .Material && l.mode() == "carve" { continue }
+        // Only a liquid has more to say than its kind.
+        if g.kind is .Rest && l.name() == "color" && l.word(3) != "water" { continue }
         let n = g.names.len()
         out.push((move g, at))
         at += n
@@ -158,5 +160,6 @@ test "a word is changed, and all else stays as it was" {
     assert l.moded("").text == "  ball 1 2 3   1 1 1  // the mouth\r\n" && l.moded("paint").text == "  paint ball 1 2 3   1 1 1  // the mouth\r\n"
     assert Line.of("stamp tree 1 2 3 // a\n").with(6, "flip").text == "stamp tree 1 2 3 0 flip // a\n"
     assert Line.of("move 4 0 5 0").with(8, "90").text == "move 4 0 5 0 0 1 0 90" && Line.of("stamp a 1 2 3 1 flip\n").cut(5).text == "stamp a 1 2 3\n"
+    assert Line.of("color lava FF7A1A water glow=2 reach=3").groups().len() == 4 && Line.of("color ember FF7A1A glow").groups().len() == 3
     assert Line.of("// only a note").len() == 0 && Line.of("wobble 1 2").groups().is_empty()
 }
