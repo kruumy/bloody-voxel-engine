@@ -117,7 +117,12 @@ pub fn Column.chunk(c: Column, n: u64) -> Chunk {
 /// A number that is another one for almost any other voxels.
 pub fn Column.digest(c: Column) -> u64 {
     let out: u64 = 0x9E37_79B9_7F4A_7C15
-    for x in c.cells { out = std.hash.wymix(out ^ x.to_u64(), 0xD6E8_FEB8_6659_FD93) }
+    // Four at a time, of which there is always a whole number: a layer has 34 by 34.
+    let cells = c.cells.view_of()
+    for i in 0..cells.len() / 4 {
+        let four = cells[i * 4].to_u64() | cells[i * 4 + 1].to_u64() << 16 | cells[i * 4 + 2].to_u64() << 32 | cells[i * 4 + 3].to_u64() << 48
+        out = std.hash.wymix(out ^ four, 0xD6E8_FEB8_6659_FD93)
+    }
     out
 }
 

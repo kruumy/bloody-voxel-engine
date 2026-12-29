@@ -43,6 +43,8 @@ pub struct Grid {
     priv free: Vec<u32>
     /// The chunks whose looks changed.
     priv dirty: Vec<ChunkAt>
+    /// The chunk that was changed last and where it is, for the next voxel is most often in the same.
+    priv last: Option<(ChunkAt, u64)> = .None
 }
 
 /// It is too much to look at voxel by voxel, but one that was dug out or built is seen in how many there are.
@@ -93,8 +95,10 @@ pub fn Grid.chunk_count(g: Grid) -> u64 { g.spots.len() }
 pub fn Grid.chunks(g: Grid) -> [ChunkAt] from { g } { g.spots.keys_view() }
 
 priv fn Grid.spot(mut g: Grid, at: ChunkAt) -> u64 {
-    if g.spots.index_of_opt(at) is .Some(i) { return g.spots.values_view()[i].to_u64() }
-    g.place(at, Chunk.empty())
+    if g.last is .Some((was, n)) && was == at { return n }
+    let n = if g.spots.index_of_opt(at) is .Some(i) { g.spots.values_view()[i].to_u64() } else { g.place(at, Chunk.empty()) }
+    g.last = .Some((at, n))
+    n
 }
 
 priv fn Grid.place(mut g: Grid, at: ChunkAt, move c: Chunk) -> u64 {
@@ -129,9 +133,10 @@ pub fn Grid.pour(mut g: Grid, x: i32, y: i32, z: i32, voxel: u16, wet: Wet) {
     if old == voxel && was.is_shaped_like(wet) { return }
     let (lx, ly, lz) = (x & 31, y & 31, z & 31)
     if lx == 0 || ly == 0 || lz == 0 || lx == 31 || ly == 31 || lz == 31 {
-        for dy in -1i32..2 {
-            for dz in -1i32..2 {
-                for dx in -1i32..2 { g.touch(ChunkAt.of(x + dx, y + dy, z + dz)) }
+        // Only the chunks that it is at the edge of, for to find one takes longer than to put a voxel.
+        for cy in y - 1 >> 5..(y + 1 >> 5) + 1 {
+            for cz in z - 1 >> 5..(z + 1 >> 5) + 1 {
+                for cx in x - 1 >> 5..(x + 1 >> 5) + 1 { g.touch(ChunkAt { x: cx, y: cy, z: cz }) }
             }
         }
     }
@@ -156,6 +161,7 @@ pub fn Grid.place_chunk(mut g: Grid, at: ChunkAt, move c: Chunk) {
 /// Forgets a chunk. Those around it keep their looks.
 pub fn Grid.remove_chunk(mut g: Grid, at: ChunkAt) {
     let .Some(n) = g.spots.remove(at) else { return }
+    g.last = .None
     g.chunks[n.to_u64()] = Chunk { cells: [] }
     g.free.push(n)
 }
@@ -190,10 +196,19 @@ pub fn Grid.each(g: Grid, f: ([i32; 3], u16) -> ()) {
 pub fn Grid.bounds(g: Grid) -> Option<([i32; 3], [i32; 3])> {
     let lo: [i32; 3] = [std.i32.MAX, std.i32.MAX, std.i32.MAX]
     let hi: [i32; 3] = [std.i32.MIN, std.i32.MIN, std.i32.MIN]
-    g.each() { p, _ =>
-        for k in 0..3 {
-            if p[k] < lo[k] { lo[k] = p[k] }
-            if p[k] > hi[k] { hi[k] = p[k] }
+    for at in g.chunks() {
+        let from = [at.x * 32, at.y * 32, at.z * 32]
+        // One that is within what was found already cannot make it larger.
+        if from[0] >= lo[0] && from[1] >= lo[1] && from[2] >= lo[2] && from[0] + 31 <= hi[0] && from[1] + 31 <= hi[1] && from[2] + 31 <= hi[2] { continue }
+        let .Some(c) = g.chunk(at) else { continue }
+        for i in 0..CELLS {
+            if c.cells[i] == AIR { continue }
+            let n = i.to_i32()
+            let p = [from[0] + (n & 31), from[1] + (n >> 10), from[2] + ((n >> 5) & 31)]
+            for k in 0..3 {
+                if p[k] < lo[k] { lo[k] = p[k] }
+                if p[k] > hi[k] { hi[k] = p[k] }
+            }
         }
     }
     if lo[0] > hi[0] { .None } else { .Some((lo, hi)) }
@@ -211,6 +226,16 @@ test "voxels are where they were put, on both sides of the origin" {
     assert g.take_dirty().is_empty()
 }
 
+test "a voxel at an edge changes the looks of the chunks across it, and of no others" {
+    let g = Grid.new()
+    for x in [-40i32, -5, 5, 40] { for y in [-5i32, 5] { g.set(x, y, 5, 1) } }
+    let _ = g.take_dirty()
+    g.set(0, 9, 9, 1)
+    assert g.take_dirty() == [ChunkAt { x: 0, y: 0, z: 0 }, ChunkAt { x: -1, y: 0, z: 0 }]
+    g.set(31, 0, 9, 1)
+    assert g.take_dirty().len() == 4 && g.bounds() == .Some(([-40, -5, 5], [40, 9, 9]))
+}
+
 test "a chunk that goes leaves its room to the next" {
     let g = Grid.new()
     g.set(0, 0, 0, 1)
@@ -219,4 +244,8 @@ test "a chunk that goes leaves its room to the next" {
     assert g.at(0, 0, 0) == AIR && g.at(40, 0, 0) == 2
     g.set(0, 100, 0, 3)
     assert g.at(0, 100, 0) == 3 && g.at(40, 0, 0) == 2 && g.chunks.len() == 2
+    // The one that was changed last can be the one that goes.
+    g.remove_chunk(ChunkAt { x: 0, y: 3, z: 0 })
+    g.set(0, 101, 0, 4)
+    assert g.at(0, 101, 0) == 4 && g.at(0, 100, 0) == AIR
 }

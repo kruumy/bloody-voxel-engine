@@ -311,7 +311,10 @@ fn Editor.save(mut e: Editor, mut d: bve.app.Desk) {
 
 /// Makes the stage anew if the text or what it stamps is another one.
 priv fn Editor.rebuild(mut e: Editor, mut g: bve.app.Engine) {
-    if e.shelf.look(e.doc.path, e.doc.text(), mut g.desk) { e.shown = 0 }
+    if e.shelf.look(e.doc.path, e.doc.text(), mut g.desk) {
+        e.shown = 0
+        e.stage.forget()
+    }
     // A large one is made once the mouse lets go.
     let is_late = !e.gui.drag.is_empty() && e.gui.buttons[0] && e.stage.count > 60000
     if e.shown != e.doc.version && !is_late {
