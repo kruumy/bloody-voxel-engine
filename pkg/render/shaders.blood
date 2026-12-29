@@ -789,13 +789,6 @@ fn color_of(hue: f32) -> vec3<f32> { return clamp(abs(fract(hue + vec3<f32>(0.0,
     let at = v.clip.xy;
     if (any(at < m.clip.xy) || any(at > m.clip.zw)) { discard; }
     let more = bitcast<f32>(m.what.w);
-    if (m.what.z == 0u) {
-        let x = min(u32(v.uv.x * 5.0), 4u);
-        let y = min(u32(v.uv.y * 8.0), 7u);
-        let bits = select(m.what.x >> (x * 8u), m.what.y, x == 4u);
-        if (((bits >> y) & 1u) == 0u) { discard; }
-        return m.color;
-    }
     if (m.what.z == 2u) { return vec4<f32>(m.color.rgb, m.color.a * within(m, at - 0.5)); }
     if (m.what.z == 3u) {
         let way = m.place.zw - m.place.xy;

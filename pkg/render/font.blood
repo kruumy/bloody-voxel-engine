@@ -1,35 +1,5 @@
-/// Letters of 5 by 8 dots.
+/// Flat things over the picture, and the letters and icons among them.
 namespace bve.render
-
-/// From the space to `~`: five columns each, with the top dot in the lowest bit.
-priv const GLYPHS: [u8; 475] = [
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5F, 0x00, 0x00, 0x00, 0x07, 0x00, 0x07, 0x00, 0x14, 0x7F, 0x14, 0x7F, 0x14, 0x24, 0x2A, 0x7F, 0x2A, 0x12,
-    0x23, 0x13, 0x08, 0x64, 0x62, 0x36, 0x49, 0x56, 0x20, 0x50, 0x00, 0x08, 0x07, 0x03, 0x00, 0x00, 0x1C, 0x22, 0x41, 0x00, 0x00, 0x41, 0x22, 0x1C, 0x00,
-    0x2A, 0x1C, 0x7F, 0x1C, 0x2A, 0x08, 0x08, 0x3E, 0x08, 0x08, 0x00, 0x80, 0x70, 0x30, 0x00, 0x08, 0x08, 0x08, 0x08, 0x08, 0x00, 0x00, 0x60, 0x60, 0x00,
-    0x20, 0x10, 0x08, 0x04, 0x02, 0x3E, 0x51, 0x49, 0x45, 0x3E, 0x00, 0x42, 0x7F, 0x40, 0x00, 0x72, 0x49, 0x49, 0x49, 0x46, 0x21, 0x41, 0x49, 0x4D, 0x33,
-    0x18, 0x14, 0x12, 0x7F, 0x10, 0x27, 0x45, 0x45, 0x45, 0x39, 0x3C, 0x4A, 0x49, 0x49, 0x31, 0x41, 0x21, 0x11, 0x09, 0x07, 0x36, 0x49, 0x49, 0x49, 0x36,
-    0x46, 0x49, 0x49, 0x29, 0x1E, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x40, 0x34, 0x00, 0x00, 0x00, 0x08, 0x14, 0x22, 0x41, 0x14, 0x14, 0x14, 0x14, 0x14,
-    0x00, 0x41, 0x22, 0x14, 0x08, 0x02, 0x01, 0x59, 0x09, 0x06, 0x3E, 0x41, 0x5D, 0x59, 0x4E, 0x7C, 0x12, 0x11, 0x12, 0x7C, 0x7F, 0x49, 0x49, 0x49, 0x36,
-    0x3E, 0x41, 0x41, 0x41, 0x22, 0x7F, 0x41, 0x41, 0x41, 0x3E, 0x7F, 0x49, 0x49, 0x49, 0x41, 0x7F, 0x09, 0x09, 0x09, 0x01, 0x3E, 0x41, 0x41, 0x51, 0x73,
-    0x7F, 0x08, 0x08, 0x08, 0x7F, 0x00, 0x41, 0x7F, 0x41, 0x00, 0x20, 0x40, 0x41, 0x3F, 0x01, 0x7F, 0x08, 0x14, 0x22, 0x41, 0x7F, 0x40, 0x40, 0x40, 0x40,
-    0x7F, 0x02, 0x1C, 0x02, 0x7F, 0x7F, 0x04, 0x08, 0x10, 0x7F, 0x3E, 0x41, 0x41, 0x41, 0x3E, 0x7F, 0x09, 0x09, 0x09, 0x06, 0x3E, 0x41, 0x51, 0x21, 0x5E,
-    0x7F, 0x09, 0x19, 0x29, 0x46, 0x26, 0x49, 0x49, 0x49, 0x32, 0x03, 0x01, 0x7F, 0x01, 0x03, 0x3F, 0x40, 0x40, 0x40, 0x3F, 0x1F, 0x20, 0x40, 0x20, 0x1F,
-    0x3F, 0x40, 0x38, 0x40, 0x3F, 0x63, 0x14, 0x08, 0x14, 0x63, 0x03, 0x04, 0x78, 0x04, 0x03, 0x61, 0x59, 0x49, 0x4D, 0x43, 0x00, 0x7F, 0x41, 0x41, 0x41,
-    0x02, 0x04, 0x08, 0x10, 0x20, 0x00, 0x41, 0x41, 0x41, 0x7F, 0x04, 0x02, 0x01, 0x02, 0x04, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00, 0x03, 0x07, 0x08, 0x00,
-    0x20, 0x54, 0x54, 0x78, 0x40, 0x7F, 0x28, 0x44, 0x44, 0x38, 0x38, 0x44, 0x44, 0x44, 0x28, 0x38, 0x44, 0x44, 0x28, 0x7F, 0x38, 0x54, 0x54, 0x54, 0x18,
-    0x00, 0x08, 0x7E, 0x09, 0x02, 0x18, 0xA4, 0xA4, 0x9C, 0x78, 0x7F, 0x08, 0x04, 0x04, 0x78, 0x00, 0x44, 0x7D, 0x40, 0x00, 0x20, 0x40, 0x40, 0x3D, 0x00,
-    0x7F, 0x10, 0x28, 0x44, 0x00, 0x00, 0x41, 0x7F, 0x40, 0x00, 0x7C, 0x04, 0x78, 0x04, 0x78, 0x7C, 0x08, 0x04, 0x04, 0x78, 0x38, 0x44, 0x44, 0x44, 0x38,
-    0xFC, 0x18, 0x24, 0x24, 0x18, 0x18, 0x24, 0x24, 0x18, 0xFC, 0x7C, 0x08, 0x04, 0x04, 0x08, 0x48, 0x54, 0x54, 0x54, 0x24, 0x04, 0x04, 0x3F, 0x44, 0x24,
-    0x3C, 0x40, 0x40, 0x20, 0x7C, 0x1C, 0x20, 0x40, 0x20, 0x1C, 0x3C, 0x40, 0x30, 0x40, 0x3C, 0x44, 0x28, 0x10, 0x28, 0x44, 0x4C, 0x90, 0x90, 0x90, 0x7C,
-    0x44, 0x64, 0x54, 0x4C, 0x44, 0x00, 0x08, 0x36, 0x41, 0x00, 0x00, 0x00, 0x77, 0x00, 0x00, 0x00, 0x41, 0x36, 0x08, 0x00, 0x02, 0x01, 0x02, 0x04, 0x02,
-]
-
-/// The dots of a letter: the first four columns, and the last. What is not ASCII is a box.
-fn glyph(c: u8) -> (u32, u32) {
-    if c < ' ' || c > '~' { return (0x4141_417F, 0x7F) }
-    let at = (c - ' ').to_u64() * 5
-    (GLYPHS[at].to_u32() | GLYPHS[at + 1].to_u32() << 8 | GLYPHS[at + 2].to_u32() << 16 | GLYPHS[at + 3].to_u32() << 24, GLYPHS[at + 4].to_u32())
-}
 
 /// Flat things over the picture: text, icons, lines, and rectangles with round corners. Lengths are in pixels from the upper left.
 pub struct Ui {
@@ -73,22 +43,14 @@ pub fn Ui.hues(mut u: Ui, x: f32, y: f32, w: f32, h: f32, radius: f32 = 0.0) { u
 pub fn Ui.shades(mut u: Ui, x: f32, y: f32, w: f32, h: f32, hue: f32, radius: f32 = 0.0) { u.push(x, y, w, h, math.Vec4 { x: hue, ..WHITE }, [1, 0, HUES, radius.to_bits()]) }
 
 /// The kinds of marks, as the shader knows them.
-priv const DOTS: u32 = 0
 priv const RECT: u32 = 1
 priv const OUTLINE: u32 = 2
 priv const LINE: u32 = 3
 priv const HUES: u32 = 4
 priv const WHITE: math.Vec4 = math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }
 
-/// Writes a line of text. A dot of a letter is `dot` pixels wide, and a letter takes 6 by 8 dots.
-pub fn Ui.text(mut u: Ui, x: f32, y: f32, dot: f32, color: math.Vec4, text: str) {
-    for i in 0..text.len() {
-        let c = text.byte(i)
-        if c == ' ' { continue }
-        let (low, high) = glyph(c)
-        u.push(x + i.to_f32() * dot * 6.0, y, dot * 5.0, dot * 8.0, color, [low, high, DOTS, 0])
-    }
-}
+/// Writes a line of text in the letters of dots. A dot is `dot` pixels wide, and a letter takes 6 by 8 dots.
+pub fn Ui.text(mut u: Ui, x: f32, y: f32, dot: f32, color: math.Vec4, text: str) { u.write(x, y, dot * 8.0, color, text, .Dots) }
 /// The same with a dark edge, to read it over anything.
 pub fn Ui.label(mut u: Ui, x: f32, y: f32, dot: f32, color: math.Vec4, text: str) {
     let dark = math.Vec4 { x: 0.05, y: 0.04, z: 0.08, w: color.w * 0.85 }
@@ -96,7 +58,7 @@ pub fn Ui.label(mut u: Ui, x: f32, y: f32, dot: f32, color: math.Vec4, text: str
     u.text(x, y, dot, color, text)
 }
 /// The same with its middle at `x`.
-pub fn Ui.centered(mut u: Ui, x: f32, y: f32, dot: f32, color: math.Vec4, text: str) { u.label(x - text.len().to_f32() * 6.0 * dot * 0.5, y, dot, color, text) }
+pub fn Ui.centered(mut u: Ui, x: f32, y: f32, dot: f32, color: math.Vec4, text: str) { u.label(x - text_width(dot, text) * 0.5, y, dot, color, text) }
 /// A bar on a dark ground that shows how much there is of something, from 0 to 1. It has joints, as bamboo has.
 pub fn Ui.bar(mut u: Ui, x: f32, y: f32, long: f32, dot: f32, joints: u64, much: f32, color: math.Vec4, ground: math.Vec4) {
     u.rect(x - 2.0 * dot, y - 2.0 * dot, long + 4.0 * dot, 9.0 * dot, ground, 4.0 * dot)
@@ -108,102 +70,74 @@ pub fn Ui.bar(mut u: Ui, x: f32, y: f32, long: f32, dot: f32, joints: u64, much:
 }
 /// The same color, seen through as much.
 pub fn fainter(c: math.Vec4, a: f32) -> math.Vec4 { math.Vec4 { w: c.w * a, ..c } }
-pub fn text_width(dot: f32, text: str) -> f32 { (text.len().to_f32() * 6.0 - 1.0) * dot }
+/// How wide a text in the letters of dots is, without the gap after the last one.
+pub fn text_width(dot: f32, text: str) -> f32 { Face.Dots.width(text, dot * 8.0) - dot }
 
-/// What smooth text is written with.
-@derive(Copy, Eq) pub enum Face { Regular, Bold, Mono }
-/// A letter or an icon: how far it is to the next one in ems, where its sides begin, and the bits that the shader takes.
-@derive(Copy) priv struct Outline { advance: f32, sides: u32, box: u32 }
+/// What text is written with.
+@derive(Copy, Eq) pub enum Face { Regular, Bold, Mono, Dots }
+/// A letter or an icon: how far it is to the next one in ems, and the bits that the shader takes, for which of the [[sides]] are its own
+/// and for the box around it.
+@derive(Copy) struct Outline { advance: f32, sides: u32, box: u32 }
 
-/// All that can be written smoothly. Whoever writes makes one, and keeps it.
-pub struct Letters {
-    priv faces: Vec<Vec<Outline>> = []
-    priv icons: Vec<Outline> = []
-    /// The sides of all outlines, as places of 4 numbers in ems.
-    sides: Vec<f32> = []
-}
-
-pub fn Letters.new() -> Letters {
-    let l = Letters {}
-    for text in [REGULAR, BOLD, MONO] {
-        let face = l.read(text)
-        l.faces.push(move face)
-    }
-    l.icons = l.read(ICONS)
-    l
-}
-
-/// Reads outlines as `fonts/bake.py` writes them.
-priv fn Letters.read(mut l: Letters, text: str) -> Vec<Outline> {
-    let b = std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) ?? []
-    let out: Vec<Outline> = []
-    let at: u64 = 0
-    while at < b.len() {
-        let (advance, contours, first) = (word(b, at).to_f32() / 2048.0, b[at + 2], l.sides.len() / 4)
-        at += 3
-        let (low, high): ([f32; 2], [f32; 2]) = ([8.0, 8.0], [-8.0, -8.0])
-        for _ in 0..contours {
-            let n = b[at].to_u64()
-            for i in 0..n {
-                for end in [i, (i + 1) % n] {
-                    for k in 0..2u64 {
-                        let v = (word(b, at + 1 + end * 4 + k * 2).to_f32() - 8192.0) / 2048.0
-                        l.sides.push(v)
-                        low[k] = low[k].min(v)
-                        high[k] = high[k].max(v)
-                    }
-                }
-            }
-            at += 1 + n * 4
+/// The outline of a letter, or of `?` for one that no face has.
+priv fn Face.outline(f: Face, c: u32) -> Outline {
+    let at: u64 = 31
+    if c >= 32 && c < 127 { at = (c - 32).to_u64() } else {
+        let i: u64 = 95
+        for x in MORE.chars() {
+            if x == c { at = i }
+            i += 1
         }
-        let box: u32 = 0
-        if contours > 0 { for (i, v) in [(0u32, box_part(low[0])), (8, box_part(low[1])), (16, box_part(high[0]) + 1), (24, box_part(high[1]) + 1)] { box |= (v + 32).to_u32() << i } }
-        out.push(Outline { advance, sides: first.to_u32() | (l.sides.len() / 4 - first).to_u32() << 20, box })
     }
-    out
-}
-priv fn word(b: [u8], at: u64) -> u32 { b[at].to_u32() | b[at + 1].to_u32() << 8 }
-/// In whole parts of an em, of which there are 32.
-priv fn box_part(x: f32) -> i32 { (x * 32.0).floor().to_i32() }
-
-priv fn Letters.of(l: Letters, face: Face, c: u32) -> Outline {
-    let all = l.faces[match face { .Regular => 0u64, .Bold => 1, .Mono => 2 }].view_of()
-    if c >= 32 && c < 127 { return all[(c - 32).to_u64()] }
-    let i: u64 = 95
-    for x in MORE.chars() {
-        if x == c { return all[i] }
-        i += 1
-    }
-    all[31]
+    OUTLINES[at + LETTERS * match f { .Regular => 0u64, .Bold => 1, .Mono => 2, .Dots => 3 }]
 }
 /// How wide a text is.
-pub fn Letters.width(l: Letters, text: str, size: f32, face: Face = .Regular) -> f32 {
+pub fn Face.width(f: Face, text: str, size: f32) -> f32 {
     let w: f32 = 0.0
-    for c in text.chars() { w += l.of(face, c).advance }
+    for c in text.chars() { w += f.outline(c).advance }
     w * size
 }
 
-/// Writes smooth letters with an em of `size` pixels, and answers where the next one would be. `y` is the top of the line, which is as
-/// high as an em.
-pub fn Ui.write(mut u: Ui, l: Letters, x: f32, y: f32, size: f32, color: math.Vec4, text: str, face: Face = .Regular) -> f32 {
+/// Writes a line of text with an em of `size` pixels. `y` is the top of the line, which is as high as an em.
+pub fn Ui.write(mut u: Ui, x: f32, y: f32, size: f32, color: math.Vec4, text: str, face: Face = .Regular) {
     let at = x
     for c in text.chars() {
-        let o = l.of(face, c)
+        let o = face.outline(c)
         if o.box != 0 && at + size > u.clip[0] && at < u.clip[2] { u.push(at, y, size, 0.0, color, [o.sides, 0, OUTLINE, o.box]) }
         at += o.advance * size
     }
-    at
 }
 /// Draws an icon in a square of `size` pixels.
-pub fn Ui.icon(mut u: Ui, l: Letters, x: f32, y: f32, size: f32, color: math.Vec4, icon: Icon) {
-    let o = l.icons[icon.i.to_u64()]
+pub fn Ui.icon(mut u: Ui, x: f32, y: f32, size: f32, color: math.Vec4, icon: Icon) {
+    let o = OUTLINES[icon.i.to_u64()]
     u.push(x, y, size, 0.0, color, [o.sides, 0, OUTLINE, o.box])
 }
 
-test "smooth letters have widths of their own" {
-    let l = Letters.new()
-    assert l.width("iii", 10.0) < l.width("mmm", 10.0) && (l.width("ii", 10.0, .Mono) - l.width("mm", 10.0, .Mono)).abs() < 0.01
+/// The sides of all outlines for the shader, as places of 4 numbers in ems, from the corners that `fonts/bake.py` writes.
+fn sides() -> Vec<f32> {
+    let b = std.enc.base64_decode_vec(std.bytes.of_str(CORNERS), .Standard) ?? []
+    let out: Vec<f32> = []
+    let at: u64 = 0
+    while at < b.len() {
+        let n = b[at].to_u64()
+        for i in 0..n { for end in [i, (i + 1) % n] { for k in 0..2u64 {
+            let place = at + 1 + end * 4 + k * 2
+            out.push(((b[place].to_u32() | b[place + 1].to_u32() << 8).to_f32() - 8192.0) / 2048.0)
+        } } }
+        at += 1 + n * 4
+    }
+    out
+}
+
+test "letters have widths of their own, but for those of one width" {
+    assert Face.Regular.width("iii", 10.0) < Face.Regular.width("mmm", 10.0) && Face.Mono.width("ii", 10.0) == Face.Mono.width("mm", 10.0)
+    assert text_width(2.0, "ab") == 22.0 && text_width(2.0, "é") == 10.0
     let u = Ui.new()
-    let end = u.write(l, 5.0, 0.0, 16.0, WHITE, "a b…")
-    assert u.count() == 3 && (end - 5.0 - l.width("a b…", 16.0)).abs() < 0.01
+    u.write(5.0, 0.0, 16.0, WHITE, "a b…")
+    assert u.count() == 3
+}
+
+test "every side belongs to an outline" {
+    let last = OUTLINES[OUTLINES.len() - 1].sides
+    assert OUTLINES.len() > LETTERS * 4 && sides().len() == ((last & 0xFFFFF) + (last >> 20)).to_u64() * 4
 }
