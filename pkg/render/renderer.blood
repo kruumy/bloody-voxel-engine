@@ -641,7 +641,7 @@ priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec
     push_vec(mut out, l.saturation, l.vignette, l.flash, l.rush)
     push_vec(mut out, l.shine, l.glow, l.grain, l.ground_grain)
     push_vec(mut out, l.edge_light, l.edge_dark, l.rim, l.shadow_squares)
-    push_vec(mut out, l.ground_edge_light, l.ground_edge_dark, l.edge_width, 0.0)
+    push_vec(mut out, l.ground_edge_light, l.ground_edge_dark, l.edge_width, l.outline_ground)
     push_vec(mut out, l.outline_color.x, l.outline_color.y, l.outline_color.z, l.outline_width)
     push_vec(mut out, l.wind.x, l.wind.y, l.wind.z, r.quality.lamp_sizes().0.to_f32())
     push_vec(mut out, l.water_dense, l.water_mirror, l.water_foam, if r.quality.mirrors { 1.0 } else { 0.0 })

@@ -77,6 +77,8 @@ namespace bve.render
     pub outline: f32 = 0.9
     pub outline_width: f32 = 1.0
     pub outline_color: math.Vec3 = math.Vec3 { x: 0.012, y: 0.010, z: 0.022 }
+    /// How much of a line there is, from 0 to 1, where the ground ends well in front of what is behind it.
+    pub outline_ground: f32 = 0.0
     /// How much light from behind there is on what has an outline.
     pub rim: f32 = 1.0
     /// How little can be seen through liquids, how much of the sky is in them, and how much foam is on them. Each liquid can have more or
@@ -98,7 +100,7 @@ namespace bve.render
 }
 
 /// What a look has, by name, and how many numbers each is.
-priv const PARTS: [(str, u64); 50] = [
+priv const PARTS: [(str, u64); 51] = [
     ("sun", 3), ("sun_color", 3), ("ambient", 1), ("sky_high", 3), ("sky_low", 3), ("mist", 3), ("mist_height", 1), ("air", 1),
     ("shadow_reach", 3), ("wind", 3), ("exposure", 1), ("saturation", 1), ("vignette", 1), ("bloom", 1), ("bloom_width", 1),
     ("bloom_from", 1), ("bloom_full", 1), ("shine", 1), ("glow", 1), ("grain", 1), ("ground_grain", 1), ("edge_light", 1), ("edge_dark", 1),
@@ -106,7 +108,7 @@ priv const PARTS: [(str, u64); 50] = [
     ("flash", 1), ("rush", 1), ("own", 4), ("loose", 1), ("shadow_squares", 1),
     ("moon", 3), ("moon_color", 3), ("moon_phase", 1), ("twilight", 3), ("stars", 1), ("stars_turn", 1), ("sun_size", 1), ("moon_size", 1),
     ("stars_pole", 3), ("stars_river", 1), ("stars_fall", 1),
-    ("ground_edge_light", 1), ("ground_edge_dark", 1), ("edge_width", 1), ("outline_width", 1),
+    ("ground_edge_light", 1), ("ground_edge_dark", 1), ("edge_width", 1), ("outline_width", 1), ("outline_ground", 1),
 ]
 /// Whether a part is light, of which twice as much is twice as bright.
 priv fn is_light(part: u64) -> bool { (part >= 1 && part <= 5) || part == 36 || part == 38 || part == 39 }
@@ -123,7 +125,7 @@ priv fn Look.part(l: Look, i: u64) -> math.Vec4 {
         29 => one(l.fringe), 30 => one(l.flash), 31 => one(l.rush), 32 => l.own, 33 => one(l.loose), 34 => one(l.shadow_squares),
         35 => three(l.moon), 36 => three(l.moon_color), 37 => one(l.moon_phase), 38 => three(l.twilight), 39 => one(l.stars), 40 => one(l.stars_turn),
         41 => one(l.sun_size), 42 => one(l.moon_size), 43 => three(l.stars_pole), 44 => one(l.stars_river), 45 => one(l.stars_fall),
-        46 => one(l.ground_edge_light), 47 => one(l.ground_edge_dark), 48 => one(l.edge_width), _ => one(l.outline_width),
+        46 => one(l.ground_edge_light), 47 => one(l.ground_edge_dark), 48 => one(l.edge_width), 49 => one(l.outline_width), _ => one(l.outline_ground),
     }
 }
 priv fn Look.set_part(mut l: Look, i: u64, v: math.Vec4) {
@@ -138,7 +140,7 @@ priv fn Look.set_part(mut l: Look, i: u64, v: math.Vec4) {
         35 => l.moon = first_three(v), 36 => l.moon_color = first_three(v), 37 => l.moon_phase = v.x, 38 => l.twilight = first_three(v), 39 => l.stars = v.x,
         40 => l.stars_turn = v.x, 41 => l.sun_size = v.x, 42 => l.moon_size = v.x, 43 => l.stars_pole = first_three(v), 44 => l.stars_river = v.x,
         45 => l.stars_fall = v.x, 46 => l.ground_edge_light = v.x, 47 => l.ground_edge_dark = v.x, 48 => l.edge_width = v.x,
-        _ => l.outline_width = v.x,
+        49 => l.outline_width = v.x, _ => l.outline_ground = v.x,
     }
 }
 

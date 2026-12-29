@@ -131,7 +131,7 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
   `own_sky`, `own_swell`, `own_tilt`, `own_foam`, `own_liquid`, `own_uv` and `own_picture`.
 - **Lines**: the edges of voxels are `Look.edge_light`, `edge_dark` and `edge_width`, with `ground_edge_light` and `ground_edge_dark` for
   the ground, and `own_edge` draws others. What has a `Paint.outline` gets a line around it, as `Look.outline`, `outline_width` and
-  `outline_color` say.
+  `outline_color` say. The ground has one with `Look.outline_ground`, and `Scene.has_outlines` leaves out those of what is drawn from then on.
 - **The sky** has a sun, and also a moon, stars and twilight if the look says so. `own_air` is another light of the air, which all that
   is far away fades into, and `own_sky` another sky, also in water. It can use what the engine has, such as `sky_moon` and `sky_stars`.
 - **Days** go by only if a game wants that: a `bve.render.Almanac` says how the sun, the moon and the stars go and how many hours there
