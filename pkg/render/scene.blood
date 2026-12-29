@@ -333,11 +333,10 @@ pub fn Scene.sight(s: Scene) -> Sight {
 /// Whether a ball can be in the picture: to be asked before working out much about something small.
 pub fn Sight.sees(v: Sight, middle: math.Vec3, radius: f32) -> bool { v.sees_all || v.view.holds(middle, radius) }
 /// Whether a piece of the ground matters to it: there is no need to put others into the scene.
-pub fn Sight.has(v: Sight, m: Mesh, at: math.Vec3) -> bool { v.reaches(at.sub(m.pivot).add(m.middle), m.radius) }
+pub fn Sight.has(v: Sight, m: Mesh, at: math.Vec3) -> bool { v.reaches(at.sub(m.pivot).add(m.middle), m.radius + v.loose) }
 /// The same for one that is turned or of another size.
-pub fn Sight.has_moved(v: Sight, m: Mesh, at: math.Transform) -> bool { v.reaches(at.transform_point3(m.middle.sub(m.pivot)), m.radius * size_of(at)) }
+pub fn Sight.has_moved(v: Sight, m: Mesh, at: math.Transform) -> bool { v.reaches(at.transform_point3(m.middle.sub(m.pivot)), m.radius * size_of(at) + v.loose) }
 priv fn Sight.reaches(v: Sight, middle: math.Vec3, radius: f32) -> bool {
-    let radius = radius + v.loose
     if v.view.holds(middle, radius) { return true }
     for i in 0..3u64 { if v.shaded[i].holds(middle, radius + SOFT) { return true } }
     for l in v.lamps { if l.at.distance_sq(middle) < (l.reach + radius) * (l.reach + radius) { return true } }

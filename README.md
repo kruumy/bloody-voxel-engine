@@ -89,6 +89,13 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
 
 - **Forgetting who is gone**: `@derive(bve.ecs.World)` on the struct with its `Entities` and pools writes `tidy`, which takes those
   that are doomed out of every pool, also out of one that is added later. Pools inside of other structs it does not see.
+- **Large worlds**: `Setup.reach` says how much of the ground is there at once, and `Terrain.follow` around whom, which can be several
+  places. All ground is made the same way, by hand or not: what `Terrain.set_ground` was given, then what `Game.fill` adds, then what
+  changed since. So it can all be changed with `Terrain.set`, near or far, and is forgotten once nobody is near, but for the changes.
+  `Reach.kept` is how much around the origin never goes. The game gives `Terrain.saved` to its save, and `Terrain.redo` takes it back;
+  `Terrain.saved_column` has one column, to send it to somebody.
+- **How new ground arrives** is up to `Game.arrive`, which moves, turns, scales or tints a chunk while it comes, for `Reach.arrival`
+  seconds. `bve.terrain.slide` has it come up from below, as it does without that, and `bve.terrain.grow` has it grow.
 - **Liquids**: a material of the kind `water` in a `.sculpt` file is a spring wherever it is put, and `stream` digs a bed for it.
   `Terrain.pool` tells how deep a place is in it and where its current goes, `Terrain.splash` makes waves, and `Terrain.falls` has
   where it lands, for mist and sound. What a column has from the start goes in with `Column.pour`.

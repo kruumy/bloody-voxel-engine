@@ -11,3 +11,12 @@
 +0 !tell hour 17.8
 +120 !shot dusk
 +0 !expect above > 0
+// What is changed stays so, whether anybody is near or not.
++0 !tell go 0 60 0
++60 !put 4 70 4 8 70 8 bone
++0 !tell go 3000 60 0
++60 !expect voxel:6,70,6 = air
++0 !put 0 75 0 3 75 3 bone
++0 !tell go 0 60 0
++60 !expect voxel:6,70,6 = bone
++0 !expect voxel:1,75,1 = bone
