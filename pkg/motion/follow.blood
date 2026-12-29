@@ -28,7 +28,8 @@ namespace bve.motion
     pub before: bve.render.Camera = bve.render.Camera { eye: math.Vec3.ZERO, way: math.Vec3.NEG_Z }
     /// What it looks at.
     pub focus: math.Vec3 = math.Vec3.ZERO
-    priv clear: f32 = 9.0
+    /// How much of the way to its place is free.
+    priv clear: f32 = 1.0
     priv shake: f32 = 0.0
     priv kick: Spring = Spring {}
     priv clock: f32 = 0.0
@@ -67,30 +68,45 @@ pub fn Follow.lean_to(e: Follow, below: f32, edge: f32 = 0.15) -> f32 {
     (pitch + e.pitch).max(0.0)
 }
 
-/// How far it can stand back when it looks that way.
-priv fn Follow.room(e: Follow, way: math.Vec3, t: bve.terrain.Terrain) -> f32 {
-    let room = e.far
-    for (dx, dy) in [(0.0f32, 0.0f32), (e.margin, 0.0), (-e.margin, 0.0), (0.0, e.margin)] {
-        let side = way_of(e.yaw + 1.5707964).scale(dx).add(math.Vec3.new(0.0, dy, 0.0))
-        if t.cast(e.focus.add(side), way.neg(), e.far + e.margin + 0.05) is .Some(h) { room = room.min((h.far - e.margin).max(e.nearest)) }
-    }
-    room
+/// What it looks at, or as near to that as it gets from `whom` without going into a wall. It is never below `whom`: on
+/// a stair it would hop from step to step.
+priv fn Follow.open_focus(e: Follow, whom: math.Vec3, t: bve.terrain.Terrain) -> math.Vec3 {
+    let off = math.Vec3.new(e.focus.x, e.focus.y.max(whom.y), e.focus.z).sub(whom)
+    let far = off.length()
+    if far < 0.001 { return whom }
+    let way = off.scale(1.0 / far)
+    whom.add(if t.cast(whom, way, far + e.margin) is .Some(h) { way.scale((h.far - e.margin).max(0.0)) } else { off })
 }
 
-/// Goes after `to`, by these rates along each axis: see [[ease]].
-pub fn Follow.step(mut e: Follow, to: math.Vec3, rates: math.Vec3, t: bve.terrain.Terrain, dt: f32) {
+/// How much of the way between these it can go.
+priv fn Follow.room(e: Follow, from: math.Vec3, place: math.Vec3, t: bve.terrain.Terrain) -> f32 {
+    let far = place.distance(from).max(0.01)
+    let way = place.sub(from).scale(1.0 / far)
+    let room = far
+    for (dx, dy) in [(0.0f32, 0.0f32), (e.margin, 0.0), (-e.margin, 0.0), (0.0, e.margin)] {
+        let side = way_of(e.yaw + 1.5707964).scale(dx).add(math.Vec3.new(0.0, dy, 0.0))
+        if t.cast(from.add(side), way, far + e.margin + 0.05) is .Some(h) { room = room.min((h.far - e.margin).max(e.nearest)) }
+    }
+    room / far
+}
+
+/// Goes after `to`, by these rates along each axis: see [[ease]]. `whom` is what it keeps in sight, and has to be in the open.
+/// What it looks at comes late, and may be in the ground for a while when somebody runs uphill.
+pub fn Follow.step(mut e: Follow, whom: math.Vec3, to: math.Vec3, rates: math.Vec3, t: bve.terrain.Terrain, dt: f32) {
     e.clock += dt
     if e.is_new { e.focus = to }
     e.focus = math.Vec3.new(ease(e.focus.x, to.x, rates.x, dt), ease(e.focus.y, to.y, rates.y, dt), ease(e.focus.z, to.z, rates.z, dt))
     e.kick.step(0.0, 3.0, 0.5, dt)
     let way = look_of(e.yaw, (e.pitch - e.lean).max(e.lowest))
+    let place = e.focus.sub(way.scale(e.far - e.kick.at))
     // What is in between pushes it nearer at once, and lets it out again slowly.
-    let room = e.room(way, t)
+    let from = e.open_focus(whom, t)
+    let room = e.room(from, place, t)
     e.clear = if e.is_new { room } else { ease(e.clear, room, if room < e.clear { 26.0 } else { 3.0 }, dt) }
     e.shake = (e.shake - dt * 2.2).max(0.0)
     let jitter = math.Vec3.new((e.clock * 71.0).sin(), (e.clock * 83.0).sin(), (e.clock * 67.0).sin()).scale(e.shake * e.shake * 0.35)
     e.before = e.now
-    e.now = bve.render.Camera { eye: e.focus.sub(way.scale(e.clear - e.kick.at)).add(jitter), way, angle: e.angle }
+    e.now = bve.render.Camera { eye: from.lerp(place, e.clear).add(jitter), way, angle: e.angle }
     if e.is_new { e.before = e.now }
     e.is_new = false
 }
@@ -107,11 +123,50 @@ test "the camera follows, but not into a wall" {
     for y in 0i32..8 { for x in -8i32..8 { t.set(x, y, 5, 1) } }
     let e = Follow {}
     e.jump_to(0.0, 0.0)
-    e.step(math.Vec3.new(0.5, 2.0, 0.5), math.Vec3.splat(9.0), t, 0.01)
+    let at = math.Vec3.new(0.5, 2.0, 0.5)
+    e.step(at, at, math.Vec3.splat(9.0), t, 0.01)
     // Nine behind it would be past the wall.
     assert e.now.eye.z < 5.0 && e.now.eye.z > 4.0
     e.turn(-1.0, 0.0, 0.5)
     assert e.yaw > 1.5 && e.since_look == 0.0
+}
+
+/// A stair that goes up by a block for each, and a roof so high above it.
+priv fn stair(roof: i32) -> bve.terrain.Terrain {
+    let t = bve.terrain.Terrain.new()
+    let _ = t.palette.define("stone", bve.voxel.Material { color: 0x808080 })
+    for i in -12i32..30 { for x in -3i32..4 { for y in [i - 1, i, i + roof] { t.set(x, y, -i, 1) } } }
+    t
+}
+/// Follows somebody who runs up there, and looks a little ahead. Answers where their head is.
+priv fn Follow.climb(mut e: Follow, i: i32, t: bve.terrain.Terrain) -> math.Vec3 {
+    let far = i.to_f32() * 0.0875
+    let head = math.Vec3.new(0.5, far + 1.85, 1.0 - far)
+    e.step(head, head.add(math.Vec3.new(0.0, 0.0, -0.7)), math.Vec3.new(13.0, 7.0, 13.0), t, 1.0 / 120.0)
+    head
+}
+
+test "the camera stays back when it follows somebody up a stair" {
+    let (t, e) = (stair(40), Follow {})
+    let was_inside = false
+    for i in 0i32..240 {
+        let head = e.climb(i, t)
+        was_inside = was_inside || t.palette.is_solid(t.voxel_at(e.focus))
+        assert e.now.eye.distance(head) > 8.0
+    }
+    assert was_inside
+}
+
+test "the camera does not hop from step to step under a roof" {
+    let (t, e) = (stair(6), Follow {})
+    let was: f32 = 0.0
+    for i in 0i32..240 {
+        let head = e.climb(i, t)
+        let up = e.now.eye.y - head.y
+        // The roof holds it in, once it has come to that.
+        if i > 100 { assert (up - was).abs() < 0.05 && e.now.eye.distance(head) < 8.0 }
+        was = up
+    }
 }
 
 test "a camera that leans has what is below in the picture, just above its edge" {
@@ -120,7 +175,7 @@ test "a camera that leans has what is below in the picture, just above its edge"
     for below in [12.0f32, 25.0, 70.0] {
         e.jump_to(0.4)
         e.lean = e.lean_to(below, 0.1)
-        e.step(math.Vec3.ZERO, math.Vec3.ONE, t, 0.01)
+        e.step(math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ONE, t, 0.01)
         let .Some(p) = e.now.project(math.Vec3.new(0.0, -below, 0.0), 1000.0, 1000.0) else { assert false }
         let under = ((p.y / 500.0 - 1.0) * (e.angle * 0.5).tan()).atan()
         assert (under - e.angle * 0.5 + 0.1).abs() < 0.001 && (p.x - 500.0).abs() < 0.1
