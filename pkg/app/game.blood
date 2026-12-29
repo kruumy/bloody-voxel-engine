@@ -63,6 +63,11 @@ fn advance<G: Game>(mut g: Running<G>, mut c: Cost) needs { std.tasks.Tasks, std
 }
 priv fn tend<G: Game>(g: G, mut t: bve.terrain.Terrain) needs { std.tasks.Tasks } {
     t.flow(DT)
+    while t.is_beginning() { make(g, mut t) }
+    make(g, mut t)
+}
+/// Makes some of the ground, and meshes what changed.
+priv fn make<G: Game>(g: G, mut t: bve.terrain.Terrain) needs { std.tasks.Tasks } {
     let due = t.due()
     let columns = std.tasks.par_map_dynamic(due, 1, |at: bve.voxel.ColumnAt| -> bve.voxel.Column {
         let column = t.column(at)

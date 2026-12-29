@@ -104,9 +104,13 @@ priv fn Terrain.forget(mut t: Terrain, c: bve.voxel.ColumnAt, is_all: bool) {
 
 /// The columns to be made next, the nearest first and a few at once, for the game to fill. Then they go to [[Terrain.tend]].
 pub fn Terrain.due(mut t: Terrain) -> Vec<bve.voxel.ColumnAt> {
-    // Those that are kept are all there before anything else happens.
-    let out = std.mem.replace(mut t.first, [])
-    let most = out.len() + t.reach.fills
+    if t.is_beginning() {
+        let left = t.first.slice(std.num.min(FIRST, t.first.len()), t.first.len())
+        let out = t.first.slice(0, t.first.len() - left.len())
+        t.first = move left
+        return out
+    }
+    let (out, most): (Vec<bve.voxel.ColumnAt>, u64) = ([], t.reach.fills)
     for at in std.mem.replace(mut t.stale, Set.new()).items_view() {
         if !t.made.contains(at) { continue }
         if out.len() < most { out.push(at) } else { t.stale.insert(at) }
@@ -120,6 +124,10 @@ pub fn Terrain.due(mut t: Terrain) -> Vec<bve.voxel.ColumnAt> {
     }
     out
 }
+/// Whether there are still columns to be made that are there from the first. Whoever runs the game goes on until there are none.
+pub fn Terrain.is_beginning(t: Terrain) -> bool { !t.first.is_empty() }
+/// So many of them are made at once: enough for all cores, and not so many that they take much memory.
+priv const FIRST: u64 = 32
 /// One of them, with what the game gave as ground.
 pub fn Terrain.column(t: Terrain, at: bve.voxel.ColumnAt) -> bve.voxel.Column {
     let c = bve.voxel.Column.empty(at, t.reach.lowest, t.reach.highest)

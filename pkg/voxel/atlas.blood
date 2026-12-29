@@ -9,9 +9,9 @@ priv fn Chunk.stored(c: Chunk) -> Stored {
     let (kinds, numbers): (Vec<(u16, Wet)>, Map<u64, u64>) = ([], Map.new())
     let each: Vec<u16> = Vec.with_capacity(CELLS)
     // Most are like the one before.
-    let (last, n) = (std.u64.MAX, 0u64)
+    let (last, n, is_dry) = (std.u64.MAX, 0u64, c.wet.is_empty())
     for i in 0..CELLS {
-        let wet = c.wet_at(i)
+        let wet = if is_dry { Wet {} } else { Wet { bits: c.wet[i] } }
         let kind = c.cells[i].to_u64() << 32 | wet.bits.to_u64()
         if kind != last {
             last = kind
