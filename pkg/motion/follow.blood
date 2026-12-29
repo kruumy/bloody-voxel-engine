@@ -68,13 +68,14 @@ pub fn Follow.lean_to(e: Follow, below: f32, edge: f32 = 0.15) -> f32 {
     (pitch + e.pitch).max(0.0)
 }
 
-/// What it looks at, or as near to that as it gets from `whom` without going into a wall.
+/// What it looks at, or as near to that as it gets from `whom` without going into a wall. It is never below `whom`: on
+/// a stair it would hop from step to step.
 priv fn Follow.open_focus(e: Follow, whom: math.Vec3, t: bve.terrain.Terrain) -> math.Vec3 {
-    let off = e.focus.sub(whom)
+    let off = math.Vec3.new(e.focus.x, e.focus.y.max(whom.y), e.focus.z).sub(whom)
     let far = off.length()
     if far < 0.001 { return whom }
     let way = off.scale(1.0 / far)
-    if t.cast(whom, way, far + e.margin) is .Some(h) { whom.add(way.scale((h.far - e.margin).max(0.0))) } else { e.focus }
+    whom.add(if t.cast(whom, way, far + e.margin) is .Some(h) { way.scale((h.far - e.margin).max(0.0)) } else { off })
 }
 
 /// How much of the way between these it can go.
@@ -130,20 +131,42 @@ test "the camera follows, but not into a wall" {
     assert e.yaw > 1.5 && e.since_look == 0.0
 }
 
-test "the camera stays back when it follows somebody up a stair" {
+/// A stair that goes up by a block for each, and a roof so high above it.
+priv fn stair(roof: i32) -> bve.terrain.Terrain {
     let t = bve.terrain.Terrain.new()
     let _ = t.palette.define("stone", bve.voxel.Material { color: 0x808080 })
-    for i in 0i32..30 { for x in -3i32..4 { for y in 0i32..i + 1 { t.set(x, y, -i, 1) } } }
-    let e = Follow {}
+    for i in -12i32..30 { for x in -3i32..4 { for y in [i - 1, i, i + roof] { t.set(x, y, -i, 1) } } }
+    t
+}
+/// Follows somebody who runs up there, and looks a little ahead. Answers where their head is.
+priv fn Follow.climb(mut e: Follow, i: i32, t: bve.terrain.Terrain) -> math.Vec3 {
+    let far = i.to_f32() * 0.0875
+    let head = math.Vec3.new(0.5, far + 1.85, 1.0 - far)
+    e.step(head, head.add(math.Vec3.new(0.0, 0.0, -0.7)), math.Vec3.new(13.0, 7.0, 13.0), t, 1.0 / 120.0)
+    head
+}
+
+test "the camera stays back when it follows somebody up a stair" {
+    let (t, e) = (stair(40), Follow {})
     let was_inside = false
-    for i in 0..240 {
-        let far = i.to_f32() * 0.1
-        let head = math.Vec3.new(0.5, far + 2.0, 0.5 - far)
-        e.step(head, head, math.Vec3.new(13.0, 7.0, 13.0), t, 0.01)
+    for i in 0i32..240 {
+        let head = e.climb(i, t)
         was_inside = was_inside || t.palette.is_solid(t.voxel_at(e.focus))
         assert e.now.eye.distance(head) > 8.0
     }
     assert was_inside
+}
+
+test "the camera does not hop from step to step under a roof" {
+    let (t, e) = (stair(6), Follow {})
+    let was: f32 = 0.0
+    for i in 0i32..240 {
+        let head = e.climb(i, t)
+        let up = e.now.eye.y - head.y
+        // The roof holds it in, once it has come to that.
+        if i > 100 { assert (up - was).abs() < 0.05 && e.now.eye.distance(head) < 8.0 }
+        was = up
+    }
 }
 
 test "a camera that leans has what is below in the picture, just above its edge" {
