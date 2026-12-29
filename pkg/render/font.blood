@@ -7,6 +7,8 @@ pub struct Ui {
     pub clip: [f32; 4] = ALL
     priv bytes: Vec<u8> = []
     priv marks: u32 = 0
+    /// The pictures, one after another: what [[Ui.picture]] writes before each, and then its dots, row by row.
+    priv dots: Vec<u8> = []
 }
 priv const ALL: [f32; 4] = [-1.0e6, -1.0e6, 1.0e6, 1.0e6]
 
@@ -16,11 +18,22 @@ pub fn Ui.count(u: Ui) -> u64 { u.marks.to_u64() }
 pub fn Ui.clear(mut u: Ui) {
     u.bytes.clear()
     u.marks = 0
+    u.dots.clear()
     u.clip = ALL
 }
 /// Puts all of another over it.
 pub fn Ui.add(mut u: Ui, over: Ui) {
+    let (from, before) = (u.bytes.len(), (u.dots.len() / 4).to_u32())
     for b in over.bytes { u.bytes.push(b) }
+    for b in over.dots { u.dots.push(b) }
+    // Its pictures begin farther on now.
+    if before > 0 && !over.dots.is_empty() { for i in 0..over.marks.to_u64() {
+        let what = from + i * MARK_SIZE + 48
+        if u.bytes[what + 8].to_u32() != PICTURE { continue }
+        let first: u32 = before
+        for k in 0..4u64 { first += u.bytes[what + k].to_u32() << (k * 8).to_u32() }
+        for k in 0..4u64 { u.bytes[what + k] = (first >> (k * 8).to_u32() & 255).to_u8() }
+    } }
     u.marks += over.marks
 }
 
@@ -47,14 +60,14 @@ priv const RECT: u32 = 1
 priv const OUTLINE: u32 = 2
 priv const LINE: u32 = 3
 priv const HUES: u32 = 4
+priv const PICTURE: u32 = 5
 priv const WHITE: math.Vec4 = math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }
 
 /// Writes a line of text in the letters of dots. A dot is `dot` pixels wide, and a letter takes 6 by 8 dots.
 pub fn Ui.text(mut u: Ui, x: f32, y: f32, dot: f32, color: math.Vec4, text: str) { u.write(x, y, dot * 8.0, color, text, .Dots) }
-/// The same with a dark edge, to read it over anything.
+/// The same with a dark line around it, as wide as a dot, to read it over anything.
 pub fn Ui.label(mut u: Ui, x: f32, y: f32, dot: f32, color: math.Vec4, text: str) {
-    let dark = math.Vec4 { x: 0.05, y: 0.04, z: 0.08, w: color.w * 0.85 }
-    for (dx, dy) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (1.0, 1.0)] { u.text(x + dx * dot * 0.8, y + dy * dot * 0.8, dot, dark, text) }
+    u.write(x, y, dot * 8.0, math.Vec4 { x: 0.09, y: 0.05, z: 0.07, w: color.w }, text, .Dots, dot)
     u.text(x, y, dot, color, text)
 }
 /// The same with its middle at `x`.
@@ -68,6 +81,42 @@ pub fn Ui.bar(mut u: Ui, x: f32, y: f32, long: f32, dot: f32, joints: u64, much:
         if part > 0.0 { u.rect(x + i.to_f32() * joint, y, (joint - dot) * part, 5.0 * dot, color, 1.5 * dot) }
     }
 }
+/// Where a picture of dots hangs: its corner, and how large its dots are.
+/// Dots that are less than nothing wide have it seen in a mirror.
+@derive(Copy) pub struct Easel {
+    pub x: f32
+    pub y: f32
+    pub wide: f32
+    pub tall: f32
+    /// How far each row is to the right of the one above.
+    pub lean: f32 = 0.0
+    /// How far its middle hangs down, and its ends up, and how far its right end is down and its left end up.
+    pub sag: f32 = 0.0
+    pub tilt: f32 = 0.0
+    /// How many pixels to the right and down it throws its shadow on what is behind it.
+    pub drop: f32 = 0.0
+}
+pub fn Easel.square(x: f32, y: f32, dot: f32) -> Easel { Easel { x, y, wide: dot, tall: dot } }
+/// The same, from another dot on.
+pub fn Easel.from(e: Easel, i: f32, j: f32) -> Easel { Easel { x: e.x + i * e.wide + j * e.lean, y: e.y + j * e.tall, ..e } }
+/// The same in a mirror that stands in the middle of so many dots.
+pub fn Easel.mirrored(e: Easel, across: f32) -> Easel { Easel { x: e.x + across * e.wide, wide: -e.wide, ..e } }
+
+/// Draws a picture of so many dots in a row and so many rows. `paint` tells the color of each from its column and its row, and where that
+/// is clear there is nothing. The line around it all is `rim` pixels wide, and has the color `ink`.
+///
+/// It is one mark, however many dots it has.
+pub fn Ui.picture(mut u: Ui, e: Easel, columns: u64, rows: u64, rim: f32, ink: math.Vec4, paint: (u64, u64) -> math.Vec4) {
+    if columns == 0 || rows == 0 || e.wide == 0.0 || e.tall <= 0.0 { return }
+    let first = (u.dots.len() / 4).to_u32()
+    for x in [columns.to_u32() | rows.to_u32() << 16, e.lean.to_bits(), e.sag.to_bits(), e.tilt.to_bits(), e.drop.to_bits()] { u.dots.push_u32_le(x) }
+    for j in 0..rows { for i in 0..columns {
+        let c = paint(i, j)
+        for part in [c.x, c.y, c.z, c.w] { u.dots.push((part.clamp(0.0, 1.0) * 255.0 + 0.5).to_u8()) }
+    } }
+    u.push(e.x, e.y, e.wide, e.tall, ink, [first, 0, PICTURE, rim.to_bits()])
+}
+
 /// The same color, seen through as much.
 pub fn fainter(c: math.Vec4, a: f32) -> math.Vec4 { math.Vec4 { w: c.w * a, ..c } }
 /// How wide a text in the letters of dots is, without the gap after the last one.
@@ -98,12 +147,13 @@ pub fn Face.width(f: Face, text: str, size: f32) -> f32 {
     w * size
 }
 
-/// Writes a line of text with an em of `size` pixels. `y` is the top of the line, which is as high as an em.
-pub fn Ui.write(mut u: Ui, x: f32, y: f32, size: f32, color: math.Vec4, text: str, face: Face = .Regular) {
+/// Writes a line of text with an em of `size` pixels. `y` is the top of the line, which is as high as an em. Its letters are fatter by
+/// `rim` pixels to all sides, as is needed under others.
+pub fn Ui.write(mut u: Ui, x: f32, y: f32, size: f32, color: math.Vec4, text: str, face: Face = .Regular, rim: f32 = 0.0) {
     let at = x
     for c in text.chars() {
         let o = face.outline(c)
-        if o.box != 0 && at + size > u.clip[0] && at < u.clip[2] { u.push(at, y, size, 0.0, color, [o.sides, 0, OUTLINE, o.box]) }
+        if o.box != 0 && at + size > u.clip[0] && at < u.clip[2] { u.push(at, y, size, 0.0, color, [o.sides, rim.to_bits(), OUTLINE, o.box]) }
         at += o.advance * size
     }
 }
@@ -135,6 +185,17 @@ test "letters have widths of their own, but for those of one width" {
     let u = Ui.new()
     u.write(5.0, 0.0, 16.0, WHITE, "a b…")
     assert u.count() == 3
+}
+
+test "a picture is one mark, and is still itself after it was put over others" {
+    let (under, over) = (Ui.new(), Ui.new())
+    under.picture(Easel.square(0.0, 0.0, 2.0), 3, 2, 1.0, WHITE) { _, _ => WHITE }
+    over.rect(0.0, 0.0, 1.0, 1.0, WHITE)
+    over.picture(Easel.square(0.0, 0.0, 2.0), 1, 1, 1.0, WHITE) { _, _ => WHITE }
+    under.add(over)
+    assert under.count() == 3 && under.dots.len() == (5 + 6 + 5 + 1) * 4
+    // Where the last one begins, and that a rectangle keeps what it has there.
+    assert under.bytes[2 * MARK_SIZE + 48] == 11 && under.bytes[MARK_SIZE + 48] == 0
 }
 
 test "every side belongs to an outline" {

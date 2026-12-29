@@ -716,6 +716,8 @@ struct Mark { place: vec4<f32>, color: vec4<f32>, clip: vec4<f32>, what: vec4<u3
 @group(0) @binding(1) var<uniform> size: vec4<f32>;
 // The sides of the outlines of letters, in ems.
 @group(0) @binding(2) var<storage, read> sides: array<vec4<f32>>;
+// Pictures: how many dots are in a row and how many rows there are, how they lean, sag, tilt and how far they throw their shadow, and then the color of each dot.
+@group(0) @binding(3) var<storage, read> dots: array<u32>;
 struct Seen { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) @interpolate(flat) i: u32 };
 @vertex fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) i: u32) -> Seen {
     let m = marks[i];
@@ -729,11 +731,19 @@ struct Seen { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32>, @l
         high += soft;
     } else if (m.what.z == 2u) {
         let box = (vec4<f32>((vec4<u32>(m.what.w) >> vec4<u32>(0u, 8u, 16u, 24u)) & vec4<u32>(255u)) - 32.0) / 32.0;
-        low = m.place.xy + box.xy * m.place.z - 1.0;
-        high = m.place.xy + box.zw * m.place.z + 1.0;
+        let rim = bitcast<f32>(m.what.y) + 1.0;
+        low = m.place.xy + box.xy * m.place.z - rim;
+        high = m.place.xy + box.zw * m.place.z + rim;
     } else if (m.what.z == 3u) {
         low = min(m.place.xy, m.place.zw) - more - 1.0;
         high = max(m.place.xy, m.place.zw) + more + 1.0;
+    } else if (m.what.z == 5u) {
+        let much = vec2<f32>(vec2<u32>(dots[m.what.x] & 0xFFFFu, dots[m.what.x] >> 16u));
+        let bent = bitcast<vec3<f32>>(vec3<u32>(dots[m.what.x + 1u], dots[m.what.x + 2u], dots[m.what.x + 3u]));
+        let end = m.place.xy + m.place.zw * much;
+        let loose = vec2<f32>(abs(bent.x) * much.y, abs(bent.y) + abs(bent.z)) + more + 1.0 + bitcast<f32>(dots[m.what.x + 4u]);
+        low = min(m.place.xy, end) - loose;
+        high = max(m.place.xy, end) + loose;
     }
     let p = mix(low, high, c) / size.xy;
     var out: Seen;
@@ -759,13 +769,57 @@ fn within(m: Mark, corner: vec2<f32>) -> f32 {
     }
     return min(abs(all), 1.0);
 }
+// The dot of a picture at a place, which is clear where there is none. All of a column hangs down by as many whole pixels.
+fn dot_at(m: Mark, at: vec2<f32>) -> vec4<f32> {
+    let first = m.what.x;
+    let much = vec2<f32>(vec2<u32>(dots[first] & 0xFFFFu, dots[first] >> 16u));
+    let bent = bitcast<vec3<f32>>(vec3<u32>(dots[first + 1u], dots[first + 2u], dots[first + 3u]));
+    let to = at - m.place.xy;
+    let u = (floor(to.x / m.place.z) + 0.5) / much.x * 2.0 - 1.0;
+    let j = floor((to.y - round(bent.y * (1.0 - 2.0 * u * u) + bent.z * u)) / m.place.w);
+    let i = floor((to.x - bent.x * j) / m.place.z);
+    if (i < 0.0 || j < 0.0 || i >= much.x || j >= much.y) { return vec4<f32>(0.0); }
+    return unpack4x8unorm(dots[first + 5u + u32(j) * u32(much.x) + u32(i)]);
+}
+// Whether a place is within the line around a picture. No dot is stepped over, however small they are.
+fn is_rim(m: Mark, at: vec2<f32>) -> bool {
+    let step = max(min(abs(m.place.z), m.place.w), 1.0);
+    for (var far = bitcast<f32>(m.what.w); far > 0.0; far -= step) {
+        if (dot_at(m, at + vec2<f32>(far, 0.0)).a + dot_at(m, at - vec2<f32>(far, 0.0)).a + dot_at(m, at + vec2<f32>(0.0, far)).a + dot_at(m, at - vec2<f32>(0.0, far)).a > 0.0) { return true; }
+    }
+    return false;
+}
+// What there is of a picture at a place: a dot, the line around it, or the shadow of both.
+fn picture_at(m: Mark, at: vec2<f32>) -> vec4<f32> {
+    let own = dot_at(m, at);
+    if (own.a > 0.0) { return own; }
+    if (is_rim(m, at)) { return m.color; }
+    let back = at - bitcast<f32>(dots[m.what.x + 4u]);
+    if (any(back != at) && (dot_at(m, back).a > 0.0 || is_rim(m, back))) { return vec4<f32>(0.03, 0.02, 0.06, 0.42); }
+    return vec4<f32>(0.0);
+}
 fn color_of(hue: f32) -> vec3<f32> { return clamp(abs(fract(hue + vec3<f32>(0.0, 2.0, 1.0) / 3.0) * 6.0 - 3.0) - 1.0, vec3<f32>(0.0), vec3<f32>(1.0)); }
 @fragment fn fs(v: Seen) -> @location(0) vec4<f32> {
     let m = marks[v.i];
     let at = v.clip.xy;
     if (any(at < m.clip.xy) || any(at > m.clip.zw)) { discard; }
     let more = bitcast<f32>(m.what.w);
-    if (m.what.z == 2u) { return vec4<f32>(m.color.rgb, m.color.a * within(m, at - 0.5)); }
+    if (m.what.z == 2u) {
+        let rim = bitcast<f32>(m.what.y);
+        var much = within(m, at - 0.5);
+        if (rim > 0.0) { for (var i = 0; i < 9; i++) { much = max(much, within(m, at - 0.5 + rim * vec2<f32>(f32(i % 3 - 1), f32(i / 3 - 1)))); } }
+        return vec4<f32>(m.color.rgb, m.color.a * much);
+    }
+    if (m.what.z == 5u) {
+        // Four looks into each pixel keep dots even that are no whole number of pixels wide. Others stay as sharp as they are.
+        var all = vec4<f32>(0.0);
+        for (var i = 0; i < 4; i++) {
+            let c = picture_at(m, at + vec2<f32>(f32(i % 2), f32(i / 2)) * 0.5 - 0.25);
+            all += vec4<f32>(c.rgb * c.a, c.a);
+        }
+        if (all.a == 0.0) { discard; }
+        return vec4<f32>(all.rgb / all.a, all.a * 0.25);
+    }
     if (m.what.z == 3u) {
         let way = m.place.zw - m.place.xy;
         let t = clamp(dot(at - m.place.xy, way) / max(dot(way, way), 0.0001), 0.0, 1.0);
