@@ -140,13 +140,15 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
 - **The graphics API** is the best that the system has: Vulkan on Windows and Linux, and Metal on macOS. `Setup.graphics` names another
   one, such as `.Some(.Dx12)`, which is used wherever it is there. To try one without a change, set `WGPU_BACKEND` to `vulkan`, `dx12`,
   `metal` or `gl`. On Windows, an old GPU that cannot start with `vulkan` may do so if `WGPU_VULKAN_SWAPCHAIN_KIND` is `native`.
-- **What it wishes for** it says each frame with `bve.app.Wishes`: the mouse, fullscreen, v-sync, quality, and shaking.
+- **What it wishes for** it says each frame with `bve.app.Wishes`: the mouse, fullscreen, v-sync, quality, how many pictures a second at
+  most, a `Meter` of how fast it runs, and shaking.
 - **Saving**: a game gives its text to `Engine.save` once. If the file cannot be written, the engine tells the player, keeps the text,
   and tries again until it can. `Game.load` gets it back the next time.
 - **Actions**: a `bve.input.Action` is a constant with a name and its controls. `Setup.actions` lists them all, and the game asks for one
   with that constant: `e.actions.is_pressed(JUMP)`.
 - **Its menu** is a `bve.ui.Menu`, which it gives rows, and which says what was chosen. `Actions.button` has the name of whatever an
-  action is bound to, for hints.
+  action is bound to, for hints. A row can have a note (`Row.noted`), and `bve.ui.ask` makes a button that asks in a box before it is chosen.
+  `Menu.side` moves it out of the way, so that a change to the picture can be seen at once.
 
 | File | What it is | Described in |
 |---|---|---|

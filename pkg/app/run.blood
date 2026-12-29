@@ -105,6 +105,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, asked: Option<
     let (last, late): (u64, f64) = (std.sys.Clock.now(), 0.0)
     let notice_until: u64 = if notice.is_empty() { 0 } else { last + 12000000000 }
     let pace: f64 = 0.016
+    let (tape, next): (Tape, u64) = (Tape {}, 0)
     let wants: Vec<Want> = []
     let (frames, slowest, all): (u64, f64, Cost) = (0, 0.0, Cost {})
     let began = last
@@ -148,6 +149,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, asked: Option<
         last = now
         pace += (passed - pace) * 0.05
         if frames > FIRST_FRAMES { slowest = slowest.max(passed) }
+        tape.take(passed.to_f32())
 
         let cost = Cost {}
         let goes = tools.begin(mut hands.devices, passed, length)
@@ -193,6 +195,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, asked: Option<
         show(mut g, mut tools, mut scene, (late / length).to_f32())
         cost.scene = lap(mut since)
         r.load(device, mut g.engine.meshes)
+        tape.show(mut scene.ui, wishes.meter, scene.width, scene.height, wishes.quality.scale)
 
         if is_dev {
             tools.show(mut g, mut scene, "${(1.0 / pace).round().to_u64()} fps  ${r.shown.seen}/${r.shown.things} things  step $step${left_out(r, g.engine)}")
@@ -220,11 +223,23 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, asked: Option<
         if frames > FIRST_FRAMES { all = all.add(cost) }
         frame.present(surface, device)
         frames += 1
+        if wishes.most_pictures > 0 {
+            // From when the last one was due, so that what one is late by the next one makes up for.
+            next = std.num.max(next + 1000000000 / wishes.most_pictures.to_u64(), last)
+            wait_until(next)
+        }
     }
     let seconds = (std.sys.Clock.now() - began).to_f64() / 1000000000.0
     let wrong = saves.keep(mut g.engine, std.u64.MAX)
     if !wrong.is_empty() { bve.platform.tell(s.title, wrong) }
     !is_scripted || script.finish(step, "$step steps and $frames frames by ${adapter.get_info().backend.text()} in ${short(seconds.to_f32())} s, the slowest of ${short((slowest * 1000.0).to_f32())} ms; on average one took, in ms: ${all.over(frames.saturating_sub(FIRST_FRAMES + 1)).to_text()}")
+}
+
+/// Sleeps for most of the way, as nobody wakes up quite in time, and watches the clock for the rest.
+priv fn wait_until(time: u64) needs { std.sys.Clock } {
+    let left = time.saturating_sub(std.sys.Clock.now())
+    if left > 1000000 { std.sys.Clock.sleep(std.time.nanos(left - 1000000)) }
+    while std.sys.Clock.now() < time {}
 }
 
 /// What there was no room for, if anything.

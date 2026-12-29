@@ -47,6 +47,8 @@ priv struct Kind { file: str, model: Option<bve.voxel.Model>, figure: bve.render
     pub reach: Reach = Reach {}
     /// What that was when the ground was given.
     @bve.inspect.Inspect(skip) settled: Reach = Reach {}
+    /// `Reach.wide` as it was when [[Terrain.follow]] last looked.
+    @bve.inspect.Inspect(skip) wide: i32 = 0
     pub props: Vec<bve.voxel.Prop> = []
     @bve.inspect.Inspect(skip) priv kinds: Vec<Kind> = []
     @bve.inspect.Inspect(skip) priv pieces: Map<Spot, Piece> = Map.new()

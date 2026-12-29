@@ -108,6 +108,10 @@ priv fn show_ground<G: Game>(g: G, mut e: Engine, mut s: bve.render.Scene) { e.t
     pub is_full: bool = false
     pub is_synced: bool = true
     pub quality: bve.render.Quality = bve.render.Quality {}
+    /// How many pictures there are in a second at most, or 0 for as many as there can be.
+    pub most_pictures: u32 = 0
+    /// What is shown in the lower right of how fast it runs.
+    pub meter: Meter = .Off
     pub is_over: bool = false
     /// Whether it stays when somebody closes the window, and asks first: see `Desk.is_closing`.
     pub stays: bool = false

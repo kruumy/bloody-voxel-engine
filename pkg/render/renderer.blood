@@ -87,6 +87,15 @@ priv fn Grown.fit(mut r: Grown, d: bgpu.Device, size: u64, keeps: bool) -> bool 
     true
 }
 
+/// What becomes of the steps along edges.
+@derive(Copy, Eq, bve.inspect.Inspect) pub enum Edges {
+    Smooth,
+    /// They stay.
+    Plain,
+    /// Every pixel of the world is a square of one color, for a picture of few of them: see [[Quality.scale]].
+    Squares,
+}
+
 /// How exact the picture is, which costs time.
 @derive(Copy, Eq, bve.inspect.Inspect) pub struct Quality {
     /// How many pixels each of the three pictures of the sun is wide. Fewer make softer shadows. If those are made of squares, this is
@@ -100,8 +109,12 @@ priv fn Grown.fit(mut r: Grown, d: bgpu.Device, size: u64, keeps: bool) -> bool 
     /// shadows, and with 0 all do. All of them have to fit into one picture of 8192 by 8192 pixels: there is room for 256 that are 512
     /// wide, and for all if they are 256 wide or less.
     pub lamp_pictures: u32 = 32
-    /// How many pixels the world is drawn with for one of the picture, each way. What is flat is always as sharp as the screen.
+    /// How many pixels the world is drawn with for one of the picture, each way. What is flat is always as sharp as the screen. More than
+    /// 1 smooths all that is small, up to 2, and as far as the GPU has pictures that large.
     pub scale: f32 = 1.0
+    pub edges: Edges = .Smooth
+    /// Whether liquids mirror what stands around them, and not only the sky.
+    pub mirrors: bool = true
 }
 
 /// How wide the pictures of lamps are, and how many there can be.
@@ -198,7 +211,8 @@ pub struct Renderer {
     priv bright_pipeline: bgpu.RenderPipeline
     priv down_pipeline: bgpu.RenderPipeline
     priv up_pipeline: bgpu.RenderPipeline
-    priv smooth_pipeline: bgpu.RenderPipeline
+    /// One for each of [[Edges]].
+    priv last_pipelines: [bgpu.RenderPipeline; 3]
     priv flat_pipeline: bgpu.RenderPipeline
     priv targets: Targets
     priv width: u32
@@ -299,6 +313,8 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
         fragment: .Some(.{ module: behind_module, entry_point: "fs", targets: [.Some(.{ format: LIGHT })] }), depth_stencil: .Some(over_all()),
     )
     let smooth_sampler = d.create_sampler(mag_filter: .Linear, min_filter: .Linear)
+    let last_code = "$COVER$SMOOTH"
+    let (drawn_width, drawn_height) = quality.drawn(width, height)
     Renderer {
         faces, objects, corners: if has_corners(d) { .Some(new_corners(d)) } else { .None },
         draws: if has_corners(d) && d.features().contains(bgpu_types.Features.INDIRECT_FIRST_INSTANCE) { .Some(new_grown(d, "draws", 4096 * DRAW_SIZE, bgpu_types.BufferUsages.INDIRECT)) } else { .None }, world, marks, marks_size, dots, sides, world_layout, world_group: world_group(d, world_layout, world, faces, objects),
@@ -307,8 +323,8 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
         bright_pipeline: cover(d, "bright", "$COMMON$COVER$BRIGHT", "fs", [.Some(world_layout), .Some(picture_layout)], LIGHT, .None),
         down_pipeline: cover(d, "down", bloom_code, "fs_down", [.Some(picture_layout)], LIGHT, .None),
         up_pipeline: cover(d, "up", bloom_code, "fs_up", [.Some(picture_layout)], LIGHT, .Some(.{ color: share, alpha: share })),
-        smooth_pipeline: cover(d, "smooth", "$COVER$SMOOTH", "fs", [.Some(picture_layout)], format, .None),
-        targets: make_targets(d, scaled(width, quality), scaled(height, quality), picture_layout, tone_layout, water_layout, ripples, liquids, smooth_sampler), width, height, quality, watch: Watch.new(d),
+        last_pipelines: [cover(d, "smooth", last_code, "fs", [.Some(picture_layout)], format, .None), cover(d, "plain", last_code, "fs_plain", [.Some(picture_layout)], format, .None), cover(d, "squares", last_code, "fs_squares", [.Some(picture_layout)], format, .None)],
+        targets: make_targets(d, drawn_width, drawn_height, picture_layout, tone_layout, water_layout, ripples, liquids, smooth_sampler), width, height, quality, watch: Watch.new(d),
     }
 }
 
@@ -440,7 +456,11 @@ pub fn Renderer.take_shader(mut r: Renderer, d: bgpu.Device, text: str) -> str n
     if wrong is .Some(e) { e.message } else { "" }
 }
 
-priv fn scaled(x: u32, q: Quality) -> u32 { (x.to_f32() * q.scale).round().max(1.0).to_u32() }
+/// How many pixels the world has in a picture of this size.
+fn Quality.drawn(q: Quality, width: u32, height: u32) -> (u32, u32) {
+    let much = q.scale.clamp(0.05, 2.0).min(WIDEST.to_f32() / std.num.max(std.num.max(width, height), 1).to_f32())
+    ((width.to_f32() * much).round().max(1.0).to_u32(), (height.to_f32() * much).round().max(1.0).to_u32())
+}
 
 /// Takes effect with the next frame.
 pub fn Renderer.set_quality(mut r: Renderer, d: bgpu.Device, q: Quality) needs { Gpu } {
@@ -562,7 +582,8 @@ priv fn Renderer.retarget(mut r: Renderer, d: bgpu.Device) needs { Gpu } {
     d.drop(t.light)
     d.drop(t.depth)
     d.drop(t.toned)
-    r.targets = make_targets(d, scaled(r.width, r.quality), scaled(r.height, r.quality), r.picture_layout, r.tone_layout, r.water_layout, r.ripples, r.liquids, r.smooth_sampler)
+    let (width, height) = r.quality.drawn(r.width, r.height)
+    r.targets = make_targets(d, width, height, r.picture_layout, r.tone_layout, r.water_layout, r.ripples, r.liquids, r.smooth_sampler)
 }
 
 pub fn Renderer.aspect(r: Renderer) -> f32 { r.width.to_f32() / std.num.max(r.height, 1).to_f32() }
@@ -615,14 +636,15 @@ priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec
     push_vec(mut out, l.sky_low.x, l.sky_low.y, l.sky_low.z, l.air)
     push_vec(mut out, l.mist.x, l.mist.y, l.mist.z, l.mist_height)
     push_vec(mut out, l.shadow_reach.x, l.shadow_reach.y, l.shadow_reach.z, 1.0 / r.shadows.width.to_f32())
-    push_vec(mut out, scaled(r.width, r.quality).to_f32(), scaled(r.height, r.quality).to_f32(), l.exposure, l.outline)
+    let (width, height) = r.quality.drawn(r.width, r.height)
+    push_vec(mut out, width.to_f32(), height.to_f32(), l.exposure, l.outline)
     push_vec(mut out, l.saturation, l.vignette, l.flash, l.rush)
     push_vec(mut out, l.shine, l.glow, l.grain, l.ground_grain)
     push_vec(mut out, l.edge_light, l.edge_dark, l.rim, l.shadow_squares)
     push_vec(mut out, l.ground_edge_light, l.ground_edge_dark, l.edge_width, 0.0)
     push_vec(mut out, l.outline_color.x, l.outline_color.y, l.outline_color.z, l.outline_width)
     push_vec(mut out, l.wind.x, l.wind.y, l.wind.z, r.quality.lamp_sizes().0.to_f32())
-    push_vec(mut out, l.water_dense, l.water_mirror, l.water_foam, 0.0)
+    push_vec(mut out, l.water_dense, l.water_mirror, l.water_foam, if r.quality.mirrors { 1.0 } else { 0.0 })
     push_vec(mut out, l.bloom_from, l.bloom_full, 0.0, 0.0)
     push_vec(mut out, l.own.x, l.own.y, l.own.z, l.own.w)
     if s.ripples is .Some(p) { push_vec(mut out, p.x.to_f32(), p.z.to_f32(), 1.0, 0.0) } else { push_vec(mut out, 0.0, 0.0, 0.0, 0.0) }
@@ -798,7 +820,7 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
     tone.end(mut e)
 
     let last = e.begin_render_pass(label: "screen", timestamp_writes: stamps(watch, 3, false, true), color_attachments: [.Some(.{ view: to, ops: .{ load: CLEAR } })])
-    last.set_pipeline(r.smooth_pipeline)
+    last.set_pipeline(r.last_pipelines[match r.quality.edges { .Smooth => 0, .Plain => 1, .Squares => 2 }])
     last.set_bind_group(0, t.smooth)
     last.draw(0..3)
     if marks > 0 {
@@ -834,6 +856,11 @@ priv fn Renderer.draw_all(r: Renderer, mut pass: bgpu.RenderPass, all: [bgpu_typ
         let (things, from) = (a.first_instance.to_u64()..(a.first_instance + a.instance_count).to_u64(), a.base_vertex.to_u64() / 4 * 6)
         if r.corners is .Some(_) { pass.draw_indexed(0..a.index_count.to_u64(), a.base_vertex, things) } else { pass.draw(from..from + a.index_count.to_u64(), things) }
     }
+}
+
+test "the world is drawn with as many pixels as are asked for, and no more than fit into a picture of the GPU" {
+    assert Quality { scale: 0.5 }.drawn(1920, 1080) == (960, 540) && Quality { scale: 2.0 }.drawn(1920, 1080) == (3840, 2160)
+    assert Quality { scale: 2.0 }.drawn(5120, 1440) == (8192, 2304) && Quality { scale: 0.0 }.drawn(4, 1) == (1, 1)
 }
 
 test "the pictures of the sun are no wider than squares need, and as wide as they are told to be without any" {

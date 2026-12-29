@@ -19,6 +19,8 @@ namespace bve.motion
     /// It keeps so far away from walls, and comes no nearer than that to whom it follows.
     pub margin: f32 = 0.35
     pub nearest: f32 = 1.2
+    /// How much of what shakes it is seen, for a setting of the player.
+    pub shakiness: f32 = 1.0
     /// How long the player has left it alone, in seconds.
     pub since_look: f32 = 9.0
     /// Stands here instead, for whoever looks at the world itself.
@@ -104,7 +106,7 @@ pub fn Follow.step(mut e: Follow, whom: math.Vec3, to: math.Vec3, rates: math.Ve
     let room = e.room(from, place, t)
     e.clear = if e.is_new { room } else { ease(e.clear, room, if room < e.clear { 26.0 } else { 3.0 }, dt) }
     e.shake = (e.shake - dt * 2.2).max(0.0)
-    let jitter = math.Vec3.new((e.clock * 71.0).sin(), (e.clock * 83.0).sin(), (e.clock * 67.0).sin()).scale(e.shake * e.shake * 0.35)
+    let jitter = math.Vec3.new((e.clock * 71.0).sin(), (e.clock * 83.0).sin(), (e.clock * 67.0).sin()).scale(e.shake * e.shake * 0.35 * e.shakiness)
     e.before = e.now
     e.now = bve.render.Camera { eye: from.lerp(place, e.clear).add(jitter), way, angle: e.angle }
     if e.is_new { e.before = e.now }

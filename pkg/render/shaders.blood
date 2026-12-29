@@ -29,7 +29,7 @@ struct World {
     ground_edges: vec4<f32>, // light and dark ones of the ground, how wide all of them are, and nothing
     line: vec4<f32>,       // the color of outlines, and how wide they are
     wind: vec4<f32>,       // and how many pixels a picture of a lamp is wide
-    water: vec4<f32>,      // how dense, how much of a mirror, foam, and nothing
+    water: vec4<f32>,      // how dense, how much of a mirror, foam, and whether more than the sky is in that mirror
     bright: vec4<f32>,     // from where to where it glows, and nothing
     own: vec4<f32>,        // for the shader of the game
     pool: vec4<f32>,       // the lowest corner of the ripples, in small voxels, whether there are any, and nothing
@@ -445,6 +445,7 @@ fn height(c: vec2<f32>, m: Liquid, calm: f32) -> f32 {
 
 // What can be seen in a mirror: the picture where the way back meets something in it, and how much of it that is.
 fn mirrored(from_: vec3<f32>, way: vec3<f32>) -> vec4<f32> {
+    if (w.water.w < 0.5) { return vec4<f32>(0.0); }
     var far = 0.3;
     var long = 0.35;
     for (var i = 0; i < 22; i++) {
@@ -718,6 +719,9 @@ fn tap(uv: vec2<f32>) -> vec4<f32> { return textureSampleLevel(picture, smooth_s
     if (b.a < low || b.a > high) { return vec4<f32>(a.rgb, 1.0); }
     return vec4<f32>(b.rgb, 1.0);
 }
+// As it is, and in squares.
+@fragment fn fs_plain(v: Cover) -> @location(0) vec4<f32> { return vec4<f32>(tap(v.uv).rgb, 1.0); }
+@fragment fn fs_squares(v: Cover) -> @location(0) vec4<f32> { return vec4<f32>(textureLoad(picture, vec2<i32>(v.uv * vec2<f32>(textureDimensions(picture))), 0).rgb, 1.0); }
 "
 
 const FLAT: str = "

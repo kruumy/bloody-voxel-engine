@@ -75,8 +75,9 @@ pub fn Terrain.follow(mut t: Terrain, at: math.Vec3, others: [math.Vec3] = []) {
     let (near, sight) = (t.reach.chunks, t.reach.wide())
     let here: Vec<bve.voxel.ColumnAt> = [column_at(at)]
     for p in others { if !here.contains(column_at(p)) { here.push(column_at(p)) } }
-    if t.here == here { return }
+    if t.here == here && t.wide == sight { return }
     t.here = move here
+    t.wide = sight
     t.regions.look()
     t.next = 0
     let farthest = bve.voxel.ColumnAt { x: sight, z: 0 }

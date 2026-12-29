@@ -5,6 +5,18 @@ priv fn some_rows(name: str, music: f32, is_full: bool, a: bve.input.Actions) ->
     if name == "controls" { return [control("jump", "Jump", a), back("Back")] }
     [back("Go on"), slider("music", "Music", music), toggle("full", "Fullscreen", is_full), choice("size", "Size", 2, ["small", "wide", "huge"]), page("controls", "Controls"), button("quit", "Quit")]
 }
+priv fn asking_rows() -> Vec<Row> { [back("Resume"), ask("again", "Respawn", "Respawn?", "Yes", "No").noted("All is lost.")] }
+/// One step with these rows, and one without anything.
+priv fn asks(mut m: Menu, mut a: bve.input.Actions, what: [(u64, f32)]) -> Said {
+    let values: Vec<f32> = Vec.filled(ACTIONS.len() + 1, 0.0)
+    for (i, x) in what { values[i] = x }
+    a.step_to(values)
+    let said = m.step(asking_rows(), mut a, 0.01)
+    for i in 0..values.len() { if i != 4 && i != 5 { values[i] = 0.0 } }
+    a.step_to(values)
+    let _ = m.step(asking_rows(), mut a, 0.01)
+    said
+}
 priv fn some_actions() -> bve.input.Actions fails { bve.input.Unbound } {
     let all = ACTIONS.to_vec()
     all.push(bve.input.Action { name: "jump" })
@@ -59,4 +71,25 @@ test "a menu can be drawn" {
     let (m, ui) = (Menu.open(a, "main"), bve.render.Ui.new())
     m.draw(mut ui, some_rows("main", 0.5, true, a), 640.0, 360.0, 1.0)
     assert ui.count() > 60
+}
+
+test "a row that asks is only chosen by yes, and no is meant first" {
+    let a = some_actions()?
+    let m = Menu.open(a, "main")
+    let (choose, right, back_) = ([(2u64, 1.0f32)], [(0u64, 1.0f32)], [(3u64, 1.0f32)])
+    assert asks(mut m, mut a, [(1, -1.0)]) is .Moved
+    // Twice the same button does nothing, and nor does going back.
+    assert asks(mut m, mut a, choose) is .Turned && m.is_asking() && asks(mut m, mut a, choose) is .Turned && !m.is_asking()
+    assert asks(mut m, mut a, choose) is .Turned && asks(mut m, mut a, back_) is .Turned && !m.is_asking() && m.is_open() && m.at() == 1
+    assert asks(mut m, mut a, choose) is .Turned && asks(mut m, mut a, right) is .Moved && asks(mut m, mut a, choose) == Said.Chosen("again") && !m.is_asking()
+    // With the mouse, also in a menu that is not in the middle. Beside the answers nothing happens.
+    m.side = -0.3
+    assert asks(mut m, mut a, [(4, -0.3), (5, m.middle(1.0, 2)), (6, 1.0)]) is .Turned && m.is_asking()
+    let (no, yes) = (m.answer_at(false), m.answer_at(true))
+    assert asks(mut m, mut a, [(4, 0.5), (5, yes.y), (6, 1.0)]) is .Nothing && m.is_asking()
+    assert asks(mut m, mut a, [(4, yes.x), (5, yes.y)]) is .Moved && asks(mut m, mut a, [(4, no.x), (5, no.y)]) is .Moved
+    let ui = bve.render.Ui.new()
+    m.draw(mut ui, asking_rows(), 640.0, 360.0, 1.0)
+    assert ui.count() > 30
+    assert asks(mut m, mut a, [(4, yes.x), (5, yes.y), (6, 1.0)]) == Said.Chosen("again")
 }

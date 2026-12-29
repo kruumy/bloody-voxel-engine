@@ -1,0 +1,66 @@
+/// How fast a game runs, for players to see.
+namespace bve.app
+
+@derive(Copy, Eq, bve.inspect.Inspect) pub enum Meter {
+    Off,
+    /// How many pictures there are in a second.
+    Rate,
+    /// Also how long each of the last ones took, and with how many pixels the world is drawn.
+    Graph,
+}
+
+/// How long the last pictures took, in seconds. A new one takes the place of the oldest, which is at `next`.
+struct Tape { times: Vec<f32> = [], next: u64 = 0, rate: str = "", worst: str = "", since: f32 = 9.0 }
+priv const KEPT: u64 = 120
+
+fn Tape.take(mut t: Tape, passed: f32) {
+    if t.times.len() < KEPT { t.times.push(passed) } else { t.times[t.next] = passed }
+    t.next = (t.next + 1) % KEPT
+    t.since += passed
+    // Nobody can read a number that is another one in each picture.
+    if t.since < 0.25 { return }
+    t.since = 0.0
+    let (sum, worst) = (0.0f32, 0.0f32)
+    for x in t.times {
+        sum += x
+        worst = worst.max(x)
+    }
+    let usual = sum / t.times.len().to_f32()
+    t.rate = "${(1.0 / usual.max(0.0001)).round().to_u64()} fps"
+    t.worst = "${short((usual * 10000.0).round() / 10.0)} ms, worst ${short((worst * 10000.0).round() / 10.0)}"
+}
+
+fn Tape.show(t: Tape, mut ui: bve.render.Ui, m: Meter, w: f32, h: f32, scale: f32) {
+    if m is .Off || t.times.is_empty() { return }
+    let k = (h / 400.0).max(1.0)
+    let (wide, tall): (f32, f32) = if m is .Graph { (KEPT.to_f32() + 12.0, 72.0) } else { (52.0, 16.0) }
+    let (x, y) = (w - (wide + 8.0) * k, h - (tall + 8.0) * k)
+    ui.rect(x, y, wide * k, tall * k, math.Vec4 { x: 0.03, y: 0.03, z: 0.06, w: 0.6 }, 4.0 * k)
+    ui.label(x + 6.0 * k, y + 4.0 * k, k, WHITE, t.rate)
+    if !(m is .Graph) { return }
+    ui.label(x + 6.0 * k, y + 15.0 * k, k, WHITE, t.worst)
+    ui.label(x + 6.0 * k, y + 26.0 * k, k, WHITE, "${(w * scale).round().to_u64()} x ${(h * scale).round().to_u64()}")
+    let floor = y + (tall - 4.0) * k
+    for i in 0..t.times.len() {
+        let ms = t.times[if t.times.len() < KEPT { i } else { (t.next + i) % KEPT }] * 1000.0
+        // As high as it is allowed to be is a picture of which there are 30 in a second.
+        let high = (ms / 33.4).min(1.0) * 30.0 * k
+        let color = if ms < 17.5 { math.Vec4 { x: 0.45, y: 0.85, z: 0.3, w: 1.0 } } else if ms < 34.0 { math.Vec4 { x: 1.0, y: 0.76, z: 0.25, w: 1.0 } } else { math.Vec4 { x: 0.95, y: 0.25, z: 0.2, w: 1.0 } }
+        ui.rect(x + (6.0 + i.to_f32()) * k, floor - high, k, high, color)
+    }
+}
+
+test "the meter tells the rate of the last pictures only, and shows no more than it is asked for" {
+    let (t, ui) = (Tape {}, bve.render.Ui.new())
+    for _ in 0..KEPT { t.take(0.1) }
+    for _ in 0..KEPT { t.take(0.01) }
+    t.since = 1.0
+    t.take(0.01)
+    assert t.rate == "100 fps" && t.worst == "10 ms, worst 10" && t.times.len() == KEPT
+    t.show(mut ui, .Off, 1280.0, 720.0, 1.0)
+    assert ui.count() == 0
+    t.show(mut ui, .Rate, 1280.0, 720.0, 1.0)
+    let few = ui.count()
+    t.show(mut ui, .Graph, 1280.0, 720.0, 1.0)
+    assert few > 5 && ui.count() > few + KEPT
+}
