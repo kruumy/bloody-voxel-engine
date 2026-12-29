@@ -686,11 +686,16 @@ fn neutral(c0: vec3<f32>) -> vec3<f32> {
     let own = textureLoad(picture, here, 0).a;
     let own_depth = textureLoad(depth, here, 0).r;
     var edge = 0.0;
-    var step_to = array<vec2<i32>, 8>(vec2<i32>(1, 0), vec2<i32>(-1, 0), vec2<i32>(0, 1), vec2<i32>(0, -1), vec2<i32>(1, 1), vec2<i32>(-1, -1), vec2<i32>(1, -1), vec2<i32>(-1, 1));
-    // A wide line also looks nearer than its width, or it would miss what is thinner than that.
-    for (var reach = clamp(i32(round(w.line.w * size.y / 720.0)), 1, 32); reach > 0; reach -= 2) {
-        for (var i = 0; i < 8; i++) {
-            let p = clamp(here + step_to[i] * reach, vec2<i32>(0), vec2<i32>(size) - 1);
+    // It looks around in squares, as far as the line is wide and nearer. The wider the line, the farther apart are the places, so that
+    // it never takes many: only what is thinner than these gaps can be missed.
+    let reach = clamp(i32(round(w.line.w * size.y / 720.0)), 1, 32);
+    let gap = max(min(reach, 2), (reach + 3) / 4);
+    for (var r = reach; r > 0; r -= gap) {
+        for (var i = 0; i < 8 * r; i += gap) {
+            let along = i % (2 * r) - r;
+            var to = select(vec2<i32>(along, -r), vec2<i32>(r, along), (i / (2 * r)) % 2 == 1);
+            if (i >= 4 * r) { to = -to; }
+            let p = clamp(here + to, vec2<i32>(0), vec2<i32>(size) - 1);
             let other = textureLoad(picture, p, 0).a;
             let other_depth = textureLoad(depth, p, 0).r;
             if (abs(other - own) > 0.01 && other > 0.0 && other_depth > own_depth) { edge = max(edge, clamp(other_depth * 420.0 - 0.15, 0.0, 1.0)); }
