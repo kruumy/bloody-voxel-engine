@@ -705,7 +705,8 @@ priv fn Sculptor.top(s: Sculptor, x: i32, z: i32, on: [u16]) -> Option<i32> {
         for y in 0i32..32 { if c.cells[cell_index(x, y, z)] != AIR { best = .Some(cy * 32 + y) } }
     }
     let .Some(y) = best else { return .None }
-    if on.len() > 0 && !on.to_vec().contains(s.grid().at(x, y, z)) { return .None }
+    let own = s.grid().at(x, y, z)
+    if on.len() > 0 && !on.any({ v => v == own }) { return .None }
     .Some(y)
 }
 
@@ -871,7 +872,9 @@ priv fn Sculptor.shape(mut s: Sculptor, name: str, how: How, frame: Frame, mut w
         "island" | "hill" => {
             let c = w.point()?
             let (rx, rz, tall) = (w.number("rx")?, w.number("rz")?, w.number("a height")?)
-            let (top, soil, rock) = (w.materials(palette)?, w.materials(palette)?, w.materials(palette)?)
+            let of = [w.materials(palette)?, w.materials(palette)?, w.materials(palette)?]
+            // Views, for a list would be copied for each voxel.
+            let (top, soil, rock) = (of[0].view_of(), of[1].view_of(), of[2].view_of())
             let y0 = c.y.round().to_i32()
             for k in floor_of(c.z - rz * 1.3)..floor_of(c.z + rz * 1.3) + 1 {
                 for i in floor_of(c.x - rx * 1.3)..floor_of(c.x + rx * 1.3) + 1 {

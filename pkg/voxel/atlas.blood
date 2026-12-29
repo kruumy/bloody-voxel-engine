@@ -7,29 +7,33 @@ priv struct Stored { kinds: Vec<(u16, Wet)>, bits: u64, words: Vec<u64> }
 
 priv fn Chunk.stored(c: Chunk) -> Stored {
     let (kinds, numbers): (Vec<(u16, Wet)>, Map<u64, u64>) = ([], Map.new())
-    let each: Vec<u16> = Vec.with_capacity(CELLS)
-    // Most are like the one before.
-    let (last, n, is_dry) = (std.u64.MAX, 0u64, c.wet.is_empty())
-    for i in 0..CELLS {
-        let wet = if is_dry { Wet {} } else { Wet { bits: c.wet[i] } }
-        let kind = c.cells[i].to_u64() << 32 | wet.bits.to_u64()
+    let each = Vec.filled(CELLS, 0u16)
+    let (i, last, n) = (0u64, std.u64.MAX, 0u64)
+    while i < CELLS {
+        let (voxel, wet) = (c.cells[i], c.wet_at(i))
+        let kind = voxel.to_u64() << 32 | wet.bits.to_u64()
         if kind != last {
             last = kind
             n = numbers.lookup(kind) ?? kinds.len()
             if n == kinds.len() {
                 numbers.insert(kind, n)
-                kinds.push((c.cells[i], wet))
+                kinds.push((voxel, wet))
             }
         }
-        each.push(n.to_u16())
+        // Those that are alike go at once, as far as the row does.
+        let end = i + if c.wet.is_empty() { (~(c.alike(i >> 5, voxel) >> (i & 31).to_u32())).trailing_zeros().to_u64() } else { 1 }
+        if n != 0 { for k in i..end { each[k] = n.to_u16() } }
+        i = end
     }
     if kinds.len() == 1 { return Stored { kinds, bits: 0, words: [] } }
     let bits: u64 = 1
     while 1u64 << bits < kinds.len() { bits *= 2 }
     let words = Vec.filled(CELLS * bits / 64, 0u64)
-    for i in 0..CELLS { words[i * bits >> 6] |= each[i].to_u64() << (i * bits & 63) }
+    for k in 0..CELLS { words[k * bits >> 6] |= each[k].to_u64() << (k * bits & 63) }
     Stored { kinds, bits, words }
 }
+/// Whether none of its liquids flow.
+priv fn Stored.is_still(s: Stored) -> bool { !s.kinds.any({ k => k.1.bits != 0 }) }
 @inline priv fn Stored.at(s: Stored, i: u64) -> (u16, Wet) {
     if s.bits == 0 { return s.kinds[0] }
     s.kinds[s.words[i * s.bits >> 6] >> (i * s.bits & 63) & (1u64 << s.bits) - 1]
@@ -68,9 +72,18 @@ pub fn Column.put(mut c: Column, a: Atlas) {
             for cx in c.from[0] >> 5..(c.end[0] - 1 >> 5) + 1 {
                 let .Some(s) = a.chunks.get_view(ChunkAt { x: cx, y: cy, z: cz }) else { continue }
                 let (x0, x1) = (std.num.max(cx * 32, c.from[0]), std.num.min(cx * 32 + 32, c.end[0]))
+                let is_dry = c.wet.is_empty() && s.is_still()
                 for y in std.num.max(cy * 32, c.from[1])..std.num.min(cy * 32 + 32, c.end[1]) {
                     for z in std.num.max(cz * 32, c.from[2])..std.num.min(cz * 32 + 32, c.end[2]) {
                         let i = cell_index(x0, y, z)
+                        if is_dry {
+                            let to = c.index(x0, y, z)
+                            for k in 0..(x1 - x0).to_u64() {
+                                let voxel = s.at(i + k).0
+                                if voxel != AIR { c.cells[to + k] = voxel }
+                            }
+                            continue
+                        }
                         for x in x0..x1 {
                             let (voxel, wet) = s.at(i + (x - x0).to_u64())
                             if voxel != AIR { c.pour(x, y, z, voxel, wet) }
