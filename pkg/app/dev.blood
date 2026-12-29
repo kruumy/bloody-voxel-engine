@@ -31,6 +31,20 @@ To see a `.sculpt` by itself, build the editor for them once, with `blood build 
 /// Runs a game as the arguments of the program say, which `ARGUMENTS` lists, and gives the exit status: 1 if something went
 /// wrong or was not as a script expects. The game needs `@derive(bve.inspect.Inspect)` for the inspector to look into it.
 pub fn run_dev<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setup) -> u8 needs { System } {
+    let (jobs, done) = (std.sync.Channel.unbounded<Job>(), std.sync.Channel.unbounded<Done>())
+    defer {
+        jobs.release()
+        done.release()
+    }
+    scope {
+        let builders = fork { build_beside(jobs, done) }
+        let status = do_as_told(move g, s, Loader { jobs, done })
+        jobs.close()
+        builders.join_ok()
+        status
+    }
+}
+priv fn do_as_told<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setup, l: Loader) -> u8 needs { System } {
     let how = std.sys.Env.arg(0) ?? ""
     let first = std.sys.Env.arg(1) ?? ""
     let second = std.sys.Env.arg(2)
@@ -39,18 +53,18 @@ pub fn run_dev<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setup) -
         return match how {
             "" => {
                 let r = begin(move g, s)?
-                if run_window(mut r, .None, mut tools)? { 0 } else { 1 }
+                if run_window(mut r, l, .None, mut tools)? { 0 } else { 1 }
             }
             "play" => {
                 let (width, height) = size_in(std.sys.Env.arg(3) ?? "1280x720")
                 let r = begin(move g, s)?
                 let script = Script.read(first, second ?? beside(first), r.engine.actions, r.game.orders())?
-                if play_script(mut r, mut tools, move script, width, height)? { 0 } else { 1 }
+                if play_script(mut r, l, mut tools, move script, width, height)? { 0 } else { 1 }
             }
             "watch" => {
                 let r = begin(move g, s)?
                 let script = Script.read(first, second ?? beside(first), r.engine.actions, r.game.orders())?
-                if run_window(mut r, .Some(move script), mut tools)? { 0 } else { 1 }
+                if run_window(mut r, l, .Some(move script), mut tools)? { 0 } else { 1 }
             }
             "record" => {
                 if first.is_empty() { fail Trouble { message: "`record` needs the name of a script to write" } }
@@ -61,10 +75,15 @@ pub fn run_dev<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setup) -
                 // Better to know now that it cannot be written than when all is done.
                 write(first, std.bytes.of_str(taping.tape.text()))?
                 errdefer { if taping.tape.steps == 0 { std.sys.Fs.remove(first) ?? () } }
-                let _ = run_window(mut r, .None, mut taping)?
+                let _ = run_window(mut r, l, .None, mut taping)?
                 let text = taping.tape.text()
                 let track = try { bve.input.Track.parse(text, r.engine.actions)? } catch { e => fail Trouble { message: e.text() } }
-                play_through(mut fresh, move track)
+                let (jobs, done) = (std.sync.Channel.unbounded<Job>(), std.sync.Channel.unbounded<Done>())
+                defer {
+                    jobs.release()
+                    done.release()
+                }
+                play_through(mut fresh, Loader { jobs, done }, move track)?
                 let sum = sum_of(mut fresh)
                 write(first, std.bytes.of_str("$text+0 !expect sum = $sum\n"))?
                 if sum != sum_of(mut r) { print("WARNING: the script does not end as the game did. Was a file of the game changed meanwhile?") }
@@ -74,7 +93,7 @@ pub fn run_dev<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setup) -
             "check" => if check(mut g, s)? { 0 } else { 1 },
             "help" => {
                 let r = begin(move g, s)?
-                help(mut r, mut tools)
+                help(mut r, l, mut tools)?
                 0
             }
             "pack" => {
@@ -108,12 +127,28 @@ priv fn check<G: Game>(mut g: G, s: Setup) -> bool needs { System } fails { Trou
     let (files, e) = (Files.find()?, Engine.new(s)?)
     let all: Vec<(str, str)> = []
     for path in s.assets() { all.push((path.clone(), try { take_in(mut g, mut e, s, path, files.read(path)?) } catch { Trouble { message } => message })) }
+    for x in check_regions(files, s, e) { all.push(x.clone()) }
     if s.shader is .Some(path) { all.push((path.clone(), try { check_shader(files.read(path)?, s.graphics)? } catch {
         Trouble { message } => message
         bgpu.Error { message, .. } => "it takes a GPU to check it: $message"
     })) }
     for (path, wrong) in all { print("$path: ${if wrong.is_empty() { "ok" } else { wrong }}") }
     all.all({ x => x.1.is_empty() })
+}
+/// Builds all regions, on all cores. There can be thousands, so only those are named that are wrong.
+priv fn check_regions(f: Files, s: Setup, e: Engine) -> Vec<(str, str)> needs { std.sys.Fs, std.tasks.Tasks } {
+    let paths = f.regions(s)
+    if paths.is_empty() { return [] }
+    let wrongs = std.tasks.par_map_dynamic(paths, 1, |path: str| -> str {
+        let bytes = f.read(path) catch { Trouble { message } => return message }
+        // Where it is does not matter for that.
+        let r = bve.voxel.Region { file: path.clone(), x: 0, z: 0, wide: 32, deep: 32 }
+        let went = try bve.terrain.build(r, std.text.from_utf8_lossy(bytes), e.models.all, e.terrain.reach)
+        if went is .Err(wrong) { wrong.text() } else { "" }
+    })
+    let out = [(paths[i].clone(), wrongs[i].clone()) for i in 0..paths.len() if !wrongs[i].is_empty()]
+    if out.is_empty() { out.push(("${paths.len()} regions", "")) }
+    out
 }
 priv fn check_shader(bytes: [u8], graphics: Option<bgpu_types.Backend>) -> str needs { System } fails { bgpu.Error } {
     let instance = bve.render.instance_for()

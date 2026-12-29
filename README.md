@@ -94,6 +94,11 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
   changed since. So it can all be changed with `Terrain.set`, near or far, and is forgotten once nobody is near, but for the changes.
   `Reach.kept` is how much around the origin never goes. The game gives `Terrain.saved` to its save, and `Terrain.redo` takes it back;
   `Terrain.saved_column` has one column, to send it to somebody.
+- **Hand-made worlds of any size**: a world's `.sculpt` can leave parts of itself to other files, with a line such as
+  `region data/town.sculpt 512 0 128 128`. The game hands `Sculpture.regions` to `Terrain.set_ground`, and names only the world in
+  `Setup.files`. Each region is read and built beside the game before anybody can see it, and is forgotten when nobody is near.
+  `Game.enter` gives what is marked in it, for whoever lives there to come, and `Game.leave` says that it is gone. All files go by the
+  places of the world, so what crosses an edge is written into both. Regions of 128 by 128 or so work well. `check` builds them all, and `pack` takes them along.
 - **How new ground arrives** is up to `Game.arrive`, which moves, turns, scales or tints a chunk while it comes, for `Reach.arrival`
   seconds. `bve.terrain.slide` has it come up from below, as it does without that, and `bve.terrain.grow` has it grow.
 - **Liquids**: a material of the kind `water` in a `.sculpt` file is a spring wherever it is put, and `stream` digs a bed for it.

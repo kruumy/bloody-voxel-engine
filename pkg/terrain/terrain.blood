@@ -3,7 +3,7 @@
 ///
 /// The engine has one, which meshes what changes and draws it. For a large world, or one without an end, the game says in `Setup.reach`
 /// how much of it there is at once, and calls [[Terrain.follow]]. All of it is made the same way, a column of chunks at a time: what
-/// [[Terrain.set_ground]] was given, then what `Game.fill` adds to it, and then whatever was changed there since.
+/// [[Terrain.set_ground]] was given, then what its region has there, then what `Game.fill` adds to it, and then whatever was changed there since.
 namespace bve.terrain
 
 /// How much of a large world there is at once.
@@ -49,6 +49,8 @@ priv struct Kind { file: str, model: Option<bve.voxel.Model>, figure: bve.render
     @bve.inspect.Inspect(skip) priv old: Vec<bve.render.Figure> = []
     /// What the game gave as ground, if not all of it is there at once.
     @bve.inspect.Inspect(skip) priv map: bve.voxel.Atlas = bve.voxel.Atlas.empty()
+    /// Parts of it that are only read when somebody is near.
+    @bve.inspect.Inspect(skip) regions: Regions = Regions {}
     /// What became of the ground since it was made.
     @bve.inspect.Inspect(skip) changes: Changes = Changes {}
     /// Chunks that are to be meshed again, and columns that are to be made again, as too little is there to mesh them.
@@ -83,13 +85,12 @@ pub fn Terrain.new(reach: Reach = Reach {}) -> Terrain {
 pub fn Terrain.column_count(t: Terrain) -> u64 { t.made.len() }
 
 /// Starts over with other ground, as large as it may be, to which nothing was done yet. `props` stand on it, and `models` has what they look like, by the files that they name.
-pub fn Terrain.set_ground(mut t: Terrain, move grid: bve.voxel.Grid, move palette: bve.voxel.Palette, move props: Vec<bve.voxel.Prop> = [], models: [bve.voxel.Model] = []) {
+/// `regions` are parts of it that come and go by themselves, for which `Setup.reach` has to say how much there is at once.
+pub fn Terrain.set_ground(mut t: Terrain, move grid: bve.voxel.Grid, move palette: bve.voxel.Palette, move props: Vec<bve.voxel.Prop> = [], models: [bve.voxel.Model] = [], move regions: Vec<bve.voxel.Region> = []) {
     for k in std.mem.replace(mut t.kinds, []) { t.old.push(k.figure.clone()) }
-    for p in props {
-        if t.kinds.any({ k => k.file == p.model }) { continue }
-        for m in models { if m.file == p.model { t.kinds.push(Kind { file: p.model.clone(), model: .Some(m.clone()) }) } }
-    }
+    t.know(props, models)
     t.props = move props
+    t.regions.begin(move regions)
     for p in t.pieces.values_view() { t.gone.push(p.mesh) }
     for m in std.mem.replace(mut t.blocks, []) { t.gone.push(m) }
     t.pieces = Map.new()
@@ -99,6 +100,14 @@ pub fn Terrain.set_ground(mut t: Terrain, move grid: bve.voxel.Grid, move palett
     t.falls.clear()
     t.waves = Waves {}
     t.begin()
+}
+
+/// Sees to it that it is known what props look like.
+fn Terrain.know(mut t: Terrain, props: [bve.voxel.Prop], models: [bve.voxel.Model]) {
+    for p in props {
+        if t.kinds.any({ k => k.file == p.model }) { continue }
+        for m in models { if m.file == p.model { t.kinds.push(Kind { file: p.model.clone(), model: .Some(m.clone()) }) } }
+    }
 }
 
 // ---- What is there ----
@@ -210,23 +219,23 @@ priv fn Terrain.seen_at(t: Terrain, p: bve.voxel.Prop, s: bve.render.Scene, how:
 }
 /// Draws the props, those of one mesh that move alike in a row.
 priv fn Terrain.draw_props(mut t: Terrain, mut meshes: bve.render.Store, mut s: bve.render.Scene, how: Arrival -> (math.Transform, bve.render.Paint)) {
-    if t.props.is_empty() { return }
+    if t.kinds.is_empty() { return }
     // Looked up each time, for a game can change them. Of a large world most are where no ground is.
-    let seen: Vec<(u64, math.Transform, bve.render.Paint)> = []
-    for i in 0..t.props.len() { if t.seen_at(t.props[i], s, how) is .Some((at, look)) { seen.push((i, at, look)) } }
-    for k in mut t.kinds {
-        if std.mem.replace(mut k.model, .None) is .Some(m) { k.figure = bve.render.Figure.new(m.shape, m.palette, mut meshes) }
-        let of_kind = [x for x in seen if t.props[x.0].model == k.file]
+    let seen: Vec<(u64, u64, math.Transform, bve.render.Paint)> = []
+    for list in 0..t.prop_lists() { for i in 0..t.props_in(list).len() { if t.seen_at(t.props_in(list)[i], s, how) is .Some((at, look)) { seen.push((list, i, at, look)) } } }
+    for n in 0..t.kinds.len() {
+        if std.mem.replace(mut t.kinds[n].model, .None) is .Some(m) { t.kinds[n].figure = bve.render.Figure.new(m.shape, m.palette, mut meshes) }
+        let of_kind = [x for x in seen if t.props_in(x.0)[x.1].model == t.kinds[n].file]
         let ways: Vec<(f32, bool)> = []
         for x in of_kind {
-            let p = t.props[x.0]
-            if !ways.any({ w => w.0 == p.rate && w.1 == p.snaps }) { ways.push((p.rate, p.snaps)) }
+            let (rate, snaps) = (t.props_in(x.0)[x.1].rate, t.props_in(x.0)[x.1].snaps)
+            if !ways.any({ w => w.0 == rate && w.1 == snaps }) { ways.push((rate, snaps)) }
         }
         for (rate, snaps) in ways {
-            k.figure.rate = rate
-            k.figure.snaps = snaps
-            let stands: Vec<(math.Transform, bve.render.Paint)> = [(x.1, bve.render.Paint { outline: s.new_outline(), ..x.2 }) for x in of_kind if t.props[x.0].rate == rate && t.props[x.0].snaps == snaps]
-            k.figure.draw_all(mut s, stands)
+            let stands: Vec<(math.Transform, bve.render.Paint)> = [(x.2, bve.render.Paint { outline: s.new_outline(), ..x.3 }) for x in of_kind if t.props_in(x.0)[x.1].rate == rate && t.props_in(x.0)[x.1].snaps == snaps]
+            t.kinds[n].figure.rate = rate
+            t.kinds[n].figure.snaps = snaps
+            t.kinds[n].figure.draw_all(mut s, stands)
         }
     }
 }

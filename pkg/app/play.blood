@@ -14,7 +14,7 @@ fn renderer_for(s: Setup, files: Files, d: bgpu.Device, width: u32, height: u32,
 }
 
 /// Plays a script to its end, and says whether all was as it expects.
-fn play_script<G: Game, T: Tools<G>>(mut g: Running<G>, mut tools: T, move script: Script, width: u32, height: u32) -> bool needs { System } fails { Trouble, bgpu.Error } {
+fn play_script<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, mut tools: T, move script: Script, width: u32, height: u32) -> bool needs { System } fails { Trouble, bgpu.Error } {
     let instance = bve.render.instance_for()
     defer instance.close()
     let adapter = bve.render.adapter_for(instance, g.setup.graphics)?
@@ -44,7 +44,7 @@ fn play_script<G: Game, T: Tools<G>>(mut g: Running<G>, mut tools: T, move scrip
         g.engine.desk.height = script.height
         script.settle()
         let cost = Cost {}
-        advance(mut g, mut cost)
+        advance(mut g, l, mut cost)?
         all.step += cost.step
         all.ground += cost.ground
         let took = cost.step + cost.ground
@@ -95,10 +95,10 @@ fn play_script<G: Game, T: Tools<G>>(mut g: Running<G>, mut tools: T, move scrip
 }
 
 /// Plays a track to its end for nothing but what the game is then.
-fn play_through<G: Game>(mut g: Running<G>, move track: bve.input.Track) needs { System } {
+fn play_through<G: Game>(mut g: Running<G>, l: Loader, move track: bve.input.Track) needs { System } fails { Trouble } {
     let cost = Cost {}
     for step in 0..=track.end {
         g.engine.play(mut track, step, std.u64.MAX)
-        advance(mut g, mut cost)
+        advance(mut g, l, mut cost)?
     }
 }

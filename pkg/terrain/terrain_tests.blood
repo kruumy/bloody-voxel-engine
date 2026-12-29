@@ -114,12 +114,12 @@ test "changes go into a text and back, on other ground of the same kind" {
     assert b.redo(text) == ""
     for _ in 0..100 { b.flow(0.1) }
     assert b.saved() == text && b.at(4, -1, 4) == 2 && b.pool(math.Vec3.new(4.5, -0.9, 4.5)) is .Some(_)
-    assert a.saved_column(bve.voxel.ColumnAt { x: 28, z: 0 }) == "voxel stone\nchunk 28 0 0\n7300 1 1\n"
+    assert a.saved_column(bve.voxel.ColumnAt { x: 28, z: 0 }) == "voxel 808080 solid stone\nchunk 28 0 0\n7300 1 1\n"
     // Wherever it is taken to.
     b.follow(math.Vec3.new(900.0, 0.0, 0.0))
     for _ in 0..4 { b.work() }
     assert b.is_solid(900, 7, 4) && b.saved() == text
-    for wrong in ["voxel cheese", "1 2 0", "chunk 1 2", "chunk 0 0 0\n1 2 1", "voxel stone\nchunk 0 0 0\n32767 2 1", "chunk 0 0 0\n1 2 0 9", "chunk 0 0 0\n1 x 0"] { assert b.redo(wrong) != "" }
+    for wrong in ["voxel cheese", "voxel 808080 soft cheese", "1 2 0", "chunk 1 2", "chunk 0 0 0\n1 2 1", "voxel 808080 solid stone\nchunk 0 0 0\n32767 2 1", "chunk 0 0 0\n1 2 0 9", "chunk 0 0 0\n1 x 0"] { assert b.redo(wrong) != "" }
     assert b.saved() == text
 }
 

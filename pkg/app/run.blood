@@ -6,9 +6,23 @@ pub bundle System = { bve.render.Gpu, bve.platform.Native, std.sys.Fs, std.sys.E
 
 /// Runs a game for players, and gives the exit status. To work on a game there is [[run_dev]].
 pub fn run<G: Game>(move g: G, s: Setup) -> u8 needs { System } {
+    let (jobs, done) = (std.sync.Channel.unbounded<Job>(), std.sync.Channel.unbounded<Done>())
+    defer {
+        jobs.release()
+        done.release()
+    }
+    scope {
+        let builders = fork { build_beside(jobs, done) }
+        let status = run_with(move g, s, Loader { jobs, done })
+        jobs.close()
+        builders.join_ok()
+        status
+    }
+}
+priv fn run_with<G: Game>(move g: G, s: Setup, l: Loader) -> u8 needs { System } {
     let trouble = try {
         let r = begin(move g, s)?
-        let _ = run_window(mut r, .None, mut NoTools<G> {})?
+        let _ = run_window(mut r, l, .None, mut NoTools<G> {})?
         return 0
     } catch {
         Trouble { message } => message
@@ -25,15 +39,19 @@ pub fn run<G: Game>(move g: G, s: Setup) -> u8 needs { System } {
 /// is wrong. That is tried again the next time. `shade` takes the shader.
 fn reload<G: Game>(mut g: Running<G>, mut taken: Map<str, Vec<u8>>, shade: [u8] -> str) -> str needs { std.sys.Fs } {
     let (all, fresh): (Vec<str>, Vec<str>) = ([], [])
-    for path in g.setup.paths() {
+    let regions = g.files.regions(g.setup)
+    for path in g.files.paths(g.setup) {
         let bytes = try { g.files.read(path)? } catch { Trouble { message } => {
             all.push(message)
             continue
         } }
         let is_same = if taken.get_cloned_str(path) is .Some(was) { was == bytes } else { false }
-        let stamps = if path.ends_with(".sculpt") { bve.voxel.models_in(std.text.from_utf8_lossy(bytes)) } else { [] }
+        let stamps = if path.ends_with(".sculpt") { named_in(std.text.from_utf8_lossy(bytes)) } else { [] }
         if is_same && !stamps.any({ x => fresh.contains(x) }) { continue }
-        let wrong = if g.setup.shader is .Some(own) && own == path { shade(bytes) } else { take_in(mut g.game, mut g.engine, g.setup, path, bytes) }
+        let wrong = if g.setup.shader is .Some(own) && own == path { shade(bytes) } else if regions.contains(path) {
+            // It is read by the world that names it, which starts over with it.
+            ""
+        } else { take_in(mut g.game, mut g.engine, g.setup, path, bytes) }
         if !wrong.is_empty() {
             all.push("$path: $wrong")
             let _ = taken.remove(path)
@@ -46,12 +64,19 @@ fn reload<G: Game>(mut g: Running<G>, mut taken: Map<str, Vec<u8>>, shade: [u8] 
     if all.is_empty() { "no file has changed" } else { std.text.join(all, ", ") }
 }
 
+/// The files that a sculpture is made of besides itself.
+priv fn named_in(text: str) -> Vec<str> {
+    let out = bve.voxel.models_in(text)
+    for x in bve.voxel.regions_in(text) { out.push(x.clone()) }
+    out
+}
+
 /// Runs it until the window is closed, and says whether all was as the script expects, if there is one.
-fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mut tools: T) -> bool needs { System } fails { Trouble, bgpu.Error, bve.platform.Error } {
+fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, asked: Option<Script>, mut tools: T) -> bool needs { System } fails { Trouble, bgpu.Error, bve.platform.Error } {
     let s = g.setup.clone()
     let is_dev = tools.are_here()
     let taken: Map<str, Vec<u8>> = Map.new()
-    if is_dev { for path in s.paths() { taken.insert(path.clone(), g.files.read(path)?) } }
+    if is_dev { for path in g.files.paths(s) { taken.insert(path.clone(), g.files.read(path)?) } }
     let is_scripted = is_dev && asked is .Some(_)
     let script = asked ?? Script { track: bve.input.Track.new() }
     // A script always begins with a new game, and leaves that of the player alone.
@@ -146,7 +171,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mu
             script.settle()
             hands.devices.settle()
             if tools.acted(g.engine) is .Some(n) { n.write() }
-            advance(mut g, mut cost)
+            advance(mut g, l, mut cost)?
             g.engine.desk.serve()
             if g.engine.desk.take_copy() { bve.platform.copy_text(g.engine.desk.clipboard) }
             tools.stepped(mut g)

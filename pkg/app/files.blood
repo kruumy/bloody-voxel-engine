@@ -81,6 +81,25 @@ fn Files.read(f: Files, path: str) -> Vec<u8> needs { std.sys.Fs } fails { Troub
     try { std.sys.Fs.read("${f.folder}/$path")? } catch { _ => fail Trouble { message: "$path should be beside the program, in ${f.folder}, but it cannot be read there" } }
 }
 
+/// The regions that worlds of a game name. What cannot be read has none, for that is told where it is read.
+fn Files.regions(f: Files, s: Setup) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for path in s.files {
+        if !path.ends_with(".sculpt") { continue }
+        let bytes = f.read(path) ?? []
+        for x in bve.voxel.regions_in(std.text.from_utf8_lossy(bytes)) { if !out.contains(x) { out.push(x.clone()) } }
+    }
+    out
+}
+/// All files that a game is made of. Regions are before the worlds that name them.
+fn Files.paths(f: Files, s: Setup) -> Vec<str> needs { std.sys.Fs } {
+    let all = s.models.clone()
+    for path in f.regions(s) { all.push(path.clone()) }
+    for path in s.files { all.push(path.clone()) }
+    if s.shader is .Some(path) { all.push(path.clone()) }
+    all
+}
+
 /// Where a game is kept from one time to the next, and the buttons that the player has bound, in a file of their own beside it.
 /// Whatever goes wrong with that is said, but does not end the game.
 struct Saves {

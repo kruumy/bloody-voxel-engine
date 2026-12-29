@@ -1,7 +1,7 @@
 /// How ground comes and goes.
 ///
-/// A column of chunks is always made the same way: what the game gave as ground, then what it fills in, and then what changed since.
-/// So one can be forgotten whenever nobody is near, and even be changed while it is not there.
+/// A column of chunks is always made the same way: what the game gave as ground, then what its region has there, then what the game
+/// fills in, and then what changed since. So one can be forgotten whenever nobody is near, and even be changed while it is not there.
 namespace bve.terrain
 
 /// Whether ground comes and goes at all.
@@ -41,14 +41,14 @@ fn Terrain.begin(mut t: Terrain) {
     t.reach = reach
     t.changes = Changes {}
     if !t.streams() { return }
-    t.map = bve.voxel.Atlas.of(t.grid, reach.lowest, reach.highest)
+    t.map = bve.voxel.Atlas.of(t.grid) { at => at.y >= reach.lowest && at.y <= reach.highest }
     for at in t.grid.chunks().to_vec() { if !t.is_kept(at.column()) || !t.has_layer(at.y) { t.grid.remove_chunk(at) } }
     let _ = t.grid.take_dirty()
     t.falls = t.falls.filter { f => t.has_voxels(bve.voxel.ChunkAt.of(f.at.x.floor().to_i32(), 0, f.at.z.floor().to_i32()).column()) }
     if reach.kept > 0.0 { t.first = around((reach.kept / 32.0).ceil().to_i32() + 1).filter { at => t.is_kept(at) } }
 }
 /// A voxel as the game gave it to [[Terrain.set_ground]], wherever it is and whatever became of it: for `Game.fill`, which may not ask for
-/// what changes.
+/// what changes. What regions have is not in it, for they come and go: a column has what there is of them already.
 pub fn Terrain.given(t: Terrain, x: i32, y: i32, z: i32) -> u16 { if t.streams() { t.map.at(x, y, z) } else { t.at(x, y, z) } }
 
 /// All columns so near to the middle one, the nearest first.
@@ -69,6 +69,7 @@ pub fn Terrain.follow(mut t: Terrain, at: math.Vec3, others: [math.Vec3] = []) {
     for p in others { if !here.contains(column_at(p)) { here.push(column_at(p)) } }
     if t.here == here { return }
     t.here = move here
+    t.regions.look()
     t.next = 0
     let farthest = bve.voxel.ColumnAt { x: sight, z: 0 }
     if !t.around.contains(farthest) || t.around[t.around.len() - 1].away(bve.voxel.ColumnAt { x: 0, z: 0 }) > sight * sight { t.around = around(sight) }
@@ -113,14 +114,20 @@ pub fn Terrain.due(mut t: Terrain) -> Vec<bve.voxel.ColumnAt> {
     let (out, most): (Vec<bve.voxel.ColumnAt>, u64) = ([], t.reach.fills)
     for at in std.mem.replace(mut t.stale, Set.new()).items_view() {
         if !t.made.contains(at) { continue }
-        if out.len() < most { out.push(at) } else { t.stale.insert(at) }
+        if out.len() < most && !t.regions.misses(at) { out.push(at) } else { t.stale.insert(at) }
     }
     while out.len() < most && t.next < t.around.len() * t.here.len() {
         let (by, here) = (t.around[t.next / t.here.len()], t.here[t.next % t.here.len()])
         t.next += 1
         let at = bve.voxel.ColumnAt { x: here.x + by.x, z: here.z + by.z }
         let is_done = match t.made.lookup(at) { .Some(is_there) => is_there || !t.is_near(at), .None => false }
-        if !is_done && !out.contains(at) { out.push(at) }
+        if is_done || out.contains(at) { continue }
+        // Those behind it wait too, so that the nearest still come first.
+        if t.regions.misses(at) {
+            t.next -= 1
+            break
+        }
+        out.push(at)
     }
     out
 }
@@ -132,6 +139,7 @@ priv const FIRST: u64 = 32
 pub fn Terrain.column(t: Terrain, at: bve.voxel.ColumnAt) -> bve.voxel.Column {
     let c = bve.voxel.Column.empty(at, t.reach.lowest, t.reach.highest)
     c.put(t.map)
+    t.regions.put(at, mut c)
     c
 }
 

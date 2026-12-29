@@ -123,7 +123,7 @@ pub fn Terrain.saved(t: Terrain) -> str { t.written(t.changes.chunks()) }
 /// The same for one column, such as to send it to somebody.
 pub fn Terrain.saved_column(t: Terrain, at: bve.voxel.ColumnAt) -> str { t.written([c for c in t.changes.chunks() if c.column() == at]) }
 
-/// A line `voxel NAME` for each material, then for each chunk a line `chunk X Y Z`, and below it a line for each run: its first voxel, how
+/// A line `voxel RRGGBB KIND NAME` for each material, then for each chunk a line `chunk X Y Z`, and below it a line for each run: its first voxel, how
 /// many there are, which of the materials from 1 on or 0 for air, and how it is if it is a liquid that flows.
 priv fn Terrain.written(t: Terrain, chunks: [bve.voxel.ChunkAt]) -> str {
     let (names, body): (str, str) = ("", "")
@@ -134,7 +134,7 @@ priv fn Terrain.written(t: Terrain, chunks: [bve.voxel.ChunkAt]) -> str {
         for r in t.changes.of(at, t.grid) {
             if !numbers.contains(r.voxel) {
                 numbers.insert(r.voxel, numbers.len())
-                names.push("voxel ${t.palette.name_of(r.voxel)}\n")
+                names.push("voxel ${described(t.palette, r.voxel)}\n")
             }
             body.push("${r.from} ${r.count} ${numbers.lookup(r.voxel) ?? 0}")
             if !r.wet.is_spring() { body.push(" ${r.wet.run()}") }
@@ -148,14 +148,14 @@ priv fn Terrain.written(t: Terrain, chunks: [bve.voxel.ChunkAt]) -> str {
 /// Changes the ground as [[Terrain.saved]] has it, whether it is there yet or not. Answers what is wrong with the text, or nothing. If
 /// anything is, nothing is changed.
 pub fn Terrain.redo(mut t: Terrain, text: str) -> str {
-    let voxels: Vec<u16> = [bve.voxel.AIR]
+    let named: Vec<(str, bve.voxel.Material)> = []
     let all: Vec<(bve.voxel.ChunkAt, Run)> = []
     let at: Option<bve.voxel.ChunkAt> = .None
     for line in text.lines() {
         if line.is_empty() { continue }
         if line.starts_with("voxel ") {
-            let .Some(v) = t.palette.find(line[6..]) else { return "there is no material `${line[6..]}`" }
-            voxels.push(v)
+            let .Some((name, m)) = material_in(line) else { return "`$line` is no material" }
+            named.push((name, m))
             continue
         }
         let is_chunk = line.starts_with("chunk ")
@@ -167,15 +167,31 @@ pub fn Terrain.redo(mut t: Terrain, text: str) -> str {
             at = .Some(bve.voxel.ChunkAt { x: n[0].to_i32(), y: n[1].to_i32(), z: n[2].to_i32() })
             continue
         }
-        let is_right = (n.len() == 3 || n.len() == 4) && n[0] >= 0 && n[0] < CELLS && n[1] > 0 && n[1] <= CELLS - n[0] && n[2] >= 0 && n[2] < voxels.len().to_i64()
+        let is_right = (n.len() == 3 || n.len() == 4) && n[0] >= 0 && n[0] < CELLS && n[1] > 0 && n[1] <= CELLS - n[0] && n[2] >= 0 && n[2] <= named.len().to_i64()
         let .Some(chunk) = at else { return "`$line` is in no chunk" }
         if !is_right || (n.len() == 4 && (n[3] < 1 || n[3] > bve.voxel.REACH.to_i64() + 1)) { return "`$line` is no change of the ground" }
         let wet = if n.len() == 3 { bve.voxel.Wet {} } else if n[3] > bve.voxel.REACH.to_i64() { bve.voxel.Wet.falling() } else { bve.voxel.Wet.running(n[3].to_u32()) }
-        all.push((chunk, Run { from: n[0].to_u64(), count: n[1].to_u64(), voxel: voxels[n[2].to_u64()], wet }))
+        all.push((chunk, Run { from: n[0].to_u64(), count: n[1].to_u64(), voxel: n[2].to_u16(), wet }))
     }
-    for (chunk, r) in all { t.change_run(chunk, r) }
+    let voxels: Vec<u16> = [bve.voxel.AIR]
+    for (name, m) in named { voxels.push(t.palette.find(name) ?? t.palette.define(name, m)) }
+    for (chunk, r) in all { t.change_run(chunk, Run { voxel: voxels[r.voxel.to_u64()], ..r }) }
     ""
 }
+/// A material as a line has it: a region that is not there may be the only one that knows it.
+priv fn described(p: bve.voxel.Palette, voxel: u16) -> str {
+    let m = p.material(voxel)
+    "${bve.voxel.hex_of(m.color)} ${if m.kind is .Solid { SOLID } else { m.kind.word() }} ${p.name_of(voxel)}"
+}
+priv fn material_in(line: str) -> Option<(str, bve.voxel.Material)> {
+    let words = line.split(" ")
+    if words.len() < 4 { return .None }
+    let color = (std.num.parse_u64_radix(words[1], 16) ?? return .None).to_u32()
+    let kind: bve.voxel.Kind = if words[2] == SOLID { .Solid } else { bve.voxel.Kind.of(words[2]) ?? return .None }
+    // Names can have spaces.
+    .Some((std.text.join(words.slice(3, words.len()), " "), bve.voxel.Material { color, kind }))
+}
+priv const SOLID: str = "solid"
 priv const CELLS: i64 = 32768
 /// How many chunks from the origin a place can be, so that each of its voxels has a number.
 priv const FARTHEST: i64 = 60000000

@@ -39,16 +39,21 @@ priv fn Chunk.stored(c: Chunk) -> Stored {
 pub struct Atlas { priv chunks: Map<ChunkAt, Stored> }
 pub fn Atlas.empty() -> Atlas { Atlas { chunks: Map.new() } }
 
-/// All that a grid has from one layer of chunks to another.
-pub fn Atlas.of(g: Grid, lowest: i32, highest: i32) -> Atlas {
+/// All that a grid has in the chunks that are asked for.
+pub fn Atlas.of(g: Grid, has: ChunkAt -> bool) -> Atlas {
     let a = Atlas.empty()
     for at in g.chunks() {
-        if at.y < lowest || at.y > highest { continue }
+        if !has(at) { continue }
         if g.chunk(at) is .Some(c) && c.filled > 0 { a.chunks.insert(at, c.stored()) }
     }
     a
 }
 pub fn Atlas.at(a: Atlas, x: i32, y: i32, z: i32) -> u16 { if a.chunks.index_of_opt(ChunkAt.of(x, y, z)) is .Some(i) { a.chunks.values_view()[i].at(cell_index(x, y, z)).0 } else { AIR } }
+/// Has each voxel be the one that is in `to` at its number.
+pub fn Atlas.renumber(mut a: Atlas, to: [u16]) {
+    let all = a.chunks.values_view_mut()
+    for i in 0..all.len() { for k in mut all[i].kinds { k.0 = to[k.0.to_u64()] } }
+}
 /// About how many bytes it takes.
 pub fn Atlas.size(a: Atlas) -> u64 {
     let n: u64 = 0
@@ -82,8 +87,8 @@ test "a world that was put away is the same, however many kinds of voxels there 
         let g = Grid.new()
         for n in 0i32..CELLS.to_i32() { g.pour(n & 31, (n >> 10) - 32, (n >> 5 & 31) + 32, (n % kinds + 1).to_u16(), if n % 7 == 3 && kinds > 1 { Wet.running(3) } else { Wet {} }) }
         g.set(40, 0, 32, 1)
-        let a = Atlas.of(g, -1, 0)
-        assert a.at(40, 0, 32) == 1 && a.at(41, 0, 32) == AIR && a.at(0, 40, 0) == AIR && Atlas.of(g, 0, 0).at(0, -1, 32) == AIR
+        let a = Atlas.of(g, { at => at.y < 1 })
+        assert a.at(40, 0, 32) == 1 && a.at(41, 0, 32) == AIR && a.at(0, 40, 0) == AIR && Atlas.of(g, { at => at.y == 0 }).at(0, -1, 32) == AIR
         for n in 0i32..CELLS.to_i32() { assert a.at(n & 31, (n >> 10) - 32, (n >> 5 & 31) + 32) == (n % kinds + 1).to_u16() }
         assert kinds > 1 || a.size() < 5000
         // With what is at its edge.

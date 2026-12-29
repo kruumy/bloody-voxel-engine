@@ -37,3 +37,58 @@ test "what stamps a model is read again with it, and what is wrong is tried agai
         assert !(reload(mut g, mut taken) { _ => "" }).contains(":") && g.engine.terrain.is_solid(0, 3, 0)
     }
 }
+
+/// A game with a world in regions, which counts who lives there.
+struct Land { homes: i32 = 0, x: f32 = 0.0 }
+impl Game for Land {
+    fn take(mut g: Land, mut e: Engine, path: str, bytes: [u8]) -> str {
+        let p = bve.voxel.Palette.new()
+        let s = bve.voxel.sculpt(std.text.from_utf8_lossy(bytes), mut p, e.models.all) catch { wrong => return wrong.text() }
+        e.terrain.set_ground(s.grid.clone(), move p, s.props.clone(), e.models.all, s.regions.clone())
+        g.homes = 0
+        ""
+    }
+    fn enter(mut g: Land, mut e: Engine, file: str, marks: [bve.voxel.Mark]) { g.homes += marks.len().to_i32() }
+    fn leave(mut g: Land, mut e: Engine, file: str) { g.homes -= 1 }
+    fn step(mut g: Land, mut e: Engine) { e.terrain.follow(math.Vec3.new(g.x, 0.0, 0.0)) }
+    fn draw(g: Land, e: Engine, mut s: bve.render.Scene, between: f32) {}
+}
+
+test "regions are read as somebody comes near, by whoever builds or by the game itself, and again if one changed" {
+    let s = Setup { title: "land", actions: [], models: ["brick.sculpt"], files: ["land.sculpt"], reach: bve.terrain.Reach { chunks: 1, sight: 2, lowest: 0, highest: 0 } }
+    provide { std.sys.MemFs, std.tasks.PoolTasks, std.tasks.SimClock } {
+        let near = "model brick brick.sculpt\nstamp brick 5 0 5\nmark home 5 0 5"
+        for (path, text) in [("brick.sculpt", "color red FF0000\nbox 0 0 0 1 1 1 red"), ("land.sculpt", "region near.sculpt 0 0 32 32\nregion far.sculpt 3200 0 32 32"), ("near.sculpt", near.clone()), ("far.sculpt", "color blue 0000FF\nbox 3205 0 5 1 1 1 blue\nmark home 3205 0 5")] { std.sys.Fs.write("/$path", std.bytes.of_str(text))? }
+        for has_builders in [false, true] {
+            let (jobs, done) = (std.sync.Channel.unbounded<Job>(), std.sync.Channel.unbounded<Done>())
+            defer {
+                jobs.release()
+                done.release()
+            }
+            let g = running(Land {}, s)?
+            let taken: Map<str, Vec<u8>> = Map.new()
+            assert g.files.paths(s) == ["brick.sculpt", "near.sculpt", "far.sculpt", "land.sculpt"]
+            let _ = reload(mut g, mut taken) { _ => "" }
+            scope {
+                let builders = fork { if has_builders { build_all(jobs, done) } }
+                let l = Loader { jobs, done }
+                for (x, is_near, is_far) in [(0.0f32, true, false), (3200.0, false, true), (0.0, true, false)] {
+                    g.game.x = x
+                    for _ in 0..40 { let _ = try advance(mut g, l, mut Cost {}) }
+                    assert g.engine.terrain.is_solid(5, 0, 5) == is_near && g.engine.terrain.is_solid(3205, 0, 5) == is_far && g.game.homes == 1
+                }
+                std.sys.Fs.write("/near.sculpt", std.bytes.of_str(near.replace("brick 5", "brick 6"))) ?? ()
+                assert !(reload(mut g, mut taken) { _ => "" }).contains(":")
+                for _ in 0..40 { let _ = try advance(mut g, l, mut Cost {}) }
+                assert g.engine.terrain.is_solid(6, 0, 5) && !g.engine.terrain.is_solid(5, 0, 5) && g.game.homes == 1
+                // One that cannot be built says which it is.
+                std.sys.Fs.write("/near.sculpt", std.bytes.of_str("box 1")) ?? ()
+                let _ = reload(mut g, mut taken) { _ => "" }
+                assert (try advance(mut g, l, mut Cost {})) is .Err(e) && e.message.contains("near.sculpt: line 1")
+                std.sys.Fs.write("/near.sculpt", std.bytes.of_str(near)) ?? ()
+                jobs.close()
+                builders.join_ok()
+            }
+        }
+    }
+}

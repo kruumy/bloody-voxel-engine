@@ -19,7 +19,7 @@ fn Files.pack(f: Files, s: Setup, from: str, to: str, is_single: bool) needs { s
 /// All files of a game in one piece, for [[pieces]].
 priv fn Files.all(f: Files, s: Setup) -> std.bytes.Bytes needs { std.sys.Fs } fails { Trouble } {
     let all = std.bytes.Bytes.new()
-    for path in s.paths() {
+    for path in f.paths(s) {
         let bytes = f.read(path)?
         all.push_u64_le(path.len())
         all.push_str(path)
@@ -41,7 +41,7 @@ priv fn Files.pack_native(f: Files, s: Setup, from: str, program: str, to: str, 
             defer std.sys.Fs.close_quiet(move fd)
             std.sys.Fs.write_all(fd, all.view_of())?
         } catch { _ => fail Trouble { message: "$program cannot be written" } }
-    } else { for path in s.paths() { write("$to/$path", f.read(path)?)? } }
+    } else { for path in f.paths(s) { write("$to/$path", f.read(path)?)? } }
     if std.os.target() is std.os.Os.Windows {
         // Not every PC has it, and without it the program does not start.
         let runtime = "vcruntime140.dll"
