@@ -31,22 +31,13 @@ To see a `.sculpt` by itself, build the editor for them once, with `blood build 
 /// Runs a game as the arguments of the program say, which `ARGUMENTS` lists, and gives the exit status: 1 if something went
 /// wrong or was not as a script expects. The game needs `@derive(bve.inspect.Inspect)` for the inspector to look into it.
 pub fn run_dev<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setup) -> u8 needs { System } {
-    let (jobs, done) = (std.sync.Channel.unbounded<Job>(), std.sync.Channel.unbounded<Done>())
-    defer {
-        jobs.release()
-        done.release()
-    }
-    // If the files cannot be found, that is told once the game begins.
-    let many = try { builders_for(Files.find()?, s) } catch { _ => 0 }
-    scope {
-        let builders = fork { build_beside(jobs, done, many) }
-        let status = do_as_told(move g, s, Loader { jobs, done })
-        jobs.close()
-        builders.join_ok()
-        status
-    }
+    let files = Files.find() catch { Trouble { message } => {
+        std.sys.Stdio.eprintln(message)
+        return 1
+    } }
+    with_loader(files.builders(s)) { l => do_as_told(move g, s, files, l) }
 }
-priv fn do_as_told<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setup, l: Loader) -> u8 needs { System } {
+priv fn do_as_told<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setup, files: Files, l: Loader) -> u8 needs { System } {
     let how = std.sys.Env.arg(0) ?? ""
     let first = std.sys.Env.arg(1) ?? ""
     let second = std.sys.Env.arg(2)
@@ -54,17 +45,17 @@ priv fn do_as_told<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setu
     let trouble = try {
         return match how {
             "" => {
-                let r = begin(move g, s)?
+                let r = begin(move g, s, files.clone())?
                 if run_window(mut r, l, .None, mut tools)? { 0 } else { 1 }
             }
             "play" => {
                 let (width, height) = size_in(std.sys.Env.arg(3) ?? "1280x720")
-                let r = begin(move g, s)?
+                let r = begin(move g, s, files.clone())?
                 let script = Script.read(first, second ?? beside(first), r.engine.actions, r.game.orders())?
                 if play_script(mut r, l, mut tools, move script, width, height)? { 0 } else { 1 }
             }
             "watch" => {
-                let r = begin(move g, s)?
+                let r = begin(move g, s, files.clone())?
                 let script = Script.read(first, second ?? beside(first), r.engine.actions, r.game.orders())?
                 if run_window(mut r, l, .Some(move script), mut tools)? { 0 } else { 1 }
             }
@@ -72,7 +63,7 @@ priv fn do_as_told<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setu
                 if first.is_empty() { fail Trouble { message: "`record` needs the name of a script to write" } }
                 if std.sys.Fs.exists(first) ?? true { fail Trouble { message: "$first is there already: take it away first" } }
                 // What it was before anything was done.
-                let (r, fresh) = (begin(g.clone(), s)?, begin(move g, s)?)
+                let (r, fresh) = (begin(g.clone(), s, files.clone())?, begin(move g, s, files.clone())?)
                 let taping = Taping<G> { tape: bve.input.Tape.new(r.engine.actions.names, STEPS), path: first.clone() }
                 // Better to know now that it cannot be written than when all is done.
                 write(first, std.bytes.of_str(taping.tape.text()))?
@@ -80,31 +71,26 @@ priv fn do_as_told<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setu
                 let _ = run_window(mut r, l, .None, mut taping)?
                 let text = taping.tape.text()
                 let track = try { bve.input.Track.parse(text, r.engine.actions)? } catch { e => fail Trouble { message: e.text() } }
-                let (jobs, done) = (std.sync.Channel.unbounded<Job>(), std.sync.Channel.unbounded<Done>())
-                defer {
-                    jobs.release()
-                    done.release()
-                }
-                play_through(mut fresh, Loader { jobs, done }, move track)?
+                with_loader(files.builders(s)) { l => try play_through(mut fresh, l, move track) }?
                 let sum = sum_of(mut fresh)
                 write(first, std.bytes.of_str("$text+0 !expect sum = $sum\n"))?
                 if sum != sum_of(mut r) { print("WARNING: the script does not end as the game did. Was a file of the game changed meanwhile?") }
                 print("$first has ${taping.tape.steps} steps")
                 0
             }
-            "check" => if check(mut g, s)? { 0 } else { 1 },
+            "check" => if check(mut g, s, files)? { 0 } else { 1 },
             "help" => {
-                let r = begin(move g, s)?
+                let r = begin(move g, s, files.clone())?
                 help(mut r, l, mut tools)?
                 0
             }
             "pack" => {
-                Files.find()?.pack(s, first, second ?? "out/pack", std.sys.Env.arg(3) == .Some("--single"))?
+                files.pack(s, first, second ?? "out/pack", std.sys.Env.arg(3) == .Some("--single"))?
                 0
             }
             "sculpt" => {
                 // Only a `.sculpt` can stamp others.
-                let before = if first.ends_with(".sculpt") { models_before(first, s)? } else { bve.voxel.Models {} }
+                let before = if first.ends_with(".sculpt") { models_before(first, s, files)? } else { bve.voxel.Models {} }
                 let m = bve.voxel.Model.read(first, read_bytes(first)?, before.all)?
                 write(second ?? "out/model.sculpt", std.bytes.of_str(m.shape.to_text(m.palette)))?
                 0
@@ -125,8 +111,8 @@ priv fn do_as_told<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setu
 }
 
 /// Reads all that a game reads, and says whether all of it is well.
-priv fn check<G: Game>(mut g: G, s: Setup) -> bool needs { System } fails { Trouble } {
-    let (files, e) = (Files.find()?, Engine.new(s)?)
+priv fn check<G: Game>(mut g: G, s: Setup, files: Files) -> bool needs { System } fails { Trouble } {
+    let e = Engine.new(s)?
     let all: Vec<(str, str)> = []
     for path in s.assets() { all.push((path.clone(), try { take_in(mut g, mut e, s, path, files.read(path)?) } catch { Trouble { message } => message })) }
     for x in check_regions(files, s, e) { all.push(x.clone()) }
@@ -164,8 +150,7 @@ priv fn check_shader(bytes: [u8], graphics: Option<bgpu_types.Backend>) -> str n
 }
 
 /// The models of a game that a sculpture can stamp: those before it, or all if it is none of them.
-priv fn models_before(file: str, s: Setup) -> bve.voxel.Models needs { System } fails { Trouble } {
-    let files = Files.find()?
+priv fn models_before(file: str, s: Setup, files: Files) -> bve.voxel.Models needs { System } fails { Trouble } {
     let out = bve.voxel.Models {}
     for path in s.models {
         if path == file { break }

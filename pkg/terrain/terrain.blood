@@ -56,8 +56,10 @@ priv struct Kind { file: str, model: Option<bve.voxel.Model>, figure: bve.render
     /// Chunks that are to be meshed again, and columns that are to be made again, as too little is there to mesh them.
     @bve.inspect.Inspect(skip) priv dirty: Set<bve.voxel.ChunkAt> = Set.new()
     @bve.inspect.Inspect(skip) priv stale: Set<bve.voxel.ColumnAt> = Set.new()
-    /// The columns that were made, even if there is nothing in them, and whether their voxels are there, or only their faces.
-    @bve.inspect.Inspect(skip) priv made: Map<bve.voxel.ColumnAt, bool> = Map.new()
+    /// Whether all of the ground is there, and nothing comes or goes.
+    @bve.inspect.Inspect(skip) priv is_whole: bool = true
+    /// The columns that were made, even if there is nothing in them, and what is there of them.
+    @bve.inspect.Inspect(skip) priv made: Map<bve.voxel.ColumnAt, Extent> = Map.new()
     /// Since when they are in sight.
     @bve.inspect.Inspect(skip) priv since: Map<bve.voxel.ColumnAt, f32> = Map.new()
     /// Those that are kept, until they are made.
@@ -221,24 +223,28 @@ priv fn Terrain.seen_at(t: Terrain, p: bve.voxel.Prop, s: bve.render.Scene, how:
 priv fn Terrain.draw_props(mut t: Terrain, mut meshes: bve.render.Store, mut s: bve.render.Scene, how: Arrival -> (math.Transform, bve.render.Paint)) {
     if t.kinds.is_empty() { return }
     // Looked up each time, for a game can change them. Of a large world most are where no ground is.
-    let seen: Vec<(u64, u64, math.Transform, bve.render.Paint)> = []
-    for list in 0..t.prop_lists() { for i in 0..t.props_in(list).len() { if t.seen_at(t.props_in(list)[i], s, how) is .Some((at, look)) { seen.push((list, i, at, look)) } } }
-    for n in 0..t.kinds.len() {
-        if std.mem.replace(mut t.kinds[n].model, .None) is .Some(m) { t.kinds[n].figure = bve.render.Figure.new(m.shape, m.palette, mut meshes) }
-        let of_kind = [x for x in seen if t.props_in(x.0)[x.1].model == t.kinds[n].file]
-        let ways: Vec<(f32, bool)> = []
-        for x in of_kind {
-            let (rate, snaps) = (t.props_in(x.0)[x.1].rate, t.props_in(x.0)[x.1].snaps)
-            if !ways.any({ w => w.0 == rate && w.1 == snaps }) { ways.push((rate, snaps)) }
+    let rows: Vec<Row> = []
+    for list in 0..t.prop_lists() {
+        for p in t.props_in(list) {
+            let .Some(stand) = t.seen_at(p, s, how) else { continue }
+            if !rows.any({ r => r.has(p) }) { rows.push(Row { file: p.model.clone(), rate: p.rate, snaps: p.snaps }) }
+            for r in mut rows { if r.has(p) { r.stands.push(stand) } }
         }
-        for (rate, snaps) in ways {
-            let stands: Vec<(math.Transform, bve.render.Paint)> = [(x.2, bve.render.Paint { outline: s.new_outline(), ..x.3 }) for x in of_kind if t.props_in(x.0)[x.1].rate == rate && t.props_in(x.0)[x.1].snaps == snaps]
-            t.kinds[n].figure.rate = rate
-            t.kinds[n].figure.snaps = snaps
-            t.kinds[n].figure.draw_all(mut s, stands)
+    }
+    for k in mut t.kinds {
+        if std.mem.replace(mut k.model, .None) is .Some(m) { k.figure = bve.render.Figure.new(m.shape, m.palette, mut meshes) }
+        for r in rows {
+            if r.file != k.file { continue }
+            k.figure.rate = r.rate
+            k.figure.snaps = r.snaps
+            let stands = [(at, bve.render.Paint { outline: s.new_outline(), ..look }) for (at, look) in r.stands]
+            k.figure.draw_all(mut s, stands)
         }
     }
 }
+/// Props of one file that move alike, and where each of them is seen.
+priv struct Row { file: str, rate: f32, snaps: bool, stands: Vec<(math.Transform, bve.render.Paint)> = [] }
+priv fn Row.has(r: Row, p: bve.voxel.Prop) -> bool { r.rate == p.rate && r.snaps == p.snaps && r.file == p.model }
 
 /// How far up and down from its middle a heave looks for the ground.
 priv const HEAVE_UP: i32 = 2

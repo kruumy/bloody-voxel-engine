@@ -43,8 +43,8 @@ pub trait Game {
 struct Running<G> { game: G, engine: Engine, setup: Setup, files: Files, built: Map<u64, Done> = Map.new() }
 
 /// Begins a game: it has read its files then.
-fn begin<G: Game>(move g: G, s: Setup) -> Running<G> needs { System } fails { Trouble } {
-    let out = Running<G> { game: move g, engine: Engine.new(s)?, setup: s.clone(), files: Files.find()? }
+fn begin<G: Game>(move g: G, s: Setup, move files: Files) -> Running<G> needs { System } fails { Trouble } {
+    let out = Running<G> { game: move g, engine: Engine.new(s)?, setup: s.clone(), files: move files }
     for path in s.assets() {
         let wrong = take_in(mut out.game, mut out.engine, s, path, out.files.read(path)?)
         if !wrong.is_empty() { fail Trouble { message: "$path: $wrong" } }

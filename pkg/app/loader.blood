@@ -15,13 +15,23 @@ priv fn Job.run(j: Job) -> Done {
 fn build_all(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>) {
     while (try jobs.recv()).ok() is .Some(j) { let _ = done.send(j.run()) }
 }
-/// How many build beside a game: nobody if no world of its files has regions, and otherwise as many as leave a core to the game.
-fn builders_for(f: Files, s: Setup) -> u64 needs { std.sys.Fs, std.tasks.Tasks } {
-    if f.regions(s).is_empty() { 0 } else { std.num.min(std.tasks.Tasks.width().saturating_sub(1), 3) }
-}
-/// The same with so many at once.
-fn build_beside(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>, many: u64) needs { std.tasks.Tasks } {
-    std.tasks.par_for([i for i in 0..many], |_: u64| -> () { build_all(jobs, done) })
+/// How many build beside a game: nobody if its worlds have no regions, and otherwise as many as leave a core to the game.
+fn Files.builders(f: Files, s: Setup) -> u64 needs { std.sys.Fs, std.tasks.Tasks } { if f.regions(s).is_empty() { 0 } else { std.num.min(std.tasks.Tasks.width().saturating_sub(1), 3) } }
+/// Does something with a loader, for which so many build beside it until it is done.
+@inline fn with_loader<R>(builders: u64, play: Loader -> R) -> R needs { std.tasks.Tasks } {
+    let (jobs, done) = (std.sync.Channel.unbounded<Job>(), std.sync.Channel.unbounded<Done>())
+    defer {
+        jobs.release()
+        done.release()
+    }
+    scope {
+        let beside = fork { std.tasks.par_for([i for i in 0..builders], |_: u64| -> () { build_all(jobs, done) }) }
+        let out = play(Loader { jobs, done })
+        // They wait for more until there is an end of it.
+        jobs.close()
+        beside.join_ok()
+        out
+    }
 }
 
 /// Waits for what a ticket stands for. What comes meanwhile for others goes to `built`.

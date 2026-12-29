@@ -6,24 +6,12 @@ pub bundle System = { bve.render.Gpu, bve.platform.Native, std.sys.Fs, std.sys.E
 
 /// Runs a game for players, and gives the exit status. To work on a game there is [[run_dev]].
 pub fn run<G: Game>(move g: G, s: Setup) -> u8 needs { System } {
-    let (jobs, done) = (std.sync.Channel.unbounded<Job>(), std.sync.Channel.unbounded<Done>())
-    defer {
-        jobs.release()
-        done.release()
-    }
-    // If the files cannot be found, that is told once the game begins.
-    let many = try { builders_for(Files.find()?, s) } catch { _ => 0 }
-    scope {
-        let builders = fork { build_beside(jobs, done, many) }
-        let status = run_with(move g, s, Loader { jobs, done })
-        jobs.close()
-        builders.join_ok()
-        status
-    }
+    let files = Files.find() catch { Trouble { message } => return lament(s, message) }
+    with_loader(files.builders(s)) { l => run_with(move g, s, move files, l) }
 }
-priv fn run_with<G: Game>(move g: G, s: Setup, l: Loader) -> u8 needs { System } {
+priv fn run_with<G: Game>(move g: G, s: Setup, move files: Files, l: Loader) -> u8 needs { System } {
     let trouble = try {
-        let r = begin(move g, s)?
+        let r = begin(move g, s, move files)?
         let _ = run_window(mut r, l, .None, mut NoTools<G> {})?
         return 0
     } catch {
@@ -31,7 +19,10 @@ priv fn run_with<G: Game>(move g: G, s: Setup, l: Loader) -> u8 needs { System }
         bgpu.Error { message, .. } => message
         bve.platform.Error { message } => message
     }
-    // Whoever clicked on the game sees nothing of what it prints.
+    lament(s, trouble)
+}
+/// Whoever clicked on the game sees nothing of what it prints.
+priv fn lament(s: Setup, trouble: str) -> u8 needs { System } {
     std.sys.Stdio.eprintln(trouble)
     bve.platform.tell(s.title, trouble)
     1
