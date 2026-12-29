@@ -29,7 +29,7 @@ fn plan_of(lines: [str]) -> Plan {
         let depth = match name {
             "define" => 0,
             "part" => if line.word(2) == "-" { 0 } else { (depths.lookup_str(line.word(2)) ?? 0) + 1 },
-            "frame" => if cel is .Some(_) { inner - 1 } else { inner },
+            "frame" | "morph" => if cel is .Some(_) { inner - 1 } else { inner },
             _ => if define is .Some(_) { 1 } else { inner },
         }
         if name == "end" {
@@ -48,7 +48,7 @@ fn plan_of(lines: [str]) -> Plan {
                 depths.insert(line.word(1), depth)
                 part = .Some(at)
                 cel = .None
-            } else if name == "frame" {
+            } else if line.is_frame() {
                 now.cel = line.number(1).to_i32()
                 cel = .Some(at)
             }
@@ -67,7 +67,7 @@ fn Plan.at(p: Plan, n: u64) -> Option<view Entry> from { p } {
 }
 fn Plan.spot(p: Plan, n: u64) -> Spot { if p.at(n) is .Some(e) { e.spot.clone() } else { Spot {} } }
 /// Whether a line begins others.
-fn Entry.is_open(e: Entry) -> bool { ["part", "frame", "define"].to_vec().contains(e.line.name()) }
+fn Entry.is_open(e: Entry) -> bool { ["part", "frame", "morph", "define"].to_vec().contains(e.line.name()) }
 /// These lines, and all that belong to them.
 fn Plan.whole(p: Plan, lines: [u64]) -> Vec<u64> {
     let out: Vec<u64> = []

@@ -40,6 +40,15 @@
 ///   of their own.
 /// - `frame N` begins other voxels of the same part, which it has from that frame on in place of those before. They are all given
 ///   anew.
+/// - `morph N` is a `frame N` that is come to bit by bit: in each frame on the way there from the one before, the numbers are between those of both.
+///   For that both have the same shapes, line by line, and only numbers may differ. A mouth that opens is two poses:
+///
+///   ```text
+///   part mouth - 0 0 0
+///   ball 0 0 0  6 0.5 2 dark
+///   morph 8
+///   ball 0 0 0  5 4 2 dark
+///   ```
 /// - `move N X Y Z [AX AY AZ DEGREES]` has the joint of the part at that place at a frame, and the part turned around an axis. It
 ///   goes there evenly from the `move` before: from 270 degrees on to 360, and all the way back to 0. Two at the same frame are a jump.
 /// - `loop N [RATE]` has a model begin again after N frames, of which there are RATE in a second, or 10. Without it that is after
@@ -217,6 +226,10 @@ priv struct Sculptor {
     /// The line that runs, and that of the file which it is because of: a stamp, for what is within that.
     line: u64 = 0
     outer: u64 = 0
+    /// The lines that made the open frame, for a `morph` to go on from, and how deep in definitions these are: what is
+    /// within a stamp is not one of them.
+    pose: Vec<Words> = []
+    depth: u64 = 0
 }
 
 /// As far as lines are told apart: a voxel is no larger number.
@@ -273,14 +286,20 @@ pub fn Tracer.trace(mut t: Tracer, text: str, mut palette: Palette, models: [Mod
     if out.length == 1 { out.length = (out.last_frame() + 1).to_u32() }
     (out, trace)
 }
-/// The last line up to `end` before which no definition is still open.
+/// The last line up to `end` before which no definition is still open, and no `morph`, which goes by all lines of its frame.
 priv fn whole_until(lines: [str], end: u64) -> u64 {
-    let open: Option<u64> = .None
+    let (open, morph): (Option<u64>, Option<u64>) = (.None, .None)
     for i in 0..end {
         let words = words_of(lines[i])
-        if open is .None { if !words.is_empty() && words[0] == "define" { open = .Some(i) } } else if words == ["end"] { open = .None }
+        if words.is_empty() { continue }
+        if open is .Some(_) {
+            if words == ["end"] { open = .None }
+            continue
+        }
+        if words[0] == "define" { open = .Some(i) }
+        if BLOCKS.to_vec().contains(words[0]) { morph = if words[0] == "morph" { .Some(i) } else { .None } }
     }
-    open ?? end
+    morph ?? open ?? end
 }
 
 /// Runs a sculpture. Its colors go to `palette`, where other sculptures can find them. `models` are those that it can name, by
@@ -297,7 +316,11 @@ pub fn sculpt(text: str, mut palette: Palette, models: [Model] = []) -> Sculptur
 }
 
 /// Commands that make no voxels, but say what those after them do. They count even if they are hidden.
-priv const SETTINGS: [str; 9] = ["color", "seed", "mirror", "part", "frame", "move", "loop", "snap", "model"]
+priv const SETTINGS: [str; 10] = ["color", "seed", "mirror", "part", "frame", "morph", "move", "loop", "snap", "model"]
+/// Those that begin other voxels.
+priv const BLOCKS: [str; 3] = ["part", "frame", "morph"]
+/// Those that say nothing about the voxels of a frame.
+priv const ASIDES: [str; 6] = ["color", "move", "loop", "snap", "model", "mark"]
 
 /// The words of a line, without its comment.
 priv fn words_of(line: str) -> Vec<str> {
@@ -330,6 +353,10 @@ priv fn Sculptor.run(mut s: Sculptor, span: Span, frame: Frame, models: [Model],
         }
         s.line = line
         if s.stamping.is_empty() { s.outer = line }
+        if s.stamping.len() <= s.depth && makes_voxels(words) {
+            s.depth = s.stamping.len()
+            s.pose.push(Words { words: words.clone(), line })
+        }
         if !s.is_traced {
             s.command(Words { words: move words, line }, frame, models, mut palette)?
             continue
@@ -403,16 +430,22 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             let parent = s.out.part(under)
             if under != "-" && parent is .None { fail w.fault("there is no part `$under`") }
             s.begin_part(Part { name: what, parent, joint: w.point()?, grid: Grid.new() })
+            s.begin_pose()
             if w.has_more() {
                 let of = w.word("what it is")?
                 s.become(of, w, models, mut palette)?
             }
         }
-        "frame" => {
+        "frame" | "morph" => {
             let at = w.whole("a frame")?
             let last = last_of(if s.out.open is .Some(i) { s.out.parts[i].cels.view_of() } else { s.out.cels.view_of() })
             if at <= last { fail w.fault("frame $at has to be after $last") }
+            if at > MOST_FRAMES { fail w.fault("there are $MOST_FRAMES frames at most") }
+            // Whatever is wrong on the way there, the frame itself is there.
+            let went = try { if name == "morph" { s.morph(w, last, at, frame, models, mut palette)? } }
+            s.begin_pose()
             s.begin_cel(at)
+            if went is .Err(e) { fail e }
         }
         "move" => {
             let .Some(i) = s.out.open else { fail w.fault("only a part can move") }
@@ -486,6 +519,73 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
     w.end()?
 }
 
+/// Whether a line says something about the voxels of a frame.
+priv fn makes_voxels(words: [str]) -> bool { !BLOCKS.to_vec().contains(words[0]) && !ASIDES.to_vec().contains(words[0]) }
+priv fn Sculptor.begin_pose(mut s: Sculptor) {
+    s.pose = []
+    s.depth = s.stamping.len()
+}
+/// The lines from one on that are to make the voxels of a frame.
+priv fn Sculptor.pose_from(s: Sculptor, from: u64) -> Vec<Words> {
+    let (out, is_defining): (Vec<Words>, bool) = ([], false)
+    for i in from..s.lines.len() {
+        let words = words_of(s.lines[i])
+        if words.is_empty() { continue }
+        if is_defining {
+            is_defining = words != ["end"]
+            continue
+        }
+        if words == ["end"] || BLOCKS.to_vec().contains(words[0]) { break }
+        is_defining = words[0] == "define"
+        if !is_defining && makes_voxels(words) { out.push(Words { words: move words, line: i + 1 }) }
+    }
+    out
+}
+/// Makes the frames between the open one and that whose lines come after `w`.
+priv fn Sculptor.morph(mut s: Sculptor, w: Words, last: i32, at: i32, frame: Frame, models: [Model], mut palette: Palette) fails { SculptError } {
+    let (from, to) = (std.mem.replace(mut s.pose, []), s.pose_from(w.line))
+    for i in 0..std.num.min(from.len(), to.len()) { let _ = from[i].toward(to[i], 0.5)? }
+    if from.len() != to.len() { fail w.fault("it has ${to.len()} shapes, but the frame that it comes from has ${from.len()}") }
+    let (is_mirrored, noise, line, outer) = (s.is_mirrored, s.noise, s.line, s.outer)
+    let (marks, props) = (s.out.marks.len(), s.out.props.len())
+    // The frame itself begins as this one did. What belongs to no frame is there once, and not for each on the way.
+    defer {
+        s.out.marks.truncate(marks)
+        s.out.props.truncate(props)
+        s.is_mirrored = is_mirrored
+        s.noise = noise
+        s.line = line
+        s.outer = outer
+    }
+    for now in last + 1..at {
+        s.is_mirrored = is_mirrored
+        s.noise = noise
+        s.begin_cel(now)
+        for i in 0..to.len() {
+            let n = to[i].line
+            if s.is_traced && s.trace.hidden.contains(n) && !SETTINGS.to_vec().contains(to[i].words[0]) { continue }
+            s.line = n
+            if s.stamping.is_empty() { s.outer = n }
+            s.command(from[i].toward(to[i], (now - last).to_f32() / (at - last).to_f32())?, frame, models, mut palette)?
+        }
+    }
+}
+/// The same line with its numbers so far on the way to those of another.
+priv fn Words.toward(a: Words, b: Words, t: f32) -> Words fails { SculptError } {
+    let fault = b.fault("`${std.text.join(a.words, " ")}` in line ${a.line} cannot become this: only numbers may differ")
+    if a.words.len() != b.words.len() { fail fault }
+    let out: Vec<str> = []
+    for i in 0..a.words.len() {
+        if a.words[i] == b.words[i] {
+            out.push(b.words[i].clone())
+            continue
+        }
+        let (x, y) = try { (std.num.parse_f64(a.words[i])?, std.num.parse_f64(b.words[i])?) } catch { std.Malformed => fail fault }
+        out.push("${(x + (y - x) * t.to_f64()).to_f32()}")
+    }
+    Words { words: move out, line: b.line }
+}
+
 priv fn Sculptor.stamp(mut s: Sculptor, name: str, frame: Frame, w: Words, models: [Model], mut palette: Palette) fails { SculptError } {
     let .Some(stamp) = s.stamps.lookup_str(name) else { fail w.fault("nothing defines `$name`") }
     match stamp {
@@ -520,8 +620,14 @@ priv fn Sculptor.become(mut s: Sculptor, name: str, w: Words, models: [Model], m
     let model = match s.stamps.lookup_str(name) {
         .Some(.Blocks(i, _)) => i,
         .Some(.Finer(_, _)) => fail w.fault(too_fine(name)),
-        _ => return s.stamp(name, Frame {}, w, models, mut palette)?,
+        _ => {
+            // The part is made of the lines of the definition.
+            s.depth = s.stamping.len() + 1
+            return s.stamp(name, Frame {}, w, models, mut palette)?
+        }
     }
+    // It has no lines, so that nothing can come from it bit by bit.
+    s.pose.push(Words { words: w.words.clone(), line: w.line })
     if s.is_mirrored { fail w.fault("a part that is a model cannot be mirrored") }
     let m = models[model]
     let on = s.out.parts.len() - 1
@@ -839,6 +945,7 @@ test "a text that is edited comes to the same as one that is new" {
     let edits = [
         ("ball 0 4 0", "ball 1 4 0"), ("ball 1 4 0", "ball 2 4 0"), ("1 2 1 b", "1 3 1 b"), ("2 1 1 a\nend", "2 2 1 a\nend"), ("end\n", ""), ("2 2 1 a\n", "2 2 1 a\nend\n"),
         ("color b 00FF00", "color b 0000FF\ncolor c 123456"), ("mirror on", "seed 3"), ("frame 2", "frame 0"), ("frame 0", "loop 8"), ("define hut", "define"), ("define\n", "define hut\n"), ("\nmark x 1 2 3", ""),
+        ("loop 8\nbox 0 0 0 1 3 1 b", "morph 4\nbox 0 0 0 1 3 1 b"), ("1 3 1 b", "1 9 1 b"), ("1 1 1 a\nmorph", "1 5 1 b\nmorph"), ("1 9 1 b", "1 9 1 b\nball 0 0 0 1 1 1 a"), ("\nmorph", "\nball 0 6 0 1 1 1 a\nmorph"),
     ]
     let (t, text) = (Tracer {}, first)
     for i in 0..edits.len() + 1 {

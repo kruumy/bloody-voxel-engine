@@ -5,15 +5,15 @@ fn icon_of(name: str) -> bve.render.Icon {
     match name {
         "box" => bve.render.Icon.BOX, "ball" => bve.render.Icon.BALL, "cone" => bve.render.Icon.CONE, "line" | "bridge" | "ramp" | "trail" => bve.render.Icon.LINE,
         "hill" => bve.render.Icon.HILL, "island" => bve.render.Icon.WORLD, "stream" => bve.render.Icon.WATER, "copy" => bve.render.Icon.COPY, "stamp" | "strew" => bve.render.Icon.STAMP,
-        "part" => bve.render.Icon.PART, "frame" => bve.render.Icon.FRAME, "move" => bve.render.Icon.KEY, "loop" => bve.render.Icon.LOOP, "snap" => bve.render.Icon.GRID,
+        "part" => bve.render.Icon.PART, "frame" | "morph" => bve.render.Icon.FRAME, "move" => bve.render.Icon.KEY, "loop" => bve.render.Icon.LOOP, "snap" => bve.render.Icon.GRID,
         "mirror" => bve.render.Icon.MIRROR, "mark" => bve.render.Icon.MARK, "define" => bve.render.Icon.FOLDER, "model" => bve.render.Icon.FILE, "color" => bve.render.Icon.COLOR,
         _ => bve.render.Icon.NOTE,
     }
 }
 
 /// What can be begun with a line of its own, and how that is written.
-priv const NEW: [(str, str); 12] = [
-    ("Part", "part NAME - 0 0 0"), ("Frame of voxels", "frame FRAME"), ("Move at this frame", "move"), ("Piece to stamp", "define NAME"), ("Model from a file", "model NAME data/NAME.sculpt"),
+priv const NEW: [(str, str); 13] = [
+    ("Part", "part NAME - 0 0 0"), ("Frame of voxels", "frame FRAME"), ("Frame to morph into", "morph FRAME"), ("Move at this frame", "move"), ("Piece to stamp", "define NAME"), ("Model from a file", "model NAME data/NAME.sculpt"),
     ("Pieces strewn", "strew PIECE 12 0 0 16 16 1"), ("Bridge", "bridge -8 0 0.5 8 0 0.5 2 3 MAT MAT"), ("Ramp", "ramp 0 0 0 8 4 0 3 MAT"), ("Trail", "trail -8 0 8 0 1.5 MAT"),
     ("Mirror from here on", "mirror on"), ("Color", "color NAME 8F98A3"), ("Note", "// "),
 ]

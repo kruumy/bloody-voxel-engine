@@ -142,22 +142,26 @@ fn Editor.follow(mut e: Editor) {
     let n = e.doc.main
     let l = e.doc.line(n)
     if n > 0 { e.home = e.plan.spot(n) }
-    if l.name() == "move" || l.name() == "frame" {
+    if l.name() == "move" || l.is_frame() {
         // It can be further than what is seen has frames, for that is made anew after this.
         e.is_playing = false
         e.frame = l.number(1).max(0.0)
         e.has_time = true
     } else if n > 0 && !e.is_playing {
         let s = e.plan.spot(n)
-        if s.define.is_empty() && (e.stage.shape.parts.any({ p => p.name == s.part && !p.cels.is_empty() }) || s.part.is_empty() && !e.stage.shape.cels.is_empty()) { if e.cel_at(s.part) != s.cel { e.frame = s.cel.to_f32() } }
+        if s.define.is_empty() && (e.stage.shape.parts.any({ p => p.name == s.part && !p.cels.is_empty() }) || s.part.is_empty() && !e.stage.shape.cels.is_empty()) { if e.cel_at(s.part) != s.cel || e.frame < s.cel.to_f32() { e.frame = s.cel.to_f32() } }
     }
     if n > 0 { for i in 0..e.plan.entries.len() { if e.plan.entries[i].n < n && e.plan.entries[i].last >= n && e.is_folded(e.plan.entries[i]) { e.turn_fold(e.plan.entries[i].n) } } }
 }
-/// Which frame of voxels a part has now.
+/// Which frame of voxels a part has now. On the way to one that it morphs into it is that, whose lines make what is seen.
 fn Editor.cel_at(e: Editor, part: str) -> i32 {
-    let out: i32 = 0
-    let cels = if e.stage.shape.part(part) is .Some(i) { e.stage.shape.parts[i].cels.view_of() } else { e.stage.shape.cels.view_of() }
-    for c in cels { if c.at.to_f32() <= e.frame { out = c.at } }
+    let (out, last): (i32, i32) = (0, 0)
+    for x in e.plan.entries {
+        if !x.line.is_frame() || !x.spot.define.is_empty() || x.spot.part != part { continue }
+        let from = if x.line.name() == "morph" { last + 1 } else { x.spot.cel }
+        if from.to_f32() <= e.frame { out = x.spot.cel }
+        last = x.spot.cel
+    }
     out
 }
 fn Editor.go_to(mut e: Editor, frame: f32) {
@@ -266,7 +270,7 @@ priv fn Editor.look_at_file(mut e: Editor, mut d: bve.app.Desk) {
         e.frame = 0.0
         e.asking = .Nothing
         e.replan()
-        e.has_time = e.plan.entries.any({ x => x.line.name() == "move" || x.line.name() == "frame" })
+        e.has_time = e.plan.entries.any({ x => x.line.name() == "move" || x.line.is_frame() })
         e.home = Spot {}
         e.sees_all_next = true
         if !is_there { e.say("$path is new, and will be there once it is saved") }
