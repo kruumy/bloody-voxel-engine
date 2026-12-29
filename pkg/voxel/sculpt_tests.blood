@@ -110,11 +110,21 @@ test "a finer model stands where it is stamped, and bodies stop at it" {
     assert s.props[0].place().transform_point3(math.Vec3.new(8.0, 0.0, 0.0)).distance(math.Vec3.new(10.5, 5.0, 21.5)) < 0.001
 }
 
+test "bodies go through a finer model that is not solid, and an editor still finds it" {
+    let text = "model post post.vox 0.125 solid=off\nstamp post 0 0 0"
+    let (p, q) = (Palette.new(), Palette.new())
+    let s = sculpt(text, mut p, post())?
+    assert s.props.len() == 1 && s.grid.bounds() == .None
+    let (shape, seen) = trace(text, mut q, post(), Set.new<u64>())
+    assert shape.props.len() == 1 && seen.by.grid.at(0, 1, 0) == 2
+}
+
 test "a model that cannot be used is told" {
     let p = Palette.new()
     for (text, wrong) in [
         ("model a tree.vox", "line 1: there is no model `tree.vox` that was read before this"),
         ("model a post.vox 2", "line 1: a scale is more than 0, and 1 at most"),
+        ("model a post.vox 1 solid=off", "line 1: only a model with a scale can have `solid=off`, for without one it is blocks"),
         ("model a post.vox 0.5\nstamp a 0 0 0 0 flip", "line 2: `a` is finer than the ground, so it cannot be flipped or be in a part"),
     ] {
         assert (try sculpt(text, mut p, post())) is .Err(e) && e.text() == wrong

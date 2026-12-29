@@ -174,10 +174,11 @@ stamp lamp 15 1 6
 strew lamp 8 0 0 40 40 3 grass
 ```
 
-The engine draws it and has bodies stop at the blocks that it fills. Its parts are left to the game, which moves and draws them with
-a `bve.motion.Rig`: the flame of a lantern, for one. It takes them by name with `Rig.part` when it loads the model, so that
-`./dev check` finds one that is missing. The file has to be in `Setup.models`: the engine reads those first, and the game hands its
-`Engine.models` to `bve.voxel.sculpt` and to `Terrain.set_ground`.
+The engine draws it and has bodies stop at the blocks that it fills, or go through it with `solid=off` after the scale. Its
+parts are left to the game, which moves and draws them with a `bve.motion.Rig`: the flame of a lantern, for one. It takes them
+by name with `Rig.part` when it loads the model, so that `./dev check` finds one that is missing. The file has to be in
+`Setup.models`: the engine reads those first, and the game hands its `Engine.models` to `bve.voxel.sculpt` and to
+`Terrain.set_ground`.
 
 A model can stamp other models too, as blocks, but only those before it in `Setup.models`. So none can be within itself, and `reload`
 reads a model again together with all that stamp it.
