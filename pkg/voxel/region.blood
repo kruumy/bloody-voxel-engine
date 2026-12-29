@@ -1,0 +1,38 @@
+/// Regions: the parts of a world that is too large to be there at once, each a `.sculpt` of its own.
+namespace bve.voxel
+
+/// Which file says what is in a part of a world. That goes all the way up and down, and is as many voxels wide and deep.
+@derive(Eq, bve.inspect.Inspect) pub struct Region { pub file: str, pub x: i32, pub z: i32, pub wide: i32, pub deep: i32 }
+
+/// Its first column of chunks, and the one after its last.
+pub fn Region.from(r: Region) -> ColumnAt { ColumnAt { x: r.x >> 5, z: r.z >> 5 } }
+pub fn Region.end(r: Region) -> ColumnAt { ColumnAt { x: r.x + r.wide >> 5, z: r.z + r.deep >> 5 } }
+pub fn Region.has(r: Region, at: ColumnAt) -> bool { at.x >= r.from().x && at.z >= r.from().z && at.x < r.end().x && at.z < r.end().z }
+/// How far a column is from it, squared.
+pub fn Region.away(r: Region, at: ColumnAt) -> i32 {
+    let (a, b) = (r.from(), r.end())
+    at.away(ColumnAt { x: std.num.min(std.num.max(at.x, a.x), b.x - 1), z: std.num.min(std.num.max(at.z, a.z), b.z - 1) })
+}
+priv fn Region.touches(r: Region, o: Region) -> bool { r.x < o.x + o.wide && o.x < r.x + r.wide && r.z < o.z + o.deep && o.z < r.z + r.deep }
+
+/// Why a region cannot be there together with those before it, or nothing.
+fn Region.fault(r: Region, before: [Region]) -> str {
+    if !r.file.ends_with(".sculpt") { return "a region is a .sculpt file" }
+    if r.wide <= 0 || r.deep <= 0 { return "a region has to have some width and depth" }
+    if (r.x | r.z | r.wide | r.deep) & 31 != 0 { return "where a region is, and how large, goes by whole chunks: by 32" }
+    for o in before {
+        if o.file == r.file { return "`${r.file}` is a region already" }
+        if o.touches(r) { return "it lies over the region `${o.file}`" }
+    }
+    ""
+}
+
+/// The files of the regions that the text of a sculpture names.
+pub fn regions_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        let words = words_of(line)
+        if words.len() > 1 && words[0] == "region" { out.push(words[1].clone()) }
+    }
+    out
+}

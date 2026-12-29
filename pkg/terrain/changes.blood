@@ -1,0 +1,207 @@
+/// What became of the ground since it was made: whatever was dug, built, or flowed somewhere.
+///
+/// Ground that nobody is near is forgotten, and made the same again later. Only what is changed in it has to be remembered, and that is
+/// all that a saved game or another computer needs to have the same ground.
+namespace bve.terrain
+
+/// So many voxels alike in a row, by their numbers in a chunk.
+@derive(Copy, Eq) struct Run { from: u64, count: u64, voxel: u16, wet: bve.voxel.Wet }
+
+/// While the voxels of a chunk are there, it only is marked which of them changed. Otherwise what they are is here.
+struct Changes {
+    priv marks: Map<bve.voxel.ChunkAt, Vec<u64>> = Map.new()
+    priv runs: Map<bve.voxel.ChunkAt, Vec<Run>> = Map.new()
+    /// The chunk that was marked last, and where its marks are, for the next is most often the same.
+    priv last: Option<(bve.voxel.ChunkAt, u64)> = .None
+}
+/// Marks of a chunk, 64 in each.
+priv const MARKS: u64 = 512
+
+fn Changes.mark(mut c: Changes, at: bve.voxel.ChunkAt, i: u64) {
+    let n = if c.last is .Some((was, n)) && was == at { n } else {
+        if !c.marks.contains(at) { c.marks.insert(at, Vec.filled(MARKS, 0u64)) }
+        c.marks.index_of_opt(at) ?? 0
+    }
+    c.last = .Some((at, n))
+    let all = c.marks.values_view_mut()
+    all[n][i >> 6] |= 1u64 << (i & 63)
+}
+/// Remembers what a voxel is to be whose chunk is not there.
+fn Changes.put(mut c: Changes, at: bve.voxel.ChunkAt, r: Run) { c.runs.insert(at, laid_over(c.runs.remove(at) ?? [], r)) }
+
+/// The voxels of a chunk come, with their changes in them.
+fn Changes.come(mut c: Changes, at: bve.voxel.ChunkAt) {
+    let .Some(all) = c.runs.remove(at) else { return }
+    for r in all { for i in r.from..r.from + r.count { c.mark(at, i) } }
+}
+/// The voxels of a chunk are about to go.
+fn Changes.go(mut c: Changes, at: bve.voxel.ChunkAt, g: bve.voxel.Grid) {
+    if !c.marks.contains(at) { return }
+    let all = c.of(at, g)
+    let _ = c.marks.remove(at)
+    c.last = .None
+    c.runs.insert(at, move all)
+}
+
+/// All that changed in a chunk, in the order of its voxels.
+fn Changes.of(c: Changes, at: bve.voxel.ChunkAt, g: bve.voxel.Grid) -> Vec<Run> {
+    let .Some(marks) = c.marks.get_view(at) else { return c.runs.lookup(at) ?? [] }
+    let out: Vec<Run> = []
+    let chunk = g.chunk(at)
+    for k in 0..MARKS {
+        if marks[k] == 0 { continue }
+        for i in k * 64..k * 64 + 64 {
+            if marks[k] >> (i & 63) & 1 == 0 { continue }
+            let (voxel, wet) = if chunk is .Some(own) { (own.cells[i], own.wet_at(i).plain()) } else { (bve.voxel.AIR, bve.voxel.Wet {}) }
+            add(mut out, Run { from: i, count: 1, voxel, wet })
+        }
+    }
+    out
+}
+fn Changes.has(c: Changes, at: bve.voxel.ChunkAt) -> bool { c.marks.contains(at) || c.runs.contains(at) }
+/// Where there are any, in an order that is always the same.
+fn Changes.chunks(c: Changes) -> Vec<bve.voxel.ChunkAt> {
+    let all = c.marks.keys()
+    for at in c.runs.keys_view() { all.push(at) }
+    all.sort_by_key({ at => (at.x, at.z, at.y) })
+    all
+}
+
+/// Puts one behind the others, or makes the last one longer.
+priv fn add(mut all: Vec<Run>, r: Run) {
+    if r.count == 0 { return }
+    if all.len() > 0 {
+        let k = all.len() - 1
+        let was = all[k]
+        if was.from + was.count == r.from && was.voxel == r.voxel && was.wet == r.wet {
+            all[k].count += r.count
+            return
+        }
+    }
+    all.push(r)
+}
+/// The same, but for what `r` says.
+priv fn laid_over(all: [Run], r: Run) -> Vec<Run> {
+    let (out, is_in, end): (Vec<Run>, bool, u64) = ([], false, r.from + r.count)
+    for q in all {
+        let q_end = q.from + q.count
+        if q.from < r.from { add(mut out, Run { count: std.num.min(q_end, r.from) - q.from, ..q }) }
+        if q_end <= end { continue }
+        if !is_in { add(mut out, r) }
+        is_in = true
+        let from = std.num.max(q.from, end)
+        add(mut out, Run { from, count: q_end - from, ..q })
+    }
+    if !is_in { add(mut out, r) }
+    out
+}
+
+/// Puts what changed in a chunk into a column, as far as that has it.
+fn lay_changes(mut c: bve.voxel.Column, at: bve.voxel.ChunkAt, all: [Run]) {
+    for r in all { for i in r.from..r.from + r.count {
+        let p = cell_of(at, i)
+        if c.holds(p.x, p.y, p.z) { c.pour(p.x, p.y, p.z, r.voxel, r.wet) }
+    } }
+}
+/// Where the voxel with a number is.
+fn cell_of(at: bve.voxel.ChunkAt, i: u64) -> Cell {
+    let n = i.to_i32()
+    Cell { x: at.x * 32 + (n & 31), y: at.y * 32 + (n >> 10), z: at.z * 32 + (n >> 5 & 31) }
+}
+
+// ---- As text ----
+
+/// The columns of chunks that are not as they were made.
+pub fn Terrain.changed_columns(t: Terrain) -> Vec<bve.voxel.ColumnAt> {
+    let out: Vec<bve.voxel.ColumnAt> = []
+    for at in t.changes.chunks() { if out.is_empty() || out[out.len() - 1] != at.column() { out.push(at.column()) } }
+    out
+}
+/// All that changed since the ground was made, near and far, for a game to save. [[Terrain.redo]] takes it. Materials are called by
+/// their names, so that a palette can change meanwhile.
+pub fn Terrain.saved(t: Terrain) -> str { t.written(t.changes.chunks()) }
+/// The same for one column, such as to send it to somebody.
+pub fn Terrain.saved_column(t: Terrain, at: bve.voxel.ColumnAt) -> str { t.written([c for c in t.changes.chunks() if c.column() == at]) }
+
+/// A line `voxel RRGGBB KIND NAME` for each material, then for each chunk a line `chunk X Y Z`, and below it a line for each run: its first voxel, how
+/// many there are, which of the materials from 1 on or 0 for air, and how it is if it is a liquid that flows.
+priv fn Terrain.written(t: Terrain, chunks: [bve.voxel.ChunkAt]) -> str {
+    let (names, body): (str, str) = ("", "")
+    let numbers: Map<u16, u64> = Map.new()
+    numbers.insert(bve.voxel.AIR, 0)
+    for at in chunks {
+        body.push("chunk ${at.x} ${at.y} ${at.z}\n")
+        for r in t.changes.of(at, t.grid) {
+            if !numbers.contains(r.voxel) {
+                numbers.insert(r.voxel, numbers.len())
+                names.push("voxel ${described(t.palette, r.voxel)}\n")
+            }
+            body.push("${r.from} ${r.count} ${numbers.lookup(r.voxel) ?? 0}")
+            if !r.wet.is_spring() { body.push(" ${r.wet.run()}") }
+            body.push("\n")
+        }
+    }
+    names.push(body)
+    names
+}
+
+/// Changes the ground as [[Terrain.saved]] has it, whether it is there yet or not. Answers what is wrong with the text, or nothing. If
+/// anything is, nothing is changed.
+pub fn Terrain.redo(mut t: Terrain, text: str) -> str {
+    let named: Vec<(str, bve.voxel.Material)> = []
+    let all: Vec<(bve.voxel.ChunkAt, Run)> = []
+    let at: Option<bve.voxel.ChunkAt> = .None
+    for line in text.lines() {
+        if line.is_empty() { continue }
+        if line.starts_with("voxel ") {
+            let .Some((name, m)) = material_in(line) else { return "`$line` is no material" }
+            named.push((name, m))
+            continue
+        }
+        let is_chunk = line.starts_with("chunk ")
+        let words = (if is_chunk { line[6..].clone() } else { line.clone() }).split(" ")
+        let n: Vec<i64> = []
+        for w in words { n.push(try { std.num.parse_i64(w)? } catch { _ => return "`$line` is no change of the ground" }) }
+        if is_chunk {
+            if n.len() != 3 || n.any({ x => x.abs() > FARTHEST }) { return "`$line` is no place of a chunk" }
+            at = .Some(bve.voxel.ChunkAt { x: n[0].to_i32(), y: n[1].to_i32(), z: n[2].to_i32() })
+            continue
+        }
+        let is_right = (n.len() == 3 || n.len() == 4) && n[0] >= 0 && n[0] < CELLS && n[1] > 0 && n[1] <= CELLS - n[0] && n[2] >= 0 && n[2] <= named.len().to_i64()
+        let .Some(chunk) = at else { return "`$line` is in no chunk" }
+        if !is_right || (n.len() == 4 && (n[3] < 1 || n[3] > bve.voxel.REACH.to_i64() + 1)) { return "`$line` is no change of the ground" }
+        let wet = if n.len() == 3 { bve.voxel.Wet {} } else if n[3] > bve.voxel.REACH.to_i64() { bve.voxel.Wet.falling() } else { bve.voxel.Wet.running(n[3].to_u32()) }
+        all.push((chunk, Run { from: n[0].to_u64(), count: n[1].to_u64(), voxel: n[2].to_u16(), wet }))
+    }
+    let voxels: Vec<u16> = [bve.voxel.AIR]
+    for (name, m) in named { voxels.push(t.palette.find(name) ?? t.palette.define(name, m)) }
+    for (chunk, r) in all { t.change_run(chunk, Run { voxel: voxels[r.voxel.to_u64()], ..r }) }
+    ""
+}
+/// A material as a line has it: a region that is not there may be the only one that knows it.
+priv fn described(p: bve.voxel.Palette, voxel: u16) -> str {
+    let m = p.material(voxel)
+    "${bve.voxel.hex_of(m.color)} ${if m.kind is .Solid { SOLID } else { m.kind.word() }} ${p.name_of(voxel)}"
+}
+priv fn material_in(line: str) -> Option<(str, bve.voxel.Material)> {
+    let words = line.split(" ")
+    if words.len() < 4 { return .None }
+    let color = (std.num.parse_u64_radix(words[1], 16) ?? return .None).to_u32()
+    let kind: bve.voxel.Kind = if words[2] == SOLID { .Solid } else { bve.voxel.Kind.of(words[2]) ?? return .None }
+    // Names can have spaces.
+    .Some((std.text.join(words.slice(3, words.len()), " "), bve.voxel.Material { color, kind }))
+}
+priv const SOLID: str = "solid"
+priv const CELLS: i64 = 32768
+/// How many chunks from the origin a place can be, so that each of its voxels has a number.
+priv const FARTHEST: i64 = 60000000
+
+test "what is laid over runs is what they are there, and they stay in order" {
+    let (a, b) = (Run { from: 10, count: 10, voxel: 1, wet: bve.voxel.Wet {} }, Run { from: 30, count: 5, voxel: 2, wet: bve.voxel.Wet {} })
+    let both = laid_over([a], b)
+    assert both == [a, b] && laid_over([b], a) == both
+    assert laid_over(both, Run { from: 12, count: 2, voxel: 3, ..a }) == [Run { count: 2, ..a }, Run { from: 12, count: 2, voxel: 3, ..a }, Run { from: 14, count: 6, ..a }, b]
+    assert laid_over(both, Run { from: 20, count: 10, voxel: 1, ..a }) == [Run { count: 20, ..a }, b]
+    assert laid_over(both, Run { from: 15, count: 17, voxel: 3, ..a }) == [Run { count: 5, ..a }, Run { from: 15, count: 17, voxel: 3, ..a }, Run { from: 32, count: 3, ..b }]
+    assert laid_over(both, Run { from: 0, count: 99, voxel: 3, ..a }).len() == 1
+}

@@ -4,7 +4,7 @@ namespace endless
 pub fn setup() -> bve.app.Setup {
     bve.app.Setup {
         title: "Endless", actions: hands.actions(), files: ["data/looks.json"],
-        reach: bve.terrain.Reach { chunks: 2, sight: 13, lowest: -1, highest: 2, fills: 2, meshes: 2, rise: 60.0, rise_rate: 0.8 },
+        reach: bve.terrain.Reach { chunks: 2, sight: 13, lowest: -1, highest: 2, fills: 2, meshes: 2, arrival: 1.25 },
     }
 }
 

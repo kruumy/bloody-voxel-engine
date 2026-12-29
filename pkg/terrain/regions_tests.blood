@@ -1,0 +1,93 @@
+namespace bve.terrain
+
+const REGIONS: Reach = Reach { chunks: 1, sight: 3, lowest: -1, highest: 0 }
+/// Something that crosses every edge, with water in it.
+const LAND: str = "color grass 5DBB3F\ncolor rock 777777\ncolor sea 3E9FDB water\nbox -64 -8 -64 192 8 128 grass|rock\nstream -60 3 120 3 3 2 sea rock\nball 32 0 0 9 9 9 rock\nmark home 5.5 0 5.5\nmark away 100.5 0 5.5"
+/// The same world, whole or in regions.
+priv fn world(is_whole: bool) -> Terrain {
+    let (t, p) = (Terrain.new(REGIONS), bve.voxel.Palette.new())
+    let s = bve.voxel.sculpt(if is_whole { LAND } else { "region a.sculpt -64 -64 96 64\nregion b.sculpt -64 0 96 64\nregion c.sculpt 32 -64 32 128\nregion d.sculpt 64 -64 64 128" }, mut p) ?? bve.voxel.Sculpture.empty()
+    t.set_ground(s.grid.clone(), move p, [], [], s.regions.clone())
+    t
+}
+/// What whoever runs the game does in each step.
+priv fn Terrain.go_on(mut t: Terrain, mut came: Vec<str>) fails { bve.voxel.SculptError } {
+    let _ = t.asks()
+    for r in t.left() { came.push("-${r.file}") }
+    for a in t.awaited() {
+        let marks = t.place(a, build(a.of, LAND, [], t.reach)?, [])
+        came.push(a.of.file.clone())
+        for m in marks { came.push(m.name.clone()) }
+    }
+    let due = t.due()
+    let columns = [t.column(at) for at in due]
+    let layers = t.layers(due, mut columns)
+    t.take(due, layers, [t.mesh(columns, l) for l in layers])
+}
+priv fn alike(a: Terrain, b: Terrain, x: i32) -> bool {
+    for i in x - 40..x + 40 { for k in -40i32..40 { for y in -10i32..10 {
+        let (v, w) = (a.at(i, y, k), b.at(i, y, k))
+        if a.palette.name_of(v) != b.palette.name_of(w) || a.grid.wet_at(i, y, k).is_spring() != b.grid.wet_at(i, y, k).is_spring() { return false }
+    } } }
+    true
+}
+
+test "a world in regions is the same as one in one piece, wherever somebody goes and whatever is changed" {
+    let (whole, parts) = (world(true), world(false))
+    let (store, scene, came) = (bve.render.Store.new(), bve.render.Scene.new(), Vec<str>.new())
+    for (x, steps) in [(0.0f32, 60u64), (70.0, 60), (2000.0, 60), (0.0, 60)] {
+        for t in [0u64, 1] { if t == 0 { whole.follow(math.Vec3.new(x, 0.0, 0.0)) } else { parts.follow(math.Vec3.new(x, 0.0, 0.0)) } }
+        for _ in 0..steps {
+            whole.go_on(mut came)?
+            parts.go_on(mut came)?
+        }
+        assert alike(whole, parts, x.to_i32())
+        whole.draw(mut store, mut scene) { a => slide(a) }
+        parts.draw(mut store, mut scene) { a => slide(a) }
+        assert whole.pieces.len() == parts.pieces.len()
+        for at in whole.pieces.keys() { assert parts.pieces.lookup(at) is .Some(p) && whole.pieces.lookup(at) is .Some(q) && p.mesh.count() == q.mesh.count() }
+        // At a corner of three regions, and in one that is not there.
+        for y in -3i32..0 { for z in [-1i32, 0] { whole.set(31, y, z, 0) } }
+        for y in -3i32..0 { for z in [-1i32, 0] { parts.set(31, y, z, 0) } }
+    }
+    assert parts.palette.len() == whole.palette.len()
+}
+
+test "regions come before they are needed and go when nobody is near, with what is marked in them" {
+    let (t, came) = (world(false), Vec<str>.new())
+    t.follow(math.Vec3.new(-60.0, 0.0, -60.0))
+    t.go_on(mut came)?
+    // Those that somebody stands by are there at once.
+    assert came == ["a.sculpt", "b.sculpt", "home", "c.sculpt"] && t.at(-60, -1, -60) != bve.voxel.AIR
+    for _ in 0..LEAD - 1 { t.go_on(mut came)? }
+    assert came.len() == 4
+    t.go_on(mut came)?
+    assert came.slice(4, came.len()) == ["d.sculpt", "away"]
+    came.clear()
+    t.follow(math.Vec3.new(-400.0, 0.0, 0.0))
+    t.go_on(mut came)?
+    came.sort()
+    assert came == ["-a.sculpt", "-b.sculpt", "-c.sculpt", "-d.sculpt"] && t.regions.there.is_empty()
+}
+
+test "what is kept has its regions from the first, and what cannot be a region says so" {
+    let (t, p, came) = (Terrain.new(Reach { kept: 40.0, ..REGIONS }), bve.voxel.Palette.new(), Vec<str>.new())
+    let s = bve.voxel.sculpt("region a.sculpt 0 0 64 64", mut p)?
+    t.set_ground(s.grid.clone(), move p, [], [], s.regions.clone())
+    t.go_on(mut came)?
+    assert came == ["a.sculpt", "home"] && t.at(5, -1, 5) != bve.voxel.AIR
+    let r = s.regions[0].clone()
+    for (text, why) in [("region b.sculpt 0 0 32 32", "regions itself"), ("part p - 0 0 0", "no parts"), ("\nbox 1", "line 2")] { assert (try build(r, text, [], REGIONS)) is .Err(e) && e.text().contains(why) }
+}
+
+test "a save knows materials of regions that are not there" {
+    let (a, b, came) = (world(false), world(false), Vec<str>.new())
+    a.follow(math.Vec3.ZERO)
+    a.go_on(mut came)?
+    a.set(3, 4, 3, a.palette.find("sea") ?? 0)
+    let text = a.saved()
+    assert text.contains("water sea") && b.palette.find("sea") is .None && b.redo(text) == "" && b.saved() == text
+    b.follow(math.Vec3.ZERO)
+    b.go_on(mut came)?
+    assert b.palette.name_of(b.at(3, 4, 3)) == "sea" && b.palette.len() == a.palette.len()
+}

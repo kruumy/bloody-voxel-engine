@@ -18,6 +18,7 @@ pub fn Model.read(file: str, bytes: [u8], models: [Model] = []) -> Model fails {
     let shape = sculpt(text, mut palette, models) catch { e => fail ModelError { message: e.text() } }
     // Nobody would draw them.
     if !shape.props.is_empty() { fail ModelError { message: "it stamps `${shape.props[0].model}` with a scale, which only a world can" } }
+    if !shape.regions.is_empty() { fail ModelError { message: "it has the region `${shape.regions[0].file}`, which only a world can" } }
     Model { file: file.clone(), shape: move shape, palette: move palette }
 }
 

@@ -55,6 +55,10 @@
 ///   the last one that is named.
 /// - `snap on` has what moves go by whole voxels and turn only at each `move`, as in MagicaVoxel, and not evenly.
 /// - `mark NAME X Y Z [KEY=VALUE ...]` leaves a note for the game, such as where something lives.
+/// - `region FILE X Z W D` leaves a part of a large world to a `.sculpt` of its own, which is only read when somebody comes near: from
+///   X, Z on, so wide and deep, all by whole chunks of 32. That file goes by the places of the world and not of the region, so lines
+///   can go from one to the other, and be in both if they cross the edge: what a file has outside of its region is left out. It has
+///   all of its colors itself, and its `trail`, `stream` and `strew` only know its own ground. Only a world can have regions.
 namespace bve.voxel
 
 /// Which line is wrong, and why.
@@ -109,6 +113,8 @@ pub struct Sculpture {
     pub open: Option<u64> = .None
     pub marks: Vec<Mark> = []
     pub props: Vec<Prop> = []
+    /// What of a large world is in files of its own, for `bve.terrain.Terrain.set_ground`.
+    pub regions: Vec<Region> = []
     /// After how many frames it begins again, and how many there are in a second. One that stays as it is has 1.
     pub length: u32 = 1
     pub rate: f32 = RATE
@@ -469,6 +475,13 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             let values = w.values()?
             s.out.marks.push(Mark { name: what, at, turns: frame.turns, values })
         }
+        "region" => {
+            let r = Region { file: w.word("a file")?, x: w.whole("x")?, z: w.whole("z")?, wide: w.whole("a width")?, deep: w.whole("a depth")? }
+            if s.out.open is .Some(_) || !s.stamping.is_empty() { fail w.fault("a region belongs to a world, and not into a part or a definition") }
+            let wrong = r.fault(s.out.regions)
+            if !wrong.is_empty() { fail w.fault(wrong) }
+            s.out.regions.push(move r)
+        }
         "model" => {
             let what = w.word("a name")?
             let file = w.word("a file")?
@@ -692,7 +705,8 @@ priv fn Sculptor.top(s: Sculptor, x: i32, z: i32, on: [u16]) -> Option<i32> {
         for y in 0i32..32 { if c.cells[cell_index(x, y, z)] != AIR { best = .Some(cy * 32 + y) } }
     }
     let .Some(y) = best else { return .None }
-    if on.len() > 0 && !on.to_vec().contains(s.grid().at(x, y, z)) { return .None }
+    let own = s.grid().at(x, y, z)
+    if on.len() > 0 && !on.any({ v => v == own }) { return .None }
     .Some(y)
 }
 
@@ -858,7 +872,9 @@ priv fn Sculptor.shape(mut s: Sculptor, name: str, how: How, frame: Frame, mut w
         "island" | "hill" => {
             let c = w.point()?
             let (rx, rz, tall) = (w.number("rx")?, w.number("rz")?, w.number("a height")?)
-            let (top, soil, rock) = (w.materials(palette)?, w.materials(palette)?, w.materials(palette)?)
+            let of = [w.materials(palette)?, w.materials(palette)?, w.materials(palette)?]
+            // Views, for a list would be copied for each voxel.
+            let (top, soil, rock) = (of[0].view_of(), of[1].view_of(), of[2].view_of())
             let y0 = c.y.round().to_i32()
             for k in floor_of(c.z - rz * 1.3)..floor_of(c.z + rz * 1.3) + 1 {
                 for i in floor_of(c.x - rx * 1.3)..floor_of(c.x + rx * 1.3) + 1 {

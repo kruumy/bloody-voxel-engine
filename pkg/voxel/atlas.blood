@@ -1,0 +1,124 @@
+/// Voxels put away: a large world that was made by hand takes little room this way, and can still be asked for any voxel.
+namespace bve.voxel
+
+/// A chunk whose voxels are numbers of `bits` bits, in the list of the few kinds that there are in it. If all are one kind, there are no
+/// numbers at all.
+priv struct Stored { kinds: Vec<(u16, Wet)>, bits: u64, words: Vec<u64> }
+
+priv fn Chunk.stored(c: Chunk) -> Stored {
+    let (kinds, numbers): (Vec<(u16, Wet)>, Map<u64, u64>) = ([], Map.new())
+    let each = Vec.filled(CELLS, 0u16)
+    let (i, last, n) = (0u64, std.u64.MAX, 0u64)
+    while i < CELLS {
+        let (voxel, wet) = (c.cells[i], c.wet_at(i))
+        let kind = voxel.to_u64() << 32 | wet.bits.to_u64()
+        if kind != last {
+            last = kind
+            n = numbers.lookup(kind) ?? kinds.len()
+            if n == kinds.len() {
+                numbers.insert(kind, n)
+                kinds.push((voxel, wet))
+            }
+        }
+        // Those that are alike go at once, as far as the row does.
+        let end = i + if c.wet.is_empty() { (~(c.alike(i >> 5, voxel) >> (i & 31).to_u32())).trailing_zeros().to_u64() } else { 1 }
+        if n != 0 { for k in i..end { each[k] = n.to_u16() } }
+        i = end
+    }
+    if kinds.len() == 1 { return Stored { kinds, bits: 0, words: [] } }
+    let bits: u64 = 1
+    while 1u64 << bits < kinds.len() { bits *= 2 }
+    let words = Vec.filled(CELLS * bits / 64, 0u64)
+    for k in 0..CELLS { words[k * bits >> 6] |= each[k].to_u64() << (k * bits & 63) }
+    Stored { kinds, bits, words }
+}
+/// Whether none of its liquids flow.
+priv fn Stored.is_still(s: Stored) -> bool { !s.kinds.any({ k => k.1.bits != 0 }) }
+@inline priv fn Stored.at(s: Stored, i: u64) -> (u16, Wet) {
+    if s.bits == 0 { return s.kinds[0] }
+    s.kinds[s.words[i * s.bits >> 6] >> (i * s.bits & 63) & (1u64 << s.bits) - 1]
+}
+
+/// The voxels of a whole world, put away. They do not change: what does is in a [[Grid]].
+pub struct Atlas { priv chunks: Map<ChunkAt, Stored> }
+pub fn Atlas.empty() -> Atlas { Atlas { chunks: Map.new() } }
+
+/// All that a grid has in the chunks that are asked for.
+pub fn Atlas.of(g: Grid, has: ChunkAt -> bool) -> Atlas {
+    let a = Atlas.empty()
+    for at in g.chunks() {
+        if !has(at) { continue }
+        if g.chunk(at) is .Some(c) && c.filled > 0 { a.chunks.insert(at, c.stored()) }
+    }
+    a
+}
+/// Asks a world for one voxel after another. It keeps the chunk of the last one at hand, for the next is most often in the same.
+pub struct Reader { atlas: view Atlas, last: [i32; 3], stored: Option<view Stored> }
+pub fn Atlas.reader(a: Atlas) -> Reader from { a } { Reader { atlas: a, last: [0; 3], stored: a.chunks.get_view(ChunkAt.of(0, 0, 0)) } }
+@inline pub fn Reader.at(mut r: Reader, x: i32, y: i32, z: i32) -> u16 {
+    if (x ^ r.last[0] | y ^ r.last[1] | z ^ r.last[2]) >> 5 != 0 {
+        r.last = [x, y, z]
+        r.stored = r.atlas.chunks.get_view(ChunkAt.of(x, y, z))
+    }
+    if r.stored is .Some(s) { s.at(cell_index(x, y, z)).0 } else { AIR }
+}
+/// Has each voxel be the one that is in `to` at its number.
+pub fn Atlas.renumber(mut a: Atlas, to: [u16]) {
+    let all = a.chunks.values_view_mut()
+    for i in 0..all.len() { for k in mut all[i].kinds { k.0 = to[k.0.to_u64()] } }
+}
+/// About how many bytes it takes.
+pub fn Atlas.size(a: Atlas) -> u64 {
+    let n: u64 = 0
+    for s in a.chunks.values_view() { n += s.words.len() * 8 + s.kinds.len() * 8 }
+    n
+}
+
+/// Puts what there is of a world where this column is into it, also at its edge.
+pub fn Column.put(mut c: Column, a: Atlas) {
+    for cy in c.from[1] >> 5..(c.end[1] - 1 >> 5) + 1 {
+        for cz in c.from[2] >> 5..(c.end[2] - 1 >> 5) + 1 {
+            for cx in c.from[0] >> 5..(c.end[0] - 1 >> 5) + 1 {
+                let .Some(s) = a.chunks.get_view(ChunkAt { x: cx, y: cy, z: cz }) else { continue }
+                let (x0, x1) = (std.num.max(cx * 32, c.from[0]), std.num.min(cx * 32 + 32, c.end[0]))
+                let is_dry = c.wet.is_empty() && s.is_still()
+                for y in std.num.max(cy * 32, c.from[1])..std.num.min(cy * 32 + 32, c.end[1]) {
+                    for z in std.num.max(cz * 32, c.from[2])..std.num.min(cz * 32 + 32, c.end[2]) {
+                        let i = cell_index(x0, y, z)
+                        if is_dry {
+                            let to = c.index(x0, y, z)
+                            for k in 0..(x1 - x0).to_u64() {
+                                let voxel = s.at(i + k).0
+                                if voxel != AIR { c.cells[to + k] = voxel }
+                            }
+                            continue
+                        }
+                        for x in x0..x1 {
+                            let (voxel, wet) = s.at(i + (x - x0).to_u64())
+                            if voxel != AIR { c.pour(x, y, z, voxel, wet) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "a world that was put away is the same, however many kinds of voxels there are in a chunk" {
+    for kinds in [1i32, 2, 5, 300] {
+        let g = Grid.new()
+        for n in 0i32..CELLS.to_i32() { g.pour(n & 31, (n >> 10) - 32, (n >> 5 & 31) + 32, (n % kinds + 1).to_u16(), if n % 7 == 3 && kinds > 1 { Wet.running(3) } else { Wet {} }) }
+        g.set(40, 0, 32, 1)
+        let a = Atlas.of(g, { at => at.y < 1 })
+        let below = Atlas.of(g, { at => at.y == 0 })
+        let (r, without) = (a.reader(), below.reader())
+        assert r.at(40, 0, 32) == 1 && r.at(41, 0, 32) == AIR && r.at(0, 40, 0) == AIR && without.at(0, -1, 32) == AIR
+        for n in 0i32..CELLS.to_i32() { assert r.at(n & 31, (n >> 10) - 32, (n >> 5 & 31) + 32) == (n % kinds + 1).to_u16() }
+        assert kinds > 1 || a.size() < 5000
+        // With what is at its edge.
+        let (c, wanted) = (Column.empty(ColumnAt { x: 1, z: 1 }, -1, 0), Column.empty(ColumnAt { x: 1, z: 1 }, -1, 0))
+        c.put(a)
+        wanted.replace(g, wanted.from, wanted.end)
+        assert c.cells == wanted.cells && c.wet == wanted.wet
+    }
+}

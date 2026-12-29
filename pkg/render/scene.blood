@@ -160,9 +160,10 @@ pub fn Scene.count(s: Scene) -> u64 { s.things.len() }
 pub fn Scene.draw(mut s: Scene, mesh: Mesh, at: math.Transform, paint: Paint = Paint {}) {
     if mesh.is_empty() { return }
     let own = math.Transform.mul(at, math.Transform.from_translation(mesh.pivot.neg()))
-    let size = at.x_axis.length_sq().max(at.y_axis.length_sq()).max(at.z_axis.length_sq()).sqrt()
-    s.things.push(Thing { mesh, at: own, paint, middle: own.transform_point3(mesh.middle), radius: mesh.radius * size })
+    s.things.push(Thing { mesh, at: own, paint, middle: own.transform_point3(mesh.middle), radius: mesh.radius * size_of(at) })
 }
+/// How much larger it makes things, along the axis where that is most.
+priv fn size_of(at: math.Transform) -> f32 { at.x_axis.length_sq().max(at.y_axis.length_sq()).max(at.z_axis.length_sq()).sqrt() }
 
 /// A thing that a ray meets: its box, with half its size along each axis of `at`.
 @derive(Copy) pub struct Met { pub at: math.Transform, pub half: math.Vec3, pub far: f32, pub faces: u32, pub paint: Paint }
@@ -332,8 +333,10 @@ pub fn Scene.sight(s: Scene) -> Sight {
 /// Whether a ball can be in the picture: to be asked before working out much about something small.
 pub fn Sight.sees(v: Sight, middle: math.Vec3, radius: f32) -> bool { v.sees_all || v.view.holds(middle, radius) }
 /// Whether a piece of the ground matters to it: there is no need to put others into the scene.
-pub fn Sight.has(v: Sight, m: Mesh, at: math.Vec3) -> bool {
-    let (middle, radius) = (at.sub(m.pivot).add(m.middle), m.radius + v.loose)
+pub fn Sight.has(v: Sight, m: Mesh, at: math.Vec3) -> bool { v.reaches(at.sub(m.pivot).add(m.middle), m.radius + v.loose) }
+/// The same for one that is turned or of another size.
+pub fn Sight.has_moved(v: Sight, m: Mesh, at: math.Transform) -> bool { v.reaches(at.transform_point3(m.middle.sub(m.pivot)), m.radius * size_of(at) + v.loose) }
+priv fn Sight.reaches(v: Sight, middle: math.Vec3, radius: f32) -> bool {
     if v.view.holds(middle, radius) { return true }
     for i in 0..3u64 { if v.shaded[i].holds(middle, radius + SOFT) { return true } }
     for l in v.lamps { if l.at.distance_sq(middle) < (l.reach + radius) * (l.reach + radius) { return true } }

@@ -51,7 +51,7 @@ priv fn short(x: f32) -> str { plain((x * 10000.0).round() / 10000.0) }
 /// Whole numbers have no point, nor a sign if they are 0.
 priv fn plain(x: f32) -> str { if x == x.round() { "${x.to_i32()}" } else { "$x" } }
 
-priv fn hex_of(color: u32) -> str {
+pub fn hex_of(color: u32) -> str {
     let digits = "0123456789ABCDEF"
     let out: str = ""
     for i in 0u32..6 {

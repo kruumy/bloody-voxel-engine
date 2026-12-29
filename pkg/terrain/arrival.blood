@@ -1,0 +1,33 @@
+/// How new ground comes into sight.
+namespace bve.terrain
+
+/// A chunk that is coming, for whoever says how: see `bve.app.Game.arrive`.
+@derive(Copy) pub struct Arrival {
+    /// Its middle, once it is there.
+    pub at: math.Vec3
+    /// How far along it is, from 0 to 1. It takes `Reach.arrival` seconds.
+    pub part: f32
+    /// Where the camera is.
+    pub eye: math.Vec3
+}
+
+/// Comes up from so many voxels below, fast at first. `Game.arrive` does this if a game has no way of its own.
+pub fn slide(a: Arrival, deep: f32 = 46.0) -> (math.Transform, bve.render.Paint) {
+    let left = 1.0 - a.part
+    (math.Transform.from_translation(math.Vec3.new(0.0, -left * left * left * deep, 0.0)), bve.render.Paint {})
+}
+/// Grows from its middle.
+pub fn grow(a: Arrival) -> (math.Transform, bve.render.Paint) {
+    let left = 1.0 - a.part
+    (math.Transform.from_scale(math.Vec3.splat((1.0 - left * left * left).max(0.001))), bve.render.Paint {})
+}
+
+/// How far along whatever is that came at `since`, or `.None` once it is there.
+fn Reach.part(r: Reach, now: f32, since: f32) -> Option<f32> {
+    let age = now - since
+    if age >= r.arrival { .None } else { .Some((age / r.arrival).max(0.0)) }
+}
+/// Moves the space around the middle of a chunk.
+fn about(middle: math.Vec3, by: math.Transform) -> math.Transform { math.Transform.mul(math.Transform.from_translation(middle), math.Transform.mul(by, math.Transform.from_translation(middle.neg()))) }
+/// The middle of the chunk that begins there.
+fn middle_of(at: math.Vec3) -> math.Vec3 { at.add(math.Vec3.splat(bve.voxel.CHUNK.to_f32() * 0.5)) }

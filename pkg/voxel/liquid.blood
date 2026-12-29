@@ -25,6 +25,9 @@ pub fn Wet.falling() -> Wet { Wet { bits: FALL | 3 << 8 } }
 /// Whether both are there for the same reason, whatever their currents are.
 @inline pub fn Wet.is_like(a: Wet, b: Wet) -> bool { a.bits & 15 == b.bits & 15 }
 
+/// Only why it is there, without its current and how its surface slopes: these follow from what is around it.
+pub fn Wet.plain(w: Wet) -> Wet { if w.bits & 15 == FALL { Wet.falling() } else { Wet { bits: w.bits & 15 } } }
+
 /// The same with another current. `way` is in parts of a turn from +x to +z: see [[WAYS]].
 pub fn Wet.with_current(w: Wet, way: u32, pace: u32, churn: u32) -> Wet { Wet { bits: w.bits & 0xFFFF_000F | (way % WAYS) << 4 | std.num.min(pace, 3) << 8 | std.num.min(churn, 3) << 10 } }
 /// How fast its current is: 0 is none, and 3 falls.

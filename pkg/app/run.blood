@@ -6,52 +6,70 @@ pub bundle System = { bve.render.Gpu, bve.platform.Native, std.sys.Fs, std.sys.E
 
 /// Runs a game for players, and gives the exit status. To work on a game there is [[run_dev]].
 pub fn run<G: Game>(move g: G, s: Setup) -> u8 needs { System } {
+    let files = Files.find() catch { Trouble { message } => return lament(s, message) }
+    with_loader(files.builders(s)) { l => run_with(move g, s, move files, l) }
+}
+priv fn run_with<G: Game>(move g: G, s: Setup, move files: Files, l: Loader) -> u8 needs { System } {
     let trouble = try {
-        let r = begin(move g, s)?
-        let _ = run_window(mut r, .None, mut NoTools<G> {})?
+        let r = begin(move g, s, move files)?
+        let _ = run_window(mut r, l, .None, mut NoTools<G> {})?
         return 0
     } catch {
         Trouble { message } => message
         bgpu.Error { message, .. } => message
         bve.platform.Error { message } => message
     }
-    // Whoever clicked on the game sees nothing of what it prints.
+    lament(s, trouble)
+}
+/// Whoever clicked on the game sees nothing of what it prints.
+priv fn lament(s: Setup, trouble: str) -> u8 needs { System } {
     std.sys.Stdio.eprintln(trouble)
     bve.platform.tell(s.title, trouble)
     1
 }
 
-/// Reads the files again that are no longer as in `taken`, and those that stamp a model of them, and says how that went: first what
-/// is wrong. That is tried again the next time. `shade` takes the shader.
-fn reload<G: Game>(mut g: Running<G>, mut taken: Map<str, Vec<u8>>, shade: [u8] -> str) -> str needs { std.sys.Fs } {
+/// Reads the files again that are no longer as they are held, and those that stamp a model of them, and says how that went: first what
+/// is wrong. That is held as empty, so that it is tried again the next time, and a region of a world has no ground until it is right.
+/// `shade` takes the shader.
+fn reload<G: Game>(mut g: Running<G>, shade: [u8] -> str) -> str needs { std.sys.Fs } {
     let (all, fresh): (Vec<str>, Vec<str>) = ([], [])
-    for path in g.setup.paths() {
-        let bytes = try { g.files.read(path)? } catch { Trouble { message } => {
+    let files = g.files.anew()
+    let regions = files.regions(g.setup)
+    for path in files.paths(g.setup) {
+        let bytes = try { files.read(path)? } catch { Trouble { message } => {
             all.push(message)
+            g.files.held.insert(path.clone(), [])
             continue
         } }
-        let is_same = if taken.get_cloned_str(path) is .Some(was) { was == bytes } else { false }
-        let stamps = if path.ends_with(".sculpt") { bve.voxel.models_in(std.text.from_utf8_lossy(bytes)) } else { [] }
+        let is_same = if g.files.held.get_cloned_str(path) is .Some(was) { was == bytes } else { false }
+        let stamps = if path.ends_with(".sculpt") { named_in(std.text.from_utf8_lossy(bytes)) } else { [] }
         if is_same && !stamps.any({ x => fresh.contains(x) }) { continue }
-        let wrong = if g.setup.shader is .Some(own) && own == path { shade(bytes) } else { take_in(mut g.game, mut g.engine, g.setup, path, bytes) }
+        // The world that names a region comes after it, and starts over with it.
+        let wrong = if g.setup.shader is .Some(own) && own == path { shade(bytes) } else if regions.contains(path) { wrong_region(path, bytes, g.engine) } else { take_in(mut g.game, mut g.engine, g.setup, path, bytes) }
         if !wrong.is_empty() {
             all.push("$path: $wrong")
-            let _ = taken.remove(path)
+            g.files.held.insert(path.clone(), [])
             continue
         }
         fresh.push(path.clone())
-        taken.insert(path.clone(), move bytes)
+        g.files.held.insert(path.clone(), move bytes)
     }
     for x in fresh { all.push("$x was read again") }
     if all.is_empty() { "no file has changed" } else { std.text.join(all, ", ") }
 }
 
+/// The files that a sculpture is made of besides itself.
+priv fn named_in(text: str) -> Vec<str> {
+    let out = bve.voxel.models_in(text)
+    for x in bve.voxel.regions_in(text) { out.push(x.clone()) }
+    out
+}
+
 /// Runs it until the window is closed, and says whether all was as the script expects, if there is one.
-fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mut tools: T) -> bool needs { System } fails { Trouble, bgpu.Error, bve.platform.Error } {
+fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, asked: Option<Script>, mut tools: T) -> bool needs { System } fails { Trouble, bgpu.Error, bve.platform.Error } {
     let s = g.setup.clone()
     let is_dev = tools.are_here()
-    let taken: Map<str, Vec<u8>> = Map.new()
-    if is_dev { for path in s.paths() { taken.insert(path.clone(), g.files.read(path)?) } }
+    if is_dev { g.files.hold(s)? }
     let is_scripted = is_dev && asked is .Some(_)
     let script = asked ?? Script { track: bve.input.Track.new() }
     // A script always begins with a new game, and leaves that of the player alone.
@@ -146,7 +164,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mu
             script.settle()
             hands.devices.settle()
             if tools.acted(g.engine) is .Some(n) { n.write() }
-            advance(mut g, mut cost)
+            advance(mut g, l, mut cost)?
             g.engine.desk.serve()
             if g.engine.desk.take_copy() { bve.platform.copy_text(g.engine.desk.clipboard) }
             tools.stepped(mut g)
@@ -178,7 +196,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, asked: Option<Script>, mu
 
         if is_dev {
             tools.show(mut g, mut scene, "${(1.0 / pace).round().to_u64()} fps  ${r.shown.seen}/${r.shown.things} things  step $step${left_out(r, g.engine)}")
-            if tools.is_reloading() { tools.reloaded(reload(mut g, mut taken) { bytes => r.take_shader(device, std.text.from_utf8_lossy(bytes)) }) }
+            if tools.is_reloading() { tools.reloaded(reload(mut g) { bytes => r.take_shader(device, std.text.from_utf8_lossy(bytes)) }) }
         }
         if is_dev { for want in std.mem.replace(mut wants, []) { script.keep(want, snap(device, mut r, scene, config.width, config.height, format)?, step)? } }
         if now < notice_until { scene.ui.label(12.0, config.height.to_f32() - 56.0, 2.0, WHITE, notice) }

@@ -1,0 +1,76 @@
+/// Reads and builds the regions of a large world beside the game: see [[bve.terrain.Terrain.asks]].
+namespace bve.app
+
+/// A region to be built, and all that it takes.
+struct Job { ticket: u64, of: bve.voxel.Region, text: str, models: Vec<bve.voxel.Model>, reach: bve.terrain.Reach }
+/// What came of it, or what is wrong with it.
+struct Done { ticket: u64, built: Option<bve.terrain.Built>, wrong: str = "" }
+priv fn Job.run(j: Job) -> Done {
+    try { Done { ticket: j.ticket, built: .Some(bve.terrain.build(j.of, j.text, j.models, j.reach)?) } } catch { e => Done { ticket: j.ticket, built: .None, wrong: "${j.of.file}: ${e.text()}" } }
+}
+
+/// What goes to those who build, and what comes back. If nobody does, whoever needs something builds it, as in browsers.
+@derive(Copy) struct Loader { jobs: view std.sync.Channel<Job>, done: view std.sync.Channel<Done> }
+/// Builds until there is an end of it.
+fn build_all(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>) {
+    while (try jobs.recv()).ok() is .Some(j) { let _ = done.send(j.run()) }
+}
+/// How many build beside a game: nobody if its worlds have no regions, and otherwise as many as leave a core to the game.
+fn Files.builders(f: Files, s: Setup) -> u64 needs { std.sys.Fs, std.tasks.Tasks } { if f.regions(s).is_empty() { 0 } else { std.num.min(std.tasks.Tasks.width().saturating_sub(1), 3) } }
+/// Does something with a loader, for which so many build beside it until it is done.
+@inline fn with_loader<R>(builders: u64, play: Loader -> R) -> R needs { std.tasks.Tasks } {
+    let (jobs, done) = (std.sync.Channel.unbounded<Job>(), std.sync.Channel.unbounded<Done>())
+    defer {
+        jobs.release()
+        done.release()
+    }
+    scope {
+        let beside = fork { std.tasks.par_for([i for i in 0..builders], |_: u64| -> () { build_all(jobs, done) }) }
+        let out = play(Loader { jobs, done })
+        // They wait for more until there is an end of it.
+        jobs.close()
+        beside.join_ok()
+        out
+    }
+}
+
+/// What keeps a region from being built, or nothing. Where it is does not matter for that.
+fn wrong_region(path: str, bytes: [u8], e: Engine) -> str {
+    let r = bve.voxel.Region { file: path.clone(), x: 0, z: 0, wide: 32, deep: 32 }
+    let went = try bve.terrain.build(r, std.text.from_utf8_lossy(bytes), e.models.all, e.terrain.reach)
+    if went is .Err(wrong) { wrong.text() } else { "" }
+}
+
+/// Waits for what a ticket stands for. What comes meanwhile for others goes to `built`.
+priv fn Loader.wait(l: Loader, ticket: u64, mut built: Map<u64, Done>) -> Done {
+    if built.remove(ticket) is .Some(d) { return d }
+    while true {
+        // Whoever waits can as well help.
+        let next = if l.done.try_recv().ok() is .Some(d) { d } else if l.jobs.try_recv().ok() is .Some(j) { j.run() } else {
+            l.done.recv() catch { _ => break }
+        }
+        if next.ticket == ticket { return next }
+        built.insert(next.ticket, move next)
+    }
+    Done { ticket, built: .None, wrong: "nobody builds the world any more" }
+}
+
+/// Has the regions come and go around those whom the ground follows, and tells the game.
+fn load<G: Game>(mut g: Running<G>, l: Loader) needs { std.sys.Fs } fails { Trouble } {
+    if !g.engine.terrain.has_regions() { return }
+    if g.setup.reach.chunks <= 0 { fail Trouble { message: "the world has regions, so `Setup.reach` has to say how much of it there is at once" } }
+    for a in g.engine.terrain.asks() {
+        let text = std.text.from_utf8_lossy(g.files.read(a.of.file)?)
+        let named = bve.voxel.models_in(text)
+        let _ = l.jobs.send(Job { ticket: a.ticket, of: a.of.clone(), models: [m.clone() for m in g.engine.models.all if named.contains(m.file)], reach: g.engine.terrain.reach, text })
+    }
+    for r in g.engine.terrain.left() { g.game.leave(mut g.engine, r.file) }
+    for a in g.engine.terrain.awaited() {
+        let Done { built, wrong, .. } = l.wait(a.ticket, mut g.built)
+        let .Some(b) = move built else { fail Trouble { message: wrong } }
+        let marks = g.engine.terrain.place(a, move b, g.engine.models.all)
+        g.game.enter(mut g.engine, a.of.file, marks)
+    }
+    // Other ground was given meanwhile.
+    for ticket in g.built.keys() { if !g.engine.terrain.awaits(ticket) { let _ = g.built.remove(ticket) } }
+}

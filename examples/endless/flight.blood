@@ -156,6 +156,7 @@ impl bve.app.Game for Flight {
     }
 
     fn fill(g: Flight, t: bve.terrain.Terrain, mut c: bve.voxel.Column) { if g.stuff is .Some(s) { fill(mut c, s) } }
+    fn arrive(g: Flight, a: bve.terrain.Arrival) -> (math.Transform, bve.render.Paint) { bve.terrain.slide(a, 60.0) }
 
     fn step(mut g: Flight, mut e: bve.app.Engine) {
         let dt = bve.app.DT

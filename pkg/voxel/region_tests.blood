@@ -1,0 +1,38 @@
+namespace bve.voxel
+
+test "a world names its regions, which are of whole chunks and none over another" {
+    let p = Palette.new()
+    let text = "region data/a.sculpt -64 0 64 32 // a town\nregion data/b.sculpt 0 0 32 32"
+    let s = sculpt(text, mut p)?
+    assert s.regions == [Region { file: "data/a.sculpt", x: -64, z: 0, wide: 64, deep: 32 }, Region { file: "data/b.sculpt", x: 0, z: 0, wide: 32, deep: 32 }]
+    assert regions_in(text) == ["data/a.sculpt", "data/b.sculpt"]
+    let a = s.regions[0]
+    assert a.has(ColumnAt { x: -1, z: 0 }) && !a.has(ColumnAt { x: 0, z: 0 }) && !a.has(ColumnAt { x: -1, z: 1 })
+    assert a.away(ColumnAt { x: -2, z: 0 }) == 0 && a.away(ColumnAt { x: 2, z: 4 }) == 9 + 16
+    for (line, why) in [
+        ("region c.sculpt -32 0 32 32", "over the region `data/a.sculpt`"), ("region data/a.sculpt 640 0 32 32", "already"), ("region c.sculpt 8 64 32 32", "whole chunks"),
+        ("region c.sculpt 64 64 0 32", "some width"), ("region c.vox 64 64 32 32", ".sculpt"), ("part p - 0 0 0\nregion c.sculpt 64 64 32 32", "belongs to a world"),
+    ] {
+        let q = Palette.new()
+        let went = try sculpt("$text\n$line", mut q)
+        assert went is .Err(e) && e.message.contains(why)
+    }
+    assert (try Model.read("town.sculpt", std.bytes.of_str(text))) is .Err(e) && e.message.contains("only a world can")
+}
+
+test "materials of the same name stay two if they are not alike" {
+    let (p, q) = (Palette.new(), Palette.new())
+    let _ = p.define("stone", Material { color: 1 })
+    let _ = p.define("grass", Material { color: 2 })
+    let _ = q.define("grass", Material { color: 2 })
+    let _ = q.define("stone", Material { color: 3 })
+    let _ = q.define("mud", Material { color: 4 })
+    assert p.join(q, "town") == [AIR, 2, 3, 4] && p.material(1).color == 1 && p.find("town stone") == .Some(3) && p.len() == 5
+    assert p.join(q, "town") == [AIR, 2, 3, 4] && p.len() == 5
+    let g = Grid.new()
+    g.set(5, 5, 5, 2)
+    let a = Atlas.of(g) { _ => true }
+    a.renumber([AIR, 2, 3, 4])
+    let r = a.reader()
+    assert r.at(5, 5, 5) == 3 && r.at(5, 5, 6) == AIR
+}

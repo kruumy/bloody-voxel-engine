@@ -14,9 +14,18 @@ pub trait Game {
     /// to the last one.
     fn draw(g: Self, e: Engine, mut s: bve.render.Scene, between: f32)
 
-    /// Fills a column of chunks of a world without an end, from `c.from` to before `c.end`, always the same for the same place: what
-    /// is at its edge is made again for the next one. Many are made at once, on all cores. `t` is the ground as it is.
+    /// Fills a column of chunks of a large world, from `c.from` to before `c.end`, always the same for the same place: what is at its
+    /// edge is made again for the next one, and whatever nobody is near is forgotten. What was given to `Terrain.set_ground` is in it
+    /// already. Many are made at once, on all cores. Of the ground as it was given `t.given` tells more; what it is now may change.
     fn fill(g: Self, t: bve.terrain.Terrain, mut c: bve.voxel.Column) {}
+    /// A region of a large world is there now, or soon will be, with all that is marked in it: here comes to life who lives there. It is
+    /// so from well before anybody can see it until [[Game.leave]].
+    fn enter(mut g: Self, mut e: Engine, file: str, marks: [bve.voxel.Mark]) {}
+    /// Nobody is near a region any more. What changed in its ground is kept, and whatever else is to be is for the game to keep.
+    fn leave(mut g: Self, mut e: Engine, file: str) {}
+    /// How a chunk comes into sight, in `Reach.arrival` seconds: where it is, as seen from where its middle will be, and what is painted
+    /// over it. Whoever wants another way than the usual one moves, turns, scales or tints it here.
+    fn arrive(g: Self, a: bve.terrain.Arrival) -> (math.Transform, bve.render.Paint) { bve.terrain.slide(a) }
 
     /// Goes on from what [[Engine.save]] was given. Answers what is wrong with it, or nothing.
     fn load(mut g: Self, mut e: Engine, saved: str) -> str { "" }
@@ -31,11 +40,11 @@ pub trait Game {
 }
 
 /// A game that runs, and all that it takes for that.
-struct Running<G> { game: G, engine: Engine, setup: Setup, files: Files }
+struct Running<G> { game: G, engine: Engine, setup: Setup, files: Files, built: Map<u64, Done> = Map.new() }
 
 /// Begins a game: it has read its files then.
-fn begin<G: Game>(move g: G, s: Setup) -> Running<G> needs { System } fails { Trouble } {
-    let out = Running<G> { game: move g, engine: Engine.new(s)?, setup: s.clone(), files: Files.find()? }
+fn begin<G: Game>(move g: G, s: Setup, move files: Files) -> Running<G> needs { System } fails { Trouble } {
+    let out = Running<G> { game: move g, engine: Engine.new(s)?, setup: s.clone(), files: move files }
     for path in s.assets() {
         let wrong = take_in(mut out.game, mut out.engine, s, path, out.files.read(path)?)
         if !wrong.is_empty() { fail Trouble { message: "$path: $wrong" } }
@@ -50,15 +59,21 @@ fn take_in<G: Game>(mut g: G, mut e: Engine, s: Setup, path: str, bytes: [u8]) -
 }
 
 /// One step, and the work on the ground that came of it. Adds up what both cost.
-fn advance<G: Game>(mut g: Running<G>, mut c: Cost) needs { std.tasks.Tasks, std.sys.Clock } {
+fn advance<G: Game>(mut g: Running<G>, l: Loader, mut c: Cost) needs { std.tasks.Tasks, std.sys.Clock, std.sys.Fs } fails { Trouble } {
     let since = std.sys.Clock.now()
     g.game.step(mut g.engine)
     c.step += lap(mut since)
+    load(mut g, l)?
     tend(g.game, mut g.engine.terrain)
     c.ground += lap(mut since)
 }
 priv fn tend<G: Game>(g: G, mut t: bve.terrain.Terrain) needs { std.tasks.Tasks } {
     t.flow(DT)
+    while t.is_beginning() { make(g, mut t) }
+    make(g, mut t)
+}
+/// Makes some of the ground, and meshes what changed.
+priv fn make<G: Game>(g: G, mut t: bve.terrain.Terrain) needs { std.tasks.Tasks } {
     let due = t.due()
     let columns = std.tasks.par_map_dynamic(due, 1, |at: bve.voxel.ColumnAt| -> bve.voxel.Column {
         let column = t.column(at)
@@ -72,8 +87,9 @@ priv fn tend<G: Game>(g: G, mut t: bve.terrain.Terrain) needs { std.tasks.Tasks 
 fn show<G: Game, T: Tools<G>>(mut g: Running<G>, mut tools: T, mut s: bve.render.Scene, between: f32) {
     g.game.draw(g.engine, mut s, between)
     tools.seen(mut g, mut s)
-    g.engine.terrain.draw(mut g.engine.meshes, mut s)
+    show_ground(g.game, mut g.engine, mut s)
 }
+priv fn show_ground<G: Game>(g: G, mut e: Engine, mut s: bve.render.Scene) { e.terrain.draw(mut e.meshes, mut s) { a => g.arrive(a) } }
 
 /// What a game wants of whoever runs it.
 @derive(Copy) pub struct Wishes {
@@ -104,25 +120,19 @@ pub struct Setup {
     pub actions: Vec<bve.input.Action>
     /// Models of the game, each a `.sculpt` or a `.vox`, which are read first. One can stamp those before it.
     pub models: Vec<str> = []
-    /// Files of the game's own. Paths are from where the program is.
+    /// Files of the game's own. Paths are from where the program is. The regions that a world names come along by themselves.
     pub files: Vec<str> = []
     /// A shader of the game's own, if it has one: see `bve.render.Renderer.take_shader`.
     pub shader: Option<str> = .None
     /// What the file is called that the game is saved in, if it is. It is in a folder of the player's own.
     pub save: Option<str> = .None
-    /// How much of the world there is at once, if it has no end.
+    /// How much of the world there is at once, if it is large or has no end.
     pub reach: bve.terrain.Reach = bve.terrain.Reach {}
 }
 /// All that a game takes in, in order.
 fn Setup.assets(s: Setup) -> Vec<str> {
     let all = s.models.clone()
     for path in s.files { all.push(path.clone()) }
-    all
-}
-/// All that is read.
-fn Setup.paths(s: Setup) -> Vec<str> {
-    let all = s.assets()
-    if s.shader is .Some(path) { all.push(path.clone()) }
     all
 }
 

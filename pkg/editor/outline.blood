@@ -6,7 +6,7 @@ fn icon_of(name: str) -> bve.render.Icon {
         "box" => bve.render.Icon.BOX, "ball" => bve.render.Icon.BALL, "cone" => bve.render.Icon.CONE, "line" | "bridge" | "ramp" | "trail" => bve.render.Icon.LINE,
         "hill" => bve.render.Icon.HILL, "island" => bve.render.Icon.WORLD, "stream" => bve.render.Icon.WATER, "copy" => bve.render.Icon.COPY, "stamp" | "strew" => bve.render.Icon.STAMP,
         "part" => bve.render.Icon.PART, "frame" | "morph" => bve.render.Icon.FRAME, "move" => bve.render.Icon.KEY, "loop" => bve.render.Icon.LOOP, "snap" => bve.render.Icon.GRID,
-        "mirror" => bve.render.Icon.MIRROR, "mark" => bve.render.Icon.MARK, "define" => bve.render.Icon.FOLDER, "model" => bve.render.Icon.FILE, "color" => bve.render.Icon.COLOR,
+        "mirror" => bve.render.Icon.MIRROR, "mark" => bve.render.Icon.MARK, "define" => bve.render.Icon.FOLDER, "model" => bve.render.Icon.FILE, "color" => bve.render.Icon.COLOR, "region" => bve.render.Icon.FILE,
         _ => bve.render.Icon.NOTE,
     }
 }
