@@ -188,7 +188,7 @@ pub fn Terrain.stand(t: Terrain, at: math.Vec3, reach: i32 = 16) -> math.Vec3 {
 /// Puts what matters of it into a scene, whose camera and look have to be there. `how` says how new ground comes into sight.
 pub fn Terrain.draw(mut t: Terrain, mut meshes: bve.render.Store, mut s: bve.render.Scene, how: Arrival -> (math.Transform, bve.render.Paint)) {
     s.ripples = t.waves.seen()
-    if t.pool(s.camera.eye) is .Some(p) { s.under = .Some(t.color(p.voxel)) }
+    if t.pool(s.camera.eye) is .Some(p) { s.under = .Some(t.palette.material(p.voxel)) }
     for m in std.mem.replace(mut t.gone, []) { meshes.free(m) }
     for f in std.mem.replace(mut t.old, []) { f.free(mut meshes) }
     for i in t.blocks.len()..t.palette.len() {

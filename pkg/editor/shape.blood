@@ -163,8 +163,9 @@ priv fn Editor.show_group(mut e: Editor, mut rows: bve.gui.Area, n: u64, l: Line
         .ColorKind => {
             let all = ["solid", "glow", "leaf", "water", "clear"]
             if e.gui.menu(row, id, all, if is_there { word } else { "solid" }) is .Some(i) {
-                let now = e.doc.line(n)
-                e.change("a kind of color", n, if i == 0 { now.cut(at) } else { now.with(at, all[i]) })
+                // What it says of a liquid goes with that.
+                let bare = if is_there { e.doc.line(n).cut(at) } else { e.doc.line(n) }
+                if all[i] != word { e.change("a kind of color", n, if i == 0 { bare } else { bare.with(at, all[i]) }) }
                 e.doc.rest()
             }
         }
@@ -289,8 +290,8 @@ priv fn Editor.color_chosen(mut e: Editor, name: str) {
 fn Editor.named(mut e: Editor, p: bve.voxel.Palette, voxel: u16, gesture: str = "") -> str {
     let (name, m) = (p.name_of(voxel), p.material(voxel))
     if !name.contains(" ") { return name }
-    let (hex, kind) = (hex_of(m.color), m.kind.word())
-    for (n, x) in e.plan.colors() { if e.doc.line(n).word(2).upper() == hex && e.doc.line(n).word(3) == kind { return x.clone() } }
+    let (hex, kind) = (hex_of(m.color), m.words())
+    for (n, x) in e.plan.colors() { if e.doc.line(n).word(2).upper() == hex && std.text.join(e.doc.line(n).words_all().slice(3, std.num.max(e.doc.line(n).len(), 3)), " ") == kind { return x.clone() } }
     let own = e.free_name("color", e.plan.colors())
     let _ = e.add_head("a color of a model", ["color $own $hex $kind".trim_end()], gesture)
     own

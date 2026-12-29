@@ -107,8 +107,8 @@ pub struct Scene {
     /// Whether [[Sight.sees]] says yes to everything: for whoever looks at it from elsewhere than the game does.
     pub sees_all: bool = false
     pub ripples: Option<Ripples> = .None
-    /// The color of the liquid that the eye is in, if it is in one.
-    pub under: Option<math.Vec3> = .None
+    /// The liquid that the eye is in, if it is in one.
+    pub under: Option<bve.voxel.Material> = .None
     pub drop_shadow: Option<DropShadow> = .None
     priv things: Vec<Thing> = []
     priv lights: Vec<Light> = []

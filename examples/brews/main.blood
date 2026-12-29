@@ -1,0 +1,10 @@
+/// Brews: five liquids side by side, down the same stairs. Click to pour more of the chosen one anywhere.
+namespace brews
+
+pub fn setup() -> bve.app.Setup {
+    bve.app.Setup { title: "Brews", actions: hands.actions(), files: ["data/looks.json", "data/stairs.sculpt"], shader: .Some("data/brews.wgsl"), reach: bve.terrain.Reach { lowest: -2 } }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, bve.platform.Native, std.Log.Null, std.tasks.PoolTasks } { bve.app.run(Brews.new(), setup()) } }
+}

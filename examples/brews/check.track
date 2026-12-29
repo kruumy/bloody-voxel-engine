@@ -1,0 +1,17 @@
+// All five, each from nearby, and then two that are poured over the front wall: water is down long before lava.
++120 !shot all
++0 !expect falls > 0
++0 !expect voxel:15,0,20 = lava
++0 !tell turn 0.2 -0.45 24 10 3 14
++120 !shot water_and_lava
++0 !tell turn 0.1 -0.5 22 25 1 17
++120 !shot slime
++0 !tell turn -0.2 -0.45 24 40 3 14
++120 !shot tar_and_silver
++0 !tell turn 0.0 -0.35 50 25 0 20
++0 !tell pour water 5.5 30 25.5
++0 !tell pour lava 44.5 30 25.5
++0 !until voxel:5,-2,26 = water 120
++0 !expect voxel:44,-2,26 = air
++0 !until voxel:44,-2,26 = lava 600
++120 !shot poured

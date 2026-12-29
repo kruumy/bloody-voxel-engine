@@ -19,6 +19,7 @@ Each is a toy that shows one thing, and plays by itself until somebody touches i
 
 - `examples/lanterns`: more than a hundred lights, all of them moving or flickering, and all with shadows.
 - `examples/flood`: a skull full of blood. Punch it, and it flows wherever it can.
+- `examples/brews`: water, lava, slime, tar and silver, which only a line each tells apart, and a shader two of them. Pour them anywhere.
 - `examples/endless`: a flight over land without an end, seen to the horizon, through days and nights.
 
 ```sh
@@ -113,6 +114,10 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
 - **Liquids**: a material of the kind `water` in a `.sculpt` file is a spring wherever it is put, and `stream` digs a bed for it.
   `Terrain.pool` tells how deep a place is in it and where its current goes, `Terrain.splash` makes waves, and `Terrain.falls` has
   where it lands, for mist and sound. What a column has from the start goes in with `Column.pour`.
+- **Any liquid**: `water` is only the usual one. `color lava FF7A1A water dense=8 mirror=0 foam_color=240805 cover=0.45 glow=0.2 speed=0.2 reach=3`
+  is another, with its own way to look and to flow, and there can be any number side by side: `bve.voxel.Liquid` has all that a line
+  can say. `Look.water_dense`, `water_mirror` and `water_foam` go over all of them. For a style of its own a game has `own_swell`, `own_tilt`, `own_foam` and
+  `own_liquid` in its shader, where `m.own` tells the liquids apart: see `Renderer.take_shader`, and `examples/brews`.
 - **Lamps**: `Scene.light` puts a `bve.render.Light` into a frame, which shines all around, or in a `cone`. There can be 128 near the
   camera. Those with `shadows` throw some: a cone takes one picture for that, and a light all around up to six, of which only those
   are drawn that show something new. `Quality.lamp_pictures` is how many there can be: with 768 all of the 128 have shadows to every
@@ -123,7 +128,7 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
 - **How the world looks** is a `bve.render.Look`: light, sky, mist, bloom, wind, grain, outlines, water. A game can keep its looks
   in a JSON file (`read_looks`), blend them (`Look.lerp`), or lay a mood over any of them (`Look.moved`). What a look cannot do, a
   shader of its own can: `Setup.shader` names a `.wgsl` file with any of the functions `own_place`, `own_edge`, `own_color`, `own_air`,
-  `own_sky`, `own_uv` and `own_picture`.
+  `own_sky`, `own_swell`, `own_tilt`, `own_foam`, `own_liquid`, `own_uv` and `own_picture`.
 - **Lines**: the edges of voxels are `Look.edge_light`, `edge_dark` and `edge_width`, with `ground_edge_light` and `ground_edge_dark` for
   the ground, and `own_edge` draws others. What has a `Paint.outline` gets a line around it, as `Look.outline`, `outline_width` and
   `outline_color` say.

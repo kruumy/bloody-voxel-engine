@@ -52,7 +52,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q && sudo apt-get install -qy mesa-vulkan-drivers
-          for example in endless flood lanterns; do
+          for example in brews endless flood lanterns; do
             blood build $example.dev.main -o examples/$example/run --dev
             examples/$example/run play examples/$example/check.track out/$example 640x360
           done

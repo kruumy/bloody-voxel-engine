@@ -12,6 +12,8 @@ pub struct Store {
     most: u32 = ANY_FACES
     /// How many it took in so far.
     taken: u64 = 0
+    /// All liquids that any of them has, whatever number they have in its palette. There are few, and none is ever forgotten.
+    liquids: Vec<bve.voxel.Material> = []
     /// Meshes that found no room.
     left_out: u64 = 0
 }
@@ -29,10 +31,10 @@ pub fn Store.new() -> Store {
 }
 
 /// The faces of a mesh as the GPU takes them. Making it of many is slow, and can be done on another core.
-pub struct Packed { bytes: Vec<u8>, solid: u32, water: u32, ends: [u32; 6] = [0; 6], sways: bool = false, low: [i32; 3] = [32; 3], high: [i32; 3] = [0; 3] }
+pub struct Packed { bytes: Vec<u8>, solid: u32, water: u32, ends: [u32; 6] = [0; 6], sways: bool = false, low: [i32; 3] = [32; 3], high: [i32; 3] = [0; 3], liquids: Vec<bve.voxel.Material> = [] }
 pub fn Packed.is_empty(p: Packed) -> bool { p.solid + p.water == 0 }
 pub fn pack(m: bve.voxel.Mesh) -> Packed {
-    let out = Packed { bytes: Vec.with_capacity((m.solid.len() + m.water.len()) * 8), solid: m.solid.len().to_u32(), water: m.water.len().to_u32() }
+    let out = Packed { bytes: Vec.with_capacity((m.solid.len() + m.water.len()) * 8), solid: m.solid.len().to_u32(), water: m.water.len().to_u32(), liquids: m.liquids.clone() }
     for f in m.solid {
         out.push(f)
         out.ends[f.side()] += 1
@@ -52,6 +54,26 @@ pub fn pack(m: bve.voxel.Mesh) -> Packed {
 }
 priv fn corner(at: [i32; 3]) -> math.Vec3 { math.Vec3.new(at[0].to_f32(), at[1].to_f32(), at[2].to_f32()) }
 
+/// Has the faces of liquids name these by their numbers in the store, and not by those in their own palette.
+priv fn Store.number(mut s: Store, mut p: Packed) {
+    if p.water == 0 { return }
+    let numbers: Vec<u64> = []
+    for m in p.liquids { numbers.push(s.number_of(m)) }
+    for face in p.solid.to_u64()..(p.solid + p.water).to_u64() {
+        let at = face * 8 + 6
+        let n = numbers[p.bytes[at].to_u64() | p.bytes[at + 1].to_u64() << 8]
+        p.bytes[at] = (n & 255).to_u8()
+        p.bytes[at + 1] = (n >> 8).to_u8()
+    }
+}
+priv fn Store.number_of(mut s: Store, m: bve.voxel.Material) -> u64 {
+    for i in 0..s.liquids.len() { if s.liquids[i] == m { return i } }
+    // A face has 16 bits for it.
+    if s.liquids.len() > 0xFFFF { return 0xFFFF }
+    s.liquids.push(m)
+    s.liquids.len() - 1
+}
+
 /// Takes in a mesh. `pivot` is what of it comes to be where it is drawn, in its own voxels. If there is no room for it even with
 /// all there can be, it is empty, and [[Store.left_out]] counts it.
 pub fn Store.add(mut s: Store, m: bve.voxel.Mesh, pivot: math.Vec3 = math.Vec3.ZERO) -> Mesh { s.take(pack(m), pivot) }
@@ -68,7 +90,8 @@ pub fn Store.take(mut s: Store, move p: Packed, pivot: math.Vec3 = math.Vec3.ZER
         s.left_out += 1
         return Mesh {}
     }
-    let Packed { bytes, solid, water, ends, sways, low, high } = move p
+    s.number(mut p)
+    let Packed { bytes, solid, water, ends, sways, low, high, .. } = move p
     let (low, high) = (corner(low), corner(high))
     s.loads.push(Load { first, bytes: move bytes })
     s.taken += 1
@@ -130,4 +153,21 @@ test "what is given back becomes one again" {
     assert a.free.len() == 2
     a.give(30, 30)
     assert a.free == [Room { first: 0, count: 100 }] && a.take(100) == .Some(0) && a.free.is_empty()
+}
+
+/// Which liquid the last material of a palette is, once a voxel of it is in the store.
+priv fn last_of(mut s: Store, all: [bve.voxel.Material]) -> u32 {
+    let (g, p) = (bve.voxel.Grid.new(), bve.voxel.Palette.new())
+    for i in 0..all.len() { let _ = p.define("$i", all[i]) }
+    g.set(0, 0, 0, all.len().to_u16())
+    let _ = s.add(bve.voxel.mesh(g.padded_from(0, 0, 0), p))
+    let b = s.loads[s.loads.len() - 1].bytes.view_of()
+    b[6].to_u32() | b[7].to_u32() << 8
+}
+
+test "liquids of two palettes that are the same have one number, and others another" {
+    let (water, lava) = (bve.voxel.Material { color: 0x3E9FDB, kind: .Water }, bve.voxel.Material { color: 0xFF4A08, kind: .Water, liquid: bve.voxel.Liquid { glow: 2.0 } })
+    let s = Store.new()
+    assert last_of(mut s, [water]) == 0 && last_of(mut s, [water, lava]) == 1 && last_of(mut s, [lava]) == 1 && last_of(mut s, [lava, water]) == 0
+    assert s.liquids == [water, lava]
 }

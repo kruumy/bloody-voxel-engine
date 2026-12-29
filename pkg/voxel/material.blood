@@ -1,0 +1,137 @@
+/// What a voxel can be made of, and how a file says so.
+namespace bve.voxel
+
+/// How a material is drawn, and whether bodies stop at it.
+@derive(Copy, Eq, Show) pub enum Kind {
+    Solid,
+    /// Solid, and gives light of its own.
+    Glow,
+    /// Solid, and moves in the wind.
+    Leaf,
+    /// A liquid, be it water or anything else: bodies go through it, and the light too, and it flows. Its color is what it takes on where
+    /// it is deep, and [[Material.liquid]] has all else.
+    Water,
+    /// Bodies stop at it, but nothing is to be seen: it stands in for what is drawn otherwise.
+    Clear,
+}
+/// Those that have a word in a `.sculpt` file, which all but `Solid` do.
+priv const KINDS: [(str, Kind); 4] = [("glow", .Glow), ("leaf", .Leaf), ("water", .Water), ("clear", .Clear)]
+pub fn Kind.of(word: str) -> Option<Kind> {
+    for (name, k) in KINDS { if name == word { return .Some(k) } }
+    .None
+}
+pub fn Kind.word(k: Kind) -> str {
+    for (name, own) in KINDS { if own == k { return name.clone() } }
+    ""
+}
+
+/// How one liquid differs from another. As it is here it is water. Most are so many times what is usual, which for `dense`,
+/// `mirror` and `foam` the look of the world says.
+@derive(Copy, Eq) pub struct Liquid {
+    /// How little can be seen through it.
+    pub dense: f32 = 1.0
+    /// How much of the sky and of what stands around is in it. With 0 it is dull, and quicker to draw.
+    pub mirror: f32 = 1.0
+    /// How much foam is on it, or crust, or whatever `foam_color` makes of that.
+    pub foam: f32 = 1.0
+    pub foam_color: u32 = 0xE7F6FC
+    /// How much of it has foam also where it lies still, from 0 to 1.
+    pub cover: f32 = 0.0
+    /// How high its waves are. With 0 it is flat.
+    pub swell: f32 = 1.0
+    /// How fast it flows and moves. With 0 it stays where it was put.
+    pub speed: f32 = 1.0
+    /// How many voxels it goes on over flat ground, from a spring or from where it fell: 7 at most, and with 0 it only falls.
+    pub reach: u32 = REACH
+    /// Light of its own, as `Paint.glow` has it.
+    pub glow: f32 = 0.0
+    /// For the shader of the game, which knows it as `m.own`: which liquid it is, or whatever else it needs to know.
+    pub own: f32 = 0.0
+}
+priv const NUMBERS: [str; 8] = ["dense", "mirror", "foam", "cover", "swell", "speed", "glow", "own"]
+priv fn Liquid.number(l: Liquid, i: u64) -> f32 { match i { 0 => l.dense, 1 => l.mirror, 2 => l.foam, 3 => l.cover, 4 => l.swell, 5 => l.speed, 6 => l.glow, _ => l.own } }
+priv fn Liquid.set_number(mut l: Liquid, i: u64, x: f32) {
+    match i { 0 => l.dense = x, 1 => l.mirror = x, 2 => l.foam = x, 3 => l.cover = x, 4 => l.swell = x, 5 => l.speed = x, 6 => l.glow = x, _ => l.own = x }
+}
+
+/// How far it still goes from a voxel with so far to go, or 0 if it ends there. Its surface sinks evenly on the way, however far that is.
+pub fn Liquid.next(l: Liquid, run: u32) -> u32 {
+    for k in 0..l.reach {
+        let to = FALL * (l.reach - k) / (l.reach + 1)
+        if to < run { return to }
+    }
+    0
+}
+
+/// One color, as each voxel has only one.
+@derive(Copy, Eq) pub struct Material {
+    /// `0xRRGGBB`, in sRGB.
+    pub color: u32
+    pub kind: Kind = .Solid
+    /// Only matters if it is one.
+    pub liquid: Liquid = Liquid {}
+}
+
+/// What a file says about it besides its color, such as `water dense=6 glow=2`, or nothing if it is solid.
+pub fn Material.words(m: Material) -> str {
+    let out = m.kind.word()
+    if !(m.kind is .Water) { return out }
+    let usual = Liquid {}
+    for i in 0..NUMBERS.len() { if m.liquid.number(i) != usual.number(i) { out.push(" ${NUMBERS[i]}=${plain(m.liquid.number(i))}") } }
+    if m.liquid.foam_color != usual.foam_color { out.push(" foam_color=${hex_of(m.liquid.foam_color)}") }
+    if m.liquid.reach != usual.reach { out.push(" reach=${m.liquid.reach}") }
+    out
+}
+/// Takes in one of these words, and answers what is wrong with it, or nothing.
+pub fn Material.learn(mut m: Material, word: str) -> str {
+    let at = word.find("=") ?? word.len()
+    if at == word.len() {
+        let .Some(k) = Kind.of(word) else { return "`$word` is not glow, leaf, water or clear" }
+        m.kind = k
+        return ""
+    }
+    let (key, value) = (word[..at].clone(), word[at + 1..].clone())
+    if !(m.kind is .Water) { return "only `water` has a `$key`" }
+    if key == "foam_color" {
+        m.liquid.foam_color = if value.len() == 6 { (std.num.parse_u64_radix(value, 16) ?? return "`$value` is not a color such as 5DBB3F").to_u32() } else { return "`$value` is not a color such as 5DBB3F" }
+        return ""
+    }
+    let x = (std.num.parse_f64(value) ?? return "`$value` is not a number").to_f32()
+    if key == "reach" {
+        if x < 0.0 || x > REACH.to_f32() || x != x.round() { return "`reach` is a whole number up to $REACH" }
+        m.liquid.reach = x.to_u32()
+        return ""
+    }
+    for i in 0..NUMBERS.len() {
+        if NUMBERS[i] != key { continue }
+        if key != "own" && !(x >= 0.0 && x <= 1000.0) { return "`$key` goes from 0 to 1000" }
+        m.liquid.set_number(i, x)
+        return ""
+    }
+    "a liquid has no `$key`, but ${std.text.join(NUMBERS.to_vec(), ", ")}, foam_color and reach"
+}
+
+test "a liquid is written as it is read, and says what is wrong with it" {
+    let m = Material { color: 0xFF5A10 }
+    for x in ["water", "dense=6", "speed=0.15", "own=-2", "foam_color=2A0A04", "reach=3"] { assert m.learn(x) == "" }
+    assert m.liquid == Liquid { dense: 6.0, speed: 0.15, own: -2.0, foam_color: 0x2A0A04, reach: 3 }
+    assert m.words() == "water dense=6 speed=0.15 own=-2 foam_color=2A0A04 reach=3"
+    assert Material { color: 1 }.words() == "" && Material { color: 1, kind: .Water }.words() == "water"
+    for x in ["lava", "reach=8", "reach=1.5", "dense=-1", "dense=much", "thick=2", "foam_color=red"] { assert m.learn(x) != "" }
+    let stone = Material { color: 1 }
+    assert stone.learn("dense=2") != ""
+}
+
+test "a liquid goes as far as it can reach, and always sinks" {
+    for reach in 0u32..REACH + 1 {
+        let l = Liquid { reach }
+        let (run, steps) = (l.next(FALL), 0u32)
+        while run > 0 {
+            steps += 1
+            assert l.next(run) < run
+            run = l.next(run)
+        }
+        assert steps == reach
+    }
+    assert [Liquid {}.next(r) for r in 1u32..9] == [0u32, 1, 2, 3, 4, 5, 6, 7]
+}

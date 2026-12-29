@@ -151,7 +151,7 @@ fn Stage.dress(mut t: Stage, chosen: Set<u64>, fresh: Set<u64>, mut meshes: bve.
     let salt: u64 = 17
     for i in 0..t.palette.len() {
         let m = t.palette.material(i.to_u16())
-        salt = std.hash.wymix(salt ^ m.color.to_u64(), 0xA076_1D64_78BD_642F ^ std.hash.fnv1a(std.bytes.of_str(m.kind.word())))
+        salt = std.hash.wymix(salt ^ m.color.to_u64(), 0xA076_1D64_78BD_642F ^ std.hash.fnv1a(std.bytes.of_str(m.words())))
     }
     for i in 0..t.layers.len() {
         let (part, cel) = (t.layers[i].part, t.layers[i].cel)

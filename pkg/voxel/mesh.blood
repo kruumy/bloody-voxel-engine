@@ -7,7 +7,7 @@ namespace bve.voxel
 /// -x +x -y +y -z +z), its width and height less one (5 bits each), and its [[Kind]] (2 bits). `look` has the color in the
 /// upper 24 bits, and below them the light of each corner, 2 bits each.
 ///
-/// The `look` of a liquid has its color in the upper 16 bits (5, 6 and 5), and from the lowest bit: how low its surface is (3 bits: see
+/// The `look` of a liquid has in the upper 16 bits which one of [[Mesh.liquids]] it is, and from the lowest bit: how low its surface is (3 bits: see
 /// [[Wet]]), its current as `Wet.bits` has it (8), and at which of its sides there is a bank (4, in the order -x +x -z +z).
 ///
 /// One that slopes is a single voxel, and has the uppermost bit of `place`. How low it is at each corner (4 bits each, by width and
@@ -30,7 +30,12 @@ priv const SLOPED: u32 = 1 << 31
 }
 
 /// The faces of a chunk or of a model. Water is apart, since it is drawn after all else.
-pub struct Mesh { pub solid: Vec<Face> = [], pub water: Vec<Face> = [] }
+pub struct Mesh {
+    pub solid: Vec<Face> = []
+    pub water: Vec<Face> = []
+    /// All liquids of its palette, if it has faces of any.
+    pub liquids: Vec<Material> = []
+}
 pub fn Mesh.is_empty(m: Mesh) -> bool { m.solid.is_empty() && m.water.is_empty() }
 
 /// Voxels along each side of what is meshed, with one more on each side, and how many are in one layer of them.
@@ -262,14 +267,12 @@ priv fn Column.look(c: Column, at: u64, d: u64, t: Traits) -> u64 {
     }
     let banks: u32 = 0
     if c.size == 1 { for (i, side) in [(0u32, 0u64), (1, 1), (2, 4), (3, 5)] { if t.is(c.cells[ahead_of(at, side)], HIDES | LEAF) { banks |= 1u32 << i } } }
-    let (current, color) = (c.wet_at(at).bits >> 4 & 0xFF, (t.looks[voxel.to_u64()] >> 8 & 0xFF_FFFF).to_u32())
-    let look = WET | ((color >> 19 & 31) << 27 | (color >> 10 & 63) << 21 | (color >> 3 & 31) << 16 | current << 3 | banks << 11).to_u64()
+    let look = t.looks[voxel.to_u64()] | ((c.wet_at(at).bits >> 4 & 0xFF) << 3 | banks << 11).to_u64()
     if drops == [drops[0]; 4] && drops[0] < PARTS { return look | drops[0].to_u64() }
     look | SLOPES | (drops[0] | drops[1] << 4 | drops[2] << 8 | drops[3] << 12).to_u64() << 34
 }
 /// What a cell of a slice shows has these: that there is something, and what it is if that is a liquid.
 priv const SHOWN: u64 = 1 << 63
-priv const WET: u64 = SHOWN | 3 << 32
 priv const SLOPES: u64 = 1 << 62
 
 /// What of a material matters here: whether it hides what is behind it, sways, or flows. Leaves sway, and hide only each other: what
@@ -278,13 +281,14 @@ priv const HIDES: u8 = 1
 priv const LEAF: u8 = 2
 priv const LIQUID: u8 = 4
 /// For each voxel these, and what its faces look like without their light.
-priv struct Traits { kinds: Vec<u8> = [0], looks: Vec<u64> = [0] }
+priv struct Traits { kinds: Vec<u8> = [0], looks: Vec<u64> = [0], liquids: Vec<Material> = [] }
 priv fn Traits.of(p: Palette) -> Traits {
     let t = Traits {}
     for i in 1..p.len() {
         let m = p.material(i.to_u16())
         t.kinds.push(match m.kind { .Solid | .Glow => HIDES, .Leaf => LEAF, .Water => LIQUID, .Clear => 0 })
-        t.looks.push(SHOWN | kind_bits(m.kind).to_u64() << 32 | m.color.to_u64() << 8)
+        t.looks.push(SHOWN | kind_bits(m.kind).to_u64() << 32 | if m.kind is .Water { t.liquids.len() << 16 } else { m.color.to_u64() << 8 })
+        if m.kind is .Water { t.liquids.push(m) }
     }
     t
 }
@@ -333,7 +337,10 @@ pub fn mesh(c: Column, palette: Palette, n: u64 = 0) -> Mesh {
         all |= there[r]
     }
     if all != 0 { merge_solid(c, first, t, hard, leaf, there, mut out) }
-    if !wet.is_empty() { merge_liquid(c, t, wet, mut out) }
+    if !wet.is_empty() {
+        merge_liquid(c, t, wet, mut out)
+        out.liquids = t.liquids.clone()
+    }
     out
 }
 /// The faces of all that is not liquid. `first` is where its chunk begins, and the rest is what [[mesh]] found there.
@@ -568,6 +575,18 @@ test "a liquid shows where it goes on lower, and at which sides there are banks"
     assert m.water.len() == 4 + 4 + 1 + 1
     let tops = [(f.look & 7, f.look >> 11 & 15) for f in m.water if (f.place >> 15 & 7) == 3]
     assert tops == [(1u32, 1u32), (5, 0)]
+}
+
+test "each face of a liquid says which one it is" {
+    let p = one_material(.Water)
+    let _ = p.define("rock", Material { color: 0x808080 })
+    let lava = Material { color: 0x123456, kind: .Water, liquid: Liquid { glow: 2.0 } }
+    let g = Grid.new()
+    g.set(1, 0, 0, 1)
+    g.set(9, 0, 0, p.define("lava", lava))
+    let m = mesh(g.padded(ChunkAt { x: 0, y: 0, z: 0 }), p)
+    assert m.liquids.len() == 2 && m.liquids[1] == lava && m.water.len() == 12
+    for f in m.water { assert (f.look >> 16 == 1) == (f.place & 31 == 9) }
 }
 
 test "a liquid that slopes has no steps in it, and is seen from the side below its slope" {
