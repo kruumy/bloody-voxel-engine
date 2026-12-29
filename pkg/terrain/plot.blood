@@ -74,16 +74,15 @@ priv fn stands_in(c: bve.voxel.Column, at: bve.voxel.ChunkAt) -> bool {
 }
 /// Has the plots made again that show some of these blocks from afar.
 fn Terrain.look_from_afar(mut t: Terrain, from: Cell, to: Cell) {
-    for level in 1..t.reach.levels() + 1 {
-        let size = size_on(level)
-        // Each voxel stands for one block only.
-        if [(from.x, to.x), (from.y, to.y), (from.z, to.z)].any({ k => stood_for(k.1, size) == stood_for(k.0 - 1, size) }) { continue }
-        let by = level.to_i32() + 5
-        for z in from.z - size >> by..(to.z + size >> by) + 1 { for x in from.x - size >> by..(to.x + size >> by) + 1 {
-            let p = Plot { level, at: bve.voxel.ColumnAt { x, z } }
-            if t.made.contains(p) { t.stale.insert(p) }
-        } }
-    }
+    for level in 1..t.reach.levels() + 1 { for p in plots_with(level, from, to) { if t.made.contains(p) { t.stale.insert(p) } } }
+}
+/// The plots of a level that show some of these blocks, also at their edge.
+fn plots_with(level: u32, from: Cell, to: Cell) -> Vec<Plot> {
+    let (out, size, by): (Vec<Plot>, i32, i32) = ([], size_on(level), level.to_i32() + 5)
+    // Each voxel stands for one block only.
+    if [(from.x, to.x), (from.y, to.y), (from.z, to.z)].any({ k => stood_for(k.1, size) == stood_for(k.0 - 1, size) }) { return out }
+    for z in from.z - size >> by..(to.z + size >> by) + 1 { for x in from.x - size >> by..(to.x + size >> by) + 1 { out.push(Plot { level, at: bve.voxel.ColumnAt { x, z } }) } }
+    out
 }
 /// A number that is one more behind each block that a voxel stands for.
 priv fn stood_for(block: i32, size: i32) -> i32 { block + size / 2 >> size.to_u32().trailing_zeros().to_i32() }

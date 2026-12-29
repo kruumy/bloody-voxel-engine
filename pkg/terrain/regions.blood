@@ -3,6 +3,9 @@
 /// Whoever runs the game reads and builds them, which takes longer than a step may. So one is asked for well before anybody can see
 /// it, is built meanwhile, and is taken in some steps later, whether it was done long ago or has to be waited for: the same
 /// actions lead to the same world on any computer.
+///
+/// Once built, how a region is seen from afar stays, which takes little room. Only its blocks, and who lives there, come and go. All others in
+/// view are built for that too, whenever there is time: nobody waits for them, as they are only looked at.
 namespace bve.terrain
 
 /// What a region came to.
@@ -21,66 +24,86 @@ pub fn build(r: bve.voxel.Region, text: str, models: [bve.voxel.Model], reach: R
     t.palette = move palette
     t.settle()
     Built {
-        atlas: bve.voxel.Atlas.of(t.grid) { at => at.y >= reach.lowest && at.y <= reach.highest && r.has(at.column()) },
+        atlas: bve.voxel.Atlas.of(t.grid, reach.levels()) { at => at.y >= reach.lowest && at.y <= reach.highest && r.has(at.column()) },
         props: [p.clone() for p in props if r.has(column_at(p.at))], marks: [m.clone() for m in marks if r.has(column_at(m.at))], palette: t.palette.clone(),
     }
 }
 
 /// A region that is to be built, or that was. Each time that is another ticket, and the later one has the larger number.
-pub struct Ask { pub ticket: u64, pub of: bve.voxel.Region, priv i: u64, priv step: u64 }
-priv struct Placed { atlas: bve.voxel.Atlas, props: Vec<bve.voxel.Prop> }
+pub struct Ask { pub ticket: u64, pub of: bve.voxel.Region, priv i: u64, priv step: u64, priv is_far: bool }
+/// Regions to be asked for, the nearest last, and those that are being built, the first ones first.
+priv struct Queue { wanted: Vec<(i64, u64)> = [], asked: Vec<Ask> = [] }
+priv fn Queue.has(q: Queue, i: u64) -> bool { q.asked.any({ a => a.i == i }) }
+priv fn Queue.want(mut q: Queue, move all: Vec<(i64, u64)>) {
+    q.wanted = move all
+    q.wanted.sort_by_key({ w => (-w.0, w.1) })
+}
+priv fn Queue.next(q: Queue) -> Option<(i64, u64)> { if q.wanted.is_empty() { .None } else { .Some(q.wanted[q.wanted.len() - 1]) } }
+priv fn Queue.ask(mut q: Queue, move a: Ask) {
+    let _ = q.wanted.pop() ?? (0, 0)
+    q.asked.push(move a)
+}
 
 struct Regions {
     priv all: Vec<bve.voxel.Region> = []
-    /// Which of them a column is in.
-    priv on: Map<bve.voxel.ColumnAt, u64> = Map.new()
-    priv there: Map<u64, Placed> = Map.new()
-    /// Those that are being built, the first ones first.
-    priv asked: Vec<Ask> = []
-    /// Whether all have to be looked at, for somebody has moved, or there was no room to ask for all that are near.
+    /// What there is of them: the blocks of those that are near, and of all that were built what is seen from afar.
+    ground: bve.voxel.Atlas = bve.voxel.Atlas.empty()
+    /// Those that are near, with their props, and those that are seen from afar.
+    priv there: Map<u64, Vec<bve.voxel.Prop>> = Map.new()
+    priv known: Set<u64> = Set.new()
+    /// How many regions a plot still misses that it shows, also at its edge.
+    priv missing: Map<Plot, u64> = Map.new()
+    /// Those whose blocks are needed, and those that are only to be seen from afar.
+    priv near: Queue = Queue {}
+    priv far: Queue = Queue {}
+    /// Whether somebody has moved, so that others can be wanted.
     priv is_new: bool = true
     priv tickets: u64 = 0
     priv step: u64 = 0
 }
-/// How many chunks beyond sight one is asked for, and beyond which it is forgotten. A column is made with what is at its edge, and is
+/// How many plots beyond sight one is asked for, and beyond which it is forgotten. A column is made with what is at its edge, and is
 /// itself kept for a little longer than it is seen.
 priv const AHEAD: i32 = 3
 priv const BEHIND: i32 = 6
 /// So many steps after it was asked for it is taken in, and so many are asked for at once.
 priv const LEAD: u64 = 24
 priv const MOST: u64 = 16
+/// So many are built at once to be seen from afar: enough to keep all busy who build, and so few that what is near is soon next.
+priv const MOST_FAR: u64 = 4
 
 /// Starts over with others.
-fn Regions.begin(mut r: Regions, move all: Vec<bve.voxel.Region>) {
+fn Regions.begin(mut r: Regions, move all: Vec<bve.voxel.Region>, reach: Reach) {
     r = Regions { all: move all, tickets: r.tickets }
-    for i in 0..r.all.len() {
-        let (a, b) = (r.all[i].from(), r.all[i].end())
-        for z in a.z..b.z { for x in a.x..b.x { r.on.insert(bve.voxel.ColumnAt { x, z }, i) } }
-    }
+    for i in 0..r.all.len() { for level in 0..reach.levels() + 1 { r.miss(i, level, reach) } }
 }
 /// Has all looked at again, for somebody has moved.
 fn Regions.look(mut r: Regions) { r.is_new = true }
 
-/// The regions that a column has something of, also at its edge.
-priv fn Regions.about(r: Regions, at: bve.voxel.ColumnAt) -> Vec<u64> {
-    let out: Vec<u64> = []
-    if r.all.is_empty() { return out }
-    for z in at.z - 1..at.z + 2 { for x in at.x - 1..at.x + 2 { if r.on.lookup(bve.voxel.ColumnAt { x, z }) is .Some(i) && !out.contains(i) { out.push(i) } } }
-    out
+/// The plots of a level that show something of a region.
+priv fn Regions.shown_on(r: Regions, i: u64, level: u32, reach: Reach) -> Vec<Plot> {
+    let a = r.all[i].clone()
+    plots_with(level, Cell { x: a.x, y: reach.lowest * 32, z: a.z }, Cell { x: a.x + a.wide - 1, y: reach.highest * 32 + 31, z: a.z + a.deep - 1 })
 }
-/// Whether a column cannot be made yet.
-fn Regions.misses(r: Regions, at: bve.voxel.ColumnAt) -> bool { r.about(at).any({ i => !r.there.contains(i) }) }
-/// Puts what they have there into a column.
-fn Regions.put(r: Regions, at: bve.voxel.ColumnAt, mut c: bve.voxel.Column) { for i in r.about(at) { if r.there.get_view(i) is .Some(p) { c.put(p.atlas) } } }
+priv fn Regions.miss(mut r: Regions, i: u64, level: u32, reach: Reach) { for p in r.shown_on(i, level, reach) { r.missing.insert(p, (r.missing.lookup(p) ?? 0) + 1) } }
+priv fn Regions.find(mut r: Regions, i: u64, level: u32, reach: Reach) {
+    for p in r.shown_on(i, level, reach) {
+        let left = (r.missing.lookup(p) ?? 1) - 1
+        if left == 0 { let _ = r.missing.remove(p) } else { r.missing.insert(p, left) }
+    }
+}
+/// Whether a plot shows regions that are not there yet.
+fn Regions.misses(r: Regions, p: Plot) -> bool { r.missing.contains(p) }
 
-/// How far the nearest of those is who need a region, squared, and 0 if it has ground that is always kept.
-priv fn Terrain.nearest(t: Terrain, r: bve.voxel.Region) -> i32 {
-    let far = std.i32.MAX
-    if t.reach.kept > 0.0 && r.away(bve.voxel.ColumnAt { x: 0, z: 0 }) <= squared((t.reach.kept / 32.0).ceil().to_i32() + 2) { return 0 }
-    for h in t.here { far = std.num.min(far, r.away(h)) }
+/// How far the nearest of those is who need a region, squared, in plots of a level, and 0 if it has ground that is always kept.
+priv fn Terrain.nearest(t: Terrain, i: u64, level: u32 = 0) -> i64 {
+    let far = std.i64.MAX
+    if t.reach.kept > 0.0 && t.regions.all[i].away(bve.voxel.ColumnAt { x: 0, z: 0 }) <= squared((t.reach.kept / 32.0).ceil().to_i32() + 2) { return 0 }
+    for h in t.here { far = std.num.min(far, t.regions.all[i].away(h, level)) }
     far
 }
-priv fn squared(x: i32) -> i32 { x * x }
+/// Whether a region is in sight on a level, or no more than so many plots beyond.
+priv fn Terrain.shows(t: Terrain, i: u64, level: u32, beyond: i32) -> bool { t.nearest(i, level) <= squared(t.reach.wide() + beyond) }
+priv fn squared(x: i32) -> i64 { x.to_i64() * x.to_i64() }
 
 /// Whether the world has any, near or far.
 pub fn Terrain.has_regions(t: Terrain) -> bool { !t.regions.all.is_empty() }
@@ -88,60 +111,79 @@ pub fn Terrain.has_regions(t: Terrain) -> bool { !t.regions.all.is_empty() }
 /// The regions that are to be built from now on, the nearest first. Each step begins with this, then has [[Terrain.left]] and [[Terrain.awaited]].
 pub fn Terrain.asks(mut t: Terrain) -> Vec<Ask> {
     t.regions.step += 1
-    if !t.regions.is_new { return [] }
-    t.regions.is_new = false
-    let (ahead, near): (Vec<(i32, u64)>, i32) = ([], squared(t.reach.chunks + 2))
-    for i in 0..t.regions.all.len() {
-        let far = t.nearest(t.regions.all[i])
-        if far <= squared(t.reach.wide() + AHEAD) && !t.regions.there.contains(i) && !t.regions.asked.any({ a => a.i == i }) { ahead.push((far, i)) }
-    }
-    ahead.sort_by_key({ x => x })
-    let out: Vec<Ask> = []
-    for (far, i) in ahead {
-        if far > near && t.regions.asked.len() >= MOST {
-            t.regions.is_new = true
-            break
+    if std.mem.replace(mut t.regions.is_new, false) {
+        let (near, far): (Vec<(i64, u64)>, Vec<(i64, u64)>) = ([], [])
+        for i in 0..t.regions.all.len() {
+            let away = (t.nearest(i), i)
+            if t.shows(i, 0, AHEAD) {
+                if !t.regions.there.contains(i) && !t.regions.near.has(i) { near.push(away) }
+            } else if !t.regions.known.contains(i) && !t.regions.far.has(i) && t.shows(i, t.reach.levels(), AHEAD) { far.push(away) }
         }
-        t.regions.tickets += 1
-        let a = Ask { ticket: t.regions.tickets, of: t.regions.all[i].clone(), i, step: t.regions.step }
-        t.regions.asked.push(a.clone())
-        out.push(move a)
+        t.regions.near.want(move near)
+        t.regions.far.want(move far)
     }
+    let (out, at_once): (Vec<Ask>, i64) = ([], squared(t.reach.chunks + 2))
+    while t.regions.near.next() is .Some((far, i)) {
+        if far > at_once && t.regions.near.asked.len() >= MOST { break }
+        out.push(t.ask(i, false))
+    }
+    // Whoever builds is there for what is near first.
+    while t.regions.near.asked.is_empty() && t.regions.far.asked.len() < MOST_FAR && t.regions.far.next() is .Some((_, i)) { out.push(t.ask(i, true)) }
     out
 }
-/// The regions that nobody is near any more. They are forgotten, but for what changed there.
+priv fn Terrain.ask(mut t: Terrain, i: u64, is_far: bool) -> Ask {
+    t.regions.tickets += 1
+    let a = Ask { ticket: t.regions.tickets, of: t.regions.all[i].clone(), i, step: t.regions.step, is_far }
+    if is_far { t.regions.far.ask(a.clone()) } else { t.regions.near.ask(a.clone()) }
+    a
+}
+/// The regions that nobody is near any more. Their blocks are forgotten, but for what changed there.
 pub fn Terrain.left(mut t: Terrain) -> Vec<bve.voxel.Region> {
     let out: Vec<bve.voxel.Region> = []
     for i in t.regions.there.keys() {
-        if t.nearest(t.regions.all[i]) <= squared(t.reach.wide() + BEHIND) { continue }
+        if t.shows(i, 0, BEHIND) { continue }
+        let r = t.regions.all[i].clone()
         let _ = t.regions.there.remove(i)
-        out.push(t.regions.all[i].clone())
+        t.regions.miss(i, 0, t.reach)
+        for z in r.from().z..r.end().z { for x in r.from().x..r.end().x { for y in t.reach.lowest..t.reach.highest + 1 { t.regions.ground.forget(bve.voxel.ChunkAt { x, y, z }) } } }
+        out.push(move r)
     }
     out
 }
-/// The regions that have to be there now: they go to [[Terrain.place]]. Of those that nobody is near yet that is one in each step.
-pub fn Terrain.awaited(mut t: Terrain) -> Vec<Ask> {
-    let (out, left, near): (Vec<Ask>, Vec<Ask>, i32) = ([], [], squared(t.reach.chunks + 2))
-    for a in std.mem.replace(mut t.regions.asked, []) { if t.nearest(a.of) <= near { out.push(a.clone()) } else { left.push(a.clone()) } }
+/// The regions that have to be there now: they go to [[Terrain.place]]. Of those that nobody is near yet that is one in each step. The
+/// blocks of a region always come in the same step, but how it is seen from afar only comes once `is_ready` says so of its ticket, for
+/// nothing else depends on that.
+pub fn Terrain.awaited(mut t: Terrain, is_ready: u64 -> bool) -> Vec<Ask> {
+    let (out, left, near): (Vec<Ask>, Vec<Ask>, i64) = ([], [], squared(t.reach.chunks + 2))
+    for a in std.mem.replace(mut t.regions.near.asked, []) { if t.nearest(a.i) <= near { out.push(a.clone()) } else { left.push(a.clone()) } }
     if out.is_empty() && !left.is_empty() && t.regions.step - left[0].step >= LEAD {
         out.push(left[0].clone())
         left = left.slice(1, left.len())
     }
-    t.regions.asked = move left
+    t.regions.near.asked = move left
+    if !out.is_empty() { return out }
+    for a in t.regions.far.asked { if out.is_empty() && is_ready(a.ticket) { out.push(a.clone()) } }
+    if !out.is_empty() { t.regions.far.asked = t.regions.far.asked.filter { a => a.ticket != out[0].ticket } }
     out
 }
 /// Whether somebody still waits for what a ticket stands for.
-pub fn Terrain.awaits(t: Terrain, ticket: u64) -> bool { t.regions.asked.any({ a => a.ticket == ticket }) }
+pub fn Terrain.awaits(t: Terrain, ticket: u64) -> bool { t.regions.near.asked.any({ a => a.ticket == ticket }) || t.regions.far.asked.any({ a => a.ticket == ticket }) }
 
-/// Takes in a region that was built, and gives what is marked there. `models` has what its props look like.
-pub fn Terrain.place(mut t: Terrain, a: Ask, move b: Built, models: [bve.voxel.Model]) -> Vec<bve.voxel.Mark> {
+/// Takes in a region that was built, and gives what is marked there, or `.None` if it is only seen from afar. `models` has what its props look like.
+pub fn Terrain.place(mut t: Terrain, a: Ask, move b: Built, models: [bve.voxel.Model]) -> Option<Vec<bve.voxel.Mark>> {
     let Built { atlas, palette, props, marks } = move b
+    let is_known = t.regions.known.contains(a.i)
     atlas.renumber(t.palette.join(palette, a.of.file))
+    t.regions.ground.lay(move atlas, if a.is_far { 1 } else { 0 }, if is_known { 1 } else { std.u64.MAX })
+    if !is_known { for level in 1..t.reach.levels() + 1 { t.regions.find(a.i, level, t.reach) } }
+    t.regions.known.insert(a.i)
+    if a.is_far { return .None }
+    t.regions.find(a.i, 0, t.reach)
     t.know(props, models)
-    t.regions.there.insert(a.i, Placed { atlas: move atlas, props: move props })
-    marks
+    t.regions.there.insert(a.i, move props)
+    .Some(move marks)
 }
 
 /// How many lists of props there are, and one of them: first that of the world, and then those of its regions.
 fn Terrain.prop_lists(t: Terrain) -> u64 { 1 + t.regions.there.len() }
-fn Terrain.props_in(t: Terrain, list: u64) -> [bve.voxel.Prop] from { t } { if list == 0 { t.props.view_of() } else { t.regions.there.values_view()[list - 1].props.view_of() } }
+fn Terrain.props_in(t: Terrain, list: u64) -> [bve.voxel.Prop] from { t } { if list == 0 { t.props.view_of() } else { t.regions.there.values_view()[list - 1].view_of() } }

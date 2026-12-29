@@ -43,7 +43,7 @@ pub trait Game {
 }
 
 /// A game that runs, and all that it takes for that.
-struct Running<G> { game: G, engine: Engine, setup: Setup, files: Files, built: Map<u64, Done> = Map.new() }
+struct Running<G> { game: G, engine: Engine, setup: Setup, files: Files, built: Map<u64, Done> = Map.new(), loads: u64 = 0 }
 
 /// Begins a game: it has read its files then.
 fn begin<G: Game>(move g: G, s: Setup, move files: Files) -> Running<G> needs { System } fails { Trouble } {

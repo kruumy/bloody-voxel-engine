@@ -68,6 +68,7 @@ priv fn named_in(text: str) -> Vec<str> {
 /// Runs it until the window is closed, and says whether all was as the script expects, if there is one.
 fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, asked: Option<Script>, mut tools: T) -> bool needs { System } fails { Trouble, bgpu.Error, bve.platform.Error } {
     let s = g.setup.clone()
+    let l = Loader { is_live: true, ..l }
     let is_dev = tools.are_here()
     if is_dev { g.files.hold(s)? }
     let is_scripted = is_dev && asked is .Some(_)

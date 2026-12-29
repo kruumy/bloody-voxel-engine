@@ -98,11 +98,13 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
   of ground whose voxels are twice as large from one to the next, so to see twice as far costs one ring more. A smaller `sight` pays for them:
   `examples/endless` sees 49 km for about what 400 m cost it. `Game.fill` makes these rings too, and has to heed
   `Column.size`, which is how many blocks a voxel of the column is wide: `Column.block` tells which block one stands for, and
-  `Column.put_block` leaves out what is too small to be seen. What was given to `Terrain.set_ground` and what changed is seen from afar by
-  itself, but what regions have is not. `Look.air` has to be thin enough to see that far.
+  `Column.put_block` leaves out what is too small to be seen. What is made by hand, in one piece or in regions, and what changed is seen
+  from afar by itself. `Look.air` has to be thin enough to see that far.
 - **Hand-made worlds of any size**: a world's `.sculpt` can leave parts of itself to other files, with a line such as
   `region data/town.sculpt 512 0 128 128`. The game hands `Sculpture.regions` to `Terrain.set_ground`, and names only the world in
-  `Setup.files`. Each region is read and built beside the game before anybody can see it, and is forgotten when nobody is near.
+  `Setup.files`. Each region is read and built beside the game before anybody can see it, and is forgotten when nobody is near. With `Reach.far`, all
+  regions in view are built once, the nearest first, and how they look from afar is kept: `Terrain.map_size` tells how much memory that takes. The
+  game does not wait for it, so the horizon fills in over the first moments. Shapes that reach far beyond their region make that slow.
   `Game.enter` gives what is marked in it, for whoever lives there to come, and `Game.leave` says that it is gone. All files go by the
   places of the world, so what crosses an edge is written into both. Regions of 128 by 128 or so work well. `check` builds them all, and `pack` takes them along.
 - **How new ground arrives** is up to `Game.arrive`, which moves, turns, scales or tints a chunk while it comes, for `Reach.arrival`

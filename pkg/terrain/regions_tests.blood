@@ -4,8 +4,8 @@ const REGIONS: Reach = Reach { chunks: 1, sight: 3, lowest: -1, highest: 0 }
 /// Something that crosses every edge, with water in it.
 const LAND: str = "color grass 5DBB3F\ncolor rock 777777\ncolor sea 3E9FDB water\nbox -64 -8 -64 192 8 128 grass|rock\nstream -60 3 120 3 3 2 sea rock\nball 32 0 0 9 9 9 rock\nmark home 5.5 0 5.5\nmark away 100.5 0 5.5"
 /// The same world, whole or in regions.
-priv fn world(is_whole: bool) -> Terrain {
-    let (t, p) = (Terrain.new(REGIONS), bve.voxel.Palette.new())
+priv fn world(is_whole: bool, reach: Reach = REGIONS) -> Terrain {
+    let (t, p) = (Terrain.new(reach), bve.voxel.Palette.new())
     let s = bve.voxel.sculpt(if is_whole { LAND } else { "region a.sculpt -64 -64 96 64\nregion b.sculpt -64 0 96 64\nregion c.sculpt 32 -64 32 128\nregion d.sculpt 64 -64 64 128" }, mut p) ?? bve.voxel.Sculpture.empty()
     t.set_ground(s.grid.clone(), move p, [], [], s.regions.clone())
     t
@@ -14,8 +14,8 @@ priv fn world(is_whole: bool) -> Terrain {
 priv fn Terrain.go_on(mut t: Terrain, mut came: Vec<str>) fails { bve.voxel.SculptError } {
     let _ = t.asks()
     for r in t.left() { came.push("-${r.file}") }
-    for a in t.awaited() {
-        let marks = t.place(a, build(a.of, LAND, [], t.reach)?, [])
+    for a in t.awaited({ _ => true }) {
+        let .Some(marks) = t.place(a, build(a.of, LAND, [], t.reach)?, []) else { continue }
         came.push(a.of.file.clone())
         for m in marks { came.push(m.name.clone()) }
     }
@@ -90,4 +90,62 @@ test "a save knows materials of regions that are not there" {
     b.follow(math.Vec3.ZERO)
     b.go_on(mut came)?
     assert b.palette.name_of(b.at(3, 4, 3)) == "sea" && b.palette.len() == a.palette.len()
+}
+
+/// Whether the same is seen of both, chunk by chunk.
+priv fn looks_alike(a: Terrain, b: Terrain) -> bool {
+    if a.pieces.len() != b.pieces.len() { return false }
+    for at in a.pieces.keys() { if !(a.pieces.lookup(at) is .Some(p) && b.pieces.lookup(at) is .Some(q) && p.mesh.count() == q.mesh.count() && p.is_hidden == q.is_hidden) { return false } }
+    true
+}
+
+test "regions are seen from afar just as a world in one piece is, before anybody was there and after" {
+    let reach = Reach { far: 40, fills: 9, ..REGIONS }
+    let (whole, parts) = (world(true, reach), world(false, reach))
+    let (store, scene, came) = (bve.render.Store.new(), bve.render.Scene.new(), Vec<str>.new())
+    // From where only larger voxels show it, to where all of it is there, and back.
+    for (x, is_near) in [(700.0f32, false), (0.0, true), (500.0, false), (-900.0, false)] {
+        came.clear()
+        whole.follow(math.Vec3.new(x, 0.0, 0.0))
+        parts.follow(math.Vec3.new(x, 0.0, 0.0))
+        for _ in 0..90 {
+            whole.go_on(mut came)?
+            parts.go_on(mut came)?
+            whole.draw(mut store, mut scene) { a => slide(a) }
+            parts.draw(mut store, mut scene) { a => slide(a) }
+        }
+        assert looks_alike(whole, parts) && parts.stale.len() == whole.stale.len() && parts.pieces.keys().any({ at => at.level > 1 })
+        // Nobody comes to life there for that alone.
+        assert parts.regions.there.len() == (if is_near { 4 } else { 0 }) && came.contains("home") == is_near
+        // What is changed there is seen as well, wherever one is.
+        for x in 40i32..56 { for z in 8i32..24 { for y in 8i32..24 { for t in [0u64, 1] { if t == 0 { whole.set(x, y, z, 1) } else { parts.set(x, y, z, 1) } } } } }
+    }
+}
+
+test "nobody waits for what is only seen from afar, and it does not hold up what is near" {
+    let (t, seen, came) = (world(false, Reach { far: 40, ..REGIONS }), Set<u64>.new(), 0u64)
+    t.follow(math.Vec3.new(700.0, 0.0, 0.0))
+    for _ in 0..50 {
+        for a in t.asks() { seen.insert(a.ticket) }
+        assert t.awaited({ _ => false }).is_empty()
+    }
+    assert seen.len() == 4 && seen.items_view().all({ ticket => t.awaits(ticket) })
+    // Somebody comes there first.
+    t.follow(math.Vec3.ZERO)
+    assert t.asks().len() == 4
+    for _ in 0..LEAD + 1 {
+        let _ = t.asks()
+        for a in t.awaited({ _ => false }) {
+            assert t.place(a, build(a.of, LAND, [], t.reach)?, []) is .Some(_)
+            came += 1
+        }
+    }
+    assert came == 4 && t.regions.known.len() == 4
+    // What was asked for before still comes, and changes nothing.
+    let size = t.map_size()
+    for _ in 0..4 { for a in t.awaited({ _ => true }) { assert t.place(a, build(a.of, LAND, [], t.reach)?, []) is .None } }
+    assert t.map_size() == size && !seen.items_view().any({ ticket => t.awaits(ticket) })
+    // Far from all, only their blocks go.
+    t.follow(math.Vec3.new(700.0, 0.0, 0.0))
+    assert t.left().len() == 4 && t.map_size() > 0 && t.map_size() < size / 2 && t.asks().is_empty()
 }

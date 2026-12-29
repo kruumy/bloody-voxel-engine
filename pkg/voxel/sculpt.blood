@@ -55,7 +55,7 @@
 ///   the last one that is named.
 /// - `snap on` has what moves go by whole voxels and turn only at each `move`, as in MagicaVoxel, and not evenly.
 /// - `mark NAME X Y Z [KEY=VALUE ...]` leaves a note for the game, such as where something lives.
-/// - `region FILE X Z W D` leaves a part of a large world to a `.sculpt` of its own, which is only read when somebody comes near: from
+/// - `region FILE X Z W D` leaves a part of a large world to a `.sculpt` of its own, which is only read when somebody comes near or sees it from afar: from
 ///   X, Z on, so wide and deep, all by whole chunks of 32. That file goes by the places of the world and not of the region, so lines
 ///   can go from one to the other, and be in both if they cross the edge: what a file has outside of its region is left out. It has
 ///   all of its colors itself, and its `trail`, `stream` and `strew` only know its own ground. Only a world can have regions.

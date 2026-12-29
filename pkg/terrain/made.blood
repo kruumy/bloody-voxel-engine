@@ -1,6 +1,6 @@
 /// How ground comes and goes.
 ///
-/// A column of chunks is always made the same way: what the game gave as ground, then what its region has there, then what the game
+/// A column of chunks is always made the same way, whatever the size of its voxels: what the game gave as ground, then what its region has there, then what the game
 /// fills in, and then what changed since. So one can be forgotten whenever nobody is near, and even be changed while it is not there.
 namespace bve.terrain
 
@@ -33,6 +33,7 @@ fn Terrain.begin(mut t: Terrain) {
     t.meshed = Map.new()
     t.dirty = Set.new()
     t.stale = Set.new()
+    t.lacking = Set.new()
     t.made = Map.new()
     t.since = Map.new()
     t.first.clear()
@@ -45,7 +46,7 @@ fn Terrain.begin(mut t: Terrain) {
     t.changes = Changes {}
     if !t.streams() { return }
     let reach = t.reach
-    t.map = bve.voxel.Atlas.of(t.grid) { at => at.y >= reach.lowest && at.y <= reach.highest }
+    t.map = bve.voxel.Atlas.of(t.grid, reach.levels()) { at => at.y >= reach.lowest && at.y <= reach.highest }
     for at in t.grid.chunks().to_vec() { if !t.is_kept(at.column()) || !t.has_layer(at.y) { t.grid.remove_chunk(at) } }
     let _ = t.grid.take_dirty()
     t.falls = t.falls.filter { f => t.has_voxels(bve.voxel.ChunkAt.of(f.at.x.floor().to_i32(), 0, f.at.z.floor().to_i32()).column()) }
@@ -107,6 +108,7 @@ priv fn Terrain.forget(mut t: Terrain, c: Plot) {
     }
     t.made.remove(c)
     t.stale.remove(c)
+    t.lacking.remove(c)
     t.is_chosen = false
     let _ = t.since.remove(c)
 }
@@ -122,8 +124,12 @@ pub fn Terrain.due(mut t: Terrain) -> Vec<Plot> {
     let (out, most): (Vec<Plot>, u64) = ([], t.reach.fills)
     for at in std.mem.replace(mut t.stale, Set.new()).items_view() {
         if !t.made.contains(at) { continue }
-        // One that nobody sees can wait until somebody does.
-        if out.len() < most && !t.is_open(at) && !(at.level == 0 && t.regions.misses(at.at)) { out.push(at) } else { t.stale.insert(at) }
+        // One that nobody sees can wait until somebody does, but not if it would have a gap then.
+        let is_seen = !t.is_open(at) || t.lacking.contains(at)
+        if out.len() < most && is_seen && !t.regions.misses(at) {
+            t.lacking.remove(at)
+            out.push(at)
+        } else { t.stale.insert(at) }
     }
     let each = t.around.len() * t.here.len()
     while out.len() < most && t.next < each * (t.reach.levels() + 1).to_u64() {
@@ -133,10 +139,15 @@ pub fn Terrain.due(mut t: Terrain) -> Vec<Plot> {
         let at = Plot { level, at: bve.voxel.ColumnAt { x: here.x + by.x, z: here.z + by.z } }
         let is_done = match t.made.lookup(at) { .Some(.Voxels) => true, .Some(.Faces) => !t.is_near(at), .None => false }
         if is_done || out.contains(at) { continue }
-        // Those behind it wait too, so that the nearest still come first.
-        if level == 0 && t.regions.misses(at.at) {
-            t.next -= 1
-            break
+        if t.regions.misses(at) {
+            // Those behind it wait too, so that the nearest still come first.
+            if level == 0 {
+                t.next -= 1
+                break
+            }
+            // From afar one is better than none, and is made again once all is there that it shows.
+            t.stale.insert(at)
+            t.lacking.insert(at)
         }
         out.push(at)
     }
@@ -146,11 +157,11 @@ pub fn Terrain.due(mut t: Terrain) -> Vec<Plot> {
 pub fn Terrain.is_beginning(t: Terrain) -> bool { !t.first.is_empty() }
 /// So many of them are made at once. Each takes over half a megabyte until it is meshed, and more at once are no faster.
 priv const FIRST: u64 = 8
-/// One of them, with what the game gave as ground.
+/// One of them, with what was made by hand: what the game gave as ground, and what regions have there.
 pub fn Terrain.column(t: Terrain, p: Plot) -> bve.voxel.Column {
     let c = bve.voxel.Column.empty(p.at, t.reach.lowest, t.reach.highest, p.size())
     c.put(t.map)
-    if p.level == 0 { t.regions.put(p.at, mut c) }
+    c.put(t.regions.ground)
     c
 }
 

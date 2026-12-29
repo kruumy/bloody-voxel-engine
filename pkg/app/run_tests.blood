@@ -116,3 +116,26 @@ test "only regions have somebody build beside a game, who goes once it ends" {
         for n in [0u64, 2] { assert with_loader<u64>(n) { l => 5 } == 5 }
     }
 }
+
+test "whoever plays does not wait for regions that are only seen from afar, but they come" {
+    let s = Setup { title: "land", actions: [], files: ["land.sculpt"], reach: bve.terrain.Reach { chunks: 1, sight: 2, far: 200, lowest: 0, highest: 0 } }
+    provide { std.sys.MemFs, std.tasks.PoolTasks, std.tasks.SimClock } {
+        for (path, text) in [("land.sculpt", "region near.sculpt 0 0 32 32\nregion far.sculpt 3200 0 128 128"), ("near.sculpt", "color red FF0000\nbox 0 0 0 9 9 9 red\nmark home 5 0 5"), ("far.sculpt", "color blue 0000FF\nbox 3200 0 0 100 30 100 blue\nmark home 3205 0 5")] { std.sys.Fs.write("/$path", std.bytes.of_str(text))? }
+        for is_live in [false, true] {
+            let (jobs, done) = (std.sync.Channel.unbounded<Job>(), std.sync.Channel.unbounded<Done>())
+            defer {
+                jobs.release()
+                done.release()
+            }
+            let g = running(Land {}, s)?
+            let _ = reload(mut g) { _ => "" }
+            let sizes: Vec<u64> = []
+            for _ in 0..REST {
+                advance(mut g, Loader { jobs, done, is_live }, mut Cost {})?
+                sizes.push(g.engine.terrain.map_size())
+            }
+            // It is there from the third step on, or once it was time. Nobody comes to life there.
+            assert sizes[REST - 1] > sizes[0] && (sizes[REST - 2] == sizes[0]) == is_live && g.game.homes == 1
+        }
+    }
+}

@@ -10,7 +10,11 @@ priv fn Job.run(j: Job) -> Done {
 }
 
 /// What goes to those who build, and what comes back. If nobody does, whoever needs something builds it, as in browsers.
-@derive(Copy) struct Loader { jobs: view std.sync.Channel<Job>, done: view std.sync.Channel<Done> }
+///
+/// While somebody plays, `is_live`, the game never waits for what is only seen from afar. Scripts do, so that their pictures are always the same.
+@derive(Copy) struct Loader { jobs: view std.sync.Channel<Job>, done: view std.sync.Channel<Done>, has_builders: bool = false, is_live: bool = false }
+/// If nobody builds beside the game, so many of its steps go by from one of those to the next.
+priv const REST: u64 = 24
 /// Builds until there is an end of it.
 fn build_all(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>) {
     while (try jobs.recv()).ok() is .Some(j) { let _ = done.send(j.run()) }
@@ -26,7 +30,7 @@ fn Files.builders(f: Files, s: Setup) -> u64 needs { std.sys.Fs, std.tasks.Tasks
     }
     scope {
         let beside = fork { std.tasks.par_for([i for i in 0..builders], |_: u64| -> () { build_all(jobs, done) }) }
-        let out = play(Loader { jobs, done })
+        let out = play(Loader { jobs, done, has_builders: builders > 0 })
         // They wait for more until there is an end of it.
         jobs.close()
         beside.join_ok()
@@ -65,11 +69,14 @@ fn load<G: Game>(mut g: Running<G>, l: Loader) needs { std.sys.Fs } fails { Trou
         let _ = l.jobs.send(Job { ticket: a.ticket, of: a.of.clone(), models: [m.clone() for m in g.engine.models.all if named.contains(m.file)], reach: g.engine.terrain.reach, text })
     }
     for r in g.engine.terrain.left() { g.game.leave(mut g.engine, r.file) }
-    for a in g.engine.terrain.awaited() {
+    if l.is_live { while l.done.try_recv().ok() is .Some(d) { g.built.insert(d.ticket, move d) } }
+    g.loads += 1
+    let has_time = !l.is_live || (!l.has_builders && g.loads % REST == 0)
+    let ready = g.built.keys()
+    for a in g.engine.terrain.awaited({ ticket => has_time || ready.contains(ticket) }) {
         let Done { built, wrong, .. } = l.wait(a.ticket, mut g.built)
         let .Some(b) = move built else { fail Trouble { message: wrong } }
-        let marks = g.engine.terrain.place(a, move b, g.engine.models.all)
-        g.game.enter(mut g.engine, a.of.file, marks)
+        if g.engine.terrain.place(a, move b, g.engine.models.all) is .Some(marks) { g.game.enter(mut g.engine, a.of.file, marks) }
     }
     // Other ground was given meanwhile.
     for ticket in g.built.keys() { if !g.engine.terrain.awaits(ticket) { let _ = g.built.remove(ticket) } }

@@ -8,10 +8,12 @@ namespace bve.voxel
 pub fn Region.from(r: Region) -> ColumnAt { ColumnAt { x: r.x >> 5, z: r.z >> 5 } }
 pub fn Region.end(r: Region) -> ColumnAt { ColumnAt { x: r.x + r.wide >> 5, z: r.z + r.deep >> 5 } }
 pub fn Region.has(r: Region, at: ColumnAt) -> bool { at.x >= r.from().x && at.z >= r.from().z && at.x < r.end().x && at.z < r.end().z }
-/// How far a column is from it, squared.
-pub fn Region.away(r: Region, at: ColumnAt) -> i32 {
-    let (a, b) = (r.from(), r.end())
-    at.away(ColumnAt { x: std.num.min(std.num.max(at.x, a.x), b.x - 1), z: std.num.min(std.num.max(at.z, a.z), b.z - 1) })
+/// How far a column is from it, squared, in columns that are twice as wide on each further level.
+pub fn Region.away(r: Region, at: ColumnAt, level: u32 = 0) -> i64 {
+    let (a, b, by) = (r.from(), r.end(), level.to_i32())
+    let x = std.num.max(std.num.max((a.x >> by) - (at.x >> by), (at.x >> by) - (b.x - 1 >> by)), 0).to_i64()
+    let z = std.num.max(std.num.max((a.z >> by) - (at.z >> by), (at.z >> by) - (b.z - 1 >> by)), 0).to_i64()
+    x * x + z * z
 }
 priv fn Region.touches(r: Region, o: Region) -> bool { r.x < o.x + o.wide && o.x < r.x + r.wide && r.z < o.z + o.deep && o.z < r.z + r.deep }
 

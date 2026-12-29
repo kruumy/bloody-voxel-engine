@@ -15,8 +15,8 @@ namespace bve.terrain
     /// as soon as they are meshed, and liquids lie still there.
     pub sight: i32 = 0
     /// So many chunks to each side are seen from afar, or 0 if none are but those above. Their voxels are larger the farther away they
-    /// are, so that to see twice as far costs only a little more: thousands are fine. `Game.fill` has to heed `Column.size` for that. What
-    /// regions have is not seen from afar.
+    /// are, so that to see twice as far costs only a little more: thousands are fine. `Game.fill` has to heed `Column.size` for that. Each
+    /// region is read once to be seen from afar, so the first look at a world of many takes a while.
     pub far: i32 = 0
     /// The lowest and the highest layer of chunks that can have anything in them.
     pub lowest: i32 = -2
@@ -62,6 +62,8 @@ priv struct Kind { file: str, model: Option<bve.voxel.Model>, figure: bve.render
     /// Chunks that are to be meshed again, and columns that are to be made again, as too little is there to mesh them.
     @bve.inspect.Inspect(skip) priv dirty: Set<bve.voxel.ChunkAt> = Set.new()
     @bve.inspect.Inspect(skip) priv stale: Set<Plot> = Set.new()
+    /// Those of them that were made before all regions were there that they show.
+    @bve.inspect.Inspect(skip) priv lacking: Set<Plot> = Set.new()
     /// Whether all of the ground is there, and nothing comes or goes.
     @bve.inspect.Inspect(skip) priv is_whole: bool = true
     /// The columns that were made, even if there is nothing in them, and what is there of them.
@@ -93,6 +95,8 @@ pub fn Terrain.new(reach: Reach = Reach {}) -> Terrain {
 }
 /// How many columns of chunks are there now, near and far, whatever the size of their voxels.
 pub fn Terrain.column_count(t: Terrain) -> u64 { t.made.len() }
+/// About how many bytes the ground takes that was made by hand: all of what was given, and of regions what is near or seen from afar.
+pub fn Terrain.map_size(t: Terrain) -> u64 { t.map.size() + t.regions.ground.size() }
 /// How many blocks away ground can be seen.
 pub fn Terrain.view(t: Terrain) -> i32 { t.reach.wide() * size_on(t.reach.levels()) * bve.voxel.CHUNK }
 
@@ -102,7 +106,7 @@ pub fn Terrain.set_ground(mut t: Terrain, move grid: bve.voxel.Grid, move palett
     for k in std.mem.replace(mut t.kinds, []) { t.old.push(k.figure.clone()) }
     t.know(props, models)
     t.props = move props
-    t.regions.begin(move regions)
+    t.regions.begin(move regions, t.reach)
     for p in t.pieces.values_view() { t.gone.push(p.mesh) }
     for m in std.mem.replace(mut t.blocks, []) { t.gone.push(m) }
     t.pieces = Map.new()
