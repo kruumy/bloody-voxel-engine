@@ -45,6 +45,12 @@ test "a menu is pointed at with a mouse, and sliders are dragged" {
     assert does(mut m, mut a, [(4, m.from + m.long * 0.8), (5, y), (6, 1.0)]) is .Set(_, x) && (x - 0.8).abs() < 0.001
     // Where nothing is, nothing happens.
     assert does(mut m, mut a, [(4, 0.7), (5, y), (6, 1.0)]) is .Nothing
+    // But a game may have something there.
+    a.step_to([0.0, 0.0, 0.0, 0.0, 0.7, y, 1.0, 0.0])
+    assert m.pressed_beside(6, a) == .Some(math.Vec2 { x: 0.7, y })
+    m.x = 0.0
+    assert m.pressed_beside(6, a) is .None
+    a.step_to([0.0, 0.0, 0.0, 0.0, 0.7, y, 0.0, 0.0])
     assert does(mut m, mut a, [(4, 0.0), (5, m.middle(5.0, 6)), (6, 1.0)]) == Said.Chosen("quit")
 }
 

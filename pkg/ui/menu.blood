@@ -124,6 +124,12 @@ priv fn Menu.under_pointer(m: Menu, rows: u64) -> Option<u64> {
     if m.x.abs() > m.wide * 0.5 || i < 0.0 || i >= rows.to_f32() { .None } else { .Some(i.to_u64()) }
 }
 
+/// Where the mouse was pressed in this step, if that was on none of so many rows: for what a game has beside them.
+pub fn Menu.pressed_beside(m: Menu, rows: u64, a: bve.input.Actions) -> Option<math.Vec2> {
+    if !m.is_open() || !a.is_pressed(PRESS) || m.under_pointer(rows) is .Some(_) { return .None }
+    .Some(math.Vec2 { x: a.value(AT_X), y: a.value(AT_Y) })
+}
+
 /// Goes one step on with the rows of [[Menu.page]], and answers what was done with them.
 pub fn Menu.step(mut m: Menu, rows: [Row], mut a: bve.input.Actions, dt: f32) -> Said {
     if m.way.is_empty() || rows.is_empty() { return .Nothing }
