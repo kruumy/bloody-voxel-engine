@@ -55,7 +55,7 @@ fn hash3(p: vec3<f32>) -> f32 {
 }
 
 // How far away a depth is, along the way that the camera looks. The sky has 0.
-fn far_of(depth: f32) -> f32 { return NEAR / max(depth, 0.00001); }
+fn far_of(depth: f32) -> f32 { return NEAR / max(depth, 1e-9); }
 
 // The edges of a voxel catch the light on top, and are dark on the sides. From far away there are none, as they would flicker.
 fn usual_edge(color: vec3<f32>, cell: vec3<f32>, uv: vec2<f32>, n: vec3<f32>, wide: f32, is_ground: bool) -> vec3<f32> {
@@ -347,9 +347,12 @@ fn dropped(color: vec3<f32>, at: vec3<f32>, n: vec3<f32>, far: f32) -> vec3<f32>
     let is_ground = o.look.z > 0.5;
     var color = color_of(v.look.x);
     // Each voxel is one color, a little unlike the next, with edges.
-    let cell = floor(select(v.local, v.local + vec3<f32>(o.row0.w, o.row1.w, o.row2.w), is_ground));
+    // Ground that is seen from afar has larger ones, whose edges are to be no plainer than those of others there.
+    let size = select(1.0, max(o.row0.x, 1.0), is_ground);
+    let local = select(v.local, floor(v.local) * size, size > 1.0);
+    let cell = floor(select(local, local + vec3<f32>(o.row0.w, o.row1.w, o.row2.w), is_ground));
     color *= 1.0 + (hash3(cell + o.look.w) - 0.5) * select(w.matter.z, w.matter.w, is_ground);
-    color = own_edge(color, cell, fract(v.uv), n, max(fwidth(v.uv.x), fwidth(v.uv.y)), is_ground);
+    color = own_edge(color, cell, fract(v.uv), n, max(fwidth(v.uv.x), fwidth(v.uv.y)) * size, is_ground);
     color = mix(color, to_linear(o.tint.rgb), o.tint.a);
     color = own_color(color, cell, v.at, is_ground);
     var out = lit(color, v.at, n, v.light, far, select(0.0, w.edges.w, is_ground), o.lights);

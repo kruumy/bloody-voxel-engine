@@ -33,15 +33,15 @@ priv fn go(mut t: Terrain, mut store: bve.render.Store, mut scene: bve.render.Sc
 /// Whether every chunk is drawn with as many faces as it has if all of it is made anew, with what changed.
 priv fn is_drawn_right(t: Terrain) -> bool {
     for c in t.made.keys() {
+        // It waits until somebody sees it.
+        if t.is_open(c) && t.stale.contains(c) { continue }
         let column = t.column(c)
         stone(mut column)
-        for z in -1i32..2 { for x in -1i32..2 { for y in t.reach.lowest..t.reach.highest + 1 {
-            let at = bve.voxel.ChunkAt { x: c.x + x, y, z: c.z + z }
-            lay_changes(mut column, at, t.changes.of(at, t.grid))
-        } } }
-        for y in t.reach.lowest..t.reach.highest + 1 {
-            let wanted = bve.voxel.mesh(column, t.palette, (y - t.reach.lowest).to_u64())
-            let is = if t.pieces.lookup(c.chunk(y)) is .Some(p) { p.mesh.count().to_u64() } else { 0 }
+        t.lay(c, mut column)
+        t.close(mut column)
+        for y in c.lowest(t.reach)..c.highest(t.reach) + 1 {
+            let wanted = bve.voxel.mesh(column, t.palette, (y - c.lowest(t.reach)).to_u64())
+            let is = if t.pieces.lookup(c.spot(y)) is .Some(p) { p.mesh.count().to_u64() } else { 0 }
             if is != wanted.solid.len() + wanted.water.len() { return false }
         }
     }
@@ -96,6 +96,59 @@ test "whatever is changed stays so, and is drawn so, near and far, and at every 
             for (x, y, z, voxel) in all { assert !t.is_there(bve.voxel.ChunkAt.of(x, y, z).column()) || t.at(x, y, z) == voxel }
         }
         assert t.changed_columns().len() == 7
+    }
+}
+
+/// How many voxels wide what is drawn at a place is, or 0 if nothing is drawn there, or it is drawn twice.
+priv fn drawn_at(t: Terrain, x: i32, z: i32) -> i32 {
+    let out: i32 = 0
+    for level in 0..t.levels() + 1 {
+        let p = part_on(bve.voxel.ChunkAt.of(x, 0, z).column(), level)
+        let .Some(piece) = t.pieces.lookup(p.spot(-1)) else { continue }
+        if piece.is_hidden { continue }
+        if out != 0 { return 0 }
+        out = p.size()
+    }
+    out
+}
+
+test "ground goes on far away in larger voxels, once everywhere, also while it is made and wherever one goes" {
+    let t = plain(Reach { chunks: 1, sight: 2, far: 30, lowest: -1, highest: 0, fills: 3 })
+    let (store, scene) = (bve.render.Store.new(), bve.render.Scene.new())
+    assert t.levels() == 4 && t.view() == 1024
+    go(mut t, mut store, mut scene, 16.0)
+    go(mut t, mut store, mut scene, 16.0)
+    assert t.made.len() == 13 * 5 && is_drawn_right(t)
+    let last: i32 = 1
+    for x in [16i32, 100, 200, 400, 700] {
+        assert drawn_at(t, x, 16) >= last
+        last = drawn_at(t, x, 16)
+    }
+    assert drawn_at(t, 16, 16) == 1 && last == 16
+    // It never has a hole on the way.
+    for step in 0i32..150 {
+        t.follow(math.Vec3.new(16.0 + step.to_f32() * 4.0, 0.0, 16.0))
+        t.work()
+        t.draw(mut store, mut scene) { a => slide(a) }
+        for x in -10i32..11 { for z in -10i32..11 { assert drawn_at(t, 16 + step * 4 + x * 37, 16 + z * 37) > 0 } }
+    }
+    assert t.made.len() < 25 * 5 && t.pieces.len() < 25 * 5
+}
+
+test "what is given and what is changed is seen from afar too" {
+    let t = plain(Reach { chunks: 1, sight: 2, far: 30, lowest: -1, highest: 0, fills: 9 })
+    let (store, scene) = (bve.render.Store.new(), bve.render.Scene.new())
+    go(mut t, mut store, mut scene, 16.0)
+    let p = part_on(bve.voxel.ChunkAt.of(200, 0, 16).column(), 2)
+    assert t.pieces.lookup(p.spot(0)) is .None
+    // A tower in the third ring, and a pit that goes to the edge of its plot.
+    for y in 0i32..16 { for x in 200i32..208 { for z in 8i32..16 { t.set(x, y, z, 1) } } }
+    for x in 240i32..256 { for z in 8i32..16 { for y in -8i32..0 { t.set(x, y, z, 0) } } }
+    go(mut t, mut store, mut scene, 16.0)
+    assert drawn_at(t, 200, 16) == 4 && t.pieces.lookup(p.spot(0)) is .Some(_) && is_drawn_right(t)
+    for x in [200.0f32, 1500.0, 16.0] {
+        for _ in 0..4 { go(mut t, mut store, mut scene, x) }
+        assert is_drawn_right(t)
     }
 }
 

@@ -46,7 +46,7 @@ priv fn do_as_told<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setu
         return match how {
             "" => {
                 let r = begin(move g, s, files.clone())?
-                if run_window(mut r, l, .None, mut tools)? { 0 } else { 1 }
+                if run_window(mut r, Loader { is_live: true, ..l }, .None, mut tools)? { 0 } else { 1 }
             }
             "play" => {
                 let (width, height) = size_in(std.sys.Env.arg(3) ?? "1280x720")

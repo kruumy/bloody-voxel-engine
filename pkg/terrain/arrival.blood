@@ -29,5 +29,5 @@ fn Reach.part(r: Reach, now: f32, since: f32) -> Option<f32> {
 }
 /// Moves the space around the middle of a chunk.
 fn about(middle: math.Vec3, by: math.Transform) -> math.Transform { math.Transform.mul(math.Transform.from_translation(middle), math.Transform.mul(by, math.Transform.from_translation(middle.neg()))) }
-/// The middle of the chunk that begins there.
-fn middle_of(at: math.Vec3) -> math.Vec3 { at.add(math.Vec3.splat(bve.voxel.CHUNK.to_f32() * 0.5)) }
+/// The middle of the chunk that begins there, whose voxels are so large.
+fn middle_of(at: math.Vec3, size: f32) -> math.Vec3 { at.add(math.Vec3.splat(bve.voxel.CHUNK.to_f32() * 0.5 * size)) }

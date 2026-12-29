@@ -39,47 +39,124 @@ priv fn Stored.is_still(s: Stored) -> bool { !s.kinds.any({ k => k.1.bits != 0 }
     s.kinds[s.words[i * s.bits >> 6] >> (i * s.bits & 63) & (1u64 << s.bits) - 1]
 }
 
-/// The voxels of a whole world, put away. They do not change: what does is in a [[Grid]].
-pub struct Atlas { priv chunks: Map<ChunkAt, Stored> }
-pub fn Atlas.empty() -> Atlas { Atlas { chunks: Map.new() } }
+/// Lays another over it, whose voxels are there instead wherever they are not air.
+priv fn Stored.lay(mut s: Stored, over: Stored) {
+    let to: Vec<u64> = []
+    for k in over.kinds {
+        let n: u64 = 0
+        while n < s.kinds.len() && s.kinds[n] != k { n += 1 }
+        if n == s.kinds.len() { s.kinds.push(k) }
+        to.push(n)
+    }
+    s.widen()
+    let (each, mask) = (64 / std.num.max(over.bits, 1), (1u64 << over.bits) - 1)
+    for w in 0..CELLS / each {
+        let word = if over.bits == 0 { 0 } else { over.words[w] }
+        // Most of what is laid over others is the air beside it.
+        if word == 0 && over.kinds[0].0 == AIR { continue }
+        for k in 0..each {
+            let n = word >> (k * over.bits & 63) & mask
+            if over.kinds[n].0 != AIR { s.put(w * each + k, to[n]) }
+        }
+    }
+}
+/// Has the numbers be so wide that there is one for each kind.
+priv fn Stored.widen(mut s: Stored) {
+    let bits = std.num.max(s.bits, 1)
+    while 1u64 << bits < s.kinds.len() { bits *= 2 }
+    if bits == s.bits { return }
+    let was = std.mem.replace(mut s.words, Vec.filled(CELLS * bits / 64, 0u64))
+    let old = std.mem.replace(mut s.bits, bits)
+    if old == 0 { return }
+    for k in 0..CELLS { s.put(k, was[k * old >> 6] >> (k * old & 63) & (1u64 << old) - 1) }
+}
+@inline priv fn Stored.put(mut s: Stored, i: u64, n: u64) {
+    let (w, by) = (i * s.bits >> 6, i * s.bits & 63)
+    s.words[w] = s.words[w] & ~(((1u64 << s.bits) - 1) << by) | n << by
+}
 
-/// All that a grid has in the chunks that are asked for.
-pub fn Atlas.of(g: Grid, has: ChunkAt -> bool) -> Atlas {
-    let a = Atlas.empty()
+/// The voxels of a world, put away, at every size that they are seen in: on level 0 each is a block, and on each further one it is twice as
+/// wide and looks as the block in its middle does, or on top of others as the highest. A [[Column]] of any size takes what it shows from there. What changes is in a [[Grid]].
+pub struct Atlas { priv levels: Vec<Map<ChunkAt, Stored>> }
+pub fn Atlas.empty() -> Atlas { Atlas { levels: [] } }
+
+/// All that a grid has from the layer of chunks `lowest` to `highest` in the columns that are asked for, up to the level `last`.
+pub fn Atlas.of(g: Grid, last: u32, lowest: i32, highest: i32, has: ColumnAt -> bool) -> Atlas {
+    let blocks: Map<ChunkAt, Stored> = Map.new()
     for at in g.chunks() {
-        if !has(at) { continue }
-        if g.chunk(at) is .Some(c) && c.filled > 0 { a.chunks.insert(at, c.stored()) }
+        if at.y < lowest || at.y > highest || !has(at.column()) { continue }
+        if g.chunk(at) is .Some(c) && c.filled > 0 { blocks.insert(at, c.stored()) }
+    }
+    let a = Atlas { levels: [move blocks] }
+    for level in 1..last + 1 {
+        let coarse = a.from_afar(level, lowest, highest)
+        a.levels.push(move coarse)
     }
     a
 }
+/// Its blocks as they are seen on another level.
+priv fn Atlas.from_afar(a: Atlas, level: u32, lowest: i32, highest: i32) -> Map<ChunkAt, Stored> {
+    let (out, columns, by): (Map<ChunkAt, Stored>, Set<ColumnAt>, i32) = (Map.new(), Set.new(), level.to_i32())
+    for at in a.levels[0].keys_view() { columns.insert(ColumnAt { x: at.x >> by, z: at.z >> by }) }
+    for at in columns.items_view() {
+        let c = Column.empty(at, lowest, highest, 1i32 << by)
+        c.sample(a, lowest, highest)
+        for y in lowest >> by..(highest >> by) + 1 {
+            let chunk = c.chunk((y - (lowest >> by)).to_u64())
+            if chunk.filled > 0 { out.insert(at.chunk(y), chunk.stored()) }
+        }
+    }
+    out
+}
+/// Lays another over it, but only the levels from `from` on and before `end`.
+pub fn Atlas.lay(mut a: Atlas, move over: Atlas, from: u64 = 0, end: u64 = std.u64.MAX) {
+    let Atlas { levels } = move over
+    while a.levels.len() < levels.len() { a.levels.push(Map.new()) }
+    let (below, all) = (a.levels.view_of_mut(), levels.view_of_mut())
+    for level in from..std.num.min(end, all.len()) {
+        for at in all[level].keys() {
+            let .Some(s) = all[level].remove(at) else { continue }
+            if below[level].index_of_opt(at) is .Some(i) {
+                let there = below[level].values_view_mut()
+                there[i].lay(s)
+            } else { below[level].insert(at, move s) }
+        }
+    }
+}
+/// Lets go of the blocks of a chunk, but not of how they are seen from afar.
+pub fn Atlas.forget(mut a: Atlas, at: ChunkAt) { if !a.levels.is_empty() { let _ = a.levels[0].remove(at) } }
+@inline priv fn Atlas.stored(a: Atlas, level: u64, at: ChunkAt) -> Option<view Stored> from { a } { if level < a.levels.len() { a.levels[level].get_view(at) } else { .None } }
 /// Asks a world for one voxel after another. It keeps the chunk of the last one at hand, for the next is most often in the same.
 pub struct Reader { atlas: view Atlas, last: [i32; 3], stored: Option<view Stored> }
-pub fn Atlas.reader(a: Atlas) -> Reader from { a } { Reader { atlas: a, last: [0; 3], stored: a.chunks.get_view(ChunkAt.of(0, 0, 0)) } }
+pub fn Atlas.reader(a: Atlas) -> Reader from { a } { Reader { atlas: a, last: [0; 3], stored: a.stored(0, ChunkAt.of(0, 0, 0)) } }
 @inline pub fn Reader.at(mut r: Reader, x: i32, y: i32, z: i32) -> u16 {
     if (x ^ r.last[0] | y ^ r.last[1] | z ^ r.last[2]) >> 5 != 0 {
         r.last = [x, y, z]
-        r.stored = r.atlas.chunks.get_view(ChunkAt.of(x, y, z))
+        r.stored = r.atlas.stored(0, ChunkAt.of(x, y, z))
     }
     if r.stored is .Some(s) { s.at(cell_index(x, y, z)).0 } else { AIR }
 }
 /// Has each voxel be the one that is in `to` at its number.
 pub fn Atlas.renumber(mut a: Atlas, to: [u16]) {
-    let all = a.chunks.values_view_mut()
-    for i in 0..all.len() { for k in mut all[i].kinds { k.0 = to[k.0.to_u64()] } }
+    for level in mut a.levels {
+        let all = level.values_view_mut()
+        for i in 0..all.len() { for k in mut all[i].kinds { k.0 = to[k.0.to_u64()] } }
+    }
 }
 /// About how many bytes it takes.
 pub fn Atlas.size(a: Atlas) -> u64 {
     let n: u64 = 0
-    for s in a.chunks.values_view() { n += s.words.len() * 8 + s.kinds.len() * 8 }
+    for level in a.levels { for s in level.values_view() { n += s.words.len() * 8 + s.kinds.len() * 8 } }
     n
 }
 
-/// Puts what there is of a world where this column is into it, also at its edge.
+/// Puts what there is of a world where this column is into it, also at its edge. It is there already in voxels as large as those of the column.
 pub fn Column.put(mut c: Column, a: Atlas) {
+    let level = c.size.to_u32().trailing_zeros().to_u64()
     for cy in c.from[1] >> 5..(c.end[1] - 1 >> 5) + 1 {
         for cz in c.from[2] >> 5..(c.end[2] - 1 >> 5) + 1 {
             for cx in c.from[0] >> 5..(c.end[0] - 1 >> 5) + 1 {
-                let .Some(s) = a.chunks.get_view(ChunkAt { x: cx, y: cy, z: cz }) else { continue }
+                let .Some(s) = a.stored(level, ChunkAt { x: cx, y: cy, z: cz }) else { continue }
                 let (x0, x1) = (std.num.max(cx * 32, c.from[0]), std.num.min(cx * 32 + 32, c.end[0]))
                 let is_dry = c.wet.is_empty() && s.is_still()
                 for y in std.num.max(cy * 32, c.from[1])..std.num.min(cy * 32 + 32, c.end[1]) {
@@ -104,13 +181,74 @@ pub fn Column.put(mut c: Column, a: Atlas) {
     }
 }
 
+/// Works that out from the blocks of a world between two layers of chunks, but for what is at the edge of the column. Of all blocks on top of
+/// each other the highest is seen where that is nearest, so that no ground is too thin to be seen, and those below it by the middle of each voxel.
+priv fn Column.sample(mut c: Column, a: Atlas, lowest: i32, highest: i32) {
+    for z in c.from[2] + 1..c.end[2] - 1 { for x in c.from[0] + 1..c.end[0] - 1 {
+        let (at, i) = (ChunkAt.of(c.block(x), 0, c.block(z)).column(), cell_index(c.block(x), 0, c.block(z)))
+        let below = AIR
+        for cy in lowest..highest + 2 {
+            let stored = a.stored(0, at.chunk(cy))
+            for y in cy * 32..cy * 32 + 32 {
+                let voxel = if stored is .Some(s) { s.at(i + (y - cy * 32).to_u64() * 1024).0 } else { AIR }
+                if voxel != AIR { if c.shows(y) { c.set(x, c.first(y), z, voxel) } } else if below != AIR { c.set(x, std.num.max(c.first(y) - 1, c.from[1]), z, below) }
+                below = voxel
+                if stored is .None { break }
+            }
+        }
+    } }
+}
+
+test "from afar each voxel is the block in its middle, or on top the highest one there" {
+    let g = Grid.new()
+    for n in 0i32..70 * 70 * 40 {
+        let (x, y, z) = (n % 70 - 35, n / 4900 - 20, n / 70 % 70 - 35)
+        if (x * 7 + y * 5 + z * 3) % 4 != 0 { g.set(x, y, z, ((x + y + z) & 3).to_u16() + 1) }
+    }
+    let a = Atlas.of(g, 6, -1, 0, { _ => true })
+    for size in [2i32, 4, 32, 64] { for at in [ColumnAt { x: 0, z: 0 }, ColumnAt { x: -1, z: 0 }] {
+        let (c, wanted) = (Column.empty(at, -1, 0, size), Column.empty(at, -1, 0, size))
+        c.put(a)
+        for x in -35i32..35 { for y in -20i32..20 { for z in -35i32..35 { wanted.put_block(x, y, z, g.at(x, y, z)) } } }
+        assert c.block(c.end[1] - 1) < 32 && c.block(c.end[1]) >= 32
+        for z in c.from[2]..c.end[2] { for x in c.from[0]..c.end[0] {
+            for y in c.from[1]..c.end[1] { assert wanted.cells[c.index(x, y, z)] == g.at(c.block(x), c.block(y), c.block(z)) && c.first(c.block(y)) == y && c.first(c.block(y) + 1) == y + 1 }
+            for y in -32i32..33 {
+                let top = g.at(c.block(x), y - 1, c.block(z))
+                if top != AIR && g.at(c.block(x), y, c.block(z)) == AIR { wanted.set(x, std.num.max(c.first(y) - 1, c.from[1]), z, top) }
+            }
+        } }
+        assert c.cells == wanted.cells
+    } }
+}
+
+test "no ground is too thin to be seen from afar, and it stays about as high as it is" {
+    // A floor of rock under grass, below what is the middle of the world and above it.
+    for (low, lowest, highest) in [(-8i32, -1i32, 0i32), (0, 0, 0), (0, -2, 3), (40, -2, 3)] {
+        let g = Grid.new()
+        for x in 0i32..32 { for z in 0i32..32 { for y in low..low + 8 { g.set(x, y, z, if y == low + 7 { 2 } else { 1 }) } } }
+        let a = Atlas.of(g, 8, lowest, highest, { _ => true })
+        for level in 1..9u32 {
+            let size = 1i32 << level.to_i32()
+            let c = Column.empty(ColumnAt { x: 0, z: 0 }, lowest, highest, size)
+            c.put(a)
+            for x in 0i32..std.num.max(32 / size, 1) {
+                // The voxel in whose middle there is a block of it.
+                if c.block(x) >= 32 { continue }
+                let tops = [y for y in c.from[1]..c.end[1] if c.cells[c.index(x, y, 0)] == 2]
+                assert tops.len() == 1 && ((tops[0] + 1) * size - low - 8).abs() <= (if lowest == 0 { size } else { size / 2 })
+            }
+        }
+    }
+}
+
 test "a world that was put away is the same, however many kinds of voxels there are in a chunk" {
     for kinds in [1i32, 2, 5, 300] {
         let g = Grid.new()
         for n in 0i32..CELLS.to_i32() { g.pour(n & 31, (n >> 10) - 32, (n >> 5 & 31) + 32, (n % kinds + 1).to_u16(), if n % 7 == 3 && kinds > 1 { Wet.running(3) } else { Wet {} }) }
         g.set(40, 0, 32, 1)
-        let a = Atlas.of(g, { at => at.y < 1 })
-        let below = Atlas.of(g, { at => at.y == 0 })
+        let a = Atlas.of(g, 0, -1, 0, { _ => true })
+        let below = Atlas.of(g, 0, 0, 0, { _ => true })
         let (r, without) = (a.reader(), below.reader())
         assert r.at(40, 0, 32) == 1 && r.at(41, 0, 32) == AIR && r.at(0, 40, 0) == AIR && without.at(0, -1, 32) == AIR
         for n in 0i32..CELLS.to_i32() { assert r.at(n & 31, (n >> 10) - 32, (n >> 5 & 31) + 32) == (n % kinds + 1).to_u16() }
@@ -121,4 +259,33 @@ test "a world that was put away is the same, however many kinds of voxels there 
         wanted.replace(g, wanted.from, wanted.end)
         assert c.cells == wanted.cells && c.wet == wanted.wet
     }
+}
+
+test "a world that is laid together from parts is the same as in one piece, at every size" {
+    let (whole, parts): (Grid, [Grid; 3]) = (Grid.new(), [Grid.new(), Grid.new(), Grid.new()])
+    // Few kinds in one part and many in another, over each other in places, and none of it where chunks begin.
+    for n in 0i32..70 * 70 * 20 {
+        let (x, y, z) = (n % 70 - 35, n / 4900 - 10, n / 70 % 70 - 35)
+        for (i, from, end, kinds) in [(0u64, -35i32, 10i32, 2i32), (1, -5, 20, 1), (2, 15, 35, 90)] {
+            if x < from || x >= end || (x + y * 3 + z * 5) % 7 == 0 { continue }
+            let voxel = ((x * 7 + y * 5 + z * 3 + 1000) % kinds + 1).to_u16()
+            whole.set(x, y, z, voxel)
+            parts[i].set(x, y, z, voxel)
+        }
+    }
+    let (one, all) = (Atlas.of(whole, 7, -1, 0, { _ => true }), Atlas.empty())
+    for g in parts { all.lay(Atlas.of(g, 7, -1, 0, { _ => true })) }
+    for size in [1i32, 2, 8, 64, 128] { for at in [ColumnAt { x: 0, z: 0 }, ColumnAt { x: -1, z: -1 }] {
+        let (a, b) = (Column.empty(at, -1, 0, size), Column.empty(at, -1, 0, size))
+        a.put(one)
+        b.put(all)
+        assert a.cells == b.cells
+    } }
+    // Without its blocks it is still seen from afar.
+    for at in whole.chunks() { all.forget(at) }
+    let (near, far, wanted) = (Column.empty(ColumnAt { x: 0, z: 0 }, -1, 0), Column.empty(ColumnAt { x: 0, z: 0 }, -1, 0, 2), Column.empty(ColumnAt { x: 0, z: 0 }, -1, 0, 2))
+    near.put(all)
+    far.put(all)
+    wanted.put(one)
+    assert !near.cells.any({ v => v != AIR }) && far.cells == wanted.cells && far.cells.any({ v => v != AIR })
 }

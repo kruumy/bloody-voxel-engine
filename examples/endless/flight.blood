@@ -185,9 +185,7 @@ impl bve.app.Game for Flight {
         s.sunlight = .SunOrMoon { full: 0.16 }
         g.draw_bat(mut s, g.was.lerp(g.at, between))
         g.bits.draw(mut s, e.terrain, between)
-        // At the least there is one voxel to be seen of each of them.
-        let seen = e.terrain.column_count() * (bve.voxel.CHUNK * bve.voxel.CHUNK).to_u64()
-        hands.note(mut s, "${g.rate.round().to_u64()} chunks made a second, ${seen / 1000} thousand voxels in sight", e.pace)
+        hands.note(mut s, "${g.rate.round().to_u64()} chunks made a second, land for ${e.terrain.view() / 1000} km to each side", e.pace)
         if g.hand.is_away() { return }
         let dot = (s.height / 420.0).round().max(1.0)
         s.ui.bar(10.0 * dot, s.height - 30.0 * dot, 160.0 * dot, dot, 16, (g.rate / MANY).min(1.0), math.Vec4.new(0.86, 0.12, 0.23, 1.0), math.Vec4.new(0.05, 0.04, 0.08, 0.7))

@@ -17,6 +17,9 @@ pub trait Game {
     /// Fills a column of chunks of a large world, from `c.from` to before `c.end`, always the same for the same place: what is at its
     /// edge is made again for the next one, and whatever nobody is near is forgotten. What was given to `Terrain.set_ground` is in it
     /// already. Many are made at once, on all cores. Of the ground as it was given `t.given` tells more; what it is now may change.
+    ///
+    /// With `Reach.far`, `c.size` is how many blocks a voxel of the column is wide. `c.block` tells which block one stands for, `c.first` which
+    /// voxel is the first from a block on, and `c.put_block` puts a block that is not to be seen from too far away.
     fn fill(g: Self, t: bve.terrain.Terrain, mut c: bve.voxel.Column) {}
     /// A region of a large world is there now, or soon will be, with all that is marked in it: here comes to life who lives there. It is
     /// so from well before anybody can see it until [[Game.leave]].
@@ -40,7 +43,7 @@ pub trait Game {
 }
 
 /// A game that runs, and all that it takes for that.
-struct Running<G> { game: G, engine: Engine, setup: Setup, files: Files, built: Map<u64, Done> = Map.new() }
+struct Running<G> { game: G, engine: Engine, setup: Setup, files: Files, built: Map<u64, Done> = Map.new(), loads: u64 = 0 }
 
 /// Begins a game: it has read its files then.
 fn begin<G: Game>(move g: G, s: Setup, move files: Files) -> Running<G> needs { System } fails { Trouble } {
@@ -75,8 +78,8 @@ priv fn tend<G: Game>(g: G, mut t: bve.terrain.Terrain) needs { std.tasks.Tasks 
 /// Makes some of the ground, and meshes what changed.
 priv fn make<G: Game>(g: G, mut t: bve.terrain.Terrain) needs { std.tasks.Tasks } {
     let due = t.due()
-    let columns = std.tasks.par_map_dynamic(due, 1, |at: bve.voxel.ColumnAt| -> bve.voxel.Column {
-        let column = t.column(at)
+    let columns = std.tasks.par_map_dynamic(due, 1, |p: bve.terrain.Plot| -> bve.voxel.Column {
+        let column = t.column(p)
         g.fill(t, mut column)
         column
     })
