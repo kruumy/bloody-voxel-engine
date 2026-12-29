@@ -26,7 +26,7 @@ priv const COMMANDS: [(str, str); 25] = [
     ("copy", "Part:part|Corner:p:x,y,z|Size:i:w,h,d"), ("bridge", "From:P:x,y,z|To:P:x,y,z|Sag:N:s|Width:N:w|Deck:m|Rope:m"),
     ("ramp", "From:P:x,y,z|To:P:x,y,z|Width:N:w|Material:m"), ("trail", "From:P:x,z|To:P:x,z|Radius:N:r|Material:m"),
     ("stream", "From:P:x,z|To:P:x,z|Radius:N:r|Depth:N:d|Liquid:m|Bed:m"),
-    ("stamp", "Piece:piece|Place:p:x,y,z|?Turns:i:n|?Flip:flip"), ("strew", "Piece:piece|Count:i:n|Middle:P:x,z|Radius:N:x,z|Seed:i:n|?On:m"),
+    ("stamp", "Piece:piece|Place:p:x,y,z|?Turns:i:n|?Flip:flip|?Values:rest"), ("strew", "Piece:piece|Count:i:n|Middle:P:x,z|Radius:N:x,z|Seed:i:n|?On:m"),
     ("part", "Name:w|Parent:part|Joint:P:x,y,z|?Is:piece"), ("frame", "Frame:i:n"), ("morph", "Frame:i:n"), ("move", "Frame:i:n|Place:P:x,y,z|?Axis:N:x,y,z|?Degrees:N:°"),
     ("loop", "Frames:i:n|?In a second:N:n"), ("snap", "By whole voxels:on"), ("mirror", "Mirrored:on"), ("mark", "Name:w|Place:P:x,y,z|?Values:rest"),
     ("model", "Name:w|File:w|?Scale:N:x|?Values:rest"), ("color", "Name:w|Color:hex|?Kind:kind|?Liquid:rest"), ("seed", "Seed:i:n"),
@@ -97,24 +97,34 @@ fn Line.groups(l: Line) -> Vec<(Group, u64)> {
         // Only a liquid has more to say than its kind.
         if g.kind is .Rest && l.name() == "color" && l.word(3) != "water" { continue }
         let n = g.names.len()
+        // A stamp can leave out all that is before them.
+        if g.kind is .Rest && l.name() == "stamp" { at = l.plain() }
         out.push((move g, at))
         at += n
     }
     out
 }
 
+/// How many words come before its values, which are last.
+fn Line.plain(l: Line) -> u64 {
+    for i in 0..l.len() { if l.word(i).contains("=") { return i } }
+    l.len()
+}
 /// The same line with another word at a place. If it did not go so far yet, what is between is what it was without being said.
 fn Line.with(l: Line, i: u64, word: str) -> Line {
-    if i < l.words.len() { return Line.of("${l.text[..l.words[i].from]}$word${l.text[l.words[i].to..]}") }
-    let at = if l.words.is_empty() { 0 } else { l.words[l.words.len() - 1].to }
+    let n = l.plain()
+    if i < n { return Line.of("${l.text[..l.words[i].from]}$word${l.text[l.words[i].to..]}") }
+    let at = if n == 0 { 0 } else { l.words[n - 1].to }
     let more: str = ""
-    for k in l.words.len()..i { more.push(" ${usual(l.name(), k)}") }
+    for k in n..i { more.push(" ${usual(l.name(), k)}") }
     Line.of("${l.text[..at]}$more $word${l.text[at..]}")
 }
 /// What a word means that is not there: a turn goes around the axis that points up.
 fn usual(name: str, i: u64) -> str { if name == "move" && i == 6 { "1" } else if name == "model" && i == 3 { "1" } else { "0" } }
 /// The same line without the words from a place on.
 fn Line.cut(l: Line, i: u64) -> Line { if i == 0 || i >= l.words.len() { Line.of(l.text) } else { Line.of("${l.text[..l.words[i - 1].to]}${l.text[l.words[l.words.len() - 1].to..]}") } }
+/// The same line without one of its words, but for the first.
+fn Line.without(l: Line, i: u64) -> Line { Line.of("${l.text[..l.words[i - 1].to]}${l.text[l.words[i].to..]}") }
 /// The same with another mode, or none.
 fn Line.moded(l: Line, mode: str) -> Line {
     if l.words.is_empty() || l.mode() == mode { return Line.of(l.text) }
@@ -160,6 +170,10 @@ test "a word is changed, and all else stays as it was" {
     assert l.moded("").text == "  ball 1 2 3   1 1 1  // the mouth\r\n" && l.moded("paint").text == "  paint ball 1 2 3   1 1 1  // the mouth\r\n"
     assert Line.of("stamp tree 1 2 3 // a\n").with(6, "flip").text == "stamp tree 1 2 3 0 flip // a\n"
     assert Line.of("move 4 0 5 0").with(8, "90").text == "move 4 0 5 0 0 1 0 90" && Line.of("stamp a 1 2 3 1 flip\n").cut(5).text == "stamp a 1 2 3\n"
+    let s = Line.of("stamp drum 1 2 3  up=30 // a\n")
+    assert s.with(5, "1").text == "stamp drum 1 2 3 1  up=30 // a\n" && s.with(6, "flip").text == "stamp drum 1 2 3 0 flip  up=30 // a\n"
+    assert s.with(6, "flip").without(6).text == "stamp drum 1 2 3 0  up=30 // a\n" && s.cut(5).with(5, "up=9 n=1").text == "stamp drum 1 2 3 up=9 n=1 // a\n"
+    assert s.groups()[4].1 == 5 && s.with(6, "flip").groups()[4].1 == 7 && Line.of("stamp drum 1 2 3").groups()[4].1 == 5
     assert Line.of("color lava FF7A1A water glow=2 reach=3").groups().len() == 4 && Line.of("color ember FF7A1A glow").groups().len() == 3
     assert Line.of("// only a note").len() == 0 && Line.of("wobble 1 2").groups().is_empty()
 }

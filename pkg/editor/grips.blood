@@ -67,16 +67,22 @@ fn along(v: math.Vec3, axis: u64) -> f32 { match axis { 0 => v.x, 1 => v.y, _ =>
 
 /// The nearest number that a step comes to.
 priv fn to(v: f32, step: f32) -> f32 { (v / step).round() * step }
+priv fn stepped(v: math.Vec3, step: f32) -> math.Vec3 { math.Vec3.new(to(v.x, step), to(v.y, step), to(v.z, step)) }
+/// Lines after a grip was pulled so far. All go by the same step, so that they stay as they are to each other: by whole voxels if one
+/// of them can do no less.
+fn pulled_together(lines: Vec<Line>, g: Grips, by: math.Vec3, snap: f32) -> Vec<Line> {
+    // A copy does not come along.
+    let step = if lines.any({ l => l.name() != "copy" && l.handles().any({ h => h.is_whole }) }) { 1.0f32 } else { snap }
+    [l.pulled(g, by, step) for l in lines]
+}
 /// The line after a grip was pulled so far, in its own space. `snap` is what fractions go by.
-fn Line.pulled(l: Line, g: Grips, by: math.Vec3, snap: f32) -> Line {
-    let hs = l.handles()
-    let step = if hs.any({ h => h.is_whole }) { 1.0f32 } else { snap }
+priv fn Line.pulled(l: Line, g: Grips, by: math.Vec3, snap: f32) -> Line {
     match g {
-        .Free => l.moved(math.Vec3.new(to(by.x, step), to(by.y, step), to(by.z, step))),
-        .Axis(axis) => l.moved(way_of(axis).scale(to(along(by, axis), step))),
+        .Free => l.moved(stepped(by, snap)),
+        .Axis(axis) => l.moved(way_of(axis).scale(to(along(by, axis), snap))),
         .End(i) => {
-            let own = if hs[i].is_whole { 1.0f32 } else { snap }
-            l.with_point(hs[i], l.point(hs[i]).add(math.Vec3.new(to(by.x, own), to(by.y, own), to(by.z, own))))
+            let h = l.handles()[i]
+            l.with_point(h, l.point(h).add(stepped(by, snap)))
         }
         .Size { word, axis, sign } => {
             if l.name() == "box" {
@@ -110,7 +116,20 @@ test "a side of a box is pulled, and the other stays" {
     let l = Line.of("box 0 0 0  4 2 4  a")
     assert l.pulled(.Size { word: 4, axis: 0, sign: -1.0 }, math.Vec3.new(-2.2, 0.0, 0.0), 0.5).text == "box -2 0 0  6 2 4  a"
     assert l.pulled(.Size { word: 5, axis: 1, sign: 1.0 }, math.Vec3.new(0.0, -9.0, 0.0), 0.5).text == "box 0 0 0  4 1 4  a"
-    assert l.pulled(.Axis(2), math.Vec3.new(5.0, 5.0, 2.7), 0.5).text == "box 0 0 3  4 2 4  a"
+    assert pulled_together([l], .Axis(2), math.Vec3.new(5.0, 5.0, 2.7), 0.5)[0].text == "box 0 0 3  4 2 4  a"
     assert Line.of("carve ball 1 2 3 1 1 1").pulled(.Size { word: 5, axis: 0, sign: 1.0 }, math.Vec3.X.scale(0.7), 0.5).text == "carve ball 1 2 3 1.5 1 1"
     assert (along_ray(math.Vec3.ZERO, math.Vec3.X, math.Vec3.new(3.0, 5.0, 0.0), math.Vec3.NEG_Y) - 3.0).abs() < 0.001
+}
+
+priv fn pulled_texts(texts: Vec<str>, g: Grips, by: f32, snap: f32) -> Vec<str> { [l.text.clone() for l in pulled_together([Line.of(x) for x in texts], g, math.Vec3.X.scale(by), snap)] }
+test "a stamp and its mark stay together, however little they are pulled" {
+    let texts: Vec<str> = ["mark drum 68.5 3 -20.5 up=30", "stamp drum 68 3 -21"]
+    for g in [Grips.Free, .Axis(0)] {
+        for snap in [0.1f32, 0.5, 1.0] {
+            assert pulled_texts(texts, g, 0.4, snap) == texts
+            assert pulled_texts(texts, g, 0.6, snap) == ["mark drum 69.5 3 -20.5 up=30", "stamp drum 69 3 -21"]
+        }
+    }
+    // Marks alone still go by fractions, and what is copied from does not hold them back.
+    assert pulled_together([Line.of(texts[0]), Line.of("copy _a 0 0 0 1 1 1")], .Free, math.Vec3.X.scale(0.4), 0.5)[0].text == "mark drum 69 3 -20.5 up=30"
 }

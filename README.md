@@ -209,6 +209,16 @@ by name with `Rig.part` when it loads the model, so that `./dev check` finds one
 `Setup.models`: the engine reads those first, and the game hands its `Engine.models` to `bve.voxel.sculpt` and to
 `Terrain.set_ground`.
 
+What it is to the game goes into its file as well, as a mark before its parts. The mark comes along wherever the model is stamped, and the
+stamp can say more: both of these are drums to bounce on, and one throws higher.
+
+```text
+mark drum 0 0 0 up=22      // in drum.sculpt
+
+stamp drum 8 1 4           // in a world
+stamp drum 20 1 4 up=30
+```
+
 A model can stamp other models too, as blocks, but only those before it in `Setup.models`. So none can be within itself, and `reload`
 reads a model again together with all that stamp it.
 

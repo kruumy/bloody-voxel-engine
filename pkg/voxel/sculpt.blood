@@ -26,13 +26,14 @@
 ///   `paint` only where there is not.
 /// - `MAT` can be several with `|` between, as in `stone|moss`: they lie in patches.
 /// - `mirror on` does each shape again at the other side of x = 0, until `mirror off`.
-/// - `define NAME` to `end` keeps commands for `stamp NAME X Y Z [TURNS] [flip]`, where a turn is a quarter.
+/// - `define NAME` to `end` keeps commands for `stamp NAME X Y Z [TURNS] [flip] [KEY=VALUE ...]`, where a turn is a quarter. The values
+///   go to all marks that come with it, over what these say themselves: `stamp drum 8 1 4 up=30`.
 /// - `model NAME FILE [SCALE] [KEY=VALUE ...]` takes another model, to `stamp` or `strew` as if it was defined here. That is a `.sculpt`,
 ///   which can take others in turn, or a `.vox`, but only one that was read before this: see [[Models]]. Without a scale its voxels
 ///   become blocks of the ground. With one, such as 0.07, it is finer: it keeps its small voxels, each so much of a block, and
 ///   stands with its origin in the middle of the bottom of the block that is named. Bodies stop at the blocks that it fills a
-///   quarter of. Only a world can have finer models, and not another model. Its parts and marks are left out, as they are for the
-///   game. It is stamped as it is at the start, and only a finer one moves. `rate=12` and `snap=on` go before what it says itself
+///   quarter of. Only a world can have finer models, and not another model. Its marks come with it, but its parts are left out with
+///   what is marked in them, as they are for the game. It is stamped as it is at the start, and only a finer one moves. `rate=12` and `snap=on` go before what it says itself
 ///   with `loop` and `snap`. With `solid=off` bodies go through a finer one.
 /// - `strew NAME COUNT X Z RX RZ SEED [ON]` stamps on the ground here and there, on the material `ON` if one is named.
 /// - `part NAME PARENT X Y Z [WHAT]` begins another part, whose joint is at that place of the parent. `-` is no parent.
@@ -56,7 +57,8 @@
 /// - `loop N [RATE]` has a model begin again after N frames, of which there are RATE in a second, or 10. Without it that is after
 ///   the last one that is named.
 /// - `snap on` has what moves go by whole voxels and turn only at each `move`, as in MagicaVoxel, and not evenly.
-/// - `mark NAME X Y Z [KEY=VALUE ...]` leaves a note for the game, such as where something lives.
+/// - `mark NAME X Y Z [KEY=VALUE ...]` leaves a note for the game, such as where something lives. In a model, before its parts, it says what
+///   that is to the game, wherever it is stamped.
 /// - `region FILE X Z W D` leaves a part of a large world to a `.sculpt` of its own, which is only read when somebody comes near or sees it from afar: from
 ///   X, Z on, so wide and deep, all by whole chunks of 32. That file goes by the places of the world and not of the region, so lines
 ///   can go from one to the other, and be in both if they cross the edge: what a file has outside of its region is left out. It has
@@ -80,8 +82,8 @@ pub struct Part {
     pub keys: Vec<Key> = []
 }
 
-/// A note at a place.
-pub struct Mark { pub name: str, pub at: math.Vec3, pub turns: i32, pub values: Map<str, str> }
+/// A note at a place, in the voxels of the part that it is in, if any.
+pub struct Mark { pub name: str, pub at: math.Vec3, pub turns: i32, pub values: Map<str, str>, pub part: Option<u64> = .None }
 /// A number of the note.
 pub fn Mark.number(m: Mark, key: str, fallback: f32) -> f32 {
     let .Some(t) = m.values.get_view_str(key) else { return fallback }
@@ -474,7 +476,7 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             let what = w.word("a name")?
             let at = frame.point(w.point()?)
             let values = w.values()?
-            s.out.marks.push(Mark { name: what, at, turns: frame.turns, values })
+            s.out.marks.push(Mark { name: what, at, turns: frame.turns, values, part: s.out.open })
         }
         "region" => {
             let r = Region { file: w.word("a file")?, x: w.whole("x")?, z: w.whole("z")?, wide: w.whole("a width")?, deep: w.whole("a depth")? }
@@ -507,9 +509,15 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
         "stamp" => {
             let what = w.word("a name")?
             let (x, y, z) = (w.whole("x")?, w.whole("y")?, w.whole("z")?)
-            let turns = if w.has_more() { w.whole("turns")? } else { 0 }
-            let flip = w.has_more() && w.word("flip")? == "flip"
+            let turns = if w.has_more() && !w.words[w.next].contains("=") { w.whole("turns")? } else { 0 }
+            let flip = w.has_more() && w.words[w.next] == "flip"
+            if flip { w.next += 1 }
+            let values = w.values()?
+            let first = s.out.marks.len()
             s.stamp(what, frame.within(Frame { x, y, z, turns, flip }), w, models, mut palette)?
+            // What is hidden can be what has the mark.
+            if !values.is_empty() && s.out.marks.len() == first && s.trace.hidden.is_empty() { fail w.fault("`$what` has no mark that a value could go to") }
+            for i in first..s.out.marks.len() { for key in values.keys_view() { s.out.marks[i].values.insert(key.clone(), values.lookup_str(key) ?? "") } }
         }
         "strew" => {
             let what = w.word("a name")?
@@ -612,12 +620,22 @@ priv fn Sculptor.stamp(mut s: Sculptor, name: str, frame: Frame, w: Words, model
         .Blocks(i, voxels) => {
             if voxels.is_empty() && models[i].is_all_parts() { fail w.fault(models[i].left_out()) }
             for (p, voxel) in voxels { s.put(frame, .Put, p[0], p[1], p[2], [voxel]) }
+            s.mark(models[i], frame, math.Vec3.ZERO, 1.0)
         }
         .Finer(prop, voxels) => {
             if frame.flip || s.is_mirrored || s.out.open is .Some(_) { fail w.fault(too_fine(name)) }
-            s.out.props.push(Prop { at: frame.point(math.Vec3.new(0.5, 0.0, 0.5)), turns: frame.turns, ..prop })
+            let middle = math.Vec3.new(0.5, 0.0, 0.5)
+            s.mark(models[index_of(models, prop.model)], frame, middle, prop.scale)
+            s.out.props.push(Prop { at: frame.point(middle), turns: frame.turns, ..prop })
             for (p, voxel) in voxels { s.put(frame, .Put, p[0], p[1], p[2], [voxel]) }
         }
+    }
+}
+/// Leaves the marks of a model that is stamped with its origin there.
+priv fn Sculptor.mark(mut s: Sculptor, m: Model, frame: Frame, origin: math.Vec3, scale: f32) {
+    for x in m.shape.marks {
+        if x.part is .Some(_) { continue }
+        s.out.marks.push(Mark { at: frame.point(origin.add(x.at.scale(scale))), turns: frame.within(Frame { turns: x.turns }).turns, part: s.out.open, ..x.clone() })
     }
 }
 priv fn too_fine(name: str) -> str { "`$name` is finer than the ground, so it cannot be flipped or be in a part" }

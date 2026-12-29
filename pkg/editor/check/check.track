@@ -28,6 +28,27 @@
 +0 !tap ctrl+z
 +3 !expect is_dirty = 0
 
+// A mark and a stamp go by the same step: a pull of less than half a voxel moves neither, and a longer one both.
++0 !tell choose 16
++0 !press ctrl
++0 !point 62 339
++1 !tap mouse.left
++2 !release ctrl
++2 !expect line = mark_light_5.5_8_0.5_reach=9
++0 !point 758 191
++1 !press mouse.left
++1 !point 758 178
++2 !expect line = mark_light_5.5_8_0.5_reach=9
++0 !point 758 167
++2 !expect line = mark_light_5.5_9_0.5_reach=9
++0 !release mouse.left
++2 !shot together
++0 !tell choose 16
++2 !expect line = stamp_foot_4_1_4_2
++0 !tap ctrl+z
++3 !expect is_dirty = 0
++0 !tell choose 20
+
 // A number is dragged, and another is written.
 +0 !point 1060 233
 +1 !press mouse.left

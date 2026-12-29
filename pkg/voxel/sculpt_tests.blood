@@ -119,6 +119,51 @@ test "bodies go through a finer model that is not solid, and an editor still fin
     assert shape.props.len() == 1 && seen.by.grid.at(0, 1, 0) == 2
 }
 
+test "a model brings its marks, and a stamp says what is its own of them" {
+    let m = Models {}
+    m.take("drum.sculpt", std.bytes.of_str("color a FFFFFF\nbox -2 0 -2 4 4 4 a\nmark drum 4 8 0 up=20 kind=big\npart skin - 0 4 0\nbox 0 0 0 1 1 1 a\nmark skin 0 0 0"))?
+    m.take("cart.sculpt", std.bytes.of_str("model drum drum.sculpt\nstamp drum 0 1 0 up=25"))?
+    let p = Palette.new()
+    let s = sculpt("
+        model drum drum.sculpt 0.25
+        model cart cart.sculpt
+        define pair
+        stamp drum 0 0 0
+        stamp drum 4 0 0 1 up=30
+        end
+        stamp pair 10 0 0
+        stamp cart 0 0 0 flip=no kind=small
+        stamp cart 0 0 0 0 flip", mut p, m.all)?
+    // What is marked in a part is left out as the part is.
+    assert s.marks.len() == 4 && s.marks.all({ x => x.name == "drum" })
+    assert [x.at for x in s.marks] == [math.Vec3.new(11.5, 2.0, 0.5), math.Vec3.new(14.5, 2.0, 1.5), math.Vec3.new(4.0, 9.0, 0.0), math.Vec3.new(-3.0, 9.0, 0.0)]
+    assert [x.number("up", 0.0) for x in s.marks] == [20.0, 30.0, 25.0, 25.0] && [x.turns for x in s.marks] == [0, 1, 0, 0]
+    assert [x.word("kind", "") for x in s.marks] == ["big", "big", "small", "big"]
+    for (line, wrong) in [("stamp bare 0 0 0 up=3", "`bare` has no mark that a value could go to"), ("stamp bare 0 0 0 0 flop", "a value is written KEY=VALUE")] {
+        assert (try sculpt("define bare\nend\n$line", mut p)) is .Err(e) && e.text() == "line 3: $wrong"
+    }
+}
+
+test "a mirrored stamp is still one thing, with one mark" {
+    let m = Models {}
+    m.take("drum.sculpt", std.bytes.of_str("color a FFFFFF\nmark drum 0 0 0\nbox 1 0 0 2 1 1 a"))?
+    let p = Palette.new()
+    let s = sculpt("model drum drum.sculpt\nmirror on\nstamp drum 10 1 0 up=30", mut p, m.all)?
+    assert s.grid.bounds() == .Some(([7, 1, 0], [12, 1, 0]))
+    assert s.marks.len() == 1 && s.marks[0].at == math.Vec3.new(10.0, 1.0, 0.0)
+}
+
+test "a stamp whose mark is hidden is not wrong" {
+    let p = Palette.new()
+    let text = "define lit\nmark lamp 0 0 0\nend\ndefine post\nstamp lit 0 0 0\nend\nstamp post 0 0 0 up=30"
+    for hidden in [0u64, 5] {
+        let all: Set<u64> = Set.new()
+        if hidden > 0 { let _ = all.insert(hidden) }
+        let (s, t) = trace(text, mut p, [], all)
+        assert t.faults.is_empty() && s.marks.len() == if hidden > 0 { 0 } else { 1 }
+    }
+}
+
 test "a part can be a model, whose parts come along" {
     let p = Palette.new()
     let foot = sculpt("

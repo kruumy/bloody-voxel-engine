@@ -3,6 +3,8 @@
 - The engine serves any voxel game, and is agent-first.
 - It is prealpha: restructure rather than work around the current shape.
 - Make models as `.sculpt`, with what moves by itself in the file and not in code. `.vox` is there for people who have such models.
+- What a thing is to the game is a `mark` in its own `.sculpt`, so that it works wherever it is stamped. A world adds only what is that
+  one's own: `stamp drum 8 1 4 up=30`.
 - Use plain `blood build ENTRY`: no wrappers, link scripts or custom layouts. Ask before going beyond Blood's defaults.
 - Tools have their GUI from `pkg/gui`: the inspector and the editor of `.sculpt` files, `pkg/editor`.
 - `sculpt picture FILE OUT.png` shows a model without a window. See `sculpt --help`.

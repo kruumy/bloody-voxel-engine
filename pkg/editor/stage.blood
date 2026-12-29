@@ -270,8 +270,8 @@ fn Stage.whole(t: Stage, frame: f32) -> (math.Vec3, math.Vec3) {
     if low.x > high.x { (math.Vec3.splat(-4.0), math.Vec3.splat(4.0)) } else { (low, high) }
 }
 
-/// What a line has made, before any other line went over it: boxes that it took away, and those that it put, of a palette.
-struct Made { carved: Vec<bve.voxel.Box>, put: Vec<bve.voxel.Box>, palette: bve.voxel.Palette }
+/// What a line has made, before any other line went over it: boxes that it took away, those that it put, of a palette, and its marks.
+struct Made { carved: Vec<bve.voxel.Box>, put: Vec<bve.voxel.Box>, palette: bve.voxel.Palette, marks: Vec<bve.voxel.Mark> }
 fn boxes_of(text: str, n: u64, models: [bve.voxel.Model]) -> Made {
     let before = split(text).slice(0, n)
     let hidden: Set<u64> = Set.new()
@@ -286,5 +286,5 @@ fn boxes_of(text: str, n: u64, models: [bve.voxel.Model]) -> Made {
     let (put, gone) = (bve.voxel.Grid.new(), bve.voxel.Grid.new())
     by.each() { p, line => if line.to_u64() == n { put.set(p[0], p[1], p[2], grid.at(p[0], p[1], p[2])) } }
     old.each() { p, _ => if grid.at(p[0], p[1], p[2]) == bve.voxel.AIR { gone.set(p[0], p[1], p[2], 1) } }
-    Made { carved: gone.boxes(), put: put.boxes(), palette }
+    Made { carved: gone.boxes(), put: put.boxes(), palette, marks: now.marks.slice(was.marks.len(), now.marks.len()) }
 }

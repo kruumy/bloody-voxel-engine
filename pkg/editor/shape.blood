@@ -112,7 +112,7 @@ priv fn Editor.set_word(mut e: Editor, n: u64, i: u64, to: str) {
     e.doc.rest()
 }
 priv fn Editor.show_group(mut e: Editor, mut rows: bve.gui.Area, n: u64, l: Line, g: Group, at: u64) {
-    let is_there = at < l.len()
+    let is_there = at < if g.kind is .Rest { l.len() } else { l.plain() }
     let word = l.word(at)
     let faint = if is_there { bve.gui.DIM } else { math.Vec4 { w: 0.6, ..bve.gui.DIM } }
     let id = "field $at"
@@ -123,7 +123,7 @@ priv fn Editor.show_group(mut e: Editor, mut rows: bve.gui.Area, n: u64, l: Line
         for i in 0..g.names.len() {
             let (k, name) = (at + i, g.names[i].clone())
             let color = match name { "x" | "w" => bve.gui.RED, "y" | "h" => bve.gui.GREEN, "z" | "d" => bve.gui.BLUE, _ => bve.gui.FAINT }
-            let now = if k < l.len() { l.number(k) } else { (std.num.parse_f64(usual(l.name(), k)) ?? 0.0).to_f32() }
+            let now = if k < l.plain() { l.number(k) } else { (std.num.parse_f64(usual(l.name(), k)) ?? 0.0).to_f32() }
             let one = row.share(i, g.names.len(), 5.0)
             // A shape has at least some size, but a place can be anywhere.
             let is_size = g.title == "Size" || g.title == "Radius" || g.title == "Count"
@@ -172,7 +172,7 @@ priv fn Editor.show_group(mut e: Editor, mut rows: bve.gui.Area, n: u64, l: Line
         .OnOff => if e.gui.switch(row, word == "on") { e.set_word(n, at, if word == "on" { "off" } else { "on" }) },
         .Flip => if e.gui.switch(row, word == "flip") {
             let now = e.doc.line(n)
-            e.change("a flip", n, if word == "flip" { now.cut(at) } else { now.with(at, "flip") })
+            e.change("a flip", n, if word == "flip" { now.without(at) } else { now.with(at, "flip") })
             e.doc.rest()
         },
         .Hex => {
