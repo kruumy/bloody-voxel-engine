@@ -12,6 +12,7 @@
 
 - Features for checking belong in `pkg/app/script.blood`, not in each game.
 - Start with `./dev help`.
+- Run one `blood build` at a time: of two at once, one can fail with "source was superseded by a newer owner".
 - Give each package with tests a `*_tests.blood` file. Without one, `blood test pkg/NAME` also looks for all callers of the package, which takes over 10 GB of memory.
 - Prefer `!until` to counted steps, and put an `!expect` in every script: without one, a pass only proves that nothing crashed.
 - Look at the pictures.
