@@ -279,7 +279,7 @@ fn boxes_of(text: str, n: u64, models: [bve.voxel.Model]) -> Made {
     let (now, trace) = bve.voxel.trace(std.text.join(before, ""), mut palette, models, hidden)
     let _ = hidden.insert(n)
     let (was, _) = bve.voxel.trace(std.text.join(before, ""), mut palette, models, hidden)
-    let part: Option<u64> = if now.parts.is_empty() { .None } else { .Some(now.parts.len() - 1) }
+    let part = now.open
     let cels = if part is .Some(i) { now.parts[i].cels.len() } else { now.cels.len() }
     let cel: Option<u64> = if cels == 0 { .None } else { .Some(cels - 1) }
     let (grid, by, old) = (grid_of(now, part, cel), grid_of(trace.by, part, cel), grid_of(was, part, cel))

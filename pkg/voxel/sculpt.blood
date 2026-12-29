@@ -33,8 +33,11 @@
 ///   game. It is stamped as it is at the start, and only a finer one moves. `rate=12` and `snap=on` go before what it says itself
 ///   with `loop` and `snap`. With `solid=off` bodies go through a finer one.
 /// - `strew NAME COUNT X Z RX RZ SEED [ON]` stamps on the ground here and there, on the material `ON` if one is named.
-/// - `part NAME PARENT X Y Z` begins another part, whose joint is at that place of the parent. `-` is no parent.
-///   One whose name begins with `_` is not for the game: it is drawn with what it hangs on.
+/// - `part NAME PARENT X Y Z [WHAT]` begins another part, whose joint is at that place of the parent. `-` is no parent.
+///   One whose name begins with `_` is not for the game: it is drawn with what it hangs on. `WHAT` is a model without a scale, or
+///   a definition, that the part is from the start. Unlike a stamp, a model keeps its frames and its parts then: `toe` of a foot
+///   that is the part `left` is `left.toe`, and `_nail` is `_left.nail`. They go by the `loop` and `snap` of this sculpture, not
+///   of their own.
 /// - `frame N` begins other voxels of the same part, which it has from that frame on in place of those before. They are all given
 ///   anew.
 /// - `move N X Y Z [AX AY AZ DEGREES]` has the joint of the part at that place at a frame, and the part turned around an axis. It
@@ -93,6 +96,8 @@ pub struct Sculpture {
     pub grid: Grid
     pub cels: Vec<Cel> = []
     pub parts: Vec<Part> = []
+    /// The part that a text goes on with where it ends, or `.None` if it has begun none.
+    pub open: Option<u64> = .None
     pub marks: Vec<Mark> = []
     pub props: Vec<Prop> = []
     /// After how many frames it begins again, and how many there are in a second. One that stays as it is has 1.
@@ -161,8 +166,10 @@ priv fn Frame.within(outer: Frame, inner: Frame) -> Frame {
 /// What a name stands for.
 priv enum Stamp {
     Lines(Span),
-    /// Voxels, and the finer model that they stand in for, if they do.
-    Voxels(Vec<([i32; 3], u16)>, Option<Prop>),
+    /// A model, by number, and the blocks that it becomes.
+    Blocks(u64, Vec<([i32; 3], u16)>),
+    /// A finer model, and the clear blocks that stand in for it.
+    Finer(Prop, Vec<([i32; 3], u16)>),
 }
 /// How much of a block a finer model has to fill for bodies to stop there.
 priv const ENOUGH: f32 = 0.25
@@ -395,32 +402,25 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             let under = w.word("a parent")?
             let parent = s.out.part(under)
             if under != "-" && parent is .None { fail w.fault("there is no part `$under`") }
-            let part = Part { name: what, parent, joint: w.point()?, grid: Grid.new() }
-            if s.is_traced {
-                s.trace.by.parts.push(part.clone())
-                s.trace.within.parts.push(part.clone())
+            s.begin_part(Part { name: what, parent, joint: w.point()?, grid: Grid.new() })
+            if w.has_more() {
+                let of = w.word("what it is")?
+                s.become(of, w, models, mut palette)?
             }
-            s.out.parts.push(move part)
         }
         "frame" => {
             let at = w.whole("a frame")?
-            let count = s.out.parts.len()
-            let last = if count > 0 { last_of(s.out.parts[count - 1].cels) } else { last_of(s.out.cels) }
+            let last = last_of(if s.out.open is .Some(i) { s.out.parts[i].cels.view_of() } else { s.out.cels.view_of() })
             if at <= last { fail w.fault("frame $at has to be after $last") }
-            s.out.begin_cel(at)
-            if s.is_traced {
-                s.trace.by.begin_cel(at)
-                s.trace.within.begin_cel(at)
-            }
+            s.begin_cel(at)
         }
         "move" => {
-            let count = s.out.parts.len()
-            if count == 0 { fail w.fault("only a part can move") }
+            let .Some(i) = s.out.open else { fail w.fault("only a part can move") }
             let (at, to) = (w.whole("a frame")?, w.point()?)
             let turn = if w.has_more() { w.point()?.normalize_or_zero().scale(w.number("degrees")? * 0.017453292) } else { math.Vec3.ZERO }
-            let n = s.out.parts[count - 1].keys.len()
-            if n > 0 && at < s.out.parts[count - 1].keys[n - 1].at { fail w.fault("frame $at is before the last one") }
-            s.out.parts[count - 1].keys.push(Key { at, to, turn })
+            let n = s.out.parts[i].keys.len()
+            if n > 0 && at < s.out.parts[i].keys[n - 1].at { fail w.fault("frame $at is before the last one") }
+            s.out.parts[i].keys.push(Key { at, to, turn })
         }
         "loop" => {
             let n = w.whole("a number of frames")?
@@ -445,18 +445,17 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             if !(scale > 0.0 && scale <= 1.0) { fail w.fault("a scale is more than 0, and 1 at most") }
             let i = index_of(models, file)
             if i == models.len() { fail w.fault("there is no model `$file` that was read before this") }
-            let is_empty = true
-            models[i].shape.each_at_rest() { _, _ => is_empty = false }
-            if is_empty { fail w.fault("all of `$file` is in its parts, which are left to the game") }
             let rate = if values.lookup_str("rate") is .Some(x) { (std.num.parse_f64(x) ?? 0.0).to_f32() } else { models[i].shape.rate }
             if !(rate > 0.0) { fail w.fault("a rate is more than 0") }
             let is_solid = values.lookup_str("solid") != .Some("off")
             if !is_solid && scale == 1.0 { fail w.fault("only a model with a scale can have `solid=off`, for without one it is blocks") }
-            // Whoever edits it can still point at it.
-            let blocks = if is_solid || s.is_traced { models[i].filled(scale, mut palette) } else { [] }
-            s.stamps.insert(what, if scale == 1.0 { .Voxels(models[i].blocks(mut palette), .None) } else { .Voxels(move blocks, .Some(Prop {
-                model: file, at: math.Vec3.ZERO, turns: 0, scale, rate: rate, snaps: if values.lookup_str("snap") is .Some(x) { x == "on" } else { models[i].shape.snaps },
-            })) })
+            if scale == 1.0 { s.stamps.insert(what, .Blocks(i, models[i].blocks(mut palette))) } else {
+                if models[i].is_all_parts() { fail w.fault(models[i].left_out()) }
+                // Whoever edits it can still point at it.
+                let blocks = if is_solid || s.is_traced { models[i].filled(scale, mut palette) } else { [] }
+                let snaps = if values.lookup_str("snap") is .Some(x) { x == "on" } else { models[i].shape.snaps }
+                s.stamps.insert(what, .Finer(Prop { model: file, at: math.Vec3.ZERO, turns: 0, scale, rate: rate, snaps }, move blocks))
+            }
         }
         "stamp" => {
             let what = w.word("a name")?
@@ -496,21 +495,87 @@ priv fn Sculptor.stamp(mut s: Sculptor, name: str, frame: Frame, w: Words, model
             defer { s.stamping.truncate(s.stamping.len() - 1) }
             s.run(span, frame, models, mut palette)?
         }
-        .Voxels(voxels, finer) => {
-            if finer is .Some(prop) {
-                if frame.flip || s.is_mirrored || !s.out.parts.is_empty() { fail w.fault("`$name` is finer than the ground, so it cannot be flipped or be in a part") }
-                s.out.props.push(Prop { at: frame.point(math.Vec3.new(0.5, 0.0, 0.5)), turns: frame.turns, ..prop })
-            }
+        .Blocks(i, voxels) => {
+            if voxels.is_empty() && models[i].is_all_parts() { fail w.fault(models[i].left_out()) }
+            for (p, voxel) in voxels { s.put(frame, .Put, p[0], p[1], p[2], [voxel]) }
+        }
+        .Finer(prop, voxels) => {
+            if frame.flip || s.is_mirrored || s.out.open is .Some(_) { fail w.fault(too_fine(name)) }
+            s.out.props.push(Prop { at: frame.point(math.Vec3.new(0.5, 0.0, 0.5)), turns: frame.turns, ..prop })
             for (p, voxel) in voxels { s.put(frame, .Put, p[0], p[1], p[2], [voxel]) }
         }
     }
 }
+priv fn too_fine(name: str) -> str { "`$name` is finer than the ground, so it cannot be flipped or be in a part" }
+/// Whether there is nothing in it to stamp.
+priv fn Model.is_all_parts(m: Model) -> bool {
+    let out = true
+    m.shape.each_at_rest() { _, _ => out = false }
+    out
+}
+priv fn Model.left_out(m: Model) -> str { "all of `${m.file}` is in its parts, which a stamp leaves out" }
 
-/// What the shapes go into now: the last frame of the last part.
+/// Has the part that just began be what a name stands for. The parts of a model come with it.
+priv fn Sculptor.become(mut s: Sculptor, name: str, w: Words, models: [Model], mut palette: Palette) fails { SculptError } {
+    let model = match s.stamps.lookup_str(name) {
+        .Some(.Blocks(i, _)) => i,
+        .Some(.Finer(_, _)) => fail w.fault(too_fine(name)),
+        _ => return s.stamp(name, Frame {}, w, models, mut palette)?,
+    }
+    if s.is_mirrored { fail w.fault("a part that is a model cannot be mirrored") }
+    let m = models[model]
+    let on = s.out.parts.len() - 1
+    s.take(m.shape.grid, m.shape.cels, m.palette, mut palette)
+    for x in m.shape.parts {
+        let parent = if x.parent is .Some(p) { on + 1 + p } else { on }
+        s.begin_part(Part { name: name_within(s.out.parts[on].name, x.name), parent: .Some(parent), joint: x.joint, keys: x.keys.clone(), grid: Grid.new() })
+        s.take(x.grid, x.cels, m.palette, mut palette)
+    }
+    s.go_on(.Some(on))
+}
+/// What a part is called whose model is a part itself. One that goes along still does.
+priv fn name_within(outer: str, inner: str) -> str {
+    if inner.starts_with("_") && !outer.starts_with("_") { "_$outer.${inner[1..]}" } else { "$outer.$inner" }
+}
+/// Puts all these voxels, which are of another palette, into the open part.
+priv fn Sculptor.take(mut s: Sculptor, grid: Grid, cels: [Cel], from: Palette, mut palette: Palette) {
+    s.take_grid(grid, from, mut palette)
+    for c in cels {
+        s.begin_cel(c.at)
+        s.take_grid(c.grid, from, mut palette)
+    }
+}
+priv fn Sculptor.take_grid(mut s: Sculptor, grid: Grid, from: Palette, mut palette: Palette) {
+    if s.is_traced && s.trace.hidden.contains(s.line) { return }
+    grid.each() { p, voxel => s.put_once(Frame {}, .Put, p[0], p[1], p[2], [palette.adopt(from.material(voxel))]) }
+}
+
+// What is traced has the same parts and frames.
+priv fn Sculptor.begin_part(mut s: Sculptor, part: Part) {
+    if s.is_traced {
+        s.trace.by.parts.push(part.clone())
+        s.trace.within.parts.push(part.clone())
+    }
+    s.out.parts.push(part.clone())
+    s.go_on(.Some(s.out.parts.len() - 1))
+}
+priv fn Sculptor.go_on(mut s: Sculptor, part: Option<u64>) {
+    s.out.open = part
+    s.trace.by.open = part
+    s.trace.within.open = part
+}
+priv fn Sculptor.begin_cel(mut s: Sculptor, at: i32) {
+    s.out.begin_cel(at)
+    if s.is_traced {
+        s.trace.by.begin_cel(at)
+        s.trace.within.begin_cel(at)
+    }
+}
+
+/// What the shapes go into now: the last frame of the open part.
 priv fn Sculpture.last_grid(s: Sculpture) -> view Grid from { s } {
-    let count = s.parts.len()
-    let cels = if count > 0 { s.parts[count - 1].cels.view_of() } else { s.cels.view_of() }
-    if cels.len() > 0 { cels[cels.len() - 1].grid } else if count > 0 { s.parts[count - 1].grid } else { s.grid }
+    let cels = if s.open is .Some(i) { s.parts[i].cels.view_of() } else { s.cels.view_of() }
+    if cels.len() > 0 { cels[cels.len() - 1].grid } else if s.open is .Some(i) { s.parts[i].grid } else { s.grid }
 }
 priv fn Sculptor.grid(s: Sculptor) -> view Grid from { s } { s.out.last_grid() }
 /// The highest voxel of a column that is in the open, if it is one of `on`.
@@ -739,18 +804,17 @@ priv fn Sculptor.put_once(mut s: Sculptor, frame: Frame, how: How, lx: i32, ly: 
     }
     s.out.place(how, x, y, z, voxel)
 }
-/// Into the last frame of the last part.
+/// Into the last frame of the open part.
 priv fn Sculpture.place(mut s: Sculpture, how: How, x: i32, y: i32, z: i32, voxel: u16) {
-    let count = s.parts.len()
-    if count > 0 { place_in(mut s.parts[count - 1].grid, mut s.parts[count - 1].cels, how, x, y, z, voxel) } else { place_in(mut s.grid, mut s.cels, how, x, y, z, voxel) }
+    if s.open is .Some(i) { place_in(mut s.parts[i].grid, mut s.parts[i].cels, how, x, y, z, voxel) } else { place_in(mut s.grid, mut s.cels, how, x, y, z, voxel) }
 }
 priv fn place_in(mut g: Grid, mut cels: Vec<Cel>, how: How, x: i32, y: i32, z: i32, voxel: u16) {
     let n = cels.len()
     if n > 0 { place(mut cels[n - 1].grid, how, x, y, z, voxel) } else { place(mut g, how, x, y, z, voxel) }
 }
 priv fn Sculpture.begin_cel(mut s: Sculpture, at: i32) {
-    let (count, cel) = (s.parts.len(), Cel { at, grid: Grid.new() })
-    if count > 0 { s.parts[count - 1].cels.push(move cel) } else { s.cels.push(move cel) }
+    let cel = Cel { at, grid: Grid.new() }
+    if s.open is .Some(i) { s.parts[i].cels.push(move cel) } else { s.cels.push(move cel) }
 }
 priv fn last_of(cels: [Cel]) -> i32 { if cels.is_empty() { 0 } else { cels[cels.len() - 1].at } }
 
