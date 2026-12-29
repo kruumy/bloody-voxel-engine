@@ -1,0 +1,218 @@
+namespace bve.terrain
+
+/// Does what is due, with every column full of one voxel up to `y` = 0.
+fn Terrain.work(mut t: Terrain) {
+    let due = t.due()
+    let columns = [t.column(at) for at in due]
+    for c in mut columns { stone(mut c) }
+    let layers = t.layers(due, mut columns)
+    t.take(due, layers, [t.mesh(columns, l) for l in layers])
+}
+
+priv fn stone(mut c: bve.voxel.Column) { for y in c.from[1]..std.num.min(c.end[1], 0) { for z in c.from[2]..c.end[2] { c.set_row(c.from[0], c.end[0], y, z, 1) } } }
+
+/// Stone that goes on without an end, but for a post beside the origin that the game gave.
+priv fn plain(reach: Reach) -> Terrain {
+    let t = Terrain.new(reach)
+    let p = bve.voxel.Palette.new()
+    let _ = p.define("stone", bve.voxel.Material { color: 0x808080 })
+    let _ = p.define("water", bve.voxel.Material { color: 0x3E9FDB, kind: .Water })
+    let g = bve.voxel.Grid.new()
+    for y in 0i32..5 { g.set(31, y, 0, 1) }
+    t.set_ground(move g, move p)
+    t
+}
+/// Goes somewhere, and waits until all is made there and drawn.
+priv fn go(mut t: Terrain, mut store: bve.render.Store, mut scene: bve.render.Scene, x: f32) {
+    t.follow(math.Vec3.new(x, 0.0, 16.0))
+    for _ in 0..14 {
+        t.work()
+        t.draw(mut store, mut scene) { a => slide(a) }
+    }
+}
+/// Whether every chunk is drawn with as many faces as it has if all of it is made anew, with what changed.
+priv fn is_drawn_right(t: Terrain) -> bool {
+    for c in t.made.keys() {
+        let column = t.column(c)
+        stone(mut column)
+        for z in -1i32..2 { for x in -1i32..2 { for y in t.reach.lowest..t.reach.highest + 1 {
+            let at = bve.voxel.ChunkAt { x: c.x + x, y, z: c.z + z }
+            lay_changes(mut column, at, t.changes.of(at, t.grid))
+        } } }
+        for y in t.reach.lowest..t.reach.highest + 1 {
+            let wanted = bve.voxel.mesh(column, t.palette, (y - t.reach.lowest).to_u64())
+            let is = if t.pieces.lookup(c.chunk(y)) is .Some(p) { p.mesh.count().to_u64() } else { 0 }
+            if is != wanted.solid.len() + wanted.water.len() { return false }
+        }
+    }
+    true
+}
+
+test "the world is made around a place, and forgotten far from it" {
+    let t = plain(Reach { chunks: 1, sight: 2, lowest: -1, highest: 0, kept: 30.0 })
+    // What is kept is there at once, and what is filled in comes with the first step.
+    assert t.is_solid(31, 4, 0) && !t.is_solid(5, -1, 5)
+    t.follow(math.Vec3.ZERO)
+    for _ in 0..4 { t.work() }
+    assert t.is_solid(40, -1, 0) && t.is_solid(5, -1, 5) && t.is_solid(31, 4, 0)
+    assert t.stand(math.Vec3.new(40.5, 3.0, 0.5)).y == 0.0
+    let (store, scene) = (bve.render.Store.new(), bve.render.Scene.new())
+    t.draw(mut store, mut scene) { a => slide(a) }
+    // Of thirteen columns in sight five are near and one more is kept. Of the others there are only faces.
+    assert t.made.len() == 13 && t.pieces.len() == 13 + 1 && t.grid.chunk_count() == 6 + 1 && scene.count() > 0
+    t.follow(math.Vec3.new(1000.0, 0.0, 0.0))
+    for _ in 0..4 { t.work() }
+    assert !t.is_solid(40, -1, 0) && t.is_solid(1000, -1, 0) && t.is_solid(0, -1, 0) && t.is_solid(31, 4, 0)
+}
+
+test "ground that the game gave comes and goes like any other, and can be asked for from anywhere" {
+    let t = plain(Reach { chunks: 1, lowest: -1, highest: 0 })
+    assert t.grid.chunk_count() == 0 && t.given(31, 4, 0) == 1 && t.given(30, 4, 0) == bve.voxel.AIR
+    let (store, scene) = (bve.render.Store.new(), bve.render.Scene.new())
+    go(mut t, mut store, mut scene, 0.0)
+    assert t.is_solid(31, 4, 0) && is_drawn_right(t)
+    t.set(31, 4, 0, 0)
+    go(mut t, mut store, mut scene, 1000.0)
+    assert !t.is_solid(31, 3, 0) && t.given(31, 4, 0) == 1
+    go(mut t, mut store, mut scene, 0.0)
+    assert t.is_solid(31, 3, 0) && !t.is_solid(31, 4, 0) && is_drawn_right(t)
+}
+
+test "whatever is changed stays so, and is drawn so, near and far, and at every edge" {
+    for (chunks, sight) in [(2i32, 0i32), (2, 5), (1, 6)] {
+        let t = plain(Reach { chunks, sight, lowest: -1, highest: 0, kept: 30.0 })
+        let (store, scene) = (bve.render.Store.new(), bve.render.Scene.new())
+        go(mut t, mut store, mut scene, 16.0)
+        assert is_drawn_right(t)
+        // In the middle of a chunk, at its edges and corners, on something kept, below faces only, and where nothing is at all.
+        let all = [(16i32, -5i32, 16i32, 0u16), (31, -1, 16, 0), (32, 0, 16, 1), (63, -5, 31, 0), (64, -5, 32, 0), (100, -1, 16, 0), (127, 0, 31, 1), (128, -9, 16, 0), (2000, 3, 16, 1), (2016, -1, 0, 0)]
+        for (x, y, z, voxel) in all { t.set(x, y, z, voxel) }
+        // It takes some steps, for it is only a few in each.
+        for x in [16.0f32, 50.0, 100.0, 2000.0, -300.0, 100.0, 16.0] {
+            go(mut t, mut store, mut scene, x)
+            assert is_drawn_right(t)
+            for (x, y, z, voxel) in all { assert !t.is_there(bve.voxel.ChunkAt.of(x, y, z).column()) || t.at(x, y, z) == voxel }
+        }
+        assert t.changed_columns().len() == 7
+    }
+}
+
+test "changes go into a text and back, on other ground of the same kind" {
+    let (a, b) = (plain(Reach { chunks: 1, lowest: -1, highest: 0 }), plain(Reach { chunks: 1, lowest: -1, highest: 0 }))
+    a.follow(math.Vec3.ZERO)
+    b.follow(math.Vec3.ZERO)
+    for _ in 0..4 {
+        a.work()
+        b.work()
+    }
+    assert a.saved() == "" && b.redo("") == ""
+    for x in 3i32..9 { a.set(x, -1, 4, 0) }
+    a.set(3, 0, 4, 2)
+    a.set(900, 7, 4, 1)
+    for _ in 0..100 { a.flow(0.1) }
+    let text = a.saved()
+    assert b.redo(text) == ""
+    for _ in 0..100 { b.flow(0.1) }
+    assert b.saved() == text && b.at(4, -1, 4) == 2 && b.pool(math.Vec3.new(4.5, -0.9, 4.5)) is .Some(_)
+    assert a.saved_column(bve.voxel.ColumnAt { x: 28, z: 0 }) == "voxel stone\nchunk 28 0 0\n7300 1 1\n"
+    // Wherever it is taken to.
+    b.follow(math.Vec3.new(900.0, 0.0, 0.0))
+    for _ in 0..4 { b.work() }
+    assert b.is_solid(900, 7, 4) && b.saved() == text
+    for wrong in ["voxel cheese", "1 2 0", "chunk 1 2", "chunk 0 0 0\n1 2 1", "voxel stone\nchunk 0 0 0\n32767 2 1", "chunk 0 0 0\n1 2 0 9", "chunk 0 0 0\n1 x 0"] { assert b.redo(wrong) != "" }
+    assert b.saved() == text
+}
+
+test "a liquid goes on where it could not, once there is ground" {
+    let t = plain(Reach { chunks: 1, lowest: -1, highest: 0 })
+    t.follow(math.Vec3.new(16.0, 0.0, 16.0))
+    for _ in 0..4 { t.work() }
+    // At the edge of what is there.
+    t.set(63, 0, 16, 2)
+    for _ in 0..60 { t.flow(0.1) }
+    assert t.at(60, 0, 16) == 2 && t.at(64, 0, 16) == bve.voxel.AIR && !t.flood.later.is_empty()
+    t.follow(math.Vec3.new(48.0, 0.0, 16.0))
+    for _ in 0..4 { t.work() }
+    for _ in 0..60 { t.flow(0.1) }
+    assert t.at(67, 0, 16) == 2 && t.flood.later.is_empty()
+}
+
+test "there is ground around each of those whom it follows" {
+    let t = plain(Reach { chunks: 1, lowest: -1, highest: 0 })
+    t.follow(math.Vec3.ZERO, [math.Vec3.new(1000.0, 0.0, 0.0), math.Vec3.new(8.0, 0.0, 0.0)])
+    for _ in 0..4 { t.work() }
+    assert t.is_solid(0, -1, 0) && t.is_solid(1000, -1, 0) && !t.is_solid(500, -1, 0) && t.made.len() == 10
+    t.follow(math.Vec3.new(1000.0, 0.0, 0.0))
+    assert !t.is_solid(0, -1, 0) && t.is_solid(1000, -1, 0)
+}
+
+test "a game says how ground comes, but not that which is kept or which is only changed" {
+    let t = plain(Reach { chunks: 1, lowest: -1, highest: 0, kept: 30.0, arrival: 2.0 })
+    let (store, scene) = (bve.render.Store.new(), bve.render.Scene.new())
+    scene.sees_all = true
+    t.follow(math.Vec3.ZERO)
+    for _ in 0..4 { t.work() }
+    let parts: Vec<f32> = []
+    for time in [5.0f32, 6.0, 8.0] {
+        scene.clear()
+        scene.time = time
+        t.draw(mut store, mut scene) { a =>
+            parts.push(a.part)
+            grow(a)
+        }
+        if time == 5.0 { t.set(-40, 0, 5, 1) }
+        t.work()
+    }
+    // Of the five around the middle one there are three that are not kept.
+    assert parts.filter({ p => p == 0.0 }).len() == t.made.len() - 4 && parts.filter({ p => p == 0.5 }).len() >= t.made.len() - 4 && !parts.any({ p => p > 0.5 })
+}
+
+test "what goes before it was drawn is not drawn" {
+    let t = Terrain.new()
+    let _ = t.palette.define("stone", bve.voxel.Material { color: 0x808080 })
+    t.set(0, 0, 0, 1)
+    t.work()
+    t.set(0, 0, 0, 0)
+    t.work()
+    let (store, scene) = (bve.render.Store.new(), bve.render.Scene.new())
+    t.draw(mut store, mut scene) { a => slide(a) }
+    assert scene.count() == 0
+}
+
+test "props are drawn where they stand, until there is other ground" {
+    let model = bve.voxel.Model { file: "post.vox", shape: bve.voxel.Sculpture { grid: bve.voxel.Grid.new() }, palette: bve.voxel.Palette.new() }
+    model.shape.grid.set(0, 0, 0, model.palette.define("red", bve.voxel.Material { color: 0xFF0000 }))
+    let models: Vec<bve.voxel.Model> = [move model]
+    let t = Terrain.new()
+    let palette = bve.voxel.Palette.new()
+    let s = bve.voxel.sculpt("model post post.vox 0.9\nstamp post 0 0 0\nstamp post 5 0 0", mut palette, models)?
+    t.set_ground(s.grid.clone(), move palette, s.props.clone(), models)
+    let (store, scene) = (bve.render.Store.new(), bve.render.Scene.new())
+    t.draw(mut store, mut scene) { a => slide(a) }
+    assert scene.count() == 2 && t.is_solid(5, 0, 0)
+    // Whatever becomes of one while the game runs.
+    t.props[0].rate = 5.0
+    t.props[1].snaps = true
+    scene.clear()
+    t.draw(mut store, mut scene) { a => slide(a) }
+    assert scene.count() == 2
+    t.set_ground(bve.voxel.Grid.new(), bve.voxel.Palette.new())
+    scene.clear()
+    t.draw(mut store, mut scene) { a => slide(a) }
+    assert scene.count() == 0
+}
+
+test "a heave lifts the ground where it is, step by step, and nothing in its middle or behind a wall" {
+    let t = Terrain.new()
+    let _ = t.palette.define("stone", bve.voxel.Material { color: 0x808080 })
+    // A step up on one side, and a wall behind it.
+    for x in -6i32..7 { t.set(x, if x > 1 { 0 } else { -1 }, 0, 1) }
+    for y in 1i32..9 { t.set(4, y, 0, 1) }
+    let (store, scene) = (bve.render.Store.new(), bve.render.Scene.new())
+    t.work()
+    t.draw(mut store, mut scene) { a => slide(a) }
+    let was = scene.count()
+    t.heave(mut scene, math.Vec3.new(0.5, 0.0, 0.5), 2.0, 5.0) { at => (if at.y == (if at.x > 2.0 { 1.0f32 } else { 0.0 }) { 0.5 } else { 0.0 }, bve.render.Paint {}) }
+    // From -5 to -2 and from 2 to 5, but not where the wall is.
+    assert scene.count() - was == 8 - 1
+}

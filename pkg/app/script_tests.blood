@@ -87,6 +87,20 @@ test "a script ends by itself, once its films are full" {
     }
 }
 
+test "a script changes the ground, and sees what is there" {
+    provide { std.sys.Host } {
+        let g = running(Ball {}, Setup { title: "ball", actions: [JUMP] })?
+        let _ = g.engine.terrain.palette.define("old snow", bve.voxel.Material { color: 0xFFFFFF })
+        let s = Script.parse("0 !put 0 0 0 2 1 0 old snow\n+0 !put 1 0 0 1 0 0 air\n+0 !expect voxel:1,1,0 != air\n+0 !expect voxel:1,0,0 = air", "", g.engine.actions, [])?
+        let tools = Inspecting<Ball> { it: Inspector.new() }
+        assert s.look(mut g, mut tools, 0) is .None
+        s.go_on()
+        assert s.finish(0, "") && s.checks == 2 && g.engine.terrain.at(2, 1, 0) == 1
+        assert !went("0 !put 0 0 0 0 0 0 cheese")?.is_well && !went("0 !expect voxel:1,2 = air")?.is_well
+        assert (try Script.parse("0 !put 0 0 0 0 0 x air", "", g.engine.actions, [])) is .Err(_)
+    }
+}
+
 test "mistakes are found before anything is played" {
     provide { std.sys.Host } {
         let a = bve.input.Actions.new([JUMP])?

@@ -1,0 +1,95 @@
+/// Voxels put away: a large world that was made by hand takes little room this way, and can still be asked for any voxel.
+namespace bve.voxel
+
+/// A chunk whose voxels are numbers of `bits` bits, in the list of the few kinds that there are in it. If all are one kind, there are no
+/// numbers at all.
+priv struct Stored { kinds: Vec<(u16, Wet)>, bits: u64, words: Vec<u64> }
+
+priv fn Chunk.stored(c: Chunk) -> Stored {
+    let (kinds, numbers): (Vec<(u16, Wet)>, Map<u64, u64>) = ([], Map.new())
+    let each: Vec<u16> = Vec.with_capacity(CELLS)
+    // Most are like the one before.
+    let (last, n) = (std.u64.MAX, 0u64)
+    for i in 0..CELLS {
+        let wet = c.wet_at(i)
+        let kind = c.cells[i].to_u64() << 32 | wet.bits.to_u64()
+        if kind != last {
+            last = kind
+            n = numbers.lookup(kind) ?? kinds.len()
+            if n == kinds.len() {
+                numbers.insert(kind, n)
+                kinds.push((c.cells[i], wet))
+            }
+        }
+        each.push(n.to_u16())
+    }
+    if kinds.len() == 1 { return Stored { kinds, bits: 0, words: [] } }
+    let bits: u64 = 1
+    while 1u64 << bits < kinds.len() { bits *= 2 }
+    let words = Vec.filled(CELLS * bits / 64, 0u64)
+    for i in 0..CELLS { words[i * bits >> 6] |= each[i].to_u64() << (i * bits & 63) }
+    Stored { kinds, bits, words }
+}
+@inline priv fn Stored.at(s: Stored, i: u64) -> (u16, Wet) {
+    if s.bits == 0 { return s.kinds[0] }
+    s.kinds[s.words[i * s.bits >> 6] >> (i * s.bits & 63) & (1u64 << s.bits) - 1]
+}
+
+/// The voxels of a whole world, put away. They do not change: what does is in a [[Grid]].
+pub struct Atlas { priv chunks: Map<ChunkAt, Stored> }
+pub fn Atlas.empty() -> Atlas { Atlas { chunks: Map.new() } }
+
+/// All that a grid has from one layer of chunks to another.
+pub fn Atlas.of(g: Grid, lowest: i32, highest: i32) -> Atlas {
+    let a = Atlas.empty()
+    for at in g.chunks() {
+        if at.y < lowest || at.y > highest { continue }
+        if g.chunk(at) is .Some(c) && c.filled > 0 { a.chunks.insert(at, c.stored()) }
+    }
+    a
+}
+pub fn Atlas.at(a: Atlas, x: i32, y: i32, z: i32) -> u16 { if a.chunks.index_of_opt(ChunkAt.of(x, y, z)) is .Some(i) { a.chunks.values_view()[i].at(cell_index(x, y, z)).0 } else { AIR } }
+/// About how many bytes it takes.
+pub fn Atlas.size(a: Atlas) -> u64 {
+    let n: u64 = 0
+    for s in a.chunks.values_view() { n += s.words.len() * 8 + s.kinds.len() * 8 }
+    n
+}
+
+/// Puts what there is of a world where this column is into it, also at its edge.
+pub fn Column.put(mut c: Column, a: Atlas) {
+    for cy in c.from[1] >> 5..(c.end[1] - 1 >> 5) + 1 {
+        for cz in c.from[2] >> 5..(c.end[2] - 1 >> 5) + 1 {
+            for cx in c.from[0] >> 5..(c.end[0] - 1 >> 5) + 1 {
+                let .Some(s) = a.chunks.get_view(ChunkAt { x: cx, y: cy, z: cz }) else { continue }
+                let (x0, x1) = (std.num.max(cx * 32, c.from[0]), std.num.min(cx * 32 + 32, c.end[0]))
+                for y in std.num.max(cy * 32, c.from[1])..std.num.min(cy * 32 + 32, c.end[1]) {
+                    for z in std.num.max(cz * 32, c.from[2])..std.num.min(cz * 32 + 32, c.end[2]) {
+                        let i = cell_index(x0, y, z)
+                        for x in x0..x1 {
+                            let (voxel, wet) = s.at(i + (x - x0).to_u64())
+                            if voxel != AIR { c.pour(x, y, z, voxel, wet) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "a world that was put away is the same, however many kinds of voxels there are in a chunk" {
+    for kinds in [1i32, 2, 5, 300] {
+        let g = Grid.new()
+        for n in 0i32..CELLS.to_i32() { g.pour(n & 31, (n >> 10) - 32, (n >> 5 & 31) + 32, (n % kinds + 1).to_u16(), if n % 7 == 3 && kinds > 1 { Wet.running(3) } else { Wet {} }) }
+        g.set(40, 0, 32, 1)
+        let a = Atlas.of(g, -1, 0)
+        assert a.at(40, 0, 32) == 1 && a.at(41, 0, 32) == AIR && a.at(0, 40, 0) == AIR && Atlas.of(g, 0, 0).at(0, -1, 32) == AIR
+        for n in 0i32..CELLS.to_i32() { assert a.at(n & 31, (n >> 10) - 32, (n >> 5 & 31) + 32) == (n % kinds + 1).to_u16() }
+        assert kinds > 1 || a.size() < 5000
+        // With what is at its edge.
+        let (c, wanted) = (Column.empty(ColumnAt { x: 1, z: 1 }, -1, 0), Column.empty(ColumnAt { x: 1, z: 1 }, -1, 0))
+        c.put(a)
+        wanted.replace(g, wanted.from, wanted.end)
+        assert c.cells == wanted.cells && c.wet == wanted.wet
+    }
+}

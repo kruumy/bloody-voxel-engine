@@ -14,9 +14,13 @@ pub trait Game {
     /// to the last one.
     fn draw(g: Self, e: Engine, mut s: bve.render.Scene, between: f32)
 
-    /// Fills a column of chunks of a world without an end, from `c.from` to before `c.end`, always the same for the same place: what
-    /// is at its edge is made again for the next one. Many are made at once, on all cores. `t` is the ground as it is.
+    /// Fills a column of chunks of a large world, from `c.from` to before `c.end`, always the same for the same place: what is at its
+    /// edge is made again for the next one, and whatever nobody is near is forgotten. What was given to `Terrain.set_ground` is in it
+    /// already. Many are made at once, on all cores. Of the ground as it was given `t.given` tells more; what it is now may change.
     fn fill(g: Self, t: bve.terrain.Terrain, mut c: bve.voxel.Column) {}
+    /// How a chunk comes into sight, in `Reach.arrival` seconds: where it is, as seen from where its middle will be, and what is painted
+    /// over it. Whoever wants another way than the usual one moves, turns, scales or tints it here.
+    fn arrive(g: Self, a: bve.terrain.Arrival) -> (math.Transform, bve.render.Paint) { bve.terrain.slide(a) }
 
     /// Goes on from what [[Engine.save]] was given. Answers what is wrong with it, or nothing.
     fn load(mut g: Self, mut e: Engine, saved: str) -> str { "" }
@@ -72,8 +76,9 @@ priv fn tend<G: Game>(g: G, mut t: bve.terrain.Terrain) needs { std.tasks.Tasks 
 fn show<G: Game, T: Tools<G>>(mut g: Running<G>, mut tools: T, mut s: bve.render.Scene, between: f32) {
     g.game.draw(g.engine, mut s, between)
     tools.seen(mut g, mut s)
-    g.engine.terrain.draw(mut g.engine.meshes, mut s)
+    show_ground(g.game, mut g.engine, mut s)
 }
+priv fn show_ground<G: Game>(g: G, mut e: Engine, mut s: bve.render.Scene) { e.terrain.draw(mut e.meshes, mut s) { a => g.arrive(a) } }
 
 /// What a game wants of whoever runs it.
 @derive(Copy) pub struct Wishes {
@@ -110,7 +115,7 @@ pub struct Setup {
     pub shader: Option<str> = .None
     /// What the file is called that the game is saved in, if it is. It is in a folder of the player's own.
     pub save: Option<str> = .None
-    /// How much of the world there is at once, if it has no end.
+    /// How much of the world there is at once, if it is large or has no end.
     pub reach: bve.terrain.Reach = bve.terrain.Reach {}
 }
 /// All that a game takes in, in order.

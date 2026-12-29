@@ -17,7 +17,7 @@
 namespace bve.app
 
 /// How each cue is written, and what it does. What is in brackets can be left out.
-const CUES: [(str, str); 21] = [
+const CUES: [(str, str); 22] = [
     ("shot NAME", "a picture"),
     ("film NAME COUNT EVERY [ZOOM]", "COUNT pictures on one sheet, EVERY steps apart, of the middle if ZOOM is more than 1"),
     ("sound NAME", "all that was heard up to here, as a WAV file; not in a window"),
@@ -27,9 +27,10 @@ const CUES: [(str, str); 21] = [
     ("set PATH VALUE [...]", "gives a value of the state another one; a place is X Y Z, and an option `none` or `some`"),
     ("inspect [PATH]", "opens the inspector at a path, or at `@world`, `@edits` or `@orders`, to be seen in pictures; `!inspect -` closes it"),
     ("trace EVERY [FACT ...]", "a row of these facts every so many steps, until `!trace 0`; to see what a change did, play the same script before and after it, and compare the rows"),
-    ("expect FACT OP VALUE", "the run fails if it is not so; FACT is a fact or a path of the state, and OP one of = != < > <= >="),
+    ("expect FACT OP VALUE", "the run fails if it is not so; FACT is a fact, a path of the state, or `voxel:X,Y,Z` for the name of what is there, which is `air` where no ground is; and OP one of = != < > <= >="),
     ("until FACT OP VALUE [MOST]", "waits until it is so, with all actions held; after MOST steps, or 1200, the run fails and ends with a picture named `failed`"),
     ("tell ORDER [...]", "an order for the game"),
+    ("put X Y Z X Y Z VOXEL [...]", "fills the ground from one place to another, both included, with what has this name, or with `air`"),
     ("point X Y", "puts the mouse there, in pixels from the upper left; this and what is below is for programs with a GUI, and for the inspector"),
     ("press KEY", "holds a key or several, such as `s`, `ctrl+z` or `f9`, or a button of the mouse, such as `mouse.left`"),
     ("release KEY", "lets it go"),
@@ -118,6 +119,7 @@ priv fn mistake_in(words: [str], orders: [str]) -> str {
         "expect" | "until" => if !OPS.to_vec().contains(words[2]) { return "`${words[2]}` is none of ${std.text.join(OPS.to_vec(), " ")}" },
         _ => (),
     }
+    if words[0] == "put" && places(words[1..7]) is .None { return "a place is three whole numbers" }
     let numbers = match words[0] { "film" => words[2..].to_vec(), "trace" => words[1..2].to_vec(), "until" => words[4..].to_vec(), _ => return "" }
     for n in numbers {
         // Only `!trace 0` means something.
@@ -147,8 +149,14 @@ fn facts_of<G: Game>(g: Running<G>) -> Facts {
     g.game.facts(g.engine, mut f)
     f
 }
-/// A fact, or else a value of the state.
+/// A fact, a voxel, or else a value of the state.
 fn find<G: Game, T: Tools<G>>(mut g: Running<G>, mut tools: T, name: str) -> Option<str> {
+    if name.starts_with("voxel:") {
+        let .Some(at) = places(name[6..].clone().split(",")) else { return .None }
+        if at.len() != 3 { return .None }
+        let voxel = g.engine.terrain.at(at[0], at[1], at[2])
+        return .Some(if voxel == bve.voxel.AIR { "air" } else { g.engine.terrain.palette.name_of(voxel) })
+    }
     if facts_of(g).find(name) is .Some(x) { return .Some(x) }
     tools.get(mut g, name)
 }
@@ -212,6 +220,10 @@ fn Script.look<G: Game, T: Tools<G>>(mut s: Script, mut g: Running<G>, mut tools
                 let wrong = try { g.game.tell(mut g.engine, Order.read(words.view_of()[1..words.len()], g.game.orders())?) } catch { e => e.message }
                 if !wrong.is_empty() { s.fail_at(step, wrong) }
             }
+            "put" => {
+                let wrong = put(mut g.engine.terrain, places(words.slice(1, 7)) ?? [], std.text.join(words.slice(7, words.len()), " "))
+                if !wrong.is_empty() { s.fail_at(step, wrong) }
+            }
             "point" => {
                 s.hands.at_x = (number(words, 1) - s.width * 0.5) / s.height
                 s.hands.at_y = (number(words, 2) - s.height * 0.5) / s.height
@@ -242,6 +254,22 @@ fn Script.look<G: Game, T: Tools<G>>(mut s: Script, mut g: Running<G>, mut tools
         return .Some(.Frame(i))
     }
     .None
+}
+
+/// Whole numbers, if all of them are.
+priv fn places(words: [str]) -> Option<Vec<i32>> {
+    let out: Vec<i32> = []
+    for w in words { out.push(try { std.num.parse_i64(w)?.to_i32() } catch { _ => return .None }) }
+    .Some(out)
+}
+/// Fills a box of the ground. Answers what is wrong with it, or nothing.
+priv fn put(mut t: bve.terrain.Terrain, p: [i32], name: str) -> str {
+    let found = if name == "air" { Option.Some(bve.voxel.AIR) } else { t.palette.find(name) }
+    let .Some(voxel) = found else { return "there is no voxel `$name`" }
+    for y in std.num.min(p[1], p[4])..std.num.max(p[1], p[4]) + 1 {
+        for z in std.num.min(p[2], p[5])..std.num.max(p[2], p[5]) + 1 { for x in std.num.min(p[0], p[3])..std.num.max(p[0], p[3]) + 1 { t.set(x, y, z, voxel) } }
+    }
+    ""
 }
 
 /// Goes one step on, unless the script waits.

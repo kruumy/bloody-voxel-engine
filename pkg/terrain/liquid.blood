@@ -13,6 +13,8 @@ struct Flood {
     due: Vec<Cell> = []
     /// Those that did, since currents were worked out last.
     stale: Vec<Cell> = []
+    /// Those of the first kind in columns that are not there, until they are.
+    later: Map<bve.voxel.ColumnAt, Set<Cell>> = Map.new()
     wait: f32 = 0.0
 }
 /// How long a liquid takes for a voxel, in seconds.
@@ -65,7 +67,7 @@ priv fn Terrain.liquid_at(t: Terrain, c: Cell) -> Option<(u16, bve.voxel.Wet)> {
     let voxel = t.at(c.x, c.y, c.z)
     if voxel != bve.voxel.AIR && t.palette.is_liquid(voxel) { .Some((voxel, t.grid.wet_at(c.x, c.y, c.z))) } else { .None }
 }
-/// Whether a liquid rests on a voxel. It does on what is not made yet.
+/// Whether a liquid rests on a voxel. It does on what is not there.
 priv fn Terrain.holds(t: Terrain, c: Cell) -> bool { t.is_solid(c.x, c.y, c.z) || !t.is_made(bve.voxel.ChunkAt.of(c.x, c.y, c.z)) }
 /// Below this there is nothing, and liquids are gone.
 priv fn Terrain.depth(t: Terrain) -> i32 { t.reach.lowest * 32 }
@@ -76,7 +78,7 @@ fn Terrain.wake(mut t: Terrain, c: Cell) {
     for n in c.sides() { if t.liquid_at(n) is .Some(_) || t.liquid_at(n.above()) is .Some(_) { is_near = true } }
     if is_near { t.stir(c) }
 }
-priv fn Terrain.stir(mut t: Terrain, c: Cell) {
+fn Terrain.stir(mut t: Terrain, c: Cell) {
     t.flood.due.push(c)
     t.flood.due.push(c.below())
     for n in c.sides() {
@@ -90,7 +92,7 @@ priv fn Terrain.stir(mut t: Terrain, c: Cell) {
 priv fn Terrain.turns_to(t: Terrain, c: Cell) -> Option<(u16, bve.voxel.Wet)> {
     let (voxel, wet) = (t.at(c.x, c.y, c.z), t.grid.wet_at(c.x, c.y, c.z))
     let is_air = voxel == bve.voxel.AIR
-    if (!is_air && (!t.palette.is_liquid(voxel) || wet.is_spring())) || c.y < t.depth() || !t.is_made(bve.voxel.ChunkAt.of(c.x, c.y, c.z)) { return .None }
+    if (!is_air && (!t.palette.is_liquid(voxel) || wet.is_spring())) || c.y < t.depth() { return .None }
     let (to, best) = (bve.voxel.AIR, 0u32)
     if t.liquid_at(c.above()) is .Some((v, _)) { to = v } else {
         for n in c.sides() {
@@ -109,12 +111,28 @@ priv fn Terrain.turns_to(t: Terrain, c: Cell) -> Option<(u16, bve.voxel.Wet)> {
 priv fn Terrain.spread(mut t: Terrain) {
     let seen: Set<Cell> = Set.new()
     let all: Vec<(Cell, u16, bve.voxel.Wet)> = []
-    for c in std.mem.replace(mut t.flood.due, []) { if seen.insert(c) { if t.turns_to(c) is .Some((v, w)) { all.push((c, v, w)) } } }
+    for c in std.mem.replace(mut t.flood.due, []) {
+        if !seen.insert(c) { continue }
+        if !t.is_made(bve.voxel.ChunkAt.of(c.x, c.y, c.z)) { t.postpone(c) } else if t.turns_to(c) is .Some((v, w)) { all.push((c, v, w)) }
+    }
     for (c, v, w) in all {
-        t.grid.pour(c.x, c.y, c.z, v, w)
+        t.change(c, v, w)
         t.stir(c)
         t.flood.stale.push(c)
     }
+}
+
+priv fn Terrain.postpone(mut t: Terrain, c: Cell) {
+    let at = bve.voxel.ChunkAt.of(c.x, c.y, c.z).column()
+    if !t.flood.later.contains(at) { t.flood.later.insert(at, Set.new()) }
+    let .Some(i) = t.flood.later.index_of_opt(at) else { return }
+    let all = t.flood.later.values_view_mut()
+    let _ = all[i].insert(c)
+}
+/// Goes on where liquids could not, as a column was not there.
+fn Terrain.resume(mut t: Terrain, at: bve.voxel.ColumnAt) {
+    let .Some(all) = t.flood.later.remove(at) else { return }
+    for c in all.items_view() { t.flood.due.push(c) }
 }
 
 /// Goes on with all that flows by so many seconds. Whoever runs the game calls it after each step.

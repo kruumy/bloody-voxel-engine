@@ -1,0 +1,229 @@
+/// How ground comes and goes.
+///
+/// A column of chunks is always made the same way: what the game gave as ground, then what it fills in, and then what changed since.
+/// So one can be forgotten whenever nobody is near, and even be changed while it is not there.
+namespace bve.terrain
+
+/// Whether ground comes and goes at all.
+fn Terrain.streams(t: Terrain) -> bool { t.reach.chunks > 0 }
+/// Whether a column is never forgotten.
+fn Terrain.is_kept(t: Terrain, at: bve.voxel.ColumnAt) -> bool {
+    if !t.streams() { return true }
+    let (x, z) = ((at.x * 32 + 16).to_f32(), (at.z * 32 + 16).to_f32())
+    (x * x + z * z).sqrt() < t.reach.kept
+}
+/// Whether the voxels of a column are those that belong there.
+fn Terrain.is_there(t: Terrain, at: bve.voxel.ColumnAt) -> bool { !t.streams() || t.made.lookup(at) == .Some(true) }
+/// Whether they can be asked for: those that are kept can be from the first, even if what the game fills in is still to come.
+fn Terrain.has_voxels(t: Terrain, at: bve.voxel.ColumnAt) -> bool { t.is_kept(at) || t.is_there(at) }
+priv fn Terrain.has_layer(t: Terrain, y: i32) -> bool { !t.streams() || (y >= t.reach.lowest && y <= t.reach.highest) }
+/// Whether all is known of a chunk. Below and above all layers there is nothing to know.
+fn Terrain.is_made(t: Terrain, at: bve.voxel.ChunkAt) -> bool { !t.has_layer(at.y) || t.is_there(at.column()) }
+/// Whether somebody is so near to a column that its voxels are to be there, and not only its faces.
+priv fn Terrain.is_near(t: Terrain, at: bve.voxel.ColumnAt) -> bool { t.here.any({ h => at.away(h) <= t.reach.chunks * t.reach.chunks }) }
+/// Whether the voxels stay of a column that is made now.
+priv fn Terrain.is_to_stay(t: Terrain, at: bve.voxel.ColumnAt) -> bool { t.has_voxels(at) || t.is_near(at) }
+
+/// Starts over with what is in `grid`.
+fn Terrain.begin(mut t: Terrain) {
+    t.meshed = Map.new()
+    t.dirty = Set.new()
+    t.stale = Set.new()
+    t.made = Map.new()
+    t.since = Map.new()
+    t.first.clear()
+    t.here.clear()
+    t.map = bve.voxel.Atlas.empty()
+    // All of it is there for once, so that liquids find their way.
+    let reach = t.reach
+    t.reach.chunks = 0
+    t.settle()
+    t.reach = reach
+    t.changes = Changes {}
+    if !t.streams() { return }
+    t.map = bve.voxel.Atlas.of(t.grid, reach.lowest, reach.highest)
+    for at in t.grid.chunks().to_vec() { if !t.is_kept(at.column()) || !t.has_layer(at.y) { t.grid.remove_chunk(at) } }
+    let _ = t.grid.take_dirty()
+    t.falls = t.falls.filter { f => t.has_voxels(bve.voxel.ChunkAt.of(f.at.x.floor().to_i32(), 0, f.at.z.floor().to_i32()).column()) }
+    if reach.kept > 0.0 { t.first = around((reach.kept / 32.0).ceil().to_i32() + 1).filter { at => t.is_kept(at) } }
+}
+/// A voxel as the game gave it to [[Terrain.set_ground]], wherever it is and whatever became of it: for `Game.fill`, which may not ask for
+/// what changes.
+pub fn Terrain.given(t: Terrain, x: i32, y: i32, z: i32) -> u16 { if t.streams() { t.map.at(x, y, z) } else { t.at(x, y, z) } }
+
+/// All columns so near to the middle one, the nearest first.
+priv fn around(reach: i32) -> Vec<bve.voxel.ColumnAt> {
+    let all: Vec<bve.voxel.ColumnAt> = []
+    for z in -reach..reach + 1 { for x in -reach..reach + 1 { if x * x + z * z <= reach * reach { all.push(bve.voxel.ColumnAt { x, z }) } } }
+    all.sort_by_key({ c => c.x * c.x + c.z * c.z })
+    all
+}
+
+/// Sees to it that there is a world around this place, and around `others` if there is more than one who needs it. What is far from all
+/// of them is forgotten, but for what changed there.
+pub fn Terrain.follow(mut t: Terrain, at: math.Vec3, others: [math.Vec3] = []) {
+    t.middle = at
+    if !t.streams() { return }
+    let (near, sight) = (t.reach.chunks, std.num.max(t.reach.chunks, t.reach.sight))
+    let here: Vec<bve.voxel.ColumnAt> = [column_at(at)]
+    for p in others { if !here.contains(column_at(p)) { here.push(column_at(p)) } }
+    if t.here == here { return }
+    t.here = move here
+    t.next = 0
+    let farthest = bve.voxel.ColumnAt { x: sight, z: 0 }
+    if !t.around.contains(farthest) || t.around[t.around.len() - 1].away(bve.voxel.ColumnAt { x: 0, z: 0 }) > sight * sight { t.around = around(sight) }
+    let gone: Vec<(bve.voxel.ColumnAt, bool)> = []
+    for i in 0..t.made.len() {
+        let (c, is_there) = (t.made.keys_view()[i], t.made.values_view()[i])
+        if t.is_kept(c) { continue }
+        let far = std.i32.MAX
+        for h in t.here { far = std.num.min(far, c.away(h)) }
+        if far > (sight + 2) * (sight + 2) { gone.push((c, true)) } else if is_there && far > (near + 2) * (near + 2) { gone.push((c, false)) }
+    }
+    for (c, is_all) in gone { t.forget(c, is_all) }
+}
+priv fn column_at(p: math.Vec3) -> bve.voxel.ColumnAt { bve.voxel.ChunkAt.of(p.x.floor().to_i32(), 0, p.z.floor().to_i32()).column() }
+
+/// Lets go of the voxels of a column, and also of its faces if it is out of sight.
+priv fn Terrain.forget(mut t: Terrain, c: bve.voxel.ColumnAt, is_all: bool) {
+    for y in t.reach.lowest..t.reach.highest + 1 {
+        let at = c.chunk(y)
+        t.changes.go(at, t.grid)
+        t.grid.remove_chunk(at)
+        if !is_all { continue }
+        let _ = t.meshed.remove(at)
+        if t.pieces.remove(at) is .Some(p) { t.gone.push(p.mesh) }
+    }
+    if !is_all {
+        t.made.insert(c, false)
+        return
+    }
+    t.made.remove(c)
+    let _ = t.since.remove(c)
+}
+
+/// The columns to be made next, the nearest first and a few at once, for the game to fill. Then they go to [[Terrain.tend]].
+pub fn Terrain.due(mut t: Terrain) -> Vec<bve.voxel.ColumnAt> {
+    // Those that are kept are all there before anything else happens.
+    let out = std.mem.replace(mut t.first, [])
+    let most = out.len() + t.reach.fills
+    for at in std.mem.replace(mut t.stale, Set.new()).items_view() {
+        if !t.made.contains(at) { continue }
+        if out.len() < most { out.push(at) } else { t.stale.insert(at) }
+    }
+    while out.len() < most && t.next < t.around.len() * t.here.len() {
+        let (by, here) = (t.around[t.next / t.here.len()], t.here[t.next % t.here.len()])
+        t.next += 1
+        let at = bve.voxel.ColumnAt { x: here.x + by.x, z: here.z + by.z }
+        let is_done = match t.made.lookup(at) { .Some(is_there) => is_there || !t.is_near(at), .None => false }
+        if !is_done && !out.contains(at) { out.push(at) }
+    }
+    out
+}
+/// One of them, with what the game gave as ground.
+pub fn Terrain.column(t: Terrain, at: bve.voxel.ColumnAt) -> bve.voxel.Column {
+    let c = bve.voxel.Column.empty(at, t.reach.lowest, t.reach.highest)
+    c.put(t.map)
+    c
+}
+
+/// Does the work that is due before the next step, on all cores: takes in the columns that were filled, and meshes their chunks
+/// and some that changed. It always comes out the same.
+pub fn Terrain.tend(mut t: Terrain, due: [bve.voxel.ColumnAt], move columns: Vec<bve.voxel.Column>) needs { std.tasks.Tasks } {
+    let layers = t.layers(due, mut columns)
+    let all = std.tasks.par_map_dynamic(layers, 1, |l: Layer| -> Meshed { t.mesh(columns, l) })
+    t.take(due, layers, move all)
+}
+/// A chunk to be meshed, and in which of the new columns it is, if it did not only change.
+@derive(Copy) struct Layer { at: bve.voxel.ChunkAt, column: Option<u64> }
+/// Its faces, and its voxels if they are new and stay.
+struct Meshed { faces: bve.render.Packed, chunk: Option<bve.voxel.Chunk> = .None }
+
+fn Terrain.layers(mut t: Terrain, due: [bve.voxel.ColumnAt], mut columns: [bve.voxel.Column]) -> Vec<Layer> {
+    let out = [Layer { at, column: .None } for at in t.changed(due)]
+    for i in 0..due.len() {
+        // What is at its edge changed too.
+        for z in -1i32..2 { for x in -1i32..2 { for y in t.reach.lowest..t.reach.highest + 1 {
+            let at = bve.voxel.ChunkAt { x: due[i].x + x, y, z: due[i].z + z }
+            if t.changes.has(at) { lay_changes(mut columns[i], at, t.changes.of(at, t.grid)) }
+        } } }
+        for y in t.reach.lowest..t.reach.highest + 1 { out.push(Layer { at: due[i].chunk(y), column: .Some(i) }) }
+    }
+    out
+}
+fn Terrain.mesh(t: Terrain, columns: [bve.voxel.Column], l: Layer) -> Meshed {
+    let .Some(i) = l.column else { return Meshed { faces: bve.render.pack(bve.voxel.mesh(t.grid.padded(l.at), t.palette)) } }
+    let n = (l.at.y - t.reach.lowest).to_u64()
+    Meshed { faces: bve.render.pack(bve.voxel.mesh(columns[i], t.palette, n)), chunk: if t.is_to_stay(l.at.column()) { .Some(columns[i].chunk(n)) } else { .None } }
+}
+fn Terrain.take(mut t: Terrain, due: [bve.voxel.ColumnAt], layers: [Layer], move all: Vec<Meshed>) {
+    let i: u64 = 0
+    for m in move all {
+        let Meshed { faces, chunk } = move m
+        let at = layers[i].at
+        if layers[i].column is .Some(_) && !faces.is_empty() { t.made_in_all += 1 }
+        i += 1
+        if move chunk is .Some(c) {
+            t.grid.place_chunk(at, move c)
+            t.changes.come(at)
+            t.take_wet(at)
+        }
+        t.meshed.insert(at, move faces)
+    }
+    for at in due {
+        t.made.insert(at, t.is_to_stay(at))
+        if t.is_there(at) { t.resume(at) }
+    }
+}
+
+/// Chunks to be meshed again. Those of columns that are made anyway are not among them.
+priv fn Terrain.changed(mut t: Terrain, due: [bve.voxel.ColumnAt]) -> Vec<bve.voxel.ChunkAt> {
+    for at in t.grid.take_dirty() { t.dirty.insert(at) }
+    // All that is there at first at once; later on only a few in each step.
+    let most: u64 = if t.pieces.len() == 0 { std.u64.MAX } else { t.reach.meshes }
+    let out: Vec<bve.voxel.ChunkAt> = []
+    for at in std.mem.replace(mut t.dirty, Set.new()).items_view() {
+        let column = at.column()
+        if !t.grid.has_chunk(at) || !t.is_there(column) || due.any({ d => d == column }) { continue }
+        if !t.is_settled(column) { t.stale.insert(column) } else if out.len() < most { out.push(at) } else { t.dirty.insert(at) }
+    }
+    out
+}
+/// Whether all is there that the faces of its chunks depend on.
+priv fn Terrain.is_settled(t: Terrain, at: bve.voxel.ColumnAt) -> bool {
+    if !t.streams() { return true }
+    for z in at.z - 1..at.z + 2 { for x in at.x - 1..at.x + 2 { if !t.is_there(bve.voxel.ColumnAt { x, z }) { return false } } }
+    true
+}
+
+/// Changes a voxel for good, whether it is there or not.
+fn Terrain.change(mut t: Terrain, c: Cell, voxel: u16, wet: bve.voxel.Wet) {
+    let (at, i) = (bve.voxel.ChunkAt.of(c.x, c.y, c.z), bve.voxel.cell_index(c.x, c.y, c.z))
+    if !t.has_layer(at.y) { return }
+    if t.has_voxels(at.column()) {
+        t.grid.pour(c.x, c.y, c.z, voxel, wet)
+        t.changes.mark(at, i)
+    } else { t.changes.put(at, Run { from: i, count: 1, voxel, wet }) }
+    if t.streams() { t.look_again([c.x - 1, c.z - 1], [c.x + 1, c.z + 1]) }
+}
+/// Has the columns made again of which only the faces are there, from one voxel to another along x and z.
+priv fn Terrain.look_again(mut t: Terrain, from: [i32; 2], to: [i32; 2]) {
+    for z in from[1] >> 5..(to[1] >> 5) + 1 { for x in from[0] >> 5..(to[0] >> 5) + 1 {
+        let at = bve.voxel.ColumnAt { x, z }
+        if t.made.lookup(at) == .Some(false) { t.stale.insert(at) }
+    } }
+}
+/// The same for a whole run.
+fn Terrain.change_run(mut t: Terrain, at: bve.voxel.ChunkAt, r: Run) {
+    if t.has_voxels(at.column()) {
+        for i in r.from..r.from + r.count {
+            let c = cell_of(at, i)
+            t.change(c, r.voxel, r.wet)
+            t.wake(c)
+        }
+        return
+    }
+    if !t.has_layer(at.y) { return }
+    t.changes.put(at, r)
+    t.look_again([at.x * 32 - 1, at.z * 32 - 1], [at.x * 32 + 32, at.z * 32 + 32])
+}
