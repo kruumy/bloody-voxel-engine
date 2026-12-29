@@ -20,3 +20,10 @@ test "the ray finds the line, in a part too that has moved" {
     assert t.cast(math.Vec3.new(5.5, 9.0, 0.5), math.Vec3.NEG_Y, 2.0) is .Some(h) && h.line == 6 && h.part == .Some(0) && (h.far - 6.0).abs() < 0.01
     assert t.whole(4.0).1 == math.Vec3.new(6.0, 5.0, 1.0)
 }
+
+test "another text is found where it is now, and nothing where it was" {
+    let (t, meshes) = (Stage.new(), bve.render.Store.new())
+    for x in ["0", "40"] { t.take("color a FF0000\nbox $x 0 0 2 1 1 a\n", [], Set.new(), mut meshes) }
+    assert t.cast(math.Vec3.new(40.5, 9.0, 0.5), math.Vec3.NEG_Y, 0.0) is .Some(h) && h.cell == [40, 0, 0] && t.cast(math.Vec3.new(0.5, 9.0, 0.5), math.Vec3.NEG_Y, 0.0) is .None
+    assert t.whole(0.0) == (math.Vec3.new(40.0, 0.0, 0.0), math.Vec3.new(42.0, 1.0, 1.0))
+}

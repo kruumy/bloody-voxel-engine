@@ -229,16 +229,50 @@ pub struct Trace {
 pub fn Trace.new() -> Trace { Trace { by: Sculpture.empty(), within: Sculpture.empty() } }
 /// What a text comes to, whatever is wrong with it. A line that cannot be done is left out.
 pub fn trace(text: str, mut palette: Palette, models: [Model], hidden: Set<u64>) -> (Sculpture, Trace) {
-    let s = Sculptor {
-        lines: text.lines(), out: Sculpture.empty(), stamps: Map.new(), noise: noise.Noise { seed: 7 }, is_traced: true, trace: Trace.new(),
-    }
+    let t = Tracer.new()
+    t.trace(text, mut palette, models, hidden)
+}
+
+/// Traces one text again and again as it is edited. It keeps how all was before the line that changed last, for most often the next
+/// change is there or below, and goes on from that.
+pub struct Tracer { priv lines: Vec<str> = [], priv hidden: Set<u64> = Set.new(), priv kept: Option<Kept> = .None }
+pub fn Tracer.new() -> Tracer { Tracer {} }
+/// All as it was before a line, counted from 0.
+priv struct Kept { next: u64, sculptor: Sculptor, palette: Palette }
+
+/// The same as [[trace]], as long as the `models` are those of the time before and `palette` is a new one.
+pub fn Tracer.trace(mut t: Tracer, text: str, mut palette: Palette, models: [Model], hidden: Set<u64>) -> (Sculpture, Trace) {
+    let lines = text.lines()
+    let same: u64 = 0
+    while same < lines.len() && same < t.lines.len() && lines[same] == t.lines[same] && hidden.contains(same + 1) == t.hidden.contains(same + 1) { same += 1 }
+    let cut = whole_until(lines, same)
+    if t.kept is .Some(k) && k.next > cut { t.kept = .None }
+    let (s, from) = if t.kept is .Some(k) {
+        palette = k.palette.clone()
+        (k.sculptor.clone(), k.next)
+    } else { (Sculptor { lines: [], out: Sculpture.empty(), stamps: Map.new(), noise: noise.Noise { seed: 7 }, is_traced: true, trace: Trace.new() }, 0u64) }
+    s.lines = lines.clone()
     s.trace.hidden = hidden.clone()
-    let n = s.lines.len()
-    let failed = try s.run(Span { from: 0, to: n }, Frame {}, models, mut palette)
+    t.lines = lines
+    t.hidden = hidden.clone()
+    let failed = try s.run(Span { from, to: cut }, Frame {}, models, mut palette)
+    if failed is .Ok(_) {
+        if cut > from { t.kept = .Some(Kept { next: cut, sculptor: s.clone(), palette: palette.clone() }) }
+        failed = try s.run(Span { from: cut, to: s.lines.len() }, Frame {}, models, mut palette)
+    }
     let Sculptor { out, trace, .. } = move s
     if failed is .Err(e) { trace.faults.push(e) }
     if out.length == 1 { out.length = (out.last_frame() + 1).to_u32() }
     (out, trace)
+}
+/// The last line up to `end` before which no definition is still open.
+priv fn whole_until(lines: [str], end: u64) -> u64 {
+    let open: Option<u64> = .None
+    for i in 0..end {
+        let words = words_of(lines[i])
+        if open is .None { if !words.is_empty() && words[0] == "define" { open = .Some(i) } } else if words == ["end"] { open = .None }
+    }
+    open ?? end
 }
 
 /// Runs a sculpture. Its colors go to `palette`, where other sculptures can find them. `models` are those that it can name, by
@@ -692,9 +726,8 @@ priv fn Sculptor.put_once(mut s: Sculptor, frame: Frame, how: How, lx: i32, ly: 
     }
     if s.is_traced {
         // Before the voxel itself, for whether it goes there depends on what is there.
-        let grid = s.out.last_grid()
-        let is_there = grid.at(x, y, z) != AIR
-        if !(how is .Fill && is_there || how is .Paint && !is_there) {
+        let goes = match how { .Fill => s.grid().at(x, y, z) == AIR, .Paint => s.grid().at(x, y, z) != AIR, _ => true }
+        if goes {
             s.trace.by.place(.Put, x, y, z, if voxel == AIR { AIR } else { voxel_of(s.outer) })
             s.trace.within.place(.Put, x, y, z, if voxel == AIR { AIR } else { voxel_of(s.line) })
         }
@@ -730,6 +763,29 @@ test "each voxel knows its line, and what is wrong keeps nothing else away" {
     let (s, t) = trace(text, mut p, [], hidden)
     assert t.faults.len() == 1 && t.faults[0].line == 6 && s.grid.at(9, 0, 0) == AIR
     assert t.by.grid.at(5, 0, 0) == 5 && t.within.grid.at(5, 0, 0) == 3 && t.by.grid.at(0, 0, 0) == 7 && t.by.grid.at(1, 0, 0) == 8
+}
+
+test "a text that is edited comes to the same as one that is new" {
+    let first = "color a FF0000\ncolor b 00FF00\ndefine hut\nbox 0 0 0 2 1 1 a\nend\nbox 0 0 0 3 1 3 a|b\nmirror on\nstamp hut 5 0 0\nball 0 4 0 2 2 2 b\npart _p - 0 1 0\nbox 0 0 0 1 1 1 a\nframe 2\nbox 0 0 0 1 2 1 b\nmark x 1 2 3"
+    let edits = [
+        ("ball 0 4 0", "ball 1 4 0"), ("ball 1 4 0", "ball 2 4 0"), ("1 2 1 b", "1 3 1 b"), ("2 1 1 a\nend", "2 2 1 a\nend"), ("end\n", ""), ("2 2 1 a\n", "2 2 1 a\nend\n"),
+        ("color b 00FF00", "color b 0000FF\ncolor c 123456"), ("mirror on", "seed 3"), ("frame 2", "frame 0"), ("frame 0", "loop 8"), ("define hut", "define"), ("define\n", "define hut\n"), ("\nmark x 1 2 3", ""),
+    ]
+    let (t, text) = (Tracer {}, first)
+    for i in 0..edits.len() + 1 {
+        for h in [0u64, 9] {
+            let hidden: Set<u64> = Set.new()
+            if h > 0 { let _ = hidden.insert(h) }
+            let (p, q) = (Palette.new(), Palette.new())
+            let ((a, x), (b, y)) = (t.trace(text, mut p, [], hidden), trace(text, mut q, [], hidden))
+            assert a.to_text(p) == b.to_text(q) && a.length == b.length && a.marks.len() == b.marks.len() && x.faults == y.faults
+            for (one, two) in [(x.by, y.by), (x.within, y.within)] {
+                assert one.grid.boxes() == two.grid.boxes() && one.parts.len() == two.parts.len()
+                for k in 0..one.parts.len() { assert one.parts[k].grid.boxes() == two.parts[k].grid.boxes() && one.parts[k].cels.len() == two.parts[k].cels.len() }
+            }
+        }
+        if i < edits.len() { text = text.replace(edits[i].0, edits[i].1) }
+    }
 }
 
 test "what stamps itself is wrong and ends, and a hidden part still has what moves it" {
