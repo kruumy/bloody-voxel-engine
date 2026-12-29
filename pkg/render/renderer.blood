@@ -44,7 +44,7 @@ const TONED: bgpu_types.TextureFormat = .Rgba8Unorm
 priv const SHADOWS: u64 = 3 + LAMP_PICTURES
 /// Where the way of each is that they are drawn from, and up to the lights, which follow.
 priv const SHADOWS_AT: u64 = 128
-priv const PLAIN_SIZE: u64 = 576 + SHADOWS * 64
+priv const PLAIN_SIZE: u64 = 592 + SHADOWS * 64
 priv const WORLD_SIZE: u64 = PLAIN_SIZE + LIGHTS * 64
 /// How far apart what a pass is told has to be.
 priv const WHICH_STEP: u64 = 256
@@ -372,6 +372,9 @@ priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_l
 /// // Moves what is in the world. Say in `Look.loose` how far the ground goes at most. It should not turn it: sides of the ground that
 /// // look away from the eye or the sun are not drawn.
 /// fn own_place(p: vec3<f32>, is_ground: bool) -> vec3<f32>
+/// // Colors the edges of a voxel, before `own_color`. `uv` is the place on its face, from 0 to 1, `n` the way that the face looks, and
+/// // `wide` how much of the face a pixel covers: what is finer than that flickers.
+/// fn own_edge(color: vec3<f32>, cell: vec3<f32>, uv: vec2<f32>, n: vec3<f32>, wide: f32, is_ground: bool) -> vec3<f32>
 /// // Colors a voxel before light falls on it. `cell` is which one it is, and `at` the very place.
 /// fn own_color(color: vec3<f32>, cell: vec3<f32>, at: vec3<f32>, is_ground: bool) -> vec3<f32>
 /// // The light of the air that way, without anything in it. What is far away fades into it, and the usual sky has it behind all else.
@@ -385,7 +388,8 @@ priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_l
 /// ```
 ///
 /// They can use `w.own`, which is `Look.own`, `w.eye`, which is where the camera is, and in `w` the time, `w.sun.xyz`, and
-/// `hash3(p)`, a number from 0 to 1 that is always the same for the same `p`. For a sky there are `usual_air(way)` and
+/// `hash3(p)`, a number from 0 to 1 that is always the same for the same `p`. For edges there is
+/// `usual_edge`, which takes the same as `own_edge`. For a sky there are `usual_air(way)` and
 /// `usual_sky(way, is_mirrored)`, and the parts of these: `sky_sun(way)`, `sky_moon(way)`, `sky_stars(way)` and `sky_fall(way)`.
 pub fn Renderer.take_shader(mut r: Renderer, d: bgpu.Device, text: str) -> str needs { Gpu } {
     let alone = d.push_error_scope(.Validation)
@@ -587,7 +591,8 @@ priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec
     push_vec(mut out, l.saturation, l.vignette, l.flash, l.rush)
     push_vec(mut out, l.shine, l.glow, l.grain, l.ground_grain)
     push_vec(mut out, l.edge_light, l.edge_dark, l.rim, l.shadow_squares)
-    push_vec(mut out, l.outline_color.x, l.outline_color.y, l.outline_color.z, 0.0)
+    push_vec(mut out, l.ground_edge_light, l.ground_edge_dark, l.edge_width, 0.0)
+    push_vec(mut out, l.outline_color.x, l.outline_color.y, l.outline_color.z, l.outline_width)
     push_vec(mut out, l.wind.x, l.wind.y, l.wind.z, r.quality.lamp_sizes().0.to_f32())
     push_vec(mut out, l.water_dense, l.water_mirror, l.water_foam, 0.0)
     push_vec(mut out, l.bloom_from, l.bloom_full, 0.0, 0.0)
