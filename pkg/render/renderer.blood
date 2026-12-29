@@ -582,10 +582,12 @@ priv fn Renderer.retarget(mut r: Renderer, d: bgpu.Device) needs { Gpu } {
     d.drop(t.light)
     d.drop(t.depth)
     d.drop(t.toned)
-    let (width, height) = r.quality.drawn(r.width, r.height)
+    let (width, height) = r.drawn()
     r.targets = make_targets(d, width, height, r.picture_layout, r.tone_layout, r.water_layout, r.ripples, r.liquids, r.smooth_sampler)
 }
 
+/// How many pixels the world is drawn with, each way.
+pub fn Renderer.drawn(r: Renderer) -> (u32, u32) { r.quality.drawn(r.width, r.height) }
 pub fn Renderer.aspect(r: Renderer) -> f32 { r.width.to_f32() / std.num.max(r.height, 1).to_f32() }
 
 /// The smallest ball around what a camera sees from `near` to `far`: how far away its middle is, and its radius.
@@ -636,7 +638,7 @@ priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec
     push_vec(mut out, l.sky_low.x, l.sky_low.y, l.sky_low.z, l.air)
     push_vec(mut out, l.mist.x, l.mist.y, l.mist.z, l.mist_height)
     push_vec(mut out, l.shadow_reach.x, l.shadow_reach.y, l.shadow_reach.z, 1.0 / r.shadows.width.to_f32())
-    let (width, height) = r.quality.drawn(r.width, r.height)
+    let (width, height) = r.drawn()
     push_vec(mut out, width.to_f32(), height.to_f32(), l.exposure, l.outline)
     push_vec(mut out, l.saturation, l.vignette, l.flash, l.rush)
     push_vec(mut out, l.shine, l.glow, l.grain, l.ground_grain)

@@ -58,7 +58,11 @@ pub fn page(id: str, name: str) -> Row { Row { id: id.clone(), name: name.clone(
 pub fn back(name: str) -> Row { Row { id: "", name: name.clone(), kind: .Back } }
 pub fn slider(id: str, name: str, value: f32, least: f32 = 0.0, most: f32 = 1.0, step: f32 = 0.05, unit: str = "%") -> Row { Row { id: id.clone(), name: name.clone(), kind: .Slider { value, least, most, step, unit: unit.clone() } } }
 pub fn toggle(id: str, name: str, is_on: bool) -> Row { Row { id: id.clone(), name: name.clone(), kind: .Toggle { is_on } } }
-pub fn choice(id: str, name: str, at: u64, move of: Vec<str>) -> Row { Row { id: id.clone(), name: name.clone(), kind: .Choice { at, of: move of } } }
+/// An `at` that is none of them, as from an old file, is the last one.
+pub fn choice(id: str, name: str, at: u64, move of: Vec<str>) -> Row {
+    let known = std.num.min(at, of.len().saturating_sub(1))
+    Row { id: id.clone(), name: name.clone(), kind: .Choice { at: known, of: move of } }
+}
 /// `action` is as in `bve.input.Actions.listen`: also one way of it, such as `-move.x`.
 pub fn control(action: str, name: str, a: bve.input.Actions) -> Row { Row { id: action.clone(), name: name.clone(), kind: .Control { button: if a.is_listening_to(action) { "press one" } else { a.button(action) } } } }
 

@@ -93,3 +93,7 @@ test "a row that asks is only chosen by yes, and no is meant first" {
     assert ui.count() > 30
     assert asks(mut m, mut a, [(4, yes.x), (5, yes.y), (6, 1.0)]) == Said.Chosen("again")
 }
+
+test "a choice that there is not is the last one" {
+    assert choice("x", "X", 7, ["a", "b"]).kind is .Choice { at: 1, .. } && choice("x", "X", 0, ["a", "b"]).kind is .Choice { at: 0, .. }
+}

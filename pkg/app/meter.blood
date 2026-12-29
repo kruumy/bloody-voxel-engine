@@ -30,7 +30,7 @@ fn Tape.take(mut t: Tape, passed: f32) {
     t.worst = "${short((usual * 10000.0).round() / 10.0)} ms, worst ${short((worst * 10000.0).round() / 10.0)}"
 }
 
-fn Tape.show(t: Tape, mut ui: bve.render.Ui, m: Meter, w: f32, h: f32, scale: f32) {
+fn Tape.show(t: Tape, mut ui: bve.render.Ui, m: Meter, w: f32, h: f32, drawn: (u32, u32)) {
     if m is .Off || t.times.is_empty() { return }
     let k = (h / 400.0).max(1.0)
     let (wide, tall): (f32, f32) = if m is .Graph { (KEPT.to_f32() + 12.0, 72.0) } else { (52.0, 16.0) }
@@ -39,7 +39,7 @@ fn Tape.show(t: Tape, mut ui: bve.render.Ui, m: Meter, w: f32, h: f32, scale: f3
     ui.label(x + 6.0 * k, y + 4.0 * k, k, WHITE, t.rate)
     if !(m is .Graph) { return }
     ui.label(x + 6.0 * k, y + 15.0 * k, k, WHITE, t.worst)
-    ui.label(x + 6.0 * k, y + 26.0 * k, k, WHITE, "${(w * scale).round().to_u64()} x ${(h * scale).round().to_u64()}")
+    ui.label(x + 6.0 * k, y + 26.0 * k, k, WHITE, "${drawn.0} x ${drawn.1}")
     let floor = y + (tall - 4.0) * k
     for i in 0..t.times.len() {
         let ms = t.times[if t.times.len() < KEPT { i } else { (t.next + i) % KEPT }] * 1000.0
@@ -57,10 +57,10 @@ test "the meter tells the rate of the last pictures only, and shows no more than
     t.since = 1.0
     t.take(0.01)
     assert t.rate == "100 fps" && t.worst == "10 ms, worst 10" && t.times.len() == KEPT
-    t.show(mut ui, .Off, 1280.0, 720.0, 1.0)
+    t.show(mut ui, .Off, 1280.0, 720.0, (1280, 720))
     assert ui.count() == 0
-    t.show(mut ui, .Rate, 1280.0, 720.0, 1.0)
+    t.show(mut ui, .Rate, 1280.0, 720.0, (1280, 720))
     let few = ui.count()
-    t.show(mut ui, .Graph, 1280.0, 720.0, 1.0)
+    t.show(mut ui, .Graph, 1280.0, 720.0, (1280, 720))
     assert few > 5 && ui.count() > few + KEPT
 }

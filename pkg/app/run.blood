@@ -195,7 +195,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, asked: Option<
         show(mut g, mut tools, mut scene, (late / length).to_f32())
         cost.scene = lap(mut since)
         r.load(device, mut g.engine.meshes)
-        tape.show(mut scene.ui, wishes.meter, scene.width, scene.height, wishes.quality.scale)
+        tape.show(mut scene.ui, wishes.meter, scene.width, scene.height, r.drawn())
 
         if is_dev {
             tools.show(mut g, mut scene, "${(1.0 / pace).round().to_u64()} fps  ${r.shown.seen}/${r.shown.things} things  step $step${left_out(r, g.engine)}")

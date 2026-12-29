@@ -117,7 +117,7 @@ pub struct Scene {
     pub drop_shadow: Option<DropShadow> = .None
     priv things: Vec<Thing> = []
     priv lights: Vec<Light> = []
-    /// Whether [[Scene.new_outline]] gives any: without, what is drawn from then on has none.
+    /// Whether [[Scene.new_outline]] gives any: without, what is drawn from then on in this picture has none.
     pub has_outlines: bool = true
     priv outlines: u32 = 0
 }
@@ -139,6 +139,7 @@ pub fn Scene.new() -> Scene { Scene {} }
 pub fn Scene.clear(mut s: Scene) {
     s.things.clear()
     s.lights.clear()
+    s.has_outlines = true
     s.outlines = 0
     s.ripples = .None
     s.under = .None
@@ -629,4 +630,7 @@ test "nothing gets an outline while a scene has none, and each has its own again
     s.has_outlines = true
     let next = s.new_outline()
     assert next > 0 && next != first
+    s.has_outlines = false
+    s.clear()
+    assert s.new_outline() > 0
 }
