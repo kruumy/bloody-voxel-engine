@@ -26,6 +26,16 @@ namespace bve.render
 pub fn Mesh.count(m: Mesh) -> u32 { m.solid + m.water + m.soft }
 pub fn Mesh.is_empty(m: Mesh) -> bool { m.count() == 0 }
 
+/// How the ground goes on up a thing that stands on it, voxel by voxel, so that it seems to have been there for long.
+@derive(Copy, bve.inspect.Inspect) pub struct Growth {
+    /// What that ground is, from [[Scene.soil]] of the same picture.
+    pub soil: u32 = 0
+    /// Where the ground ends.
+    pub floor: f32 = 0.0
+    /// How far up it goes at most, or 0 for none.
+    pub high: f32 = 0.0
+}
+
 /// How one thing looks.
 @derive(Copy, bve.inspect.Inspect) pub struct Paint {
     /// Goes over its colors, as far as `w` says.
@@ -45,6 +55,7 @@ pub fn Mesh.is_empty(m: Mesh) -> bool { m.count() == 0 }
     pub is_ground: bool = false
     /// Whether it is part of who has the [[DropShadow]], which does not fall on itself.
     pub drops: bool = false
+    pub growth: Growth = Growth {}
 }
 
 @derive(Copy, bve.inspect.Inspect) pub struct Camera {
@@ -117,6 +128,8 @@ pub struct Scene {
     pub drop_shadow: Option<DropShadow> = .None
     priv things: Vec<Thing> = []
     priv lights: Vec<Light> = []
+    /// See [[Scene.soil]].
+    soils: Vec<u32> = []
     /// Whether [[Scene.new_outline]] gives any: without, what is drawn from then on in this picture has none.
     pub has_outlines: bool = true
     priv outlines: u32 = 0
@@ -139,12 +152,21 @@ pub fn Scene.new() -> Scene { Scene {} }
 pub fn Scene.clear(mut s: Scene) {
     s.things.clear()
     s.lights.clear()
+    s.soils.clear()
     s.has_outlines = true
     s.outlines = 0
     s.ripples = .None
     s.under = .None
     s.drop_shadow = .None
     s.ui.clear()
+}
+/// Takes in what the ground is around a thing, for its [[Growth]]: the materials of so many blocks along x from the lowest corner on, row by row
+/// along z, or `.None` where nothing grows from.
+pub fn Scene.soil(mut s: Scene, x: i32, z: i32, wide: u32, blocks: [Option<bve.voxel.Material>]) -> u32 {
+    let from = s.soils.len().to_u32()
+    for n in [x.to_f32().to_bits(), z.to_f32().to_bits(), wide, blocks.len().to_u32() / std.num.max(wide, 1)] { s.soils.push(n) }
+    for b in blocks { s.soils.push(if b is .Some(m) && m.kind.can_grow() { m.color << 8 | m.grows.number() } else { 0 }) }
+    from
 }
 /// The way to what throws the shadows, and its light.
 ///
@@ -357,7 +379,7 @@ priv fn Sight.reaches(v: Sight, middle: math.Vec3, radius: f32) -> bool {
     false
 }
 
-const OBJECT_SIZE: u64 = 96
+const OBJECT_SIZE: u64 = 112
 
 /// The pictures that a scene is drawn into: three for the sun, and then what is solid, liquids and dust.
 const SOLID_PASS: u64 = 3
@@ -485,14 +507,16 @@ fn Scene.radius_of(s: Scene, t: Thing) -> f32 { t.radius + if t.paint.is_ground 
 priv fn Order.push(mut o: Order, thing: Thing, lit: [u32; 4]) {
     let (t, p) = (thing.at, thing.paint)
     let ground: f32 = if p.is_ground { 1.0 } else if p.drops { -1.0 } else { 0.0 }
-    let numbers: [f32; 24] = [
+    let numbers: [f32; 28] = [
         t.x_axis.x, t.y_axis.x, t.z_axis.x, t.translation.x, t.x_axis.y, t.y_axis.y, t.z_axis.y, t.translation.y, t.x_axis.z, t.y_axis.z, t.z_axis.z, t.translation.z,
         p.tint.x, p.tint.y, p.tint.z, p.tint.w, p.glow, p.outline.to_f32(), ground, p.seed,
         f32.from_bits(lit[0]), f32.from_bits(lit[1]), f32.from_bits(lit[2]), f32.from_bits(lit[3]),
+        p.growth.soil.to_f32(), p.growth.floor, p.growth.high, 0.0,
     ]
     let at = o.count * OBJECT_SIZE
     if o.objects.len() < at + OBJECT_SIZE { o.objects.push_bytes(Vec.filled(std.num.max(at, 256 * OBJECT_SIZE), 0u8)) }
     for i in 0..3u64 { std.simd.f32x8.load_slice(numbers, i * 8).store(mut o.objects, at + i * 32) }
+    std.simd.f32x4.load_slice(numbers, 24).store(mut o.objects, at + 96)
     o.count += 1
 }
 

@@ -39,7 +39,7 @@ priv fn Piece.place(p: Piece) -> math.Transform { math.Transform.from_scale_rota
 /// What was there from the first does not have to come.
 priv const ALWAYS: f32 = -1.0e9
 /// What the props of one file look like: the model until they are drawn first, and then its figure.
-priv struct Kind { file: str, model: Option<bve.voxel.Model>, figure: bve.render.Figure = bve.render.Figure.empty() }
+priv struct Kind { file: str, model: Option<bve.voxel.Model>, figure: bve.render.Figure = bve.render.Figure.empty(), bounds: Option<([i32; 3], [i32; 3])> = .None }
 
 @derive(bve.inspect.Inspect) pub struct Terrain {
     pub grid: bve.voxel.Grid
@@ -127,7 +127,7 @@ pub fn Terrain.set_ground(mut t: Terrain, move grid: bve.voxel.Grid, move palett
 fn Terrain.know(mut t: Terrain, props: [bve.voxel.Prop], models: [bve.voxel.Model]) {
     for p in props {
         if t.kinds.any({ k => k.file == p.model }) { continue }
-        for m in models { if m.file == p.model { t.kinds.push(Kind { file: p.model.clone(), model: .Some(m.clone()) }) } }
+        for m in models { if m.file == p.model { t.kinds.push(Kind { file: p.model.clone(), model: .Some(m.clone()), bounds: m.shape.grid.bounds() }) } }
     }
 }
 
@@ -245,14 +245,37 @@ priv fn Terrain.seen_at(t: Terrain, p: bve.voxel.Prop, s: bve.render.Scene, how:
     let (by, look) = how(Arrival { at: middle, part, eye: s.camera.eye })
     .Some((math.Transform.mul(about(middle, by), p.place()), look))
 }
+/// How the ground grows over a prop, which goes by what is under each part of it.
+fn Terrain.growth_on(t: Terrain, p: bve.voxel.Prop, mut s: bve.render.Scene) -> bve.render.Growth {
+    if p.overgrown <= 0.0 { return bve.render.Growth {} }
+    for k in t.kinds {
+        if k.file != p.model || k.bounds is .None { continue }
+        let .Some((low, high)) = k.bounds else { continue }
+        let place = p.place()
+        let (a, b) = (place.transform_point3(math.Vec3.new(low[0].to_f32(), 0.0, low[2].to_f32())), place.transform_point3(math.Vec3.new((high[0] + 1).to_f32(), 0.0, (high[2] + 1).to_f32())))
+        let (x, z, y) = (a.x.min(b.x).floor().to_i32(), a.z.min(b.z).floor().to_i32(), (p.at.y - 0.5).floor().to_i32())
+        let (end, last) = (a.x.max(b.x).ceil().to_i32(), a.z.max(b.z).ceil().to_i32())
+        let blocks: Vec<Option<bve.voxel.Material>> = []
+        for j in z..last { for i in x..end {
+            let voxel = t.at(i, y, j)
+            blocks.push(if voxel == bve.voxel.AIR { .None } else { .Some(t.palette.material(voxel)) })
+        } }
+        return bve.render.Growth { soil: s.soil(x, z, (end - x).to_u32(), blocks), floor: p.at.y, high: p.overgrown }
+    }
+    bve.render.Growth {}
+}
+/// How far from where it stands a prop can still be seen.
+priv const PROP_FAR: f32 = 16.0
 /// Draws the props, those of one mesh that move alike in a row.
 priv fn Terrain.draw_props(mut t: Terrain, mut meshes: bve.render.Store, mut s: bve.render.Scene, how: Arrival -> (math.Transform, bve.render.Paint)) {
     if t.kinds.is_empty() { return }
     // Looked up each time, for a game can change them. Of a large world most are where no ground is.
     let rows: Vec<Row> = []
+    let sight = s.sight()
     for list in 0..t.prop_lists() {
         for p in t.props_in(list) {
-            let .Some(stand) = t.seen_at(p, s, how) else { continue }
+            let .Some((at, look)) = t.seen_at(p, s, how) else { continue }
+            let stand = (at, if sight.sees(p.at, PROP_FAR) { bve.render.Paint { growth: t.growth_on(p, mut s), ..look } } else { look })
             if !rows.any({ r => r.has(p) }) { rows.push(Row { file: p.model.clone(), rate: p.rate, snaps: p.snaps }) }
             for r in mut rows { if r.has(p) { r.stands.push(stand) } }
         }

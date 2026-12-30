@@ -29,7 +29,11 @@ pub struct Part {
     /// What it looks like later, and where it goes by itself, in order.
     pub cels: Vec<Cel> = []
     pub keys: Vec<Key> = []
+    pub lamps: Vec<Lamp> = []
 }
+
+/// A light of a model, in the voxels of the part that it is in.
+@derive(Copy) pub struct Lamp { pub at: math.Vec3, pub color: u32, pub reach: f32 = 80.0, pub power: f32 = 1.0, pub flicker: f32 = 0.0, pub shadows: bool = true }
 
 /// A note at a place, in the voxels of the part that it is in, if any.
 pub struct Mark { pub name: str, pub at: math.Vec3, pub turns: i32, pub values: Map<str, str>, pub part: Option<u64> = .None }
@@ -52,6 +56,8 @@ pub fn Mark.word(m: Mark, key: str, fallback: str) -> str { m.values.lookup_str(
     /// See `Sculpture.rate` and `Sculpture.snaps`.
     pub rate: f32 = RATE
     pub snaps: bool = false
+    /// How far up it the ground has grown, in blocks.
+    pub overgrown: f32 = 0.0
 }
 pub fn Prop.place(p: Prop) -> math.Transform {
     math.Transform.from_scale_rotation_translation(math.Vec3.splat(p.scale), math.Quat.from_rotation_y(p.turns.to_f32() * -std.f32.HALF_PI), p.at)
@@ -61,6 +67,8 @@ pub fn Prop.place(p: Prop) -> math.Transform {
 pub struct Sculpture {
     pub grid: Grid
     pub cels: Vec<Cel> = []
+    /// Those that are in no part.
+    pub lamps: Vec<Lamp> = []
     pub parts: Vec<Part> = []
     /// The part that a text goes on with where it ends, or `.None` if it has begun none.
     pub open: Option<u64> = .None
@@ -175,6 +183,8 @@ priv struct Sculptor {
     lines: Vec<str>
     out: Sculpture
     stamps: Map<str, Stamp>
+    /// By the materials that they come up from.
+    sprouts: Map<u16, Sprouts> = Map.new()
     is_mirrored: bool = false
     noise: noise.Noise
     /// The definitions that are being stamped, each within the one before.
@@ -223,7 +233,12 @@ pub fn trace(text: str, mut palette: Palette, models: [Model], hidden: Set<u64>)
 pub fn survey(text: str, mut palette: Palette, models: [Model]) -> (Sculpture, Trace) {
     let s = Sculptor { lines: text.lines(), out: Sculpture.empty(), stamps: Map.new(), noise: noise.Noise { seed: 7 }, is_traced: true, trace: Trace.new(), is_surveyed: true }
     let n = s.lines.len()
-    let failed = try s.run(Span { from: 0, to: n }, Frame {}, models, mut palette)
+    let failed = try {
+        s.run(Span { from: 0, to: n }, Frame {}, models, mut palette)?
+        // What sprouts is meant to touch what it stands at.
+        s.is_surveyed = false
+        s.sprout(models, mut palette)?
+    }
     let Sculptor { out, trace, .. } = move s
     if failed is .Err(e) { trace.faults.push(e) }
     (out, trace)
@@ -254,7 +269,10 @@ pub fn Tracer.trace(mut t: Tracer, text: str, mut palette: Palette, models: [Mod
     let failed = try s.run(Span { from, to: cut }, Frame {}, models, mut palette)
     if failed is .Ok(_) {
         if cut > from { t.kept = .Some(Kept { next: cut, sculptor: s.clone(), palette: palette.clone() }) }
-        failed = try s.run(Span { from: cut, to: s.lines.len() }, Frame {}, models, mut palette)
+        failed = try {
+            s.run(Span { from: cut, to: s.lines.len() }, Frame {}, models, mut palette)?
+            s.sprout(models, mut palette)?
+        }
     }
     let Sculptor { out, trace, .. } = move s
     if failed is .Err(e) { trace.faults.push(e) }
@@ -285,6 +303,7 @@ pub fn sculpt(text: str, mut palette: Palette, models: [Model] = []) -> Sculptur
     }
     let n = s.lines.len()
     s.run(Span { from: 0, to: n }, Frame {}, models, mut palette)?
+    s.sprout(models, mut palette)?
     let Sculptor { out, .. } = move s
     if out.length == 1 { out.length = (out.last_frame() + 1).to_u32() }
     out
@@ -295,7 +314,7 @@ priv const SETTINGS: [str; 10] = ["color", "seed", "mirror", "part", "frame", "m
 /// Those that begin other voxels.
 priv const BLOCKS: [str; 3] = ["part", "frame", "morph"]
 /// Those that say nothing about the voxels of a frame.
-priv const ASIDES: [str; 6] = ["color", "move", "loop", "snap", "model", "mark"]
+priv const ASIDES: [str; 7] = ["color", "move", "loop", "snap", "model", "mark", "light"]
 
 /// The words of a line, without its comment.
 priv fn words_of(line: str) -> Vec<str> {
@@ -395,12 +414,18 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             let what = w.word("a name")?
             let hex = w.word("a color")?
             let color = try { std.num.parse_u64_radix(hex, 16)?.to_u32() } catch { _ => fail w.fault("`$hex` is not a color such as 5DBB3F") }
-            let m = Material { color }
+            let (m, sprouts): (Material, Vec<str>) = (Material { color }, [])
             while w.has_more() {
-                let wrong = m.learn(w.word("a kind")?)
+                let word = w.word("a kind")?
+                if word.starts_with("sprouts=") {
+                    for x in word.split("=")[1].split("|") { sprouts.push(x.clone()) }
+                    continue
+                }
+                let wrong = m.learn(word)
                 if !wrong.is_empty() { fail w.fault(wrong) }
             }
-            let _ = palette.define(what, m)
+            let n = palette.define(what, m)
+            if sprouts.is_empty() { let _ = s.sprouts.remove(n) } else { s.sprouts.insert(n, Sprouts { names: move sprouts, line: w.line }) }
         }
         "seed" => s.noise = noise.Noise { seed: w.whole("a number")?.to_u32() },
         "mirror" => s.is_mirrored = w.word("on or off")? == "on",
@@ -449,6 +474,31 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             let values = w.values()?
             s.out.marks.push(Mark { name: what, at, turns: frame.turns, values, part: s.out.open })
         }
+        "light" => {
+            let at = frame.point(w.point()?)
+            let color = palette.material(w.materials(palette)?[0]).color
+            let lamp = Lamp { at, color }
+            let values = w.values()?
+            for key in values.keys_view() {
+                let word = values.lookup_str(key) ?? ""
+                if key == "shadows" {
+                    lamp.shadows = word != "off"
+                    continue
+                }
+                let x = (std.num.parse_f64(word) ?? -1.0).to_f32()
+                if !(x >= 0.0) { fail w.fault("`$key` of a light should be a number from 0 on, not `$word`") }
+                match key {
+                    "reach" => lamp.reach = x,
+                    "power" => lamp.power = x,
+                    "flicker" => {
+                        if x > 1.0 { fail w.fault("a light can flicker by 1 at most, which is all of it") }
+                        lamp.flicker = x
+                    }
+                    _ => fail w.fault("a light has no `$key`, only `reach`, `power`, `flicker` and `shadows`"),
+                }
+            }
+            s.shine(lamp)
+        }
         "region" => {
             let r = Region { file: w.word("a file")?, x: w.whole("x")?, z: w.whole("z")?, wide: w.whole("a width")?, deep: w.whole("a depth")? }
             if s.out.open is .Some(_) || !s.stamping.is_empty() { fail w.fault("a region belongs to a world, and not into a part or a definition") }
@@ -461,7 +511,7 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             let file = w.word("a file")?
             let scale = if w.has_more() { w.number("a scale")? } else { 1.0 }
             let values = w.values()?
-            for key in values.keys_view() { if key != "rate" && key != "snap" && key != "solid" { fail w.fault("a model has no `$key`, only `rate`, `snap` and `solid`") } }
+            for key in values.keys_view() { if key != "rate" && key != "snap" && key != "solid" && key != "overgrown" { fail w.fault("a model has no `$key`, only `rate`, `snap`, `solid` and `overgrown`") } }
             if !(scale > 0.0 && scale <= 1.0) { fail w.fault("a scale is more than 0, and 1 at most") }
             let i = index_of(models, file)
             if i == models.len() { fail w.fault("there is no model `$file` that was read before this") }
@@ -469,12 +519,15 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             if !(rate > 0.0) { fail w.fault("a rate is more than 0") }
             let is_solid = values.lookup_str("solid") != .Some("off")
             if !is_solid && scale == 1.0 { fail w.fault("only a model with a scale can have `solid=off`, for without one it is blocks") }
+            let overgrown = if values.lookup_str("overgrown") is .Some(x) { (std.num.parse_f64(x) ?? -1.0).to_f32() } else { 0.0 }
+            if !(overgrown >= 0.0) { fail w.fault("`overgrown` is how many blocks high, and not less than 0") }
+            if overgrown > 0.0 && scale == 1.0 { fail w.fault("only a model with a scale can be `overgrown`, for without one it is blocks") }
             if scale == 1.0 { s.stamps.insert(what, .Blocks(i, models[i].blocks(mut palette))) } else {
                 if models[i].is_all_parts() { fail w.fault(models[i].left_out()) }
                 // Whoever edits it can still point at it.
                 let blocks = if is_solid || s.is_traced { models[i].filled(scale, mut palette) } else { [] }
                 let snaps = if values.lookup_str("snap") is .Some(x) { x == "on" } else { models[i].shape.snaps }
-                s.stamps.insert(what, .Finer(Prop { model: file, at: math.Vec3.ZERO, turns: 0, scale, rate: rate, snaps }, move blocks))
+                s.stamps.insert(what, .Finer(Prop { model: file, at: math.Vec3.ZERO, turns: 0, scale, rate: rate, snaps, overgrown }, move blocks))
             }
         }
         "stamp" => {
@@ -569,11 +622,12 @@ priv fn Sculptor.morph(mut s: Sculptor, w: Words, last: i32, at: i32, frame: Fra
     for i in 0..std.num.min(from.len(), to.len()) { let _ = from[i].toward(to[i], 0.5)? }
     if from.len() != to.len() { fail w.fault("it has ${to.len()} shapes, but the frame that it comes from has ${from.len()}") }
     let (is_mirrored, noise, line, outer) = (s.is_mirrored, s.noise, s.line, s.outer)
-    let (marks, props) = (s.out.marks.len(), s.out.props.len())
+    let (marks, props, lamps) = (s.out.marks.len(), s.out.props.len(), s.lamps())
     // The frame itself begins as this one did. What belongs to no frame is there once, and not for each on the way.
     defer {
         s.out.marks.truncate(marks)
         s.out.props.truncate(props)
+        if s.out.open is .Some(i) { s.out.parts[i].lamps.truncate(lamps) } else { s.out.lamps.truncate(lamps) }
         s.is_mirrored = is_mirrored
         s.noise = noise
         s.line = line
@@ -627,6 +681,7 @@ priv fn Sculptor.stamp(mut s: Sculptor, name: str, frame: Frame, w: Words, model
             if voxels.is_empty() && models[i].is_all_parts() { fail w.fault(models[i].left_out()) }
             for (p, voxel) in voxels { s.put(frame, .Put, p[0], p[1], p[2], [voxel]) }
             s.mark(models[i], frame, math.Vec3.ZERO, 1.0)
+            for l in models[i].shape.lamps { s.shine(Lamp { at: frame.point(l.at), ..l }) }
         }
         .Finer(prop, voxels) => {
             if frame.flip || s.is_mirrored || s.out.open is .Some(_) { fail w.fault(too_fine(name)) }
@@ -638,6 +693,108 @@ priv fn Sculptor.stamp(mut s: Sculptor, name: str, frame: Frame, w: Words, model
         }
     }
 }
+/// What comes up from a material, and the line that says so.
+priv struct Sprouts { names: Vec<str>, line: u64 }
+/// Where a model stands on the ground, seen from above.
+priv struct Feet { x: i32, z: i32, wide: i32, deep: i32, cells: Vec<bool> }
+/// How high up from the ground is still a foot, in blocks, and how far apart sprouts are.
+priv const FOOT: f32 = 0.3
+priv const APART: f32 = 0.75
+priv const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+priv fn Feet.of(g: Grid, scale: f32) -> Feet {
+    let .Some((low, high)) = g.bounds() else { return Feet { x: 0, z: 0, wide: 0, deep: 0, cells: [] } }
+    let (x, z, wide, deep, top) = (low[0], low[2], high[0] - low[0] + 1, high[2] - low[2] + 1, (FOOT / scale).ceil().to_i32())
+    let cells: Vec<bool> = Vec.filled((wide * deep).to_u64(), false)
+    g.each() { p, _ => if p[1] >= 0 && p[1] < top { cells[((p[2] - z) * wide + p[0] - x).to_u64()] = true } }
+    Feet { x, z, wide, deep, cells }
+}
+priv fn Feet.has(f: Feet, x: i32, z: i32) -> bool {
+    let (i, j) = (x - f.x, z - f.z)
+    i >= 0 && j >= 0 && i < f.wide && j < f.deep && f.cells[(j * f.wide + i).to_u64()]
+}
+/// Whether a place is within it, as inside of a well or a tent.
+priv fn Feet.surrounds(f: Feet, x: i32, z: i32) -> bool {
+    let sides: u32 = 0
+    for (dx, dz) in SIDES { for k in 0..std.num.max(f.wide, f.deep) { if f.has(x + dx * k, z + dz * k) {
+        sides += 1
+        break
+    } } }
+    sides > 2
+}
+/// Whether a prop with these feet stands at a place of the world.
+priv fn Feet.are_at(f: Feet, p: Prop, at: math.Vec3) -> bool {
+    if (at.y - p.at.y).abs() > 0.9 { return false }
+    let (x, z) = turned(-p.turns, (at.x - p.at.x) / p.scale, (at.z - p.at.z) / p.scale)
+    f.has(floor_of(x), floor_of(z))
+}
+
+/// Has the ground sprout around the models that are overgrown, once all is there.
+priv fn Sculptor.sprout(mut s: Sculptor, models: [Model], mut palette: Palette) fails { SculptError } {
+    let count = s.out.props.len()
+    if s.sprouts.is_empty() || !s.out.props.any({ p => p.overgrown > 0.0 }) { return }
+    let kinds: Vec<(str, f32, Feet)> = []
+    let which: Vec<u64> = []
+    for p in s.out.props {
+        let k: u64 = 0
+        while k < kinds.len() && (kinds[k].0 != p.model || kinds[k].1 != p.scale) { k += 1 }
+        if k == kinds.len() { kinds.push((p.model.clone(), p.scale, Feet.of(models[index_of(models, p.model)].shape.grid, p.scale))) }
+        which.push(k)
+    }
+    let (open, is_mirrored) = (s.out.open, s.is_mirrored)
+    s.out.open = .None
+    s.is_mirrored = false
+    defer {
+        s.out.open = open
+        s.is_mirrored = is_mirrored
+    }
+    for i in 0..count {
+        let p = s.out.props[i].clone()
+        if p.overgrown <= 0.0 { continue }
+        let f = kinds[which[i]].2.clone()
+        let edge: Vec<(i32, i32, i32, i32)> = []
+        for z in f.z..f.z + f.deep { for x in f.x..f.x + f.wide {
+            if f.has(x, z) { for (dx, dz) in SIDES { if !f.has(x + dx, z + dz) { edge.push((x, z, dx, dz)) } } }
+        } }
+        // Not one after the other along the edge, or they would stand in a row.
+        let (salt, spots) = ((p.at.x * 31.0 + p.at.y * 7.0 + p.at.z * 131.0).to_bits(), Vec.new<math.Vec3>())
+        for n in 0..edge.len().to_u32() {
+            let (x, z, dx, dz) = edge[((n.to_u64() + 1) * 7919) % edge.len()]
+            let far = (0.1 + 0.25 * chance(n, salt)) / p.scale
+            let (lx, lz) = (x.to_f32() + 0.5 + dx.to_f32() * far, z.to_f32() + 0.5 + dz.to_f32() * far)
+            let (wx, wz) = turned(p.turns, lx * p.scale, lz * p.scale)
+            let at = p.at.add(math.Vec3.new(wx, 0.0, wz))
+            if spots.any({ q => q.distance_sq(at) < APART * APART }) || f.surrounds(floor_of(lx), floor_of(lz)) { continue }
+            spots.push(at)
+            if chance(n, salt ^ 1) >= p.overgrown { continue }
+            let (bx, by, bz) = (floor_of(at.x), floor_of(at.y + 0.5), floor_of(at.z))
+            let .Some(from) = s.sprouts.lookup(s.out.grid.at(bx, by - 1, bz)) else { continue }
+            if palette.is_shown(s.out.grid.at(bx, by, bz)) { continue }
+            let is_free = true
+            for j in 0..count { if s.out.props[j].at.distance_sq(at) < 400.0 && kinds[which[j]].2.are_at(s.out.props[j], at) { is_free = false } }
+            let name = from.names[std.num.min((chance(n, salt ^ 2) * from.names.len().to_f32()).to_u64(), from.names.len() - 1)].clone()
+            if !is_free || name == "-" { continue }
+            s.line = from.line
+            s.outer = from.line
+            let (marks, props) = (s.out.marks.len(), s.out.props.len())
+            let (frame, w) = (Frame { x: bx, y: by, z: bz, turns: (chance(n, salt ^ 3) * 4.0).to_i32() & 3 }, Words { words: [], line: from.line })
+            match s.stamps.lookup_str(name) {
+                .Some(.Blocks(_, _)) => fail w.fault("`$name` cannot sprout, for it is made of blocks: give it a scale"),
+                // Bodies go through what sprouts.
+                .Some(.Finer(prop, _)) => s.stamps.insert(name.clone(), .Finer(prop, [])),
+                _ => (),
+            }
+            s.stamp(name, frame, w, models, mut palette)?
+            // It stands between the blocks.
+            let off = math.Vec3.new(at.x - bx.to_f32() - 0.5, 0.0, at.z - bz.to_f32() - 0.5)
+            for j in marks..s.out.marks.len() { s.out.marks[j].at = s.out.marks[j].at.add(off) }
+            for j in props..s.out.props.len() { s.out.props[j].at = s.out.props[j].at.add(off) }
+        }
+    }
+}
+
+/// Puts a light into the open part.
+priv fn Sculptor.shine(mut s: Sculptor, l: Lamp) { if s.out.open is .Some(i) { s.out.parts[i].lamps.push(l) } else { s.out.lamps.push(l) } }
+priv fn Sculptor.lamps(s: Sculptor) -> u64 { if s.out.open is .Some(i) { s.out.parts[i].lamps.len() } else { s.out.lamps.len() } }
 /// Leaves the marks of a model that is stamped with its origin there.
 priv fn Sculptor.mark(mut s: Sculptor, m: Model, frame: Frame, origin: math.Vec3, scale: f32) {
     for x in m.shape.marks {
@@ -671,9 +828,10 @@ priv fn Sculptor.become(mut s: Sculptor, name: str, w: Words, models: [Model], m
     let m = models[model]
     let on = s.out.parts.len() - 1
     s.take(m.shape.grid, m.shape.cels, m.palette, mut palette)
+    for l in m.shape.lamps { s.shine(l) }
     for x in m.shape.parts {
         let parent = if x.parent is .Some(p) { on + 1 + p } else { on }
-        s.begin_part(Part { name: name_within(s.out.parts[on].name, x.name), parent: .Some(parent), joint: x.joint, keys: x.keys.clone(), grid: Grid.new() })
+        s.begin_part(Part { name: name_within(s.out.parts[on].name, x.name), parent: .Some(parent), joint: x.joint, keys: x.keys.clone(), lamps: x.lamps.clone(), grid: Grid.new() })
         s.take(x.grid, x.cels, m.palette, mut palette)
     }
     s.go_on(.Some(on))

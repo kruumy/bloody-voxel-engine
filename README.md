@@ -200,7 +200,8 @@ blood build bve.editor.main -o sculpt --release
 An agent cannot see at a glance what it has put into a world, so it asks:
 
 ```sh
-./sculpt check data/island.sculpt out.png       # what clips, is sunk into the ground or hangs in the air
+./sculpt check data/island.sculpt out.png       # what clips, is sunk into the ground, hangs in the air or sticks out over an edge
+./sculpt seed data/island.sculpt 615            # another seed for a `strew` of which something does not fit
 ./sculpt at data/island.sculpt 104 -102         # what is at a place, from the top, and which lines made it
 ./sculpt map data/island.sculpt 90 -112 40 24   # how high the ground is there, and where there is room
 ./sculpt picture data/island.sculpt out.png near=104,16,-102 lines=613
@@ -211,12 +212,12 @@ An agent cannot see at a glance what it has put into a world, so it asks:
 ```text
 clips: `stamp drum 116 15 -108` data/island.sculpt:1511 (changed)
     into `stamp lantern 116 15 -108` data/island.sculpt:605
-    16% of the smaller, from 115 15 -109 to 117 15 -107; 4 -x it would be free
+    16% of the smaller, from 115 15 -109 to 117 15 -107; 4 -x it would fit
 ```
 
 It lists only what is new: git knows how the world and its models were before the branch left the main one, or at `since=REV`. `all` lists
 the rest too. Roots and foundations below the origin of what is stamped are no fault, nor are leaves in leaves. What is meant to be so says it in a comment, on
-its line or on that of its `define` or `model`: `// may clip`, `// may sink` or `// may float`.
+its line or on that of its `define` or `model`: `// may clip`, `// may sink`, `// may float` or `// may jut`.
 
 ### Models in a world
 
@@ -228,7 +229,10 @@ stamp lamp 15 1 6
 strew lamp 8 0 0 40 40 3 grass
 ```
 
-The engine draws it and has bodies stop at the blocks that it fills, or go through it with `solid=off` after the scale. Its
+The engine draws it and has bodies stop at the blocks that it fills, or go through it with `solid=off` after the scale. With
+`overgrown=0.8` it does not seem put on top: the ground goes on up its sides, each block in its own color, and sprouts around its feet. How is up to
+each material: `color grass 78A846 grows=patches sprouts=tuft|tuft|flower`, `color sand D9C79A grows=drift sprouts=pebble|-|-`. What sprouts is anything
+that can be stamped: a finer model, or a definition with a mark that the game draws something at. Its
 parts are left to the game, which moves and draws them with a `bve.motion.Rig`: the flame of a lantern, for one. It takes them
 by name with `Rig.part` when it loads the model, so that `./dev check` finds one that is missing. The file has to be in
 `Setup.models`: the engine reads those first, and the game hands its `Engine.models` to `bve.voxel.sculpt` and to
@@ -271,6 +275,10 @@ A part whose name begins with `_` moves by itself wherever the model is drawn, a
 `Rig.bends` tells where the model has it go, to use as it is or to add to. `Part.draw` can also be told which frame to show, such as
 that with the eyes shut.
 
+### Models that shine
+
+`light 0 9 0 fire reach=130 power=1.5 flicker=0.15` in a model lights what is around it, wherever it stands. In a part it goes along with that.
+
 ### Models from MagicaVoxel
 
 A `.vox` can be used wherever a model can, with its animations. `./dev sculpt IN.vox OUT.sculpt` makes a `.sculpt` of one, to go on
@@ -307,7 +315,8 @@ And its worlds and models, with the program of [the editor](#the-editor):
 ```sh
 ./sculpt FILE.sculpt                  # edits it in a window
 ./sculpt picture FILE.sculpt OUT.png  # shows it without a window
-./sculpt check WORLD.sculpt           # finds what clips, is sunk or floats, and is new: see "Asking about a world"
+./sculpt check WORLD.sculpt           # finds what clips, is sunk, floats or juts out, and is new: see "Asking about a world"
+./sculpt seed WORLD.sculpt LINE       # finds a seed with which all that a line strews fits
 ./sculpt at WORLD.sculpt X Z          # what is at a place, and which lines made it
 ./sculpt map WORLD.sculpt X Z W D     # how high the ground is, and where there is room
 ./sculpt help                         # everything else, and all that a `.sculpt` can say: tell your agent to begin here

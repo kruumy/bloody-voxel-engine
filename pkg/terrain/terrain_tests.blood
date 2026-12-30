@@ -269,6 +269,22 @@ test "props are drawn where they stand, until there is other ground" {
     assert scene.count() == 0
 }
 
+test "each block of the ground grows over what is above it, and nothing where there is none" {
+    let model = bve.voxel.Model { file: "post.vox", shape: bve.voxel.Sculpture { grid: bve.voxel.Grid.new() }, palette: bve.voxel.Palette.new() }
+    let red = model.palette.define("red", bve.voxel.Material { color: 0xFF0000 })
+    // From the first block to the fourth.
+    for x in 0i32..6 { model.shape.grid.set(x, 0, 0, red) }
+    let models: Vec<bve.voxel.Model> = [move model]
+    let (t, palette) = (Terrain.new(), bve.voxel.Palette.new())
+    let s = bve.voxel.sculpt("color grass 78A846 grows=patches\ncolor sand D9C79A grows=drift\ncolor pond 3E9FDB water\nmodel post post.vox 0.5 overgrown=0.8\nbox 0 1 0  1 1 1 grass\nbox 1 1 0  1 1 1 sand\nbox 2 1 0  1 1 1 pond\nstamp post 0 2 0", mut palette, models)?
+    t.set_ground(s.grid.clone(), move palette, s.props.clone(), models)
+    let scene = bve.render.Scene.new()
+    let g = t.growth_on(t.props[0], mut scene)
+    assert g.floor == 2.0 && g.high == 0.8 && g.soil == 0
+    assert scene.soils == [0u32, 0, 4, 1, 0x78A84602, 0xD9C79A03, 0, 0]
+    assert t.growth_on(t.props[0], mut scene).soil == 8
+}
+
 test "a heave lifts the ground where it is, step by step, and nothing in its middle or behind a wall" {
     let t = Terrain.new()
     let _ = t.palette.define("stone", bve.voxel.Material { color: 0x808080 })

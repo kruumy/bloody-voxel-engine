@@ -24,6 +24,12 @@ test "what floats is told once for each name" {
     let all = cases_of(s, s.misfits(Set.new()))
     assert all.len() == 2 && all.any({ c => c.more == 1 && c.lines.len() == 1 })
 }
+test "a line that strews is given a seed with which all of it fits" {
+    let text = "color stone 808080\nbox 0 -1 0 20 1 20 stone\ndefine hut\nbox 0 0 0 4 3 4 stone\nend\nstamp hut 8 0 8\nstrew hut 1 10 10 8 8 0\n"
+    let seed = next_seed(text, 7, { t => world(t) })? ?? 0
+    assert seed > 0 && world(text.replace("8 8 0", "8 8 $seed")).count(7).0 == 0
+    assert (try next_seed(text, 6, { t => world(t) })) is .Err(_) && (try next_seed(text, 70, { t => world(t) })) is .Err(_)
+}
 test "a column tells its lines from the top, and a map how high and whose" {
     let s = world(WORLD)
     let runs = s.column(5, 5)
@@ -41,4 +47,7 @@ test "of a region only what is in it counts" {
     let s = world("${WORLD}stamp hut 12 5 12\nstamp hut 30 9 12\nstamp hut 60 5 12\n")
     let all = s.misfits(Set.new())
     assert all.len() == 4 && all.filter({ m => is_in(r, m) }).len() == 2
+    // The other half can have its ground outside of the file.
+    let half = world("${WORLD}box 28 -1 0 4 1 4 stone\nstamp hut 30 0 0\n")
+    assert half.misfits(Set.new()).any({ m => m.wrong is .Juts }) && !half.misfits(Set.new()).any({ m => m.wrong is .Juts && is_in(r, m) })
 }

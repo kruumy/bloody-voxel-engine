@@ -8,7 +8,7 @@
 - Use plain `blood build ENTRY`: no wrappers, link scripts or custom layouts. Ask before going beyond Blood's defaults.
 - Tools have their GUI from `pkg/gui`: the inspector and the editor of `.sculpt` files, `pkg/editor`.
 - `sculpt picture FILE OUT.png` shows a model without a window. `sculpt help` lists all that the program and a `.sculpt` can do: read it before you write one.
-- After each change to a world run `sculpt check FILE OUT.png`: it finds what you have put there that clips, is sunk or floats. Before you place something,
+- After each change to a world run `sculpt check FILE OUT.png`: it finds what you have put there that clips, is sunk, floats or juts out over an edge. Before you place something,
   `sculpt at` and `sculpt map` tell how high the ground is and where there is room.
 - The F9 inspector changes memory only. Never have it save edits to files, and never watch files: only its `reload` button reads them again. The editor is another program, which does both.
 

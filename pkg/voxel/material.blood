@@ -28,10 +28,30 @@ pub fn Kind.words() -> Vec<str> {
     for (name, _) in KINDS { all.push(name.clone()) }
     all
 }
+/// Whether it can go on up what stands on it: see [[Grows]].
+pub fn Kind.can_grow(k: Kind) -> bool { k is .Solid | .Leaf }
 pub fn Kind.word(k: Kind) -> str {
     for (name, own) in KINDS { if own == k { return name.clone() } }
     ""
 }
+
+/// How ground goes on up the things that stand on it, where these are `overgrown`.
+@derive(Copy, Eq) pub enum Grows {
+    /// As dust: single voxels, fewer the higher they are.
+    Dust,
+    /// In patches, as grass and moss do.
+    Patches,
+    /// As a drift with an even edge, like sand and snow.
+    Drift,
+    Nothing,
+}
+priv const GROWS: [(str, Grows); 4] = [("nothing", .Nothing), ("dust", .Dust), ("patches", .Patches), ("drift", .Drift)]
+/// What the shaders know it as.
+pub fn Grows.number(g: Grows) -> u32 {
+    for i in 0..GROWS.len() { if GROWS[i].1 == g { return i.to_u32() } }
+    0
+}
+priv fn Grows.word(g: Grows) -> str { GROWS[g.number().to_u64()].0.clone() }
 
 /// How one liquid differs from another. As it is here it is water. Most are so many times what is usual, which for `dense`,
 /// `mirror` and `foam` the look of the world says.
@@ -78,6 +98,8 @@ pub fn Liquid.next(l: Liquid, run: u32) -> u32 {
     /// `0xRRGGBB`, in sRGB.
     pub color: u32
     pub kind: Kind = .Solid
+    /// Only matters if it is solid or a leaf.
+    pub grows: Grows = .Dust
     /// Only matters if it is one.
     pub liquid: Liquid = Liquid {}
 }
@@ -85,7 +107,10 @@ pub fn Liquid.next(l: Liquid, run: u32) -> u32 {
 /// What a file says about it besides its color, such as `water dense=6 glow=2`, or nothing if it is solid.
 pub fn Material.words(m: Material) -> str {
     let out = m.kind.word()
-    if !(m.kind is .Water) { return out }
+    if !(m.kind is .Water) {
+        if m.grows != .Dust && m.kind.can_grow() { out.push("${if out.is_empty() { "" } else { " " }}grows=${m.grows.word()}") }
+        return out
+    }
     let usual = Liquid {}
     for i in 0..NUMBERS.len() { if m.liquid.number(i) != usual.number(i) { out.push(" ${NUMBERS[i]}=${plain(m.liquid.number(i))}") } }
     if m.liquid.foam_color != usual.foam_color { out.push(" foam_color=${hex_of(m.liquid.foam_color)}") }
@@ -101,6 +126,15 @@ pub fn Material.learn(mut m: Material, word: str) -> str {
         return ""
     }
     let (key, value) = (word[..at].clone(), word[at + 1..].clone())
+    if key == "grows" {
+        if !m.kind.can_grow() { return "only what is solid or a leaf `grows`" }
+        for (name, g) in GROWS {
+            if name != value { continue }
+            m.grows = g
+            return ""
+        }
+        return "`grows` is one of ${std.text.join([name.clone() for (name, _) in GROWS], ", ")}, and not `$value`"
+    }
     if !(m.kind is .Water) { return "only `water` has a `$key`" }
     if key == "foam_color" {
         m.liquid.foam_color = if value.len() == 6 { (std.num.parse_u64_radix(value, 16) ?? return "`$value` is not a color such as 5DBB3F").to_u32() } else { return "`$value` is not a color such as 5DBB3F" }
@@ -131,6 +165,18 @@ test "a liquid is written as it is read, and says what is wrong with it" {
     for x in ["lava", "reach=8", "reach=1.5", "dense=-1", "dense=much", "thick=2", "foam_color=red", "own=nan", "own=inf", "own=1e20", "reach=nan"] { assert m.learn(x) != "" }
     let stone = Material { color: 1 }
     assert stone.learn("dense=2") != ""
+}
+
+test "ground says how it grows, and is written as it is read" {
+    let (m, leaf) = (Material { color: 1 }, Material { color: 1, kind: .Leaf })
+    assert m.learn("grows=patches") == "" && m.words() == "grows=patches" && m.grows.number() == 2
+    // A kind that does not grow leaves it out.
+    assert m.learn("glow") == "" && m.words() == "glow" && m.learn("solid") != ""
+    m.kind = .Solid
+    assert leaf.learn("grows=drift") == "" && leaf.words() == "leaf grows=drift"
+    assert m.learn("grows=dust") == "" && m.words() == ""
+    let water = Material { color: 1, kind: .Water }
+    assert m.learn("grows=wild") != "" && water.learn("grows=drift") != ""
 }
 
 test "a liquid goes as far as it can reach, and always sinks" {

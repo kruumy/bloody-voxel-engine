@@ -173,6 +173,7 @@ priv const WIDEST: u32 = 8192
 pub struct Renderer {
     priv faces: Grown
     priv objects: Grown
+    priv soils: Grown
     /// `.None` if the device lacks what they take: then each face has six vertices of its own.
     priv corners: Option<bgpu.Buffer>
     /// The draws of all passes, one after another, or `.None` if the device takes them one by one only.
@@ -256,11 +257,13 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
     let (writes, uniforms) = (bgpu_types.BufferUsages.COPY_DST, bgpu_types.BufferUsages.UNIFORM)
     let faces = new_grown(d, "faces", FIRST_FACES.to_u64() * 8)
     let objects = new_grown(d, "objects", 4096 * OBJECT_SIZE)
+    let soils = new_grown(d, "soils", 16384)
     let world = d.create_buffer(label: "world", size: WORLD_SIZE, usage: uniforms | writes)
     let world_layout = d.create_bind_group_layout(label: "world", entries: [
         .{ binding: 0, visibility: vertex | fragment, ty: uniform(WORLD_SIZE) },
         .{ binding: 1, visibility: vertex, ty: storage() },
         .{ binding: 2, visibility: vertex | fragment, ty: storage() },
+        .{ binding: 3, visibility: fragment, ty: storage() },
     ])
 
     let which_layout = d.create_bind_group_layout(label: "which shadow", entries: [.{ binding: 0, visibility: vertex, ty: uniform(16, true) }])
@@ -316,8 +319,8 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
     let last_code = "$COVER$SMOOTH"
     let (drawn_width, drawn_height) = quality.drawn(width, height)
     Renderer {
-        faces, objects, corners: if has_corners(d) { .Some(new_corners(d)) } else { .None },
-        draws: if has_corners(d) && d.features().contains(bgpu_types.Features.INDIRECT_FIRST_INSTANCE) { .Some(new_grown(d, "draws", 4096 * DRAW_SIZE, bgpu_types.BufferUsages.INDIRECT)) } else { .None }, world, marks, marks_size, dots, sides, world_layout, world_group: world_group(d, world_layout, world, faces, objects),
+        faces, objects, soils, corners: if has_corners(d) { .Some(new_corners(d)) } else { .None },
+        draws: if has_corners(d) && d.features().contains(bgpu_types.Features.INDIRECT_FIRST_INSTANCE) { .Some(new_grown(d, "draws", 4096 * DRAW_SIZE, bgpu_types.BufferUsages.INDIRECT)) } else { .None }, world, marks, marks_size, dots, sides, world_layout, world_group: world_group(d, world_layout, world, faces, objects, soils),
         which_layout, which: which_group(d, which_layout), shadow_layout, shadow_group: shadow_group(d, shadow_layout, shadows, lamps, shadow_sampler), shadow_sampler, shadows: move shadows, lamps: move lamps, flat_layout, flat_group: flat_group(d, flat_layout, marks, marks_size, sides, dots), picture_layout, tone_layout, water_layout, ripples, liquids, smooth_sampler,
         flat_pipeline, behind_pipeline, worldly: make_worldly(d, world_layout, which_layout, shadow_layout, water_layout, tone_layout, ""),
         bright_pipeline: cover(d, "bright", "$COMMON$COVER$BRIGHT", "fs", [.Some(world_layout), .Some(picture_layout)], LIGHT, .None),
@@ -509,11 +512,12 @@ priv fn shadow_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, sun: Shadows,
     ])
 }
 
-priv fn world_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, world: bgpu.Buffer, faces: Grown, objects: Grown) -> bgpu.BindGroup needs { Gpu } {
+priv fn world_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, world: bgpu.Buffer, faces: Grown, objects: Grown, soils: Grown) -> bgpu.BindGroup needs { Gpu } {
     d.create_bind_group(label: "world", layout: layout, entries: [
         .{ binding: 0, resource: world.as_entire_binding() },
         .{ binding: 1, resource: faces.buffer.as_entire_binding() },
         .{ binding: 2, resource: objects.buffer.as_entire_binding() },
+        .{ binding: 3, resource: soils.buffer.as_entire_binding() },
     ])
 }
 priv fn flat_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, marks: Grown, size: bgpu.Buffer, sides: bgpu.Buffer, dots: Grown) -> bgpu.BindGroup needs { Gpu } {
@@ -706,7 +710,7 @@ priv fn Renderer.load_liquids(mut r: Renderer, d: bgpu.Device, all: [bve.voxel.M
 
 priv fn Renderer.regroup(mut r: Renderer, d: bgpu.Device) needs { Gpu } {
     d.drop(r.world_group)
-    r.world_group = world_group(d, r.world_layout, r.world, r.faces, r.objects)
+    r.world_group = world_group(d, r.world_layout, r.world, r.faces, r.objects, r.soils)
 }
 
 /// Draws a scene on `to`, which has the size and the format that the renderer was told.
@@ -719,7 +723,10 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
     d.write_buffer(r.world, 0, r.world_bytes(s, suns))
     if s.ripples is .Some(p) { d.write_buffer(r.ripples, 0, p.high) }
     let size = r.order.count * OBJECT_SIZE
-    if r.objects.fit(d, size, false) { r.regroup(d) }
+    let soils = std.num.min(s.soils.len(), MOST / 4)
+    let is_other_ground = r.soils.fit(d, soils * 4, false)
+    if r.objects.fit(d, size, false) || is_other_ground { r.regroup(d) }
+    if soils > 0 { d.write_buffer(r.soils.buffer, 0, bgpu.bytes_of(s.soils[0..soils])) }
     if r.order.count > 0 { d.write_buffer(r.objects.buffer, 0, r.order.objects[0..size]) }
     if r.draws is .Some(was) {
         r.told.clear()

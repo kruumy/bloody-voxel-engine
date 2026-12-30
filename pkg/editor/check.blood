@@ -11,7 +11,7 @@ fn Survey.of(text: str, move shelf: Shelf) -> Survey {
 /// What does not fit. `changed` are the lines that somebody works on.
 fn Survey.misfits(s: Survey, changed: Set<u64>) -> Vec<bve.voxel.Misfit> { s.trace.misfits(s.palette, s.shelf.models.all, s.text, changed) }
 /// Whether a world has what is wrong in the file of a region: not outside of it, and what crosses its edge can stand on other ground.
-fn is_in(r: bve.voxel.Region, m: bve.voxel.Misfit) -> bool { if m.wrong is .Floats { r.holds(m.low, m.high) } else { r.meets(m.low, m.high) } }
+fn is_in(r: bve.voxel.Region, m: bve.voxel.Misfit) -> bool { if m.wrong is .Floats | .Juts { r.holds(m.low, m.high) } else { r.meets(m.low, m.high) } }
 /// A line without its comment.
 fn Survey.line(s: Survey, n: u64) -> str { if n == 0 || n > s.lines.len() { "" } else { std.text.join(Line.of(s.lines[n - 1]).words_all(), " ") } }
 priv fn place_of(p: [i32; 3]) -> str { "${p[0]} ${p[1]} ${p[2]}" }
@@ -61,8 +61,9 @@ fn cases_of(s: Survey, all: [bve.voxel.Misfit]) -> Vec<Case> {
     out
 }
 priv fn way_text(w: [i32; 3]) -> str {
-    for (i, less, more) in [(0u64, "-x", "+x"), (1, "down", "up"), (2, "-z", "+z")] { if w[i] != 0 { return "${w[i].abs()} ${if w[i] < 0 { less } else { more }}" } }
-    "nowhere"
+    let out: Vec<str> = []
+    for (i, less, more) in [(0u64, "-x", "+x"), (2, "-z", "+z"), (1, "down", "up")] { if w[i] != 0 { out.push("${w[i].abs()} ${if w[i] < 0 { less } else { more }}") } }
+    std.text.join(out, " and ")
 }
 priv fn middle_of(m: bve.voxel.Misfit) -> math.Vec3 { math.Vec3.new((m.low[0] + m.high[0] + 1).to_f32() * 0.5, (m.low[1] + m.high[1] + 1).to_f32() * 0.5, (m.low[2] + m.high[2] + 1).to_f32() * 0.5) }
 /// So much around it that one sees where it is.
@@ -75,24 +76,32 @@ fn Survey.tell(s: Survey, path: str, c: Case, changed: Set<u64>) -> str {
     let m = c.misfit
     let own = s.trace.things[m.thing].line
     let out = "${m.wrong.word()}: ${s.name(m.thing)} $path:$own${mark(changed, own)}\n"
-    if !(m.wrong is .Floats) {
+    if m.wrong is .Juts { out.push("    over an edge with ${(m.share * 100.0).round().to_i32()}% of what it stands on, ") } else if !(m.wrong is .Floats) {
         let (what, line) = if m.other is .Some(o) { (s.name(o), s.trace.things[o].line) } else { ("`${s.line(m.ground)}`", m.ground) }
         out.push("    into $what $path:$line${mark(changed, line)}\n    ${(m.share * 100.0).round().to_i32()}% of ${if m.other is .Some(_) { "the smaller" } else { "it" }}, ")
     } else { out.push(if m.along > 0 { "    nothing holds it, nor ${m.along} more that hang on it; it is " } else { "    nothing holds it; it is " }) }
     out.push("from ${place_of(m.low)} to ${place_of(m.high)}")
-    if m.way is .Some(w) { out.push(if m.wrong is .Floats { "; ${way_text(w)} it would stand" } else { "; ${way_text(w)} it would be free" }) }
+    if m.way is .Some(w) { out.push("; ${way_text(w)} it would fit") }
     if c.more > 0 { out.push("; and ${c.more} more ${if c.lines.is_empty() { "of the same" } else { "`${s.trace.things[m.thing].name}`" }}") }
     for n in c.lines { out.push(" :$n${mark(changed, n)}") }
+    if s.strewn_of(c) is .Some(n) { out.push("\n    sculpt seed $path $n") }
     let at = middle_of(m)
     out.push("\n    sculpt picture $path OUT.png near=${bve.gui.short(at.x)},${bve.gui.short(at.y)},${bve.gui.short(at.z)},${bve.gui.short(around(m))} lines=$own")
     out
 }
+/// The line of a case whose seed can be another: nobody moves one of a strewn heap by itself.
+priv fn Survey.strewn_of(s: Survey, c: Case) -> Option<u64> {
+    let own: Vec<u64> = [s.trace.things[c.misfit.thing].line]
+    if c.misfit.other is .Some(o) { own.push(s.trace.things[o].line) }
+    for n in own { if ["strew", "fringe"].to_vec().contains(Line.of(s.line(n)).name()) { return .Some(n) } }
+    .None
+}
 priv fn mark(changed: Set<u64>, n: u64) -> str { if changed.contains(n) { " (changed)" } else { "" } }
 
 priv fn trouble_of(message: str) -> bve.app.Trouble { bve.app.Trouble { message: message.clone() } }
-/// `sculpt check`, `sculpt at` and `sculpt map`. Gives the exit status, which is 2 if it could not do as it was told.
+/// `sculpt check`, `sculpt seed`, `sculpt at` and `sculpt map`. Gives the exit status, which is 2 if it could not do as it was told.
 fn ask(what: str) -> u8 needs { bve.app.System } {
-    let trouble = try { return match what { "check" => check()?, "at" => at_place()?, _ => map_of()? } } catch {
+    let trouble = try { return match what { "check" => check()?, "seed" => seed_of()?, "at" => at_place()?, _ => map_of()? } } catch {
         bve.app.Trouble { message } => message
         bgpu.Error { message, .. } => message
     }
@@ -161,7 +170,7 @@ priv fn check_one(s: Survey, path: str, edge: Option<bve.voxel.Region>, past: Op
     let from = if past is .None { ", old or new, for git knows nothing about it" } else if past is .Some(commit) && !is_all { " new since ${commit[..std.num.min(commit.len(), 9)]}" } else { "" }
     say("$path: ${s.trace.things.len()} things, ${listed.len()} misfit${if listed.len() == 1 { "" } else { "s" }}$from${if old > 0 { "; `all` lists $old more that were there before" } else { "" }}")
     for i in 0..std.num.min(cases.len(), LISTED) { say("${i + 1}. ${s.tell(path, cases[i], changed)}") }
-    if !cases.is_empty() { say("What is meant to be so says it in its line or in that of its `define` or `model`: `// may clip`, `// may sink` or `// may float`.") }
+    if !cases.is_empty() { say("What is meant to be so says it in its line or in that of its `define` or `model`: `// may clip`, `// may sink`, `// may float` or `// may jut`.") }
     if cases.len() > LISTED { say("and ${cases.len() - LISTED} more") }
     if !picture.is_empty() && !cases.is_empty() {
         s.show(picture, cases)?
@@ -178,6 +187,43 @@ priv fn Survey.show(s: Survey, out: str, cases: [Case]) needs { bve.app.System }
     stage.dress(chosen, Set.new(), mut meshes)
     let pictures = bve.app.pictures(mut meshes, 640, 480, count) { i, mut scene => stage.pose(mut scene, "corner", 0.0, .Some((middle_of(cases[i].misfit), around(cases[i].misfit)))) }?
     bve.app.write(out, bve.app.sheet(pictures, std.num.min(count, 3).to_u32()).to_png())?
+}
+
+/// How many seeds are tried.
+priv const SEEDS: i64 = 24
+/// How many misfits a line has a part in, and how many there are besides.
+fn Survey.count(s: Survey, line: u64) -> (u64, u64) {
+    let all = s.misfits(Set.new())
+    let own = all.filter({ m => s.trace.things[m.thing].line == line || (if m.other is .Some(o) { s.trace.things[o].line == line } else { false }) }).len()
+    (own, all.len() - own)
+}
+/// The next seed with which all that a line strews fits, without anything else being worse.
+fn next_seed(text: str, line: u64, make: (str) -> Survey) -> Option<i64> fails { bve.app.Trouble } {
+    let lines = text.lines()
+    if line == 0 || line > lines.len() { fail trouble_of("there is no line $line") }
+    let old = Line.of(lines[line - 1])
+    if old.name() != "strew" && old.name() != "fringe" { fail trouble_of("line $line has no seed that places things: `${lines[line - 1]}`") }
+    let from = try { std.num.parse_i64(old.word(7))? } catch { _ => fail trouble_of("line $line has no seed") }
+    let (_, others) = make(text).count(line)
+    for seed in from + 1..=from + SEEDS {
+        lines[line - 1] = old.with(7, "$seed").text.clone()
+        let (own, rest) = make(std.text.join(lines, "\n")).count(line)
+        if own == 0 && rest <= others { return .Some(seed) }
+    }
+    .None
+}
+/// `sculpt seed FILE LINE`.
+priv fn seed_of() -> u8 needs { bve.app.System } fails { bve.app.Trouble } {
+    let line = whole_args(2, 1, "sculpt seed FILE LINE")?[0]
+    let path = std.sys.Env.arg(1) ?? ""
+    let s = survey_now(path)?
+    if line < 1 { fail trouble_of("there is no line $line") }
+    if next_seed(s.text, line.to_u64(), { text => Survey.of(text, s.shelf.clone()) })? is .Some(seed) {
+        say("$seed: with this seed all of `${s.line(line.to_u64())}` fits. Look at how it lies")
+        return 0
+    }
+    say("none of the next $SEEDS seeds fits: strew fewer, or elsewhere")
+    1
 }
 
 priv fn whole_args(first: u64, count: u64, usage: str) -> Vec<i32> needs { std.sys.Env } fails { bve.app.Trouble } {

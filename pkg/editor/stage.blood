@@ -193,6 +193,8 @@ fn Stage.draw(t: Stage, mut s: bve.render.Scene, frame: f32, glow: f32) {
         l.chosen.draw(mut s, at, CHOSEN_PAINT)
         l.fresh.draw(mut s, at, bve.render.Paint { tint: math.Vec4 { x: 1.0, y: 0.78, z: 0.25, w: glow * 0.5 }, glow: glow * 0.12 })
     }
+    for l in t.shape.lamps { s.shine(l, math.Transform.IDENTITY) }
+    for i in 0..t.shape.parts.len() { for l in t.shape.parts[i].lamps { s.shine(l, t.place(.Some(i), frame)) } }
     for p in t.shape.props { for f in t.figures { if f.0 == p.model { f.1.draw(mut s, p.place(), bve.render.Paint {}, .Some(frame)) } } }
 }
 

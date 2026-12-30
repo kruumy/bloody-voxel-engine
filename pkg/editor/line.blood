@@ -19,7 +19,7 @@ struct Group { title: str, kind: Kind, names: Vec<str>, is_optional: bool = fals
 
 /// What each command takes. A group is `TITLE:KIND:NAMES`, and `?` before it says that it can be left out. In kinds a capital is for
 /// numbers with fractions.
-const COMMANDS: [(str, str); 26] = [
+const COMMANDS: [(str, str); 27] = [
     ("box", "Corner:p:x,y,z|Size:i:w,h,d|Material:m"), ("ball", "Middle:P:x,y,z|Radius:N:x,y,z|Material:m"),
     ("cone", "Bottom:P:x,y,z|Radius:N:low,high|Height:i:h|Material:m"), ("line", "From:P:x,y,z|To:P:x,y,z|Radius:N:r|Material:m"),
     ("island", "Middle:P:x,y,z|Radius:N:x,z|Depth:N:d|Top:m|Soil:m|Rock:m"), ("hill", "Middle:P:x,y,z|Radius:N:x,z|Height:N:h|Top:m|Soil:m|Rock:m"),
@@ -29,7 +29,7 @@ const COMMANDS: [(str, str); 26] = [
     ("stamp", "Piece:piece|Place:p:x,y,z|?Turns:i:n|?Flip:flip|?Values:rest"), ("strew", "Piece:piece|Count:i:n|Middle:P:x,z|Radius:N:x,z|Seed:i:n|?On:m"),
     ("fringe", "Piece:piece|Count:i:n|Middle:P:x,z|Radius:N:x,z|Seed:i:n|?On:m"),
     ("part", "Name:w|Parent:part|Joint:P:x,y,z|?Is:piece"), ("frame", "Frame:i:n"), ("morph", "Frame:i:n"), ("move", "Frame:i:n|Place:P:x,y,z|?Axis:N:x,y,z|?Degrees:N:°"),
-    ("loop", "Frames:i:n|?In a second:N:n"), ("snap", "By whole voxels:on"), ("mirror", "Mirrored:on"), ("mark", "Name:w|Place:P:x,y,z|?Values:rest"),
+    ("loop", "Frames:i:n|?In a second:N:n"), ("snap", "By whole voxels:on"), ("mirror", "Mirrored:on"), ("mark", "Name:w|Place:P:x,y,z|?Values:rest"), ("light", "Place:P:x,y,z|Color:m|?Values:rest"),
     ("model", "Name:w|File:w|?Scale:N:x|?Values:rest"), ("color", "Name:w|Color:hex|?Kind:kind|?Liquid:rest"), ("seed", "Seed:i:n"),
     ("region", "File:w|Corner:p:x,z|Size:i:w,d"),
 ]
@@ -126,6 +126,16 @@ fn usual(name: str, i: u64) -> str { if name == "move" && i == 6 { "1" } else if
 fn Line.cut(l: Line, i: u64) -> Line { if i == 0 || i >= l.words.len() { Line.of(l.text) } else { Line.of("${l.text[..l.words[i - 1].to]}${l.text[l.words[l.words.len() - 1].to..]}") } }
 /// The same line without one of its words, but for the first.
 fn Line.without(l: Line, i: u64) -> Line { Line.of("${l.text[..l.words[i - 1].to]}${l.text[l.words[i].to..]}") }
+/// Of which kind a color is, where `solid` is not written down.
+fn Line.kind(l: Line) -> str { if l.len() > 3 && l.plain() > 3 { l.word(3) } else { "solid" } }
+/// The same color of another kind, which keeps what that can have too.
+fn Line.with_kind(l: Line, kind: str) -> Line {
+    let (m, words): (bve.voxel.Material, Vec<str>) = (bve.voxel.Material { color: 0 }, [])
+    if kind != "solid" && m.learn(kind).is_empty() { words.push(kind.clone()) }
+    for i in l.plain()..l.len() { if l.word(i).starts_with("sprouts=") || m.learn(l.word(i)).is_empty() { words.push(l.word(i)) } }
+    let bare = l.cut(3)
+    if words.is_empty() { bare } else { bare.with(3, std.text.join(words, " ")) }
+}
 /// The same with another mode, or none.
 fn Line.moded(l: Line, mode: str) -> Line {
     if l.words.is_empty() || l.mode() == mode { return Line.of(l.text) }

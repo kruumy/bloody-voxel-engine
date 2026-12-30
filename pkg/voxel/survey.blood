@@ -1,11 +1,12 @@
-/// What stands in a world and does not fit: things that clip into each other, that are sunk into the ground, or that hang in the air.
+/// What stands in a world and does not fit: things that clip into each other, that are sunk into the ground, that hang
+/// in the air, or that stick out over an edge.
 ///
 /// A thing is whatever one `stamp` puts there, and each that a `strew` or a `fringe` does. All else is ground, whose shapes are meant to
 /// go into each other. A thing stands on the lowest layer that is not below its origin: what it has below that, such as roots, is
 /// meant to be in what it stands on, and is no fault.
 ///
-/// What is meant to be so says it in a comment, on its own line or on that of its `define` or `model`: `// may clip`, `// may sink` or
-/// `// may float`.
+/// What is meant to be so says it in a comment, on its own line or on that of its `define` or `model`: `// may clip`, `// may sink`,
+/// `// may float` or `// may jut`.
 namespace bve.voxel
 
 /// One thing that was stamped, with all that was stamped within it.
@@ -27,9 +28,12 @@ pub struct Bare {
     carved: Grid = Grid.new()
 }
 
-@derive(Copy, Eq) pub enum Wrong { Clips, Sinks, Floats }
-pub fn Wrong.word(w: Wrong) -> str { match w { .Clips => "clips", .Sinks => "sinks", .Floats => "floats" } }
-priv fn Wrong.leave(w: Wrong) -> str { match w { .Clips => "may clip", .Sinks => "may sink", .Floats => "may float" } }
+@derive(Copy, Eq) pub enum Wrong { Clips, Sinks, Floats, Juts }
+pub fn Wrong.word(w: Wrong) -> str { match w { .Clips => "clips", .Sinks => "sinks", .Floats => "floats", .Juts => "juts" } }
+/// What a comment says of what is meant to be so. What may hang in the air may also touch something there.
+priv fn Wrong.is_left_by(w: Wrong, note: str) -> bool {
+    match w { .Clips => note.contains("may clip"), .Sinks => note.contains("may sink"), .Floats => note.contains("may float"), .Juts => note.contains("may jut") || note.contains("may float") }
+}
 
 /// A thing that does not fit.
 @derive(Copy)
@@ -40,7 +44,7 @@ pub struct Misfit {
     /// The thing that it clips into, or else the line of the ground that it is sunk into.
     pub other: Option<u64> = .None
     pub ground: u64 = 0
-    /// How much of the thing, or of the smaller of two, is where it should not be, from 0 to 1, and from which block to which that is.
+    /// How much of the thing, of the smaller of two, or of what it stands on for one that juts, is where it should not be, from 0 to 1, and from which block to which that is.
     pub share: f32 = 1.0
     pub low: [i32; 3]
     pub high: [i32; 3]
@@ -55,8 +59,11 @@ priv const SUNK: f32 = 0.34
 priv const WHOLE_LAYER: f32 = 0.95
 /// So much of the smaller of two things can be in the other.
 priv const TOUCH: f32 = 0.03
-/// How far a way out is looked for.
-priv const FARTHEST: i32 = 16
+/// So much of what a thing stands on can be over an edge, which is where nothing is for so many blocks down: less is a slope.
+priv const OVER: f32 = 0.2
+priv const EDGE: i32 = 4
+/// How far a way out is looked for: any way at first, and then only up and down.
+priv const FARTHEST: i32 = 12
 priv const DEEPEST: i32 = 64
 
 /// How firm a voxel is. Leaves go through leaves, and all goes through what is loose, as water and mist.
@@ -65,6 +72,9 @@ priv fn Palette.firm(p: Palette, voxel: u16) -> Firm {
     if voxel == AIR { return .Nothing }
     match p.material(voxel).kind { .Solid | .Glow => .Hard, .Leaf => .Leaf, .Water | .Mist => .Loose, .Clear => .Nothing }
 }
+
+/// Whether something can stand on it.
+priv fn Firm.holds(f: Firm) -> bool { f is .Leaf | .Hard }
 
 /// One voxel of a thing: its middle, and how large it is.
 @derive(Copy) priv struct Speck { at: math.Vec3, size: f32, firm: Firm }
@@ -105,7 +115,8 @@ priv fn Plots.at(p: Plots, c: [i32; 3]) -> (u64, Firm) {
     (n.to_u64(), match p.firm.at(c[0], c[1], c[2]) { 0 => .Nothing, 1 => .Loose, 2 => .Leaf, _ => .Hard })
 }
 
-priv struct Surveyor { bodies: Vec<Bulk> = [], plots: Plots = Plots {}, pairs: Map<(u64, u64), Overlap> = Map.new() }
+/// `on` is which other each thing hangs on, where the last one stands for the ground.
+priv struct Surveyor { bodies: Vec<Bulk> = [], plots: Plots = Plots {}, pairs: Map<(u64, u64), Overlap> = Map.new(), on: Vec<u64> = [] }
 
 /// All that does not fit in a world that [[survey]] went over. `text` is that of the world, for what it says itself about that. Of two
 /// things in each other the one is named whose line is among `movable`, or else the smaller one.
@@ -116,7 +127,8 @@ pub fn Trace.misfits(t: Trace, palette: Palette, models: [Model], text: str, mov
     for i in 0..count { s.bodies.push(t.things[i].body(t.ground, i, palette, models)) }
     for i in 0..count { s.settle(t.things, i) }
     for i in 0..count { s.meet_finer(t.things, i) }
-    let out: Vec<Misfit> = []
+    s.hold(t, palette)
+    let (out, ways): (Vec<Misfit>, Vec<[i32; 3]>) = ([], all_ways())
     for k in 0..s.pairs.len() {
         let ((a, b), o) = (s.pairs.keys_view()[k], s.pairs.values_view()[k])
         let (small, large) = if s.bodies[a].volume < s.bodies[b].volume { (a, b) } else { (b, a) }
@@ -124,10 +136,13 @@ pub fn Trace.misfits(t: Trace, palette: Palette, models: [Model], text: str, mov
         // What hangs from a rim may touch what is there, and nobody can move one of a strewn heap by itself.
         if share < TOUCH || t.things[a].hangs || t.things[b].hangs || t.things[a].line == t.things[b].line { continue }
         let (thing, other) = if movable.contains(t.things[large].line) && !movable.contains(t.things[small].line) { (large, small) } else { (small, large) }
-        out.push(Misfit { wrong: .Clips, thing, other: .Some(other), share, low: cell_of(o.extent.low), high: last_of_extent(o.extent), way: s.way_out(t, palette, thing, SIDES_FIRST) })
+        out.push(Misfit { wrong: .Clips, thing, other: .Some(other), share, low: cell_of(o.extent.low), high: last_of_extent(o.extent), way: s.way_out(t, palette, thing, ways) })
     }
-    for i in 0..count { if s.sunk(t, palette, i) is .Some(m) { out.push(m) } }
-    for m in s.floating(t, palette) { out.push(m) }
+    for i in 0..count {
+        if s.sunk(t, palette, i, ways) is .Some(m) { out.push(m) }
+        if s.jutting(t, palette, i, ways) is .Some(m) { out.push(m) }
+    }
+    for m in s.floating(t, palette, ways) { out.push(m) }
     let lines = text.lines()
     out.retain({ m => !is_meant(t, lines, m) })
     out.sort_by({ a, b => if a.share > b.share { .Less } else if a.share < b.share { .Greater } else { .Equal } })
@@ -139,20 +154,19 @@ priv fn last_of_extent(e: Extent) -> [i32; 3] { cell_of(e.high.sub(math.Vec3.spl
 priv fn is_meant(t: Trace, lines: [str], m: Misfit) -> bool {
     let own: Vec<u64> = [m.thing]
     if m.other is .Some(o) { own.push(o) }
-    let word = m.wrong.leave()
     for i in own {
-        if says(lines, t.things[i].line, word) { return true }
+        if says(lines, t.things[i].line, m.wrong) { return true }
         for n in 0..lines.len() {
             let words = words_of(lines[n])
-            if words.len() > 1 && (words[0] == "define" || words[0] == "model") && words[1] == t.things[i].name && says(lines, n + 1, word) { return true }
+            if words.len() > 1 && (words[0] == "define" || words[0] == "model") && words[1] == t.things[i].name && says(lines, n + 1, m.wrong) { return true }
         }
     }
     false
 }
-priv fn says(lines: [str], n: u64, word: str) -> bool {
+priv fn says(lines: [str], n: u64, wrong: Wrong) -> bool {
     if n == 0 || n > lines.len() { return false }
     let line = lines[n - 1]
-    line[line.find("//") ?? line.len()..].contains(word)
+    wrong.is_left_by(line[line.find("//") ?? line.len()..])
 }
 
 priv fn Thing.body(t: Thing, ground: Bare, own: u64, palette: Palette, models: [Model]) -> Bulk {
@@ -245,7 +259,7 @@ priv fn Surveyor.foot(s: Surveyor, t: Trace, i: u64) -> i32 {
     if hard < std.i32.MAX { hard } else { leaf }
 }
 /// How much of a thing is in the ground, if it is too much.
-priv fn Surveyor.sunk(s: Surveyor, t: Trace, p: Palette, i: u64) -> Option<Misfit> {
+priv fn Surveyor.sunk(s: Surveyor, t: Trace, p: Palette, i: u64, ways: [[i32; 3]]) -> Option<Misfit> {
     if t.things[i].hangs { return .None }
     let (o, lines): (Overlap, Map<u16, u64>) = (Overlap {}, Map.new())
     // The layer that it stands on, and what of that is in the ground.
@@ -266,36 +280,127 @@ priv fn Surveyor.sunk(s: Surveyor, t: Trace, p: Palette, i: u64) -> Option<Misfi
     if lines.len() == 0 || share < SUNK && under < layer * WHOLE_LAYER { return .None }
     let most: u64 = 0
     for k in 0..lines.len() { if lines.values_view()[k] > lines.values_view()[most] { most = k } }
-    .Some(Misfit { wrong: .Sinks, thing: i, ground: lines.keys_view()[most].to_u64(), share, low: cell_of(o.extent.low), high: last_of_extent(o.extent), way: s.way_out(t, p, i, UP_FIRST) })
+    .Some(Misfit { wrong: .Sinks, thing: i, ground: lines.keys_view()[most].to_u64(), share, low: cell_of(o.extent.low), high: last_of_extent(o.extent), way: s.way_out(t, p, i, ways) })
 }
 
-priv const UP_FIRST: [[i32; 3]; 5] = [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]
-priv const SIDES_FIRST: [[i32; 3]; 5] = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]
-/// The shortest way for a thing to where it is in nothing.
-priv fn Surveyor.way_out(s: Surveyor, t: Trace, p: Palette, i: u64, ways: [[i32; 3]]) -> Option<[i32; 3]> {
-    for n in 1..=FARTHEST { for way in ways {
-        let by = [way[0] * n, way[1] * n, way[2] * n]
-        if s.fits(t, p, i, by) { return .Some(by) }
-    } }
-    .None
-}
-priv fn Surveyor.fits(s: Surveyor, t: Trace, p: Palette, i: u64, by: [i32; 3]) -> bool {
+/// What a thing has in one block, and whether it stands on that.
+@derive(Copy) priv struct Cell { at: [i32; 3], hard: f32 = 0.0, leaf: f32 = 0.0, is_foot: bool = false }
+priv fn Surveyor.cells(s: Surveyor, t: Trace, i: u64) -> Vec<Cell> {
+    let (out, seen, foot): (Vec<Cell>, Map<(i32, i32, i32), u64>, i32) = ([], Map.new(), s.foot(t, i))
     for own in s.bodies[i].specks {
         let c = cell_of(own.at)
         if c[1] < t.things[i].at[1] || own.firm is .Loose { continue }
-        let (x, y, z) = (c[0] + by[0], c[1] + by[1], c[2] + by[2])
-        if own.firm is .Hard && p.firm(t.ground.grid.at(x, y, z)) is .Hard { return false }
-        let (n, firm) = s.plots.at([x, y, z])
-        if n > 0 && n != i + 1 && clash(firm, own.firm) { return false }
+        let n = seen.lookup((c[0], c[1], c[2])) ?? out.len()
+        if n == out.len() {
+            seen.insert((c[0], c[1], c[2]), n)
+            out.push(Cell { at: c, is_foot: c[1] == foot })
+        }
+        if own.firm is .Hard { out[n].hard += own.volume() } else { out[n].leaf += own.volume() }
     }
-    let there = Extent { low: s.bodies[i].extent.low.add(math.Vec3.new(by[0].to_f32(), by[1].to_f32(), by[2].to_f32())), high: s.bodies[i].extent.high.add(math.Vec3.new(by[0].to_f32(), by[1].to_f32(), by[2].to_f32())) }
-    for k in 0..s.bodies.len() { if k != i && !s.bodies[k].fine.is_empty() && s.bodies[k].extent.meets(there, 0.0) { return false } }
-    true
+    out
+}
+priv fn axes_of(way: [i32; 3]) -> i32 {
+    let n = 0
+    for k in 0..3 { if way[k] != 0 { n += 1 } }
+    n
+}
+/// All ways to go that are not far, with the shortest first, and of these the straight ones.
+priv fn all_ways() -> Vec<[i32; 3]> {
+    let out: Vec<[i32; 3]> = []
+    for n in 1..=FARTHEST { for axes in 1..=3i32 { for y in [n - k for k in 0..=2 * n] { for x in [n - k for k in 0..=2 * n] {
+        let z = n - y.abs() - x.abs()
+        if z < 0 || axes_of([x, y, z]) != axes { continue }
+        out.push([x, y, z])
+        if z > 0 { out.push([x, y, -z]) }
+    } } } }
+    out
+}
+/// The shortest way for a thing to where nothing is wrong with it.
+priv fn Surveyor.way_out(s: Surveyor, t: Trace, p: Palette, i: u64, ways: [[i32; 3]]) -> Option<[i32; 3]> {
+    let cells = s.cells(t, i)
+    for by in ways { if s.fits(t, p, i, cells, by) { return .Some(by) } }
+    for n in FARTHEST + 1..=DEEPEST { for y in [n, -n] { if s.fits(t, p, i, cells, [0, y, 0]) { return .Some([0, y, 0]) } } }
+    .None
+}
+/// Who else is at a block, and how firm that is: not what hangs in the air with it, which would come along.
+priv fn Surveyor.other_at(s: Surveyor, i: u64, c: [i32; 3]) -> Option<(u64, Firm)> {
+    let (n, firm) = s.plots.at(c)
+    if n == 0 || n == i + 1 || s.is_in_air(i) && root_of(s.on, n - 1) == root_of(s.on, i) { return .None }
+    .Some((n - 1, firm))
+}
+priv fn Surveyor.is_in_air(s: Surveyor, i: u64) -> bool { root_of(s.on, i) != root_of(s.on, s.bodies.len()) }
+/// Whether something holds up what is in a block, from there down to so many below.
+priv fn Surveyor.is_held(s: Surveyor, t: Trace, p: Palette, i: u64, c: [i32; 3], deep: i32) -> bool {
+    for n in 0..=deep {
+        if p.firm(t.ground.grid.at(c[0], c[1] - n, c[2])).holds() { return true }
+        if s.other_at(i, [c[0], c[1] - n, c[2]]) is .Some(other) && other.1.holds() { return true }
+    }
+    false
+}
+/// Whether nothing would be wrong with a thing so far from where it is.
+priv fn Surveyor.fits(s: Surveyor, t: Trace, p: Palette, i: u64, cells: [Cell], by: [i32; 3]) -> bool {
+    let (volume, others): (f32, Vec<(u64, f32)>) = (s.bodies[i].volume.max(0.0001), [])
+    let (sunk, layer, under, over, stands) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, false)
+    for own in cells {
+        let c = [own.at[0] + by[0], own.at[1] + by[1], own.at[2] + by[2]]
+        let is_buried = p.firm(t.ground.grid.at(c[0], c[1], c[2])) is .Hard
+        if is_buried { sunk += own.hard }
+        if sunk >= volume * SUNK { return false }
+        if s.other_at(i, c) is .Some(other) && c[1] >= t.things[other.0].at[1] {
+            let shared = if other.1 is .Hard { own.hard + own.leaf } else if other.1 is .Leaf { own.hard } else { 0.0 }
+            let k: u64 = 0
+            while k < others.len() && others[k].0 != other.0 { k += 1 }
+            if k == others.len() { others.push((other.0, 0.0)) }
+            others[k].1 += shared
+            if others[k].1 >= volume.min(s.bodies[other.0].volume.max(0.0001)) * TOUCH { return false }
+        }
+        if !own.is_foot { continue }
+        let much = own.hard + own.leaf
+        layer += much
+        if is_buried { under += own.hard }
+        if s.is_held(t, p, i, c, 1) { stands = true } else if !s.is_held(t, p, i, c, EDGE) { over += much }
+    }
+    stands && under < layer * WHOLE_LAYER && over <= layer * OVER && !s.meets_finer(i, by)
+}
+/// Whether the finer models of a thing would be in those of others.
+priv fn Surveyor.meets_finer(s: Surveyor, i: u64, by: [i32; 3]) -> bool {
+    if s.bodies[i].fine.is_empty() { return false }
+    let off = math.Vec3.new(by[0].to_f32(), by[1].to_f32(), by[2].to_f32())
+    let there = Extent { low: s.bodies[i].extent.low.add(off), high: s.bodies[i].extent.high.add(off) }
+    for j in 0..s.bodies.len() {
+        if j == i || s.bodies[j].fine.is_empty() || !s.bodies[j].extent.meets(there, 0.0) { continue }
+        let shared: f32 = 0.0
+        for f in 0..s.bodies[j].fine.len() {
+            let back = s.bodies[j].fine[f].0.place().inverse()
+            for own in s.bodies[i].specks {
+                if own.size >= 1.0 || !(own.firm is .Hard) { continue }
+                let c = cell_of(back.transform_point3(own.at.add(off)))
+                if s.bodies[j].fine[f].1.at(c[0], c[1], c[2]) == 1 { shared += own.volume() }
+            }
+        }
+        if shared >= s.bodies[i].volume.min(s.bodies[j].volume).max(0.0001) * TOUCH { return true }
+    }
+    false
+}
+/// Whether too much of what a thing stands on is over an edge. One that has nothing below it at all hangs on what is beside or above it.
+priv fn Surveyor.jutting(s: Surveyor, t: Trace, p: Palette, i: u64, ways: [[i32; 3]]) -> Option<Misfit> {
+    if t.things[i].hangs || s.is_in_air(i) { return .None }
+    let (layer, o) = (0.0f32, Overlap {})
+    for own in s.cells(t, i) {
+        if !own.is_foot { continue }
+        // Of a strewn heap some lie on others.
+        if s.other_at(i, [own.at[0], own.at[1] - 1, own.at[2]]) is .Some(other) && t.things[other.0].line == t.things[i].line { return .None }
+        layer += own.hard + own.leaf
+        if s.is_held(t, p, i, own.at, EDGE) { continue }
+        o.volume += own.hard + own.leaf
+        o.extent.add(Speck { at: middle(own.at[0], own.at[1], own.at[2]), size: 1.0, firm: .Hard })
+    }
+    if o.volume <= layer * OVER || o.volume >= layer * 0.999 { return .None }
+    .Some(Misfit { wrong: .Juts, thing: i, share: o.volume / layer, low: cell_of(o.extent.low), high: last_of_extent(o.extent), way: s.way_out(t, p, i, ways) })
 }
 
-/// Things that nothing holds: neither the ground, nor others that it holds. Of those that hang together the largest stands for all.
-priv fn Surveyor.floating(s: Surveyor, t: Trace, p: Palette) -> Vec<Misfit> {
-    // Which other each hangs on, where the last one stands for the ground.
+/// Finds what each thing hangs on.
+priv fn Surveyor.hold(mut s: Surveyor, t: Trace, p: Palette) {
     let n = s.bodies.len()
     let on: Vec<u64> = [i for i in 0..n + 1]
     for i in 0..n {
@@ -310,18 +415,23 @@ priv fn Surveyor.floating(s: Surveyor, t: Trace, p: Palette) -> Vec<Misfit> {
         if s.bodies[i].fine.is_empty() { continue }
         for j in 0..i { if !s.bodies[j].fine.is_empty() && s.bodies[i].extent.meets(s.bodies[j].extent, 0.05) { join(mut on, i, j) } }
     }
+    s.on = move on
+}
+/// Things that nothing holds: neither the ground, nor others that it holds. Of those that hang together the largest stands for all.
+priv fn Surveyor.floating(s: Surveyor, t: Trace, p: Palette, ways: [[i32; 3]]) -> Vec<Misfit> {
+    let n = s.bodies.len()
     let largest: Map<u64, (u64, u64)> = Map.new()
     for i in 0..n {
-        let root = root_of(on, i)
+        let root = root_of(s.on, i)
         // A cloud needs nothing to hold it, and what is only a mark is nowhere.
-        if root == root_of(on, n) || !s.bodies[i].specks.any({ x => !(x.firm is .Loose) }) { continue }
+        if root == root_of(s.on, n) || !s.bodies[i].specks.any({ x => !(x.firm is .Loose) }) { continue }
         let (best, count) = largest.lookup(root) ?? (i, 0)
         largest.insert(root, (if s.bodies[i].volume > s.bodies[best].volume { i } else { best }, count + 1))
     }
     let out: Vec<Misfit> = []
     for (i, count) in largest.values_view() {
         let e = s.bodies[i].extent
-        out.push(Misfit { wrong: .Floats, thing: i, low: cell_of(e.low), high: last_of_extent(e), way: s.way_down(t, p, on, i), along: count - 1 })
+        out.push(Misfit { wrong: .Floats, thing: i, low: cell_of(e.low), high: last_of_extent(e), way: s.way_out(t, p, i, ways), along: count - 1 })
     }
     out
 }
@@ -336,15 +446,4 @@ priv fn join(mut on: Vec<u64>, a: u64, b: u64) {
     on[x] = y
     // So that ways stay short.
     on[a] = y
-}
-/// How far down it would stand on something that does not come down with it.
-priv fn Surveyor.way_down(s: Surveyor, t: Trace, p: Palette, on: [u64], i: u64) -> Option<[i32; 3]> {
-    let foot = s.foot(t, i)
-    for n in 1..=DEEPEST { for own in s.bodies[i].specks {
-        let c = cell_of(own.at)
-        if c[1] != foot || own.firm is .Loose { continue }
-        let (k, firm) = s.plots.at([c[0], c[1] - n, c[2]])
-        if p.firm(t.ground.grid.at(c[0], c[1] - n, c[2])) is .Hard || k > 0 && firm is .Hard && root_of(on, k - 1) != root_of(on, i) { return if n == 1 { .None } else { .Some([0, 1 - n, 0]) } }
-    } }
-    .None
 }

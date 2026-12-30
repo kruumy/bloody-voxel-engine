@@ -110,6 +110,27 @@ test "a finer model stands where it is stamped, and bodies stop at it" {
     assert s.props[0].place().transform_point3(math.Vec3.new(8.0, 0.0, 0.0)).distance(math.Vec3.new(10.5, 5.0, 21.5)) < 0.001
 }
 
+priv fn ring_on_ground(how: str) -> str { "color grass 78A846 sprouts=tuft\ncolor rock 808080 sprouts=pebble|-\ncolor bare 404040\ndefine tuft\nmark tuft 0.5 0 0.5\nend\nmodel ring ring.sculpt 0.1 $how\nmodel pebble pebble.sculpt 0.1\nbox -8 0 -8 8 1 16 grass\nbox 0 0 -8 8 1 8 rock\nbox 0 0 0 8 1 8 bare\nstamp ring 0 1 0" }
+test "what grows around an overgrown model comes up from the ground beside it, and not from under it or inside" {
+    let m = Models {}
+    // A ring of a block and a half to each side, with a hole in it.
+    m.take("ring.sculpt", std.bytes.of_str("color a FFFFFF\nbox -15 0 -15 30 4 30 a\ncarve box -9 0 -9 18 4 18"))?
+    m.take("pebble.sculpt", std.bytes.of_str("color a FFFFFF\nbox 0 0 0 1 1 1 a"))?
+    let p = Palette.new()
+    let s = sculpt(ring_on_ground("overgrown=1"), mut p, m.all)?
+    assert s.marks.len() > 3 && s.props.len() > 1
+    for x in s.marks { assert x.name == "tuft" && x.at.x < 0.0 && x.at.y == 1.0 }
+    for x in s.props.slice(1, s.props.len()) { assert x.model == "pebble.sculpt" && x.at.x >= 0.0 && x.at.z < 0.0 }
+    for at in [x.at for x in s.marks] {
+        let off = (at.x - 0.5).abs().max((at.z - 0.5).abs())
+        assert off > 1.5 && off < 2.0
+    }
+    // The same each time, and none if it is not overgrown.
+    let (q, again) = (Palette.new(), Palette.new())
+    assert [x.at for x in sculpt(ring_on_ground("overgrown=1"), mut q, m.all)?.marks] == [x.at for x in s.marks]
+    assert sculpt(ring_on_ground(""), mut again, m.all)?.marks.is_empty()
+}
+
 test "bodies go through a finer model that is not solid, and an editor still finds it" {
     let text = "model post post.vox 0.125 solid=off\nstamp post 0 0 0"
     let (p, q) = (Palette.new(), Palette.new())
@@ -226,6 +247,8 @@ test "a model that cannot be used is told" {
     for (text, wrong) in [
         ("model a tree.vox", "line 1: there is no model `tree.vox` that was read before this"),
         ("model a post.vox 2", "line 1: a scale is more than 0, and 1 at most"),
+        ("model a post.vox 1 overgrown=1", "line 1: only a model with a scale can be `overgrown`, for without one it is blocks"),
+        ("model a post.vox 0.5 overgrown=much", "line 1: `overgrown` is how many blocks high, and not less than 0"),
         ("model a post.vox 1 solid=off", "line 1: only a model with a scale can have `solid=off`, for without one it is blocks"),
         ("model a post.vox 0.5\nstamp a 0 0 0 0 flip", "line 2: `a` is finer than the ground, so it cannot be flipped or be in a part"),
     ] {
@@ -403,4 +426,16 @@ test "a fringe hangs beside the ground, from its height, and looks away from it"
         if voxel == tip { assert far == 8 && c[1] == 3 }
     }
     assert n > 40
+}
+
+test "a light belongs to its part, and comes along with a model that is a part or a stamp" {
+    let m = Models {}
+    m.take("lamp.sculpt", std.bytes.of_str("color a FF8000\nbox 0 0 0 1 1 1 a\nlight 0.5 2 0.5 a reach=40 flicker=0.2\npart _bulb - 0 5 0\nbox 0 0 0 1 1 1 a\nlight 0 1 0 a shadows=off"))?
+    let p = Palette.new()
+    let s = sculpt("model lamp lamp.sculpt\nstamp lamp 3 1 0\npart arm - 0 0 0 lamp", mut p, m.all)?
+    assert s.lamps.len() == 1 && s.lamps[0].at == math.Vec3.new(3.5, 3.0, 0.5) && s.lamps[0].color == 0xFF8000 && s.lamps[0].reach == 40.0 && s.lamps[0].shadows
+    assert s.parts.len() == 2 && s.parts[0].lamps.len() == 1 && s.parts[1].lamps.len() == 1 && !s.parts[1].lamps[0].shadows
+    for (line, what) in [("light 0 0 0 a reach=far", "should be a number"), ("light 0 0 0 a flicker=1.5", "by 1 at most"), ("light 0 0 0 a color=3", "has no `color`")] {
+        assert (try sculpt("color a FF8000\n$line", mut p)) is .Err(e) && e.message.contains(what)
+    }
 }

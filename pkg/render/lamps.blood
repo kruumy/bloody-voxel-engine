@@ -28,6 +28,15 @@ pub const Light.WIDEST: f32 = 2.4
 /// Puts a light somewhere. Of those that can be seen, the nearest [[LIGHTS]] shine.
 pub fn Scene.light(mut s: Scene, l: Light) { if l.reach > 0.0 { s.lights.push(Light { cone: l.cone.clamp(0.0, Light.WIDEST), ..l }) } }
 
+/// The light of a model that stands there, whose voxels are as large as the place says.
+pub fn Scene.shine(mut s: Scene, l: bve.voxel.Lamp, on: math.Transform) {
+    let at = on.transform_point3(l.at)
+    // No two of them flicker as one.
+    let own = (at.x + at.z) * 1.7
+    let much = l.power * (1.0 + l.flicker * (s.time * 11.0 + own).sin() * (s.time * 7.3 + own * 0.3).sin())
+    s.light(Light { at, color: linear(l.color).scale(much), reach: l.reach * on.x_axis.length(), shadows: l.shadows })
+}
+
 fn Scene.has_shady_lamp(s: Scene) -> bool { s.lights.any({ l => l.shadows }) }
 
 /// How many lights shine at once. Each thing has a bit for each of them.

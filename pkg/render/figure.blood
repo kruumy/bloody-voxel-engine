@@ -6,6 +6,9 @@ pub struct Figure {
     meshes: Vec<Mesh> = []
     priv cels: Vec<(i32, Vec<Mesh>)> = []
     priv riders: Vec<Rider> = []
+    priv lamps: Vec<bve.voxel.Lamp> = []
+    /// Whether it throws a shadow. What only glows does not, or a flame would hide its own light.
+    priv casts: bool = true
     /// Those of `bve.voxel.Sculpture`.
     priv length: u32 = 1
     pub rate: f32 = bve.voxel.RATE
@@ -20,7 +23,11 @@ pub fn Figure.empty() -> Figure { Figure {} }
 pub fn Figure.new(s: bve.voxel.Sculpture, p: bve.voxel.Palette, mut meshes: Store, on: Option<u64> = .None) -> Figure {
     let grid = if on is .Some(i) { s.parts[i].grid } else { s.grid }
     let cels = if on is .Some(i) { s.parts[i].cels.view_of() } else { s.cels.view_of() }
-    let out = Figure { meshes: meshes.add_all(grid.pieces(p)), length: s.length, rate: s.rate, snaps: s.snaps }
+    let out = Figure { meshes: meshes.add_all(grid.pieces(p)), length: s.length, rate: s.rate, snaps: s.snaps, lamps: if on is .Some(i) { s.parts[i].lamps.clone() } else { s.lamps.clone() } }
+    let casts = false
+    grid.each() { _, voxel => if p.material(voxel).kind != .Glow { casts = true } }
+    for c in cels { c.grid.each() { _, voxel => if p.material(voxel).kind != .Glow { casts = true } } }
+    out.casts = casts
     for c in cels { out.cels.push((c.at, meshes.add_all(c.grid.pieces(p)))) }
     for i in 0..s.parts.len() {
         if s.parts[i].parent == on && s.goes_along(i) { out.riders.push(Rider { keys: s.parts[i].path(), figure: Figure.new(s, p, mut meshes, .Some(i)) }) }
@@ -50,7 +57,8 @@ pub fn Figure.draw_all(f: Figure, mut s: Scene, places: [(math.Transform, Paint)
 priv fn Figure.draw_frame(f: Figure, mut s: Scene, places: [(math.Transform, Paint)], frame: f32, snaps: bool) {
     let now: u64 = 0
     while now < f.cels.len() && f.cels[now].0.to_f32() <= frame { now += 1 }
-    for m in if now == 0 { f.meshes.view_of() } else { f.cels[now - 1].1.view_of() } { for (at, paint) in places { s.draw(m, at, paint) } }
+    for m in if now == 0 { f.meshes.view_of() } else { f.cels[now - 1].1.view_of() } { for (at, paint) in places { s.draw(m, at, bve.render.Paint { casts: paint.casts && f.casts, ..paint }) } }
+    for l in f.lamps { for (at, _) in places { s.shine(l, at) } }
     for r in f.riders {
         let (to, turn) = bve.voxel.place_at(r.keys, frame, snaps)
         let own = math.Transform.from_scale_rotation_translation(math.Vec3.ONE, turn, to)
@@ -87,4 +95,13 @@ test "a figure shows its frames in turn, and what moves on it goes along" {
         assert scene.count() == 2 && scene.cast(math.Vec3.new(middle.x, 50.0, middle.z), math.Vec3.NEG_Y, 99.0) is .Some(m) && m.at.translation.distance(middle) < 0.001
         assert (scene.cast(math.Vec3.new(0.5, 1.5, 9.0), math.Vec3.NEG_Z, 99.0) is .Some(_)) == is_high
     }
+}
+
+test "a light shines where its part is, as far as the model is large" {
+    let p = bve.voxel.Palette.new()
+    let s = bve.voxel.sculpt("color a FFFFFF\nloop 4 1\npart _bob - 0 0 0\nmove 0  0 0 0\nmove 2  0 8 0\nbox 0 0 0 1 1 1 a\nlight 0 1 0 a reach=20 power=2", mut p)?
+    let (store, scene) = (Store.new(), Scene.new())
+    scene.time = 1.0
+    Figure.new(s, p, mut store).draw(mut scene, math.Transform.from_scale_rotation_translation(math.Vec3.splat(0.5), math.Quat.IDENTITY, math.Vec3.new(3.0, 0.0, 0.0)))
+    assert scene.lights.len() == 1 && scene.lights[0].at.distance(math.Vec3.new(3.0, 2.5, 0.0)) < 0.001 && scene.lights[0].reach == 10.0 && scene.lights[0].color.x == 2.0
 }

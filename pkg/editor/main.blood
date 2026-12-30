@@ -11,7 +11,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         match first {
             "play" | "watch" | "record" | "pack" => bve.app.run_dev(Editor.new(""), setup()),
             "picture" => picture(),
-            "check" | "at" | "map" => ask(first),
+            "check" | "seed" | "at" | "map" => ask(first),
             _ => bve.app.run(Editor.new(first), setup()),
         }
     } }
