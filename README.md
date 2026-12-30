@@ -195,6 +195,29 @@ blood build bve.editor.main -o sculpt --release
   elsewhere. Chrome and Edge let it hold a file on the disk, and then it watches that as well. Others keep a copy, and download it.
 - **C** copies where the chosen line is, as `lantern.sculpt:12`, to tell an agent about it. `F1` lists all keys.
 
+### Asking about a world
+
+An agent cannot see at a glance what it has put into a world, so it asks:
+
+```sh
+./sculpt check data/island.sculpt out.png       # what clips, is sunk into the ground or hangs in the air
+./sculpt at data/island.sculpt 104 -102         # what is at a place, from the top, and which lines made it
+./sculpt map data/island.sculpt 90 -112 40 24   # how high the ground is there, and where there is room
+./sculpt picture data/island.sculpt out.png near=104,16,-102 lines=613
+```
+
+`check` goes by single voxels, also those of finer models, and tells the lines of both, where they meet, and the way to where it would fit:
+
+```text
+clips: `stamp drum 116 15 -108` data/island.sculpt:1511 (changed)
+    into `stamp lantern 116 15 -108` data/island.sculpt:605
+    16% of the smaller, from 115 15 -109 to 117 15 -107; 4 -x it would be free
+```
+
+It lists only what is new: git knows how the world and its models were before the branch left the main one, or at `since=REV`. `all` lists
+the rest too. Roots and foundations below the origin of what is stamped are no fault, nor are leaves in leaves. What is meant to be so says it in a comment, on
+its line or on that of its `define` or `model`: `// may clip`, `// may sink` or `// may float`.
+
 ### Models in a world
 
 A block of the ground is one voxel of the world. Whatever needs smaller ones is a model that the world names and stamps:
@@ -276,6 +299,7 @@ model fire data/models/fire.vox 0.1 rate=12 snap=on
 ./dev watch SCRIPT.track      # plays a script in a window
 ./dev record SCRIPT.track     # writes what you do as a script, so that an agent can play a fault that you ran into
 ./sculpt picture IN.sculpt OUT.png   # shows a model by itself, without a window: see "The editor"
+./sculpt check WORLD.sculpt   # finds what clips, is sunk or floats, and is new: see "Asking about a world"
 ./dev help                    # everything else, and all that a script can use: tell your agent to begin here
 ```
 

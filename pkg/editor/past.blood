@@ -1,0 +1,27 @@
+/// Files as they were before, which git knows.
+namespace bve.editor
+
+/// What git answers in a folder, or nothing if it cannot.
+priv fn git(folder: str, args: [str]) -> Option<str> needs { std.sys.Process } {
+    let c = std.sys.command("git")
+    std.sys.in_dir(mut c, if folder.is_empty() { "." } else { folder })
+    for a in args { std.sys.arg(mut c, a) }
+    let out = try { std.sys.Process.run(c)? } catch { _ => return .None }
+    .Some(out.stdout)
+}
+priv fn folder_of(path: str) -> str { std.path.parent(path.replace("\\", "/")) ?? "" }
+
+/// The commit that `since` names, or else where the branch left the main one of the remote, so that all since then is what somebody
+/// works on now. Without a remote it is the last commit.
+fn past_of(path: str, since: str) -> Option<str> needs { std.sys.Process } {
+    let folder = folder_of(path)
+    if !since.is_empty() { return if git(folder, ["rev-parse", "--verify", "--quiet", "$since^{commit}"]) is .Some(x) { .Some(x.trim()) } else { .None } }
+    for main in ["origin/HEAD", "origin/main", "origin/master"] { if git(folder, ["merge-base", "HEAD", main.clone()]) is .Some(x) { return .Some(x.trim()) } }
+    if git(folder, ["rev-parse", "HEAD"]) is .Some(x) { .Some(x.trim()) } else { .None }
+}
+/// A file as it was in a commit, if it was there.
+fn was(path: str, commit: str) -> Option<Vec<u8>> needs { std.sys.Process } {
+    let all = path.replace("\\", "/")
+    let name = all.split("/")
+    if git(folder_of(all), ["show", "$commit:./${name[name.len() - 1]}"]) is .Some(x) { .Some(std.bytes.of_str(x)) } else { .None }
+}

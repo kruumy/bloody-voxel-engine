@@ -2,7 +2,9 @@
 namespace bve.editor
 
 /// How a picture is to be.
-struct Request { sides: Vec<str> = [], at: f32 = 0.0, frames: u64 = 0, lines: Vec<u64> = [], width: u32 = 640, height: u32 = 480 }
+struct Request { sides: Vec<str> = [], at: f32 = 0.0, frames: u64 = 0, lines: Vec<u64> = [], width: u32 = 640, height: u32 = 480, near: Option<(math.Vec3, f32)> = .None }
+/// How many blocks around a place are seen, if nobody says.
+priv const NEAR: f32 = 8.0
 /// The sides, and from where that is, in degrees.
 priv const SIDES: [(str, f32, f32); 7] = [("front", 0.0, 0.0), ("back", 180.0, 0.0), ("left", -90.0, 0.0), ("right", 90.0, 0.0), ("top", 0.0, 89.0), ("bottom", 0.0, -89.0), ("corner", 35.0, 28.0)]
 
@@ -15,6 +17,12 @@ fn Request.of(words: [str]) -> Request fails { bve.app.Trouble } {
         }
         let i = word.find("=") ?? 0
         let (name, value) = (word[..i].clone(), word[if i == 0 { 0 } else { i + 1 }..].clone())
+        if name == "near" {
+            let p: Vec<f32> = [(std.num.parse_f64(x) ?? std.f64.NAN).to_f32() for x in value.split(",")]
+            if p.len() < 3 || p.len() > 4 || !p.all({ x => x.abs() < 1.0e6 }) { fail bve.app.Trouble { message: "`near` is written near=X,Y,Z or near=X,Y,Z,BLOCKS" } }
+            out.near = .Some((math.Vec3.new(p[0], p[1], p[2]), if p.len() == 4 { p[3].max(1.0) } else { NEAR }))
+            continue
+        }
         let pair = value.split(if name == "size" { "x" } else { "-" })
         let numbers: Vec<u64> = [std.num.parse_u64(x) ?? 0 for x in pair]
         let fits = numbers.len() == 2 && numbers.all({ n => n >= 16 && n <= 4096 })
@@ -46,16 +54,8 @@ fn picture() -> u8 needs { bve.app.System } {
             i += 1
         }
         let want = Request.of(words)?
-        let (desk, shelf) = (bve.app.Desk.new(), Shelf {})
-        desk.watch(path)
-        desk.serve()
-        let text = if desk.file(path) is .Some(f) && f.is_there { std.text.from_utf8_lossy(f.bytes) } else { fail bve.app.Trouble { message: "$path cannot be read" } }
-        // A model can name others, and those more.
-        for _ in 0..10 {
-            let _ = shelf.look(path, text, mut desk)
-            desk.look_now()
-            desk.serve()
-        }
+        let text = text_of(path)?
+        let shelf = Shelf.of(path, text, { file => (try std.sys.Fs.read(file)).ok() })
         let (stage, meshes) = (Stage.new(), bve.render.Store.new())
         stage.take(text, shelf.models.all, Set.new(), mut meshes)
         let chosen: Set<u64> = Set.new()
@@ -65,7 +65,7 @@ fn picture() -> u8 needs { bve.app.System } {
         let pictures = bve.app.pictures(mut meshes, want.width, want.height, count) { i, mut s => {
             let frame = if want.frames > 0 { i.to_f32() * stage.shape.length.to_f32() / want.frames.to_f32() } else { want.at }
             let side = want.sides[if want.frames > 0 { 0 } else { i }].clone()
-            stage.pose(mut s, side, frame)
+            stage.pose(mut s, side, frame, want.near)
         } }?
         let columns: u32 = if count <= 3 { count.to_u32() } else { count.to_f32().sqrt().ceil().to_u32() }
         bve.app.write(out, bve.app.sheet(pictures, columns).to_png())?
@@ -82,8 +82,11 @@ fn picture() -> u8 needs { bve.app.System } {
     std.sys.Stdio.eprintln(trouble)
     1
 }
-/// All of the sculpture from one side.
-priv fn Stage.pose(t: Stage, mut s: bve.render.Scene, side: str, frame: f32) {
+fn text_of(path: str) -> str needs { std.sys.Fs } fails { bve.app.Trouble } {
+    try { std.text.from_utf8_lossy(std.sys.Fs.read(path)?) } catch { _ => fail bve.app.Trouble { message: "$path cannot be read" } }
+}
+/// All of the sculpture from one side, or what is so many blocks around a place.
+fn Stage.pose(t: Stage, mut s: bve.render.Scene, side: str, frame: f32, near: Option<(math.Vec3, f32)> = .None) {
     let eye = Eye {}
     for (name, yaw, pitch) in SIDES {
         if name == side {
@@ -91,17 +94,19 @@ priv fn Stage.pose(t: Stage, mut s: bve.render.Scene, side: str, frame: f32) {
             eye.pitch = pitch * 0.017453292
         }
     }
-    let (low, high) = t.whole(frame)
+    let (low, high) = if near is .Some((at, far)) { (at.sub(math.Vec3.splat(far * 0.7)), at.add(math.Vec3.splat(far * 0.7))) } else { t.whole(frame) }
     let view = bve.gui.Area { w: s.width, h: s.height }
     eye.frame(low, high, view, s.height)
     s.camera = eye.camera(view, s.width, s.height)
     s.look = studio()
-    if eye.pitch >= 0.0 { draw_floor(mut s, eye) }
+    // In a world it would lie across what there is to see.
+    if eye.pitch >= 0.0 && near is .None { draw_floor(mut s, eye) }
     t.draw(mut s, frame, 0.0)
 }
 
 test "words say how a picture is" {
     let r = Request.of(["front", "top", "at=3", "lines=4-6", "size=320x200"])?
     assert r.sides == ["front", "top"] && r.at == 3.0 && r.lines == [4, 5, 6] && r.width == 320 && r.height == 200
+    assert Request.of(["near=1,-2.5,3"])?.near == .Some((math.Vec3.new(1.0, -2.5, 3.0), NEAR)) && (try Request.of(["near=1,2"])) is .Err(_)
     assert Request.of([])?.sides == ["corner"] && (try Request.of(["sideways"])) is .Err(_)
 }

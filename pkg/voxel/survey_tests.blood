@@ -1,0 +1,48 @@
+/// What fits in a world, and what does not.
+namespace bve.voxel
+
+priv const HEAD: str = "color stone 808080\ncolor leaf 40A040 leaf\ncolor fog FFFFFF mist\nbox 0 -4 0 40 4 40 stone\ndefine post\nbox 0 -2 0 1 8 1 stone\nend\ndefine hut\nbox 0 0 0 5 4 5 stone\ncarve box 1 0 1 3 3 3\nend\ndefine bush\nball 0.5 1.5 0.5 2 2 2 leaf\nend\n"
+/// Each as `WRONG LINE OTHER WAY`, with lines counted from the first after the head.
+priv fn wrong_in(rest: str, models: [Model] = []) -> Vec<str> {
+    let (palette, text) = (Palette.new(), "$HEAD$rest")
+    let (_, trace) = survey(text, mut palette, models)
+    assert trace.faults.is_empty()
+    let from = HEAD.lines().len()
+    ["${m.wrong.word()} ${trace.things[m.thing].line.saturating_sub(from)} ${if m.other is .Some(o) { trace.things[o].line.saturating_sub(from) } else { m.ground.saturating_sub(from) }} ${if m.way is .Some(w) { "${w[0]},${w[1]},${w[2]}" } else { "-" }}" for m in trace.misfits(palette, models, text, Set.new())]
+}
+
+test "what stands on the ground or on another thing fits, with its roots in that" {
+    assert wrong_in("stamp post 3 0 3\nstamp hut 10 0 10\nstamp post 12 4 12\nstrew bush 5 20 30 4 4 3").is_empty()
+}
+test "a thing in another is found, with the way out of it" {
+    assert wrong_in("stamp hut 10 0 10\nstamp post 14 0 12") == ["clips 2 1 1,0,0"]
+    // It stands in the room, and touches no wall.
+    assert wrong_in("stamp hut 10 0 10\ndefine stool\nbox 0 0 0 1 1 1 stone\nend\nstamp stool 12 0 12").is_empty()
+    assert wrong_in("strew hut 9 20 20 3 3 5").is_empty()
+    assert wrong_in("stamp hut 10 0 10\ncarve box 14 0 12 1 6 1\nstamp post 14 0 12").is_empty()
+    // Whichever comes first, and with leaves only if the other has none.
+    assert wrong_in("stamp bush 14 0 12\nstamp hut 10 0 10").len() == 1 && wrong_in("stamp bush 14 0 12\nstamp bush 15 0 12").is_empty()
+}
+test "a thing in the ground is found, also if the ground came later" {
+    assert wrong_in("stamp hut 10 -2 10") == ["sinks 1 0 0,2,0"]
+    // One block is enough where the ground is flat, but not on a slope.
+    assert wrong_in("stamp post 10 -1 10") == ["sinks 1 0 0,1,0"] && wrong_in("box 10 0 10 2 1 5 stone\nstamp hut 10 0 10").is_empty()
+    assert wrong_in("stamp hut 10 0 10\nbox 9 0 9 7 3 7 stone") == ["sinks 1 2 0,3,0"]
+}
+test "a thing in the air is found once, with all that it holds" {
+    assert wrong_in("stamp hut 10 3 10\nstamp post 12 7 12") == ["floats 1 0 0,-3,0"]
+    assert wrong_in("define cloud\nball 0 9 0 3 2 3 fog\nend\nstamp cloud 9 9 9").is_empty()
+}
+test "a comment on the line or on the definition says that it is to be so" {
+    assert wrong_in("stamp hut 10 3 10 // may float").is_empty() && wrong_in("stamp hut 10 3 10 // may sink").len() == 1
+    assert wrong_in("define rock // may float, as all rocks here\nbox 0 0 0 2 2 2 stone\nend\nstamp rock 5 9 5").is_empty()
+    assert wrong_in("stamp hut 10 0 10\nstamp post 14 0 12 // may clip").is_empty()
+}
+test "finer models are gone through by their own voxels" {
+    let lamp = Model.read("lamp.sculpt", std.bytes.of_str("color a FF0000\nbox -2 0 -2 4 8 4 a"))?
+    let head = "model lamp lamp.sculpt 0.1\n"
+    assert wrong_in("${head}stamp lamp 5 0 5\nstamp lamp 6 0 5\nstamp hut 10 0 10\nstamp lamp 12 0 12", [lamp.clone()]).is_empty()
+    assert wrong_in("${head}stamp hut 10 0 10\nstamp lamp 10 0 12", [lamp.clone()]) == ["clips 3 2 1,0,0"]
+    assert wrong_in("${head}stamp lamp 5 0 5\nstamp lamp 5 0 5", [lamp.clone()]).len() == 1
+    assert wrong_in("${head}stamp lamp 5 2 5", [lamp.clone()]) == ["floats 2 0 0,-2,0"] && wrong_in("${head}stamp lamp 5 -1 5", [lamp.clone()]) == ["sinks 2 0 0,1,0"]
+}

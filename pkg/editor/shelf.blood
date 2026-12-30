@@ -32,6 +32,16 @@ fn Shelf.look(mut s: Shelf, path: str, text: str, mut d: bve.app.Desk) -> bool {
     for (file, bytes) in all { if (try s.models.take(file, bytes)) is .Err(e) { s.troubles.insert(file.clone(), e.message) } }
     true
 }
+/// All that a text names, at once. A model can name others, and those more.
+fn Shelf.of(path: str, text: str, read: (str) -> Option<Vec<u8>>) -> Shelf {
+    let (d, s) = (bve.app.Desk.new(), Shelf {})
+    loop {
+        let _ = s.look(path, text, mut d)
+        if !d.fetch(read) { return s }
+    }
+}
+/// Whether two have the same files.
+fn Shelf.is_as(s: Shelf, o: Shelf) -> bool { s.seen == o.seen }
 /// Those that a model stamps come before it.
 priv fn Shelf.gather(mut s: Shelf, path: str, text: str, mut d: bve.app.Desk, mut all: Vec<(str, Vec<u8>)>, depth: u64) {
     for file in bve.voxel.models_in(text) {

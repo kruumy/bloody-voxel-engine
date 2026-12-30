@@ -24,7 +24,12 @@ const ARGUMENTS: str = "Without arguments the game runs in a window. With them i
 
 To see a `.sculpt` by itself, build the editor for them once, with `blood build bve.editor.main -o sculpt --release`:
   ./sculpt picture FILE OUT.png [WORD ...]
-      draws it without a window, from several sides, at a frame or with some of its lines marked; look at it after each change
+      draws it without a window, from several sides, at a frame, around a place of a world, or with some of its lines marked; look at
+      it after each change
+  ./sculpt check FILE [OUT.png]
+      finds what you have put into a world that clips into something, is sunk into the ground or hangs in the air; after each change
+  ./sculpt at FILE X Z, ./sculpt map FILE X Z W D
+      tell what is at a place and which lines made it, and where there is room; before you put something there
   ./sculpt FILE
       opens it for a person, who sees at once what is written into it; `./sculpt --help` tells more"
 

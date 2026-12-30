@@ -66,6 +66,9 @@
 ///   X, Z on, so wide and deep, all by whole chunks of 32. That file goes by the places of the world and not of the region, so lines
 ///   can go from one to the other, and be in both if they cross the edge: what a file has outside of its region is left out. It has
 ///   all of its colors itself, and its `trail`, `stream` and `strew` only know its own ground. Only a world can have regions.
+///
+/// `sculpt check FILE` finds what clips, is sunk into the ground or hangs in the air: see [[Trace.misfits]]. What is meant to be so says it in a comment:
+/// `// may clip`, `// may sink` or `// may float`, on its line or on that of its `define` or `model`.
 namespace bve.voxel
 
 /// Which line is wrong, and why.
@@ -236,6 +239,9 @@ priv struct Sculptor {
     /// Only kept up if it is asked for.
     is_traced: bool = false
     trace: Trace
+    /// The same for what [[survey]] wants to know, and which of the things in it is being stamped.
+    is_surveyed: bool = false
+    thing: Option<u64> = .None
     /// The line that runs, and that of the file which it is because of: a stamp, for what is within that.
     line: u64 = 0
     outer: u64 = 0
@@ -259,12 +265,25 @@ pub struct Trace {
     /// the stamp in `by`, and in `within` the line of the definition. Lines from [[MOST_LINES]] on are all that.
     pub by: Sculpture
     pub within: Sculpture
+    /// What stands in a world, and the ground without any of it. Only [[survey]] has these.
+    pub things: Vec<Thing> = []
+    pub ground: Bare = Bare {}
 }
 pub fn Trace.new() -> Trace { Trace { by: Sculpture.empty(), within: Sculpture.empty() } }
 /// What a text comes to, whatever is wrong with it. A line that cannot be done is left out.
 pub fn trace(text: str, mut palette: Palette, models: [Model], hidden: Set<u64>) -> (Sculpture, Trace) {
     let t = Tracer.new()
     t.trace(text, mut palette, models, hidden)
+}
+
+/// The same, with all that stands in it told apart, for [[Trace.misfits]].
+pub fn survey(text: str, mut palette: Palette, models: [Model]) -> (Sculpture, Trace) {
+    let s = Sculptor { lines: text.lines(), out: Sculpture.empty(), stamps: Map.new(), noise: noise.Noise { seed: 7 }, is_traced: true, trace: Trace.new(), is_surveyed: true }
+    let n = s.lines.len()
+    let failed = try s.run(Span { from: 0, to: n }, Frame {}, models, mut palette)
+    let Sculptor { out, trace, .. } = move s
+    if failed is .Err(e) { trace.faults.push(e) }
+    (out, trace)
 }
 
 /// Traces one text again and again as it is edited. It keeps how all was before the line that changed last, for most often the next
@@ -642,6 +661,12 @@ priv fn Words.toward(a: Words, b: Words, t: f32) -> Words fails { SculptError } 
 
 priv fn Sculptor.stamp(mut s: Sculptor, name: str, frame: Frame, w: Words, models: [Model], mut palette: Palette) fails { SculptError } {
     let .Some(stamp) = s.stamps.lookup_str(name) else { fail w.fault("nothing defines `$name`") }
+    let is_outer = s.is_surveyed && s.thing is .None && s.is_world()
+    if is_outer {
+        s.trace.things.push(Thing { line: s.outer, name: name.clone(), at: [frame.x, frame.y, frame.z], hangs: w.words[0] == "fringe" })
+        s.thing = .Some(s.trace.things.len() - 1)
+    }
+    defer { if is_outer { s.thing = .None } }
     match stamp {
         .Lines(span) => {
             if s.stamping.contains(name) { fail w.fault("`$name` stamps itself") }
@@ -659,6 +684,7 @@ priv fn Sculptor.stamp(mut s: Sculptor, name: str, frame: Frame, w: Words, model
             let middle = math.Vec3.new(0.5, 0.0, 0.5)
             s.mark(models[index_of(models, prop.model)], frame, middle, prop.scale)
             s.out.props.push(Prop { at: frame.point(middle), turns: frame.turns, ..prop })
+            if s.thing is .Some(i) { s.trace.things[i].props.push(s.out.props[s.out.props.len() - 1].clone()) }
             for (p, voxel) in voxels { s.put(frame, .Put, p[0], p[1], p[2], [voxel]) }
         }
     }
@@ -979,9 +1005,20 @@ priv fn Sculptor.put_once(mut s: Sculptor, frame: Frame, how: How, lx: i32, ly: 
         if goes {
             s.trace.by.place(.Put, x, y, z, if voxel == AIR { AIR } else { voxel_of(s.outer) })
             s.trace.within.place(.Put, x, y, z, if voxel == AIR { AIR } else { voxel_of(s.line) })
+            if s.is_surveyed && !(how is .Paint) && s.is_world() { s.note(x, y, z, voxel) }
         }
     }
     s.out.place(how, x, y, z, voxel)
+}
+/// Whether what is put now is in no part and no later frame.
+priv fn Sculptor.is_world(s: Sculptor) -> bool { s.out.open is .None && s.out.cels.is_empty() }
+/// Remembers whose voxel this is. What is carved is taken out of the ground, and out of the things that were there before.
+priv fn Sculptor.note(mut s: Sculptor, x: i32, y: i32, z: i32, voxel: u16) {
+    let before = s.thing ?? s.trace.things.len()
+    if s.thing is .Some(i) { s.trace.things[i].cells.push(([x, y, z], voxel)) }
+    if voxel == AIR { s.trace.ground.carved.set(x, y, z, std.num.min(before, 65535).to_u16()) } else if s.thing is .Some(_) { return }
+    s.trace.ground.grid.set(x, y, z, voxel)
+    s.trace.ground.by.set(x, y, z, if voxel == AIR { AIR } else { voxel_of(s.outer) })
 }
 /// Into the last frame of the open part.
 priv fn Sculpture.place(mut s: Sculpture, how: How, x: i32, y: i32, z: i32, voxel: u16) {

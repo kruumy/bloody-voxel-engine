@@ -1,0 +1,34 @@
+/// What is told about a world, and what of it is new.
+namespace bve.editor
+
+priv const WORLD: str = "color stone 808080\nbox 0 -1 0 20 1 20 stone\ndefine hut\nbox 0 0 0 4 3 4 stone\nend\nstamp hut 2 0 2\nstamp hut 4 0 4\n"
+priv fn world(text: str) -> Survey { Survey.of(text, Shelf {}) }
+
+test "only what is worse than before is new, wherever its lines went" {
+    let old = world(WORLD)
+    assert fresh_of(old, old.misfits(Set.new()), old) == [false]
+    let now = world("// another line\n${WORLD}stamp hut 12 5 12\n")
+    let (all, fresh) = (now.misfits(Set.new()), fresh_of(now, now.misfits(Set.new()), old))
+    assert all.len() == 2
+    for i in 0..2 { assert fresh[i] == (all[i].wrong is .Floats) }
+}
+test "a misfit is told with both lines, the place and the way out" {
+    let s = world(WORLD)
+    let changed: Set<u64> = Set.new()
+    let _ = changed.insert(7)
+    let text = s.tell("a.sculpt", cases_of(s, s.misfits(changed))[0], changed)
+    assert text.starts_with("clips: `stamp hut 4 0 4` a.sculpt:7 (changed)\n    into `stamp hut 2 0 2` a.sculpt:6\n") && text.contains("25% of the smaller, from 4 0 4 to 5 2 5") && text.contains("near=5,1.5,5,8")
+}
+test "what floats is told once for each name" {
+    let s = world("${WORLD}stamp hut 12 5 12\nstamp hut 2 9 12\n")
+    let all = cases_of(s, s.misfits(Set.new()))
+    assert all.len() == 2 && all.any({ c => c.more == 1 && c.lines.len() == 1 })
+}
+test "a column tells its lines from the top, and a map how high and whose" {
+    let s = world(WORLD)
+    let runs = s.column(5, 5)
+    assert runs.len() == 2 && runs[0].top == 2 && runs[0].bottom == 0 && runs[0].by == 7 && runs[0].within == 4 && runs[1].top == -1
+    let map = s.chart(1, 5, 9, 1)
+    assert map.contains("5\t000000000") && map.contains("5\t.AABBBB..") && map.contains("A `stamp hut 2 0 2` :6")
+    assert s.chart(-3, 0, 2, 1).contains("0\t..")
+}
