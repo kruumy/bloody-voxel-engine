@@ -16,7 +16,8 @@
 ///   radius at each end), `line X Y Z X Y Z R MAT`, `island X Y Z RX RZ DEPTH TOP SOIL ROCK` (flat above, ragged below) and
 ///   `hill X Y Z RX RZ H TOP SOIL ROCK` (terraces, each one voxel high).
 /// - `copy PART X Y Z W H D` is what another part has in a box, as it is at the start: a piece that breaks off, for one.
-/// - `bridge X Y Z X Y Z SAG W DECK ROPE` hangs planks between two places, with ropes at both sides.
+/// - `bridge X Y Z X Y Z SAG W DECK ROPE [POST]` hangs planks between two places, `W` wide without what is at both sides: beams, and ropes
+///   from post to post. Without `POST` it is all of the material of the ropes.
 /// - `ramp X Y Z X Y Z W MAT` is an even slope between two places, with the way above it cleared: to slide down on.
 /// - `trail X Z X Z R MAT` changes what lies on top of the ground along a line, such as a path.
 /// - `stream X Z X Z R DEEP MAT BED` digs a bed along a line, so deep in its middle, and fills it with springs of a liquid. It goes
@@ -36,6 +37,8 @@
 ///   what is marked in them, as they are for the game. It is stamped as it is at the start, and only a finer one moves. `rate=12` and `snap=on` go before what it says itself
 ///   with `loop` and `snap`. With `solid=off` bodies go through a finer one.
 /// - `strew NAME COUNT X Z RX RZ SEED [ON]` stamps on the ground here and there, on the material `ON` if one is named.
+/// - `fringe NAME COUNT X Z RX RZ SEED [ON]` stamps along a rim, for what hangs from it, such as vines: it comes from outside, and
+///   stops one voxel before the first ground, as high as that is. The side of the piece where z grows looks away from the ground.
 /// - `part NAME PARENT X Y Z [WHAT]` begins another part, whose joint is at that place of the parent. `-` is no parent.
 ///   One whose name begins with `_` is not for the game: it is drawn with what it hangs on. `WHAT` is a model without a scale, or
 ///   a definition, that the part is from the start. Unlike a stamp, a model keeps its frames and its parts then: `toe` of a foot
@@ -534,6 +537,35 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
                 s.stamp(what, Frame { x: px, y: y + 1, z: pz, turns: (dice.hash(i, 2, 0, 0) & 3).to_i32() }, w, models, mut palette)?
             }
         }
+        "fringe" => {
+            let what = w.word("a name")?
+            let count = w.whole("a count")?
+            let (x, z, rx, rz) = (w.number("x")?, w.number("z")?, w.number("rx")?, w.number("rz")?)
+            let seed = w.whole("a seed")?
+            let on = if w.has_more() { w.materials(palette)? } else { [] }
+            let dice = noise.Noise { seed: seed.to_u32() }
+            let middle = frame.of(x.round().to_i32(), 0, z.round().to_i32())
+            for i in 0i32..count {
+                let angle = dice.signed(i, 0, 0, 0) * 3.14159
+                let (ox, oz) = (angle.cos(), angle.sin())
+                // From outside to the first ground, and one voxel back.
+                let steps = (rx.max(rz) * 2.0).ceil().to_i32()
+                let before: Option<(i32, i32)> = .None
+                for n in 0i32..steps {
+                    let far = 1.0 - n.to_f32() / steps.to_f32()
+                    let (px, _, pz) = frame.of((x + ox * far * rx).round().to_i32(), 0, (z + oz * far * rz).round().to_i32())
+                    let .Some(y) = s.top(px, pz, on) else {
+                        before = .Some((px, pz))
+                        continue
+                    }
+                    let .Some((bx, bz)) = before else { break }
+                    let (dx, dz) = (bx - middle.0, bz - middle.2)
+                    let turns: i32 = if dz.abs() >= dx.abs() { if dz >= 0 { 0 } else { 2 } } else if dx > 0 { 3 } else { 1 }
+                    s.stamp(what, Frame { x: bx, y, z: bz, turns }, w, models, mut palette)?
+                    break
+                }
+            }
+        }
         _ => {
             s.shape(name, how, frame, mut w, palette)?
         }
@@ -799,25 +831,29 @@ priv fn Sculptor.shape(mut s: Sculptor, name: str, how: How, frame: Frame, mut w
             let (a, b) = (w.point()?, w.point()?)
             let (sag, wide) = (w.number("a sag")?, w.number("a width")?)
             let (deck, rope) = (w.materials(palette)?, w.materials(palette)?)
+            let post = if w.has_more() { w.materials(palette)? } else { rope.clone() }
             let way = math.Vec3.new(b.x - a.x, 0.0, b.z - a.z)
-            let long = way.length()
-            let (ahead, side) = (way.normalize_or_zero(), math.Vec3.new(-way.z / long, 0.0, way.x / long))
-            let half = wide * 0.5
-            for i in 0i32..(long * 2.0).to_i32() + 1 {
-                let u = i.to_f32() * 0.5 / long
-                let low = 4.0 * u * (1.0 - u) * sag
-                let c = a.add(ahead.scale(u * long))
-                let y = (a.y + (b.y - a.y) * u - low).round().to_i32()
-                for j in 0i32..(wide * 2.0).to_i32() + 1 {
-                    let p = c.add(side.scale(j.to_f32() * 0.5 - half))
-                    s.put(frame, how, floor_of(p.x), y, floor_of(p.z), deck)
-                }
-                for out in [-half - 0.6, half + 0.6] {
-                    let p = c.add(side.scale(out))
-                    // Ropes hang between posts, a little lower in the middle.
-                    let is_post = i % 12 == 0
-                    let up = if i % 12 > 3 && i % 12 < 9 { 1 } else { 2 }
-                    if is_post { for h in 0i32..3 { s.put(frame, how, floor_of(p.x), y + h, floor_of(p.z), rope) } } else { s.put(frame, how, floor_of(p.x), y + up, floor_of(p.z), rope) }
+            let (long, ahead, half) = (way.length().max(0.01), way.normalize_or_zero(), wide * 0.5)
+            // As many spans as come nearest to six blocks each, so that there is a post at both ends.
+            let span = long / (long / 6.0).round().max(1.0)
+            let rim = half + 1.0
+            for k in floor_of(a.z.min(b.z) - rim)..floor_of(a.z.max(b.z) + rim) + 1 {
+                for i in floor_of(a.x.min(b.x) - rim)..floor_of(a.x.max(b.x) + rim) + 1 {
+                    let (dx, dz) = (i.to_f32() + 0.5 - a.x, k.to_f32() + 0.5 - a.z)
+                    let (on, off) = (dx * ahead.x + dz * ahead.z, (dz * ahead.x - dx * ahead.z).abs())
+                    if on < -0.5 || on > long + 0.5 || off > rim { continue }
+                    let u = (on / long).clamp(0.0, 1.0)
+                    let y = (a.y + (b.y - a.y) * u - 4.0 * u * (1.0 - u) * sag).round().to_i32()
+                    if off <= half {
+                        // Each plank is of one color, all the way across.
+                        s.put(frame, how, i, y, k, [deck[(s.noise.hash(floor_of(on), floor_of(a.x), floor_of(a.z), 2) % deck.len().to_u32()).to_u64()]])
+                        continue
+                    }
+                    // Beams at the sides, posts on them, and a rope from post to post with nothing below it.
+                    s.put(frame, how, i, y, k, post)
+                    let from_post = (on / span - (on / span).round()).abs() * span
+                    let is_end = on < 1.0 || on > long - 1.0
+                    if from_post <= 0.75 { for h in 1i32..if is_end { 5 } else { 4 } { s.put(frame, how, i, y + h, k, post) } } else { s.put(frame, how, i, y + 2, k, rope) }
                 }
             }
         }
@@ -909,9 +945,11 @@ priv fn Sculptor.shape(mut s: Sculptor, name: str, how: How, frame: Frame, mut w
                         for j in 0i32..high { s.put(frame, how, i, y0 + j, k, if j == high - 1 { top } else { if j >= high - 3 { soil } else { rock } }) }
                         continue
                     }
-                    // Rock hangs in pillars of several voxels, each cut off at its own depth.
+                    // A cliff at the rim, and below it rock that tapers to a few points: in crags, and those in pillars of several voxels.
+                    let deep = inside.min(1.0)
+                    let crag = s.noise.simplex2(fx * 0.065 + 90.0, fz * 0.065).value * 0.5 + 0.5
                     let pillar = s.noise.signed((gx + (gz >> 2)) >> 2, (gz + (gx >> 3)) >> 2, 3, 0) * 0.5 + 0.5
-                    let down = (inside.min(1.0).pow(0.62) * tall * (0.72 + pillar * 0.38) + 2.0).to_i32()
+                    let down = (((deep * 7.0).min(1.0) * 0.16 + deep.pow(1.15) * 0.84) * tall * (0.6 + crag * 0.5 + pillar * 0.24) + 2.0).to_i32()
                     for j in 0i32..down { s.put(frame, how, i, y0 - j, k, if j == 0 { top } else { if j <= 2 + (pillar * 2.0).to_i32() { soil } else { rock } }) }
                 }
             }

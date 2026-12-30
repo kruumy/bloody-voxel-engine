@@ -19,14 +19,15 @@ struct Group { title: str, kind: Kind, names: Vec<str>, is_optional: bool = fals
 
 /// What each command takes. A group is `TITLE:KIND:NAMES`, and `?` before it says that it can be left out. In kinds a capital is for
 /// numbers with fractions.
-priv const COMMANDS: [(str, str); 25] = [
+priv const COMMANDS: [(str, str); 26] = [
     ("box", "Corner:p:x,y,z|Size:i:w,h,d|Material:m"), ("ball", "Middle:P:x,y,z|Radius:N:x,y,z|Material:m"),
     ("cone", "Bottom:P:x,y,z|Radius:N:low,high|Height:i:h|Material:m"), ("line", "From:P:x,y,z|To:P:x,y,z|Radius:N:r|Material:m"),
     ("island", "Middle:P:x,y,z|Radius:N:x,z|Depth:N:d|Top:m|Soil:m|Rock:m"), ("hill", "Middle:P:x,y,z|Radius:N:x,z|Height:N:h|Top:m|Soil:m|Rock:m"),
-    ("copy", "Part:part|Corner:p:x,y,z|Size:i:w,h,d"), ("bridge", "From:P:x,y,z|To:P:x,y,z|Sag:N:s|Width:N:w|Deck:m|Rope:m"),
+    ("copy", "Part:part|Corner:p:x,y,z|Size:i:w,h,d"), ("bridge", "From:P:x,y,z|To:P:x,y,z|Sag:N:s|Width:N:w|Deck:m|Rope:m|?Posts:m"),
     ("ramp", "From:P:x,y,z|To:P:x,y,z|Width:N:w|Material:m"), ("trail", "From:P:x,z|To:P:x,z|Radius:N:r|Material:m"),
     ("stream", "From:P:x,z|To:P:x,z|Radius:N:r|Depth:N:d|Liquid:m|Bed:m"),
     ("stamp", "Piece:piece|Place:p:x,y,z|?Turns:i:n|?Flip:flip|?Values:rest"), ("strew", "Piece:piece|Count:i:n|Middle:P:x,z|Radius:N:x,z|Seed:i:n|?On:m"),
+    ("fringe", "Piece:piece|Count:i:n|Middle:P:x,z|Radius:N:x,z|Seed:i:n|?On:m"),
     ("part", "Name:w|Parent:part|Joint:P:x,y,z|?Is:piece"), ("frame", "Frame:i:n"), ("morph", "Frame:i:n"), ("move", "Frame:i:n|Place:P:x,y,z|?Axis:N:x,y,z|?Degrees:N:°"),
     ("loop", "Frames:i:n|?In a second:N:n"), ("snap", "By whole voxels:on"), ("mirror", "Mirrored:on"), ("mark", "Name:w|Place:P:x,y,z|?Values:rest"),
     ("model", "Name:w|File:w|?Scale:N:x|?Values:rest"), ("color", "Name:w|Color:hex|?Kind:kind|?Liquid:rest"), ("seed", "Seed:i:n"),

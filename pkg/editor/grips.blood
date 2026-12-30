@@ -53,7 +53,7 @@ fn Line.grips(l: Line, ground: f32) -> Vec<Grip> {
             let sign = if l.name() == "hill" { 1.0f32 } else { -1.0 }
             out.push(sized(c.add(math.Vec3.Y.scale(l.number(k + 6) * sign)), k + 6, 1, sign))
         }
-        "strew" => {
+        "strew" | "fringe" => {
             let c = math.Vec3 { y: ground, ..c }
             out.push(sized(c.add(math.Vec3.X.scale(l.number(5))), k + 5, 0, 1.0))
             out.push(sized(c.add(math.Vec3.Z.scale(l.number(6))), k + 6, 2, 1.0))

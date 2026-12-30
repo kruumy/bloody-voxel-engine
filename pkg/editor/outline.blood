@@ -4,7 +4,7 @@ namespace bve.editor
 fn icon_of(name: str) -> bve.render.Icon {
     match name {
         "box" => bve.render.Icon.BOX, "ball" => bve.render.Icon.BALL, "cone" => bve.render.Icon.CONE, "line" | "bridge" | "ramp" | "trail" => bve.render.Icon.LINE,
-        "hill" => bve.render.Icon.HILL, "island" => bve.render.Icon.WORLD, "stream" => bve.render.Icon.WATER, "copy" => bve.render.Icon.COPY, "stamp" | "strew" => bve.render.Icon.STAMP,
+        "hill" => bve.render.Icon.HILL, "island" => bve.render.Icon.WORLD, "stream" => bve.render.Icon.WATER, "copy" => bve.render.Icon.COPY, "stamp" | "strew" | "fringe" => bve.render.Icon.STAMP,
         "part" => bve.render.Icon.PART, "frame" | "morph" => bve.render.Icon.FRAME, "move" => bve.render.Icon.KEY, "loop" => bve.render.Icon.LOOP, "snap" => bve.render.Icon.GRID,
         "mirror" => bve.render.Icon.MIRROR, "mark" => bve.render.Icon.MARK, "define" => bve.render.Icon.FOLDER, "model" => bve.render.Icon.FILE, "color" => bve.render.Icon.COLOR, "region" => bve.render.Icon.FILE,
         _ => bve.render.Icon.NOTE,
@@ -12,9 +12,9 @@ fn icon_of(name: str) -> bve.render.Icon {
 }
 
 /// What can be begun with a line of its own, and how that is written.
-priv const NEW: [(str, str); 13] = [
+priv const NEW: [(str, str); 14] = [
     ("Part", "part NAME - 0 0 0"), ("Frame of voxels", "frame FRAME"), ("Frame to morph into", "morph FRAME"), ("Move at this frame", "move"), ("Piece to stamp", "define NAME"), ("Model from a file", "model NAME data/NAME.sculpt"),
-    ("Pieces strewn", "strew PIECE 12 0 0 16 16 1"), ("Bridge", "bridge -8 0 0.5 8 0 0.5 2 3 MAT MAT"), ("Ramp", "ramp 0 0 0 8 4 0 3 MAT"), ("Trail", "trail -8 0 8 0 1.5 MAT"),
+    ("Pieces strewn", "strew PIECE 12 0 0 16 16 1"), ("Pieces along a rim", "fringe PIECE 12 0 0 16 16 1"), ("Bridge", "bridge -8 0 0.5 8 0 0.5 2 3 MAT MAT"), ("Ramp", "ramp 0 0 0 8 4 0 3 MAT"), ("Trail", "trail -8 0 8 0 1.5 MAT"),
     ("Mirror from here on", "mirror on"), ("Color", "color NAME 8F98A3"), ("Note", "// "),
 ]
 /// What can be done with a line.
@@ -133,7 +133,7 @@ fn Editor.do_with_lines(mut e: Editor, what: str) {
         "Edit as text" => e.edit_line(n),
         "Hide or show" => {
             let is_hidden = e.hidden.contains(n)
-            for x in all { if is_hidden { let _ = e.hidden.remove(x) } else if e.doc.line(x).is_shape() || ["stamp", "strew"].to_vec().contains(e.doc.line(x).name()) { let _ = e.hidden.insert(x) } }
+            for x in all { if is_hidden { let _ = e.hidden.remove(x) } else if e.doc.line(x).is_shape() || ["stamp", "strew", "fringe"].to_vec().contains(e.doc.line(x).name()) { let _ = e.hidden.insert(x) } }
             if !is_hidden { let _ = e.hidden.insert(n) }
             e.redo_stage()
         }
@@ -352,7 +352,7 @@ priv fn Editor.show_row(mut e: Editor, row: bve.gui.Area, x: Entry, depth: u64) 
     let color = if !fault.is_empty() { bve.gui.RED } else if is_hidden { bve.gui.DIM } else if is_chosen { bve.gui.INK } else { bve.gui.FAINT }
     e.gui.icon(inner.cut_left(16.0, 6.0), if fault.is_empty() { icon_of(l.name()) } else { bve.render.Icon.WARNING }, color)
     if !fault.is_empty() { e.gui.hint(row, "line $n: $fault") }
-    let can_hide = is_open || l.is_shape() || l.name() == "stamp" || l.name() == "strew"
+    let can_hide = is_open || l.is_shape() || l.name() == "stamp" || l.name() == "strew" || l.name() == "fringe"
     if can_hide && (is_over || is_hidden) {
         if e.gui.pick(inner.cut_right(20.0, 2.0), if is_hidden { bve.render.Icon.HIDDEN } else { bve.render.Icon.EYE }, "Hide  H") {
             let (chosen, main) = (e.doc.chosen.clone(), e.doc.main)
@@ -370,7 +370,7 @@ priv fn Editor.show_row(mut e: Editor, row: bve.gui.Area, x: Entry, depth: u64) 
         let w = e.gui.wide(mode, bve.gui.SMALL)
         e.gui.label(inner.cut_left(w, 5.0), mode, color: if mode == "carve" { bve.gui.RED } else { bve.gui.GOLD }, size: bve.gui.SMALL)
     }
-    let is_named = ["part", "define", "model", "mark", "stamp", "strew"].to_vec().contains(l.name())
+    let is_named = ["part", "define", "model", "mark", "stamp", "strew", "fringe"].to_vec().contains(l.name())
     let name = if is_named { l.word(1) } else { l.name() }
     let w = e.gui.wide(name)
     e.gui.label(inner.cut_left(w, 7.0), name, color: if is_open && !is_hidden { bve.gui.INK } else { color })

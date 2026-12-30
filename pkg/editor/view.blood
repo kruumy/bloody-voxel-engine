@@ -437,7 +437,7 @@ priv fn Editor.drafted(e: Editor, d: Draft, to: math.Vec3) -> str {
 /// Opens what a line stamps, alone. Answers whether there was something.
 fn Editor.open_piece(mut e: Editor, n: u64) -> bool {
     let l = e.doc.line(n)
-    if !(l.name() == "stamp" || l.name() == "strew" || l.name() == "define") { return false }
+    if !(l.name() == "stamp" || l.name() == "strew" || l.name() == "fringe" || l.name() == "define") { return false }
     let name = l.word(1)
     if !e.plan.entries.any({ x => x.line.name() == "define" && x.line.word(1) == name }) {
         e.say("$name is a file of its own")
