@@ -65,14 +65,8 @@ struct Line {
     priv end: u64 = 0
 }
 fn Line.of(text: str) -> Line {
-    let out = Line { text: text.clone(), end: text.find("//") ?? text.len() }
-    let from: u64 = 0
-    for i in 0..out.end + 1 {
-        if i < out.end && text.byte(i) > ' ' { continue }
-        if i > from { out.words.push(Word { from, to: i }) }
-        from = i + 1
-    }
-    out
+    let spans = bve.voxel.spans_of(text)
+    Line { text: text.clone(), words: [Word { from, to } for (from, to) in spans.words], end: spans.end }
 }
 fn Line.len(l: Line) -> u64 { l.words.len() }
 fn Line.word(l: Line, i: u64) -> str { if i < l.words.len() { l.text[l.words[i].from..l.words[i].to].clone() } else { "" } }

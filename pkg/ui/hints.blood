@@ -1,0 +1,30 @@
+/// Small things that are put beside what they are about: a bubble with what somebody says, and the button for something.
+namespace bve.ui
+
+/// How a [[bubble]] looks if the game does not say: dark on light, as in a comic.
+pub const COMIC: Style = Style { text: math.Vec4 { x: 0.16, y: 0.1, z: 0.14, w: 1.0 }, panel: math.Vec4 { x: 1.0, y: 0.98, z: 0.92, w: 1.0 } }
+
+/// Something short that is said without anybody stopping for it, over a place in the picture. `much` is how much of it is there.
+pub fn bubble(mut ui: bve.render.Ui, x: f32, y: f32, k: f32, text: str, much: f32 = 1.0, w: f32 = std.f32.INFINITY, style: Style = COMIC) {
+    if much < 0.02 { return }
+    let (wide, high) = (bve.render.text_width(k, text) + 14.0 * k, 16.0 * k)
+    let middle = if w > wide { x.clamp(wide * 0.5, w - wide * 0.5) } else { x }
+    let top = y - high - 8.0 * k + (1.0 - much) * 6.0 * k
+    let (paper, ink) = (bve.render.fainter(style.panel, much), bve.render.fainter(style.text, much))
+    for (more, color) in [(k, ink), (0.0f32, paper)] {
+        ui.tail(x, top + high - 2.0 * k, math.Vec2 { x: 0.0, y: 1.0 }, 7.0 * k, 3.5 * k, color, more)
+        ui.rect(middle - wide * 0.5 - more, top - more, wide + more * 2.0, high + more * 2.0, color, 6.0 * k + more)
+    }
+    ui.text(middle - bve.render.text_width(k, text) * 0.5, top + 4.0 * k, k, ink, text)
+}
+
+/// The button for something, with its middle there, and what it does if that is told.
+pub fn keycap(mut ui: bve.render.Ui, x: f32, y: f32, k: f32, button: str, what: str = "", much: f32 = 1.0, style: Style = Style {}) {
+    let (wide, high) = (bve.render.text_width(k, button) + 9.0 * k, 14.0 * k)
+    let more = if what.is_empty() { 0.0 } else { bve.render.text_width(k, what) + 6.0 * k }
+    let left = x - (wide + more) * 0.5
+    ui.rect(left, y - high * 0.5, wide, high, bve.render.fainter(style.panel, much), 4.0 * k)
+    ui.rim(left, y - high * 0.5, wide, high, bve.render.fainter(style.text, much), 4.0 * k, k)
+    ui.centered(left + wide * 0.5, y - 3.5 * k, k, bve.render.fainter(style.text, much), button)
+    if more > 0.0 { ui.label(left + wide + 6.0 * k, y - 3.5 * k, k, bve.render.fainter(style.text, much), what) }
+}

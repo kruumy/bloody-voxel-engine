@@ -71,6 +71,9 @@ pub const Camera.USUAL: f32 = 1.0
 /// A camera that looks at a place.
 pub fn Camera.looking_at(eye: math.Vec3, at: math.Vec3, angle: f32 = 0.9) -> Camera { Camera { eye, way: at.sub(eye).normalize_or_zero(), angle } }
 
+/// So far on the way to another one, from 0 to 1.
+pub fn Camera.toward(c: Camera, to: Camera, u: f32) -> Camera { Camera { eye: c.eye.lerp(to.eye, u), way: c.way.lerp(to.way, u).normalize_or_zero(), angle: c.angle.lerp(to.angle, u), ..c } }
+
 /// Small voxels along each side of a block, which the surface of a liquid is made of.
 pub const SMALL: i32 = 4
 /// How many of them along each side [[Ripples]] have.

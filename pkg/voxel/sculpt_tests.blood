@@ -165,6 +165,14 @@ test "a model brings its marks, and a stamp says what is its own of them" {
     }
 }
 
+test "a value in quotes has spaces and all else, and a quote has to end" {
+    let p = Palette.new()
+    let s = sculpt("mark sign 0 0 0 says=\"Up, up = far // away.\" at=top // a note with a \"\nmark sign 1 0 0 says=\"\"", mut p)?
+    assert s.marks[0].word("says", "") == "Up, up = far // away." && s.marks[0].word("at", "") == "top" && s.marks[1].word("says", "none") == ""
+    assert (try sculpt("mark sign 0 0 0 says=\"Up there", mut p)) is .Err(e) && e.text() == "line 1: there is a quote that does not end"
+    for x in ["top", "Up there.", "a//b", ""] { assert words_of("says=${quoted(x)} // so") == ["says=$x"] }
+}
+
 test "a mirrored stamp is still one thing, with one mark" {
     let m = Models {}
     m.take("drum.sculpt", std.bytes.of_str("color a FFFFFF\nmark drum 0 0 0\nbox 1 0 0 2 1 1 a"))?

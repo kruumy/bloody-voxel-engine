@@ -316,26 +316,47 @@ priv const BLOCKS: [str; 3] = ["part", "frame", "morph"]
 /// Those that say nothing about the voxels of a frame.
 priv const ASIDES: [str; 7] = ["color", "move", "loop", "snap", "model", "mark", "light"]
 
-/// The words of a line, without its comment.
-priv fn words_of(line: str) -> Vec<str> {
-    let end = line.find("//") ?? line.len()
-    let out: Vec<str> = []
-    let from: u64 = 0
-    for i in 0..end + 1 {
-        if i < end && line.byte(i) > ' ' { continue }
-        if i > from { out.push(line[from..i].clone()) }
+/// Where the words of a line are, and where its comment begins, or its end if it has none.
+pub struct Spans { pub words: Vec<(u64, u64)> = [], pub end: u64, pub has_open_quote: bool = false }
+/// What is in quotes is one word, or a part of one.
+pub fn spans_of(line: str) -> Spans {
+    let (out, from) = (Spans { end: line.len() }, 0u64)
+    for i in 0..line.len() {
+        let c = line.byte(i)
+        if c == '"' { out.has_open_quote = !out.has_open_quote }
+        if out.has_open_quote { continue }
+        let is_note = c == '/' && i + 1 < line.len() && line.byte(i + 1) == '/'
+        if c > ' ' && !is_note { continue }
+        if i > from { out.words.push((from, i)) }
+        if is_note {
+            out.end = i
+            return out
+        }
         from = i + 1
     }
+    if line.len() > from { out.words.push((from, line.len())) }
     out
 }
+/// The words of a line, without its comment and its quotes.
+priv fn words_of(line: str) -> Vec<str> { spans_of(line).read(line) }
+priv fn Spans.read(s: Spans, line: str) -> Vec<str> { [line[from..to].clone().replace("\"", "") for (from, to) in s.words] }
+/// A value as it is written in a line, in quotes if it needs them.
+pub fn quoted(value: str) -> str { if value.contains(" ") || value.contains("//") { "\"$value\"" } else { value.clone() } }
 
 priv fn Sculptor.run(mut s: Sculptor, span: Span, frame: Frame, models: [Model], mut palette: Palette) fails { SculptError } {
     let i = span.from
     while i < span.to {
         let line = i + 1
-        let words = words_of(s.lines[i])
+        let spans = spans_of(s.lines[i])
+        let words = spans.read(s.lines[i])
         i += 1
         if words.is_empty() { continue }
+        if spans.has_open_quote {
+            let wrong = SculptError { line, message: "there is a quote that does not end" }
+            if !s.is_traced { fail wrong }
+            if !s.trace.faults.contains(wrong) { s.trace.faults.push(wrong) }
+            continue
+        }
         if words[0] == "define" {
             if words.len() != 2 { fail SculptError { line, message: "`define` takes a name" } }
             let from = i
@@ -397,9 +418,9 @@ priv fn Words.stuff(mut w: Words, how: How, palette: Palette) -> Vec<u16> fails 
 priv fn Words.values(mut w: Words) -> Map<str, str> fails { SculptError } {
     let out: Map<str, str> = Map.new()
     while w.has_more() {
-        let pair = w.word("a value")?.split("=")
-        if pair.len() != 2 { fail w.fault("a value is written KEY=VALUE") }
-        out.insert(pair[0].clone(), pair[1].clone())
+        let pair = w.word("a value")?
+        let .Ok(at) = (try pair.find("=")) else { fail w.fault("a value is written KEY=VALUE") }
+        out.insert(pair[0..at].clone(), pair[at + 1..].clone())
     }
     out
 }

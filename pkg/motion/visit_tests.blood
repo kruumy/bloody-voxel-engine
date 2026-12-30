@@ -1,0 +1,32 @@
+namespace bve.motion
+
+/// A floor with a wall across it, and a room of stone behind that.
+priv fn country() -> bve.terrain.Terrain {
+    let t = bve.terrain.Terrain.new()
+    let _ = t.palette.define("stone", bve.voxel.Material { color: 0x808080 })
+    for x in -20i32..21 { for z in -60i32..5 { t.set(x, 0, z, 1) } }
+    for x in -20i32..21 { for y in 1i32..12 { t.set(x, y, -20, 1) } }
+    for x in -5i32..6 { for y in 1i32..8 { for z in -45i32..-34 { if x.abs() == 5 || y == 7 || z == -45 || z == -35 { t.set(x, y, z, 1) } } } }
+    t
+}
+
+test "a visit flies over what is in the way, and ends where the place can be seen" {
+    let t = country()
+    let from = bve.render.Camera { eye: math.Vec3.new(0.5, 3.0, 0.5), way: math.Vec3.NEG_Z }
+    for (at, is_inside) in [(math.Vec3.new(12.5, 2.5, -30.5), false), (math.Vec3.new(0.5, 2.5, -39.5), true)] {
+        let v = Visit.new(t, from, at)
+        assert v.is_inside == is_inside && v.camera(0.0).eye.distance(from.eye) < 0.01
+        let time: f32 = 0.0
+        let was = v.camera(0.0)
+        while time < v.lasts() {
+            let c = v.camera(time)
+            assert !t.palette.is_solid(t.voxel_at(c.eye))
+            // Only a cut is not seen as one way.
+            assert c.eye.distance(was.eye) < 1.0 || v.cover(time) > 0.8
+            was = c
+            time += 0.01
+        }
+        let far = at.sub(was.eye)
+        assert t.cast(was.eye, far.normalize_or_zero(), far.length()) is .None && far.length() > 1.5
+    }
+}

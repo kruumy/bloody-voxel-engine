@@ -16,7 +16,7 @@ pub fn Sculpture.to_text(s: Sculpture, p: Palette) -> str {
     let names: Vec<str> = []
     for part in s.parts {
         // A word of its own, whatever an editor lets it be called.
-        let name = std.text.join(words_of(part.name.replace("//", "__")), "_")
+        let name = std.text.join(words_of(part.name.replace("//", "__").replace("\"", "")), "_")
         while name.is_empty() || name == "-" || names.contains(name) { name.push("_") }
         names.push(name.clone())
         let parent = if part.parent is .Some(i) { names[i].clone() } else { "-" }

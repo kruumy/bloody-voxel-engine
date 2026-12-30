@@ -131,10 +131,41 @@ pub fn Ui.picture(mut u: Ui, e: Easel, columns: u64, rows: u64, rim: f32, ink: m
     u.push(e.x, e.y, e.wide, e.tall, ink, [first, 0, PICTURE, rim.to_bits()])
 }
 
+/// The picture closes in a circle around its middle, from 0, which is not at all, to 1.
+pub fn Ui.iris(mut u: Ui, w: f32, h: f32, much: f32, c: math.Vec4 = math.Vec4 { x: 0.02, y: 0.01, z: 0.03, w: 1.0 }) {
+    if much <= 0.0 { return }
+    let rows: u64 = 45
+    let tall = h / rows.to_f32()
+    let r = (1.0 - much) * (w * w + h * h).sqrt() * 0.52
+    for i in 0..rows {
+        let y = (i.to_f32() + 0.5) * tall - h * 0.5
+        // In steps, as voxels are.
+        let half = ((r * r - y * y).max(0.0).sqrt() / tall).floor() * tall
+        if half <= 0.0 { u.rect(0.0, i.to_f32() * tall, w, tall + 1.0, c) } else {
+            u.rect(0.0, i.to_f32() * tall, w * 0.5 - half, tall + 1.0, c)
+            u.rect(w * 0.5 + half, i.to_f32() * tall, w * 0.5 - half, tall + 1.0, c)
+        }
+    }
+}
+
 /// The same color, seen through as much.
 pub fn fainter(c: math.Vec4, a: f32) -> math.Vec4 { math.Vec4 { w: c.w * a, ..c } }
 /// How wide a text in the letters of dots is, without the gap after the last one.
 pub fn text_width(dot: f32, text: str) -> f32 { Face.Dots.width(text, dot * 8.0) - dot }
+
+/// A text in lines of the letters of dots, each no wider than `wide` unless a single word is.
+pub fn wrapped(text: str, dot: f32, wide: f32) -> Vec<str> {
+    let (out, line): (Vec<str>, str) = ([], "")
+    for word in text.split(" ") {
+        let more = if line.is_empty() { word.clone() } else { "$line $word" }
+        if !line.is_empty() && text_width(dot, more) > wide {
+            out.push(line)
+            line = word.clone()
+        } else { line = more }
+    }
+    out.push(line)
+    out
+}
 
 /// What text is written with.
 @derive(Copy, Eq) pub enum Face { Regular, Bold, Mono, Dots }
@@ -210,6 +241,17 @@ test "a picture is one mark, and is still itself after it was put over others" {
     assert under.count() == 3 && under.dots.len() == (5 + 6 + 5 + 1) * 4
     // Where the last one begins, and that a rectangle keeps what it has there.
     assert under.bytes[2 * MARK_SIZE + 48] == 11 && under.bytes[MARK_SIZE + 48] == 0
+}
+
+test "an iris leaves its middle free until it is shut" {
+    let u = Ui.new()
+    u.iris(640.0, 360.0, 0.0)
+    assert u.count() == 0
+    u.iris(640.0, 360.0, 0.5)
+    assert u.count() == 45 * 2
+    u.clear()
+    u.iris(640.0, 360.0, 1.0)
+    assert u.count() == 45
 }
 
 test "every side belongs to an outline" {

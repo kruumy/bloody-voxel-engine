@@ -117,12 +117,17 @@ pub fn Menu.new() -> Menu { Menu {} }
 
 /// Opens it with its first page. A direction that somebody was running in has to be let go before it counts.
 pub fn Menu.open(a: bve.input.Actions, first: str) -> Menu {
-    let m = Menu { way: [Place { name: first.clone() }] }
+    let m = Menu {}
+    m.begin(a, first)
+    m
+}
+/// The same for one that is laid out already.
+pub fn Menu.begin(mut m: Menu, a: bve.input.Actions, first: str) {
+    m.way = [Place { name: first.clone() }]
     m.across = bve.input.Held.already(a.value(ACROSS))
     m.up = bve.input.Held.already(a.value(UP))
     m.x = a.value(AT_X)
     m.y = a.value(AT_Y)
-    m
 }
 pub fn Menu.is_open(m: Menu) -> bool { !m.way.is_empty() }
 /// The page that is to be seen.
@@ -141,6 +146,8 @@ priv fn Menu.high(m: Menu, rows: u64) -> f32 { m.tall.min(m.room / rows.to_f32()
 fn Menu.middle(m: Menu, i: f32, rows: u64) -> f32 { m.top + (i + 0.5) * m.high(rows) }
 /// Where the panel behind the rows ends, for what is drawn around it.
 pub fn Menu.bottom(m: Menu, rows: u64) -> f32 { m.top + rows.to_f32() * m.high(rows) + 0.013 }
+/// The middle of a row and its size, for whoever draws them by itself.
+pub fn Menu.place(m: Menu, i: u64, rows: u64) -> (math.Vec2, math.Vec2) { (math.Vec2 { x: m.side, y: m.middle(i.to_f32(), rows) }, math.Vec2 { x: m.wide, y: m.high(rows) }) }
 priv fn Menu.under_pointer(m: Menu, rows: u64) -> Option<u64> {
     let i = (m.y - m.top) / m.high(rows)
     if (m.x - m.side).abs() > m.wide * 0.5 || i < 0.0 || i >= rows.to_f32() { .None } else { .Some(i.to_u64()) }

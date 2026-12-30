@@ -1,0 +1,64 @@
+namespace bve.ui
+
+priv fn hears(mut t: Talk, mut a: bve.input.Actions, what: [(u64, f32)]) -> Heard {
+    let values: Vec<f32> = Vec.filled(ACTIONS.len(), 0.0)
+    a.step_to(values)
+    for (i, x) in what { values[i] = x }
+    a.step_to(values)
+    t.step(mut a, 0.01)
+}
+priv fn waits(mut t: Talk, mut a: bve.input.Actions) -> u64 {
+    let letters: u64 = 0
+    for _ in 0..400 { if hears(mut t, mut a, []) is .Letter { letters += 1 } }
+    letters
+}
+
+test "a talk is written letter by letter, turned over, and ends with an answer" {
+    let a = bve.input.Actions.new(ACTIONS)?
+    let t = Talk.new("Hen", ["Well. Now.", "Pay?"], [button("pay", "Pay"), back("No")], Menu { top: 0.1 })
+    let choose = [(2u64, 1.0f32)]
+    assert waits(mut t, mut a) == 9 && t.is_told()
+    assert hears(mut t, mut a, choose) is .Turned && !t.is_told()
+    // Whoever is in a hurry has the page at once, and does not choose by that.
+    assert hears(mut t, mut a, choose) is .Letter && t.is_told()
+    assert hears(mut t, mut a, []) is .Nothing && t.is_open
+    assert t.is_asking() && t.menu.top == 0.1 && t.lines(1.0, 200.0) == ["Pay?"]
+    assert hears(mut t, mut a, [(1, -1.0)]) is .Moved && hears(mut t, mut a, [(1, 1.0)]) is .Moved
+    assert hears(mut t, mut a, choose) == Heard.Chosen("pay") && !t.is_open
+}
+
+test "what is written of a page is in the line where it stays" {
+    let a = bve.input.Actions.new(ACTIONS)?
+    let t = Talk { rate: 100.0, ..Talk.new("Hen", ["One two three"]) }
+    for _ in 0..5 { let _ = hears(mut t, mut a, []) }
+    assert t.lines(1.0, bve.render.text_width(1.0, "One two")) == ["One t", ""]
+    let _ = waits(mut t, mut a)
+    assert t.lines(1.0, bve.render.text_width(1.0, "One two")) == ["One two", "three"]
+}
+
+test "letters that take more than one byte are never cut" {
+    let a = bve.input.Actions.new(ACTIONS)?
+    let t = Talk { rate: 100.0, ..Talk.new("Hen", ["Caf\u{e9}. \u{c9}t\u{e9}!"]) }
+    for _ in 0..60 {
+        let _ = hears(mut t, mut a, [])
+        assert t.lines(1.0, 200.0).len() == 1
+    }
+    assert t.is_told() && t.lines(1.0, 200.0) == ["Caf\u{e9}. \u{c9}t\u{e9}!"]
+}
+
+test "a talk can be left at any time, and one without answers ends by itself" {
+    let a = bve.input.Actions.new(ACTIONS)?
+    let t = Talk.new("Hen", ["Well."])
+    assert hears(mut t, mut a, [(3, 1.0)]) is .Over && !t.is_open && hears(mut t, mut a, []) is .Nothing
+    t = Talk.new("Hen", ["Well."])
+    let _ = waits(mut t, mut a)
+    assert t.is_open && hears(mut t, mut a, [(2, 1.0)]) is .Over
+}
+
+test "a pointer hangs over what is in the picture, and else at the edge" {
+    let (ui, c) = (bve.render.Ui.new(), bve.render.Camera { eye: math.Vec3.ZERO, way: math.Vec3.NEG_Z })
+    let ahead = Pointer { at: math.Vec3.new(0.0, 0.0, -20.0), over: 3.0 }.draw(mut ui, c, 640.0, 360.0, 1.0, 0.0, "there")
+    assert (ahead.x - 320.0).abs() < 0.01 && ahead.y < 180.0 && ahead.y > 40.0
+    let right = Pointer { at: math.Vec3.new(50.0, 0.0, -1.0) }.draw(mut ui, c, 640.0, 360.0, 1.0, 0.0, "there")
+    assert (right.x - 606.0).abs() < 0.01
+}

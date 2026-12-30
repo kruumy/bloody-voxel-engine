@@ -171,7 +171,7 @@ priv fn Editor.makers(e: Editor) -> Vec<u64> { [n for n in e.doc.chosen if (e.do
 /// The line that leaves this mark.
 priv fn line_of(m: bve.voxel.Mark) -> str {
     let out = "mark ${m.name} ${bve.gui.short(m.at.x)} ${bve.gui.short(m.at.y)} ${bve.gui.short(m.at.z)}"
-    for key in m.values.keys_view() { out.push(" $key=${m.word(key, "")}") }
+    for key in m.values.keys_view() { out.push(" $key=${bve.voxel.quoted(m.word(key, ""))}") }
     out
 }
 /// Takes shapes apart into boxes that make the same voxels, so that each of them can be changed.

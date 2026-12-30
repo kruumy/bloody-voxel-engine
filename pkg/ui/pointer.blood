@@ -1,0 +1,40 @@
+/// Points at a place in the world: a badge that hangs over it while it is in the picture, and else at the edge, on the side where it is.
+namespace bve.ui
+
+@derive(Copy) pub struct Pointer {
+    /// What it is about, and how far over that it hangs.
+    pub at: math.Vec3
+    pub over: f32 = 0.0
+    /// Half of its size, in points.
+    pub half: math.Vec2 = math.Vec2 { x: 10.0, y: 10.0 }
+    pub rim: math.Vec4 = math.Vec4 { x: 1.0, y: 0.76, z: 0.25, w: 1.0 }
+    pub fill: math.Vec4 = math.Vec4 { x: 0.03, y: 0.03, z: 0.06, w: 0.9 }
+    pub ink: math.Vec4 = math.Vec4 { x: 0.09, y: 0.05, z: 0.07, w: 0.9 }
+    /// How far from the edge of the picture it stays, in points.
+    pub edge: f32 = 34.0
+    /// How large it is, from 0 to 1, and how far it has come down into its place.
+    pub much: f32 = 1.0
+    pub here: f32 = 1.0
+}
+
+/// Shows it with a text, and answers where its middle is, for what the game draws on it. `k` is how many pixels a point has.
+pub fn Pointer.draw(p: Pointer, mut ui: bve.render.Ui, c: bve.render.Camera, w: f32, h: f32, k: f32, clock: f32, text: str) -> math.Vec2 {
+    let (at, off) = c.mark(p.at.add(math.Vec3.new(0.0, p.over, 0.0)), w, h, p.edge * k)
+    // Only the badge does not fit in if the place itself can be seen.
+    let (_, below) = c.mark(p.at, w, h, p.edge * k)
+    let to = (if below is .None { below } else { off }) ?? math.Vec2 { x: 0.0, y: 1.0 }
+    let (long, high) = (p.half.x * k * p.much, p.half.y * k * p.much)
+    // Never quite still.
+    let y = at.y + (clock * 1.9).sin() * 2.0 * k - (1.0 - p.here) * 90.0 * k
+    let from = long + (0.5 + 0.5 * (clock * 3.0).sin()) * 2.0 * k
+    for (more, color) in [(1.6f32 * k, p.ink), (0.0, p.rim)] {
+        let (x2, y2) = (long + 1.8 * k * p.much + more, high + 1.8 * k * p.much + more)
+        ui.tail(at.x + to.x * from, y + to.y * from, to, 14.0 * k, 6.0 * k * p.much, color, more)
+        ui.rect(at.x - x2, y - y2, x2 * 2.0, y2 * 2.0, color, y2)
+    }
+    ui.rect(at.x - long, y - high, long * 2.0, high * 2.0, p.fill, high)
+    // Not where the way leads.
+    let under = if to.y > 0.5 { -high - 15.0 * k } else { high + 8.0 * k }
+    ui.caption(at.x, y + under, k, bve.render.fainter(math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }, p.much), text, w)
+    math.Vec2 { x: at.x, y }
+}

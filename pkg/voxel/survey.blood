@@ -166,7 +166,7 @@ priv fn is_meant(t: Trace, lines: [str], m: Misfit) -> bool {
 priv fn says(lines: [str], n: u64, wrong: Wrong) -> bool {
     if n == 0 || n > lines.len() { return false }
     let line = lines[n - 1]
-    wrong.is_left_by(line[line.find("//") ?? line.len()..])
+    wrong.is_left_by(line[spans_of(line).end..])
 }
 
 priv fn Thing.body(t: Thing, ground: Bare, own: u64, palette: Palette, models: [Model]) -> Bulk {

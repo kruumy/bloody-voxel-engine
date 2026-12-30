@@ -1,0 +1,107 @@
+/// Somebody who says something: pages that are written letter by letter, and answers to choose from at the end.
+///
+/// ```text
+/// g.talk = bve.ui.Talk.new("The Hen", ["Psst.", "Leaves for a secret?"], [bve.ui.button("pay", "Pay"), bve.ui.back("Not now")])
+/// match g.talk.step(mut e.actions, DT) { .Letter => g.cluck(), .Chosen("pay") => g.pay(), _ => () }
+/// ```
+///
+/// It is moved with the [[ACTIONS]] of a [[Menu]], which its answers are. How it looks is all up to the game, which draws what there is
+/// to see of it in this step: [[Talk.lines]] in a box of its own, something for whoever has read them if [[Talk.is_told]], and if
+/// [[Talk.is_asking]] the answers, with `t.menu.draw(mut ui, t.answers, ..)` or by itself with [[Menu.at]] and [[Menu.place]].
+namespace bve.ui
+
+/// What a step of it came to.
+@derive(Eq) pub enum Heard {
+    Nothing,
+    /// One more letter is there, for a voice.
+    Letter,
+    /// The next page has begun, or another answer is meant.
+    Turned, Moved,
+    /// An answer, with which it is over.
+    Chosen(str),
+    /// It is over without one.
+    Over,
+}
+
+@derive(bve.inspect.Inspect) pub struct Talk {
+    pub who: str = ""
+    pub pages: Vec<str> = []
+    @bve.inspect.Inspect(skip) pub answers: Vec<Row> = []
+    /// Letters in a second. It waits a little after each sentence.
+    pub rate: f32 = 48.0
+    pub is_open: bool = false
+    pub time: f32 = 0.0
+    priv at: u64 = 0
+    priv seen: f32 = 0.0
+    /// The answers. Where they are is up to the game, and known to the pointer too.
+    pub menu: Menu = Menu.new()
+}
+
+pub fn Talk.none() -> Talk { Talk {} }
+pub fn Talk.new(who: str, move pages: Vec<str>, move answers: Vec<Row> = [], move menu: Menu = Menu.new()) -> Talk {
+    Talk { who: who.clone(), is_open: !pages.is_empty(), pages: move pages, answers: move answers, menu: move menu }
+}
+
+priv fn Talk.page(t: Talk) -> str { if t.at < t.pages.len() { t.pages[t.at].clone() } else { "" } }
+/// Whether all of the page can be read.
+pub fn Talk.is_told(t: Talk) -> bool { t.seen >= t.page().len().to_f32() }
+/// Whether it waits for an answer.
+pub fn Talk.is_asking(t: Talk) -> bool { t.menu.is_open() }
+/// The lines of the page as far as they are written, for dots of this size and a box that is so wide inside. A word is in its line
+/// from its first letter on.
+pub fn Talk.lines(t: Talk, dot: f32, wide: f32) -> Vec<str> {
+    let (out, left): (Vec<str>, u64) = ([], t.seen.to_u64())
+    for line in bve.render.wrapped(t.page(), dot, wide) {
+        out.push(line[0..line.floor_char_boundary(std.num.min(left, line.len()))].clone())
+        left = left.saturating_sub(line.len() + 1)
+    }
+    out
+}
+
+/// Goes one step on.
+pub fn Talk.step(mut t: Talk, mut a: bve.input.Actions, dt: f32) -> Heard {
+    if !t.is_open { return .Nothing }
+    t.time += dt
+    if t.menu.is_open() {
+        match t.menu.step(t.answers, mut a, dt) {
+            .Chosen(id) => {
+                t.is_open = false
+                return .Chosen(id)
+            }
+            .Left => {
+                t.is_open = false
+                return .Over
+            }
+            .Moved | .Turned => return .Moved,
+            _ => return .Nothing,
+        }
+    }
+    if a.is_pressed(BACK) {
+        t.is_open = false
+        return .Over
+    }
+    let is_on = a.is_pressed(CHOOSE) || a.is_pressed(PRESS)
+    let page = t.page()
+    if !t.is_told() {
+        let was = t.seen.to_u64()
+        let is_rest = was > 0 && page.byte(was) == ' ' && ends_sentence(page.byte(was - 1))
+        t.seen = if is_on { page.len().to_f32() } else { t.seen + t.rate * dt * if is_rest { 0.15 } else { 1.0 } }
+        let now = std.num.min(t.seen.to_u64(), page.len())
+        return if now > was && page.byte(now - 1) != ' ' { .Letter } else { .Nothing }
+    }
+    let is_last = t.at + 1 == t.pages.len()
+    if is_last && !t.answers.is_empty() {
+        t.menu.begin(a, "answers")
+        return .Nothing
+    }
+    if !is_on { return .Nothing }
+    if is_last {
+        t.is_open = false
+        return .Over
+    }
+    t.at += 1
+    t.seen = 0.0
+    .Turned
+}
+
+priv fn ends_sentence(c: u8) -> bool { c == '.' || c == '!' || c == '?' }

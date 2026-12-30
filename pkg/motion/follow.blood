@@ -127,8 +127,7 @@ pub fn Follow.step(mut e: Follow, whom: math.Vec3, to: math.Vec3, rates: math.Ve
 
 pub fn Follow.camera(e: Follow, between: f32) -> bve.render.Camera {
     if e.fixed is .Some(c) { return c }
-    let (a, b) = (e.before, e.now)
-    bve.render.Camera { eye: a.eye.lerp(b.eye, between), way: a.way.lerp(b.way, between).normalize_or_zero(), angle: a.angle.lerp(b.angle, between) }
+    e.before.toward(e.now, between)
 }
 
 test "the camera follows, but not into a wall" {

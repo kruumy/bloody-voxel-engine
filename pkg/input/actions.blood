@@ -128,23 +128,38 @@ priv fn Actions.first(a: Actions, w: Way, is_pad: bool) -> Option<Control> {
 
 /// What is written on the first button of an action, for hints: that of a pad if one was touched last, else of the keys and the
 /// mouse. `-move.x` is one way of an action, and `move` is both `move.x` and `move.y`: such as `WASD`, or `LEFT STICK`.
-pub fn Actions.button(a: Actions, name: str) -> str {
+pub fn Actions.button(a: Actions, name: str) -> str { a.title(name) ?? "?" }
+/// None if there is no such action.
+priv fn Actions.title(a: Actions, name: str) -> Option<str> {
     let .Some(across) = a.find("$name.x") else {
-        let .Some(w) = a.way(name) else { return "?" }
-        if a.first(w, a.is_pad) is .Some(c) { return c.title() }
-        for b in a.bindings { if b.action == w.action && b.control.is_of_pad() == a.is_pad { return b.control.title() } }
-        return "-"
+        let .Some(w) = a.way(name) else { return .None }
+        if a.first(w, a.is_pad) is .Some(c) { return .Some(c.title()) }
+        for b in a.bindings { if b.action == w.action && b.control.is_of_pad() == a.is_pad { return .Some(b.control.title()) } }
+        return .Some("-")
     }
     for b in a.bindings {
         if b.action != across || b.control.is_of_pad() != a.is_pad { continue }
         if b.control.is_button() { break }
-        return b.control.title()
+        return .Some(b.control.title())
     }
     let all: Vec<str> = []
     for x in ["+$name.y", "-$name.x", "-$name.y", "+$name.x"] { all.push(a.button(x)) }
-    if all.all({ x => x == "-" }) { return "-" }
+    if all.all({ x => x == "-" }) { return .Some("-") }
     let together = std.text.join(all, "")
-    if together == "UPLEFTDOWNRIGHT" { "ARROWS" } else if together.len() == 4 { together } else { std.text.join(all, " ") }
+    .Some(if together == "UPLEFTDOWNRIGHT" { "ARROWS" } else if together.len() == 4 { together } else { std.text.join(all, " ") })
+}
+
+/// A text for whoever plays, in which `[jump]` stands for what [[Actions.button]] says of it. What is no action stays as it is.
+pub fn Actions.filled(a: Actions, text: str) -> str {
+    let (out, from): (str, u64) = ("", 0)
+    while (try text.find_from("[", from)) is .Ok(open) {
+        let .Ok(end) = (try text.find_from("]", open)) else { break }
+        out.push(text[from..open])
+        out.push(a.title(text[open + 1..end]) ?? text[open..end + 1].clone())
+        from = end + 1
+    }
+    out.push(text[from..])
+    out
 }
 
 /// Binds the next button that is pressed to an action, or to one way of it such as `-move.x`, in place of the buttons it had on
@@ -301,6 +316,7 @@ priv fn some() -> Actions fails { Unbound } {
 test "hints name the button that an action has" {
     let a = some()?
     assert a.button("jump") == "SPACE" && a.button("stick") == "LEFT CLICK" && a.button("move") == "WASD" && a.button("-move.x") == "A" && a.button("look") == "MOUSE"
+    assert a.filled("[move] runs, [jump] jumps [twice].") == "WASD runs, SPACE jumps [twice]." && a.filled("no [end") == "no [end"
     a.is_pad = true
     assert a.button("jump") == "A" && a.button("move") == "LEFT STICK" && a.button("look") == "-" && a.button("nothing") == "?"
 }
