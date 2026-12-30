@@ -173,7 +173,7 @@ part flame - 0 8 0            // its joint is on top of the stick
 ball 0 2 0  2 2.5 2  fire
 ```
 
-All that it can have is told at the top of `pkg/voxel/sculpt.blood`. Whoever has models from MagicaVoxel can use those too: see below.
+`./sculpt help` lists all that it can say, and `./sculpt help stamp` tells about one word, with an example. Whoever has models from MagicaVoxel can use those too: see below.
 
 ### The editor
 
@@ -182,7 +182,7 @@ All that it can have is told at the top of `pkg/voxel/sculpt.blood`. Whoever has
 ```sh
 blood build bve.editor.main -o sculpt --release
 ./sculpt data/models/lantern.sculpt                    # without a file it lists all that are here
-./sculpt picture lantern.sculpt lantern.png front top  # without a window, for an agent; `./sculpt --help` tells more
+./sculpt picture lantern.sculpt lantern.png front top  # without a window, for an agent; `./sculpt help picture` tells more
 ```
 
 - **Lines stay lines**: a click on a voxel chooses the line that made it. What is changed in the view or in the fields rewrites only
@@ -298,9 +298,20 @@ model fire data/models/fire.vox 0.1 rate=12 snap=on
 ./dev play SCRIPT.track       # plays a script without a window, the same way each time
 ./dev watch SCRIPT.track      # plays a script in a window
 ./dev record SCRIPT.track     # writes what you do as a script, so that an agent can play a fault that you ran into
-./sculpt picture IN.sculpt OUT.png   # shows a model by itself, without a window: see "The editor"
-./sculpt check WORLD.sculpt   # finds what clips, is sunk or floats, and is new: see "Asking about a world"
 ./dev help                    # everything else, and all that a script can use: tell your agent to begin here
+./dev help expect             # only what is about a word
+```
+
+And its worlds and models, with the program of [the editor](#the-editor):
+
+```sh
+./sculpt FILE.sculpt                  # edits it in a window
+./sculpt picture FILE.sculpt OUT.png  # shows it without a window
+./sculpt check WORLD.sculpt           # finds what clips, is sunk or floats, and is new: see "Asking about a world"
+./sculpt at WORLD.sculpt X Z          # what is at a place, and which lines made it
+./sculpt map WORLD.sculpt X Z W D     # how high the ground is, and where there is room
+./sculpt help                         # everything else, and all that a `.sculpt` can say: tell your agent to begin here
+./sculpt help stamp                   # only what is about a word, with an example
 ```
 
 An agent checks its work with a script, which plays the game and fails if something is not as expected:

@@ -10,65 +10,8 @@
 /// ball 4 5 4  3 3 3  leaf       // middle and half sizes, which can have fractions
 /// ```
 ///
-/// - `color NAME RRGGBB water [KEY=VALUE ...]` is any liquid, which is water but for what it says: `color lava FF7A1A water dense=8 mirror=0
-///   foam_color=2A0A06 cover=0.45 glow=0.3 speed=0.2 reach=3`. [[Liquid]] has all that it can say.
-/// - Shapes: `box X Y Z W H D MAT`, `ball X Y Z RX RY RZ MAT`, `cone X Y Z R0 R1 H MAT` (from the middle of the bottom, with the
-///   radius at each end), `line X Y Z X Y Z R MAT`, `island X Y Z RX RZ DEPTH TOP SOIL ROCK` (flat above, ragged below) and
-///   `hill X Y Z RX RZ H TOP SOIL ROCK` (terraces, each one voxel high).
-/// - `copy PART X Y Z W H D` is what another part has in a box, as it is at the start: a piece that breaks off, for one.
-/// - `bridge X Y Z X Y Z SAG W DECK ROPE [POST]` hangs planks between two places, `W` wide without what is at both sides: beams, and ropes
-///   from post to post. Without `POST` it is all of the material of the ropes.
-/// - `ramp X Y Z X Y Z W MAT` is an even slope between two places, with the way above it cleared: to slide down on.
-/// - `trail X Z X Z R MAT` changes what lies on top of the ground along a line, such as a path.
-/// - `stream X Z X Z R DEEP MAT BED` digs a bed along a line, so deep in its middle, and fills it with springs of a liquid. It goes
-///   down with the ground, and never higher than its banks, so that it runs over only where the ground ends. With the same place twice
-///   it is a pond. Put it before what stands on the ground.
-/// - A shape after `carve` takes voxels away and names no material. After `fill` it only goes where there is air, and after
-///   `paint` only where there is not.
-/// - `MAT` can be several with `|` between, as in `stone|moss`: they lie in patches.
-/// - `mirror on` does each shape again at the other side of x = 0, until `mirror off`.
-/// - `define NAME` to `end` keeps commands for `stamp NAME X Y Z [TURNS] [flip] [KEY=VALUE ...]`, where a turn is a quarter. The values
-///   go to all marks that come with it, over what these say themselves: `stamp drum 8 1 4 up=30`.
-/// - `model NAME FILE [SCALE] [KEY=VALUE ...]` takes another model, to `stamp` or `strew` as if it was defined here. That is a `.sculpt`,
-///   which can take others in turn, or a `.vox`, but only one that was read before this: see [[Models]]. Without a scale its voxels
-///   become blocks of the ground. With one, such as 0.07, it is finer: it keeps its small voxels, each so much of a block, and
-///   stands with its origin in the middle of the bottom of the block that is named. Bodies stop at the blocks that it fills a
-///   quarter of. Only a world can have finer models, and not another model. Its marks come with it, but its parts are left out with
-///   what is marked in them, as they are for the game. It is stamped as it is at the start, and only a finer one moves. `rate=12` and `snap=on` go before what it says itself
-///   with `loop` and `snap`. With `solid=off` bodies go through a finer one.
-/// - `strew NAME COUNT X Z RX RZ SEED [ON]` stamps on the ground here and there, on the material `ON` if one is named.
-/// - `fringe NAME COUNT X Z RX RZ SEED [ON]` stamps along a rim, for what hangs from it, such as vines: it comes from outside, and
-///   stops one voxel before the first ground, as high as that is. The side of the piece where z grows looks away from the ground.
-/// - `part NAME PARENT X Y Z [WHAT]` begins another part, whose joint is at that place of the parent. `-` is no parent.
-///   One whose name begins with `_` is not for the game: it is drawn with what it hangs on. `WHAT` is a model without a scale, or
-///   a definition, that the part is from the start. Unlike a stamp, a model keeps its frames and its parts then: `toe` of a foot
-///   that is the part `left` is `left.toe`, and `_nail` is `_left.nail`. They go by the `loop` and `snap` of this sculpture, not
-///   of their own.
-/// - `frame N` begins other voxels of the same part, which it has from that frame on in place of those before. They are all given
-///   anew.
-/// - `morph N` is a `frame N` that is come to bit by bit: in each frame on the way there from the one before, the numbers are between those of both.
-///   For that both have the same shapes, line by line, and only numbers may differ. A mouth that opens is two poses:
-///
-///   ```text
-///   part mouth - 0 0 0
-///   ball 0 0 0  6 0.5 2 dark
-///   morph 8
-///   ball 0 0 0  5 4 2 dark
-///   ```
-/// - `move N X Y Z [AX AY AZ DEGREES]` has the joint of the part at that place at a frame, and the part turned around an axis. It
-///   goes there evenly from the `move` before: from 270 degrees on to 360, and all the way back to 0. Two at the same frame are a jump.
-/// - `loop N [RATE]` has a model begin again after N frames, of which there are RATE in a second, or 10. Without it that is after
-///   the last one that is named.
-/// - `snap on` has what moves go by whole voxels and turn only at each `move`, as in MagicaVoxel, and not evenly.
-/// - `mark NAME X Y Z [KEY=VALUE ...]` leaves a note for the game, such as where something lives. In a model, before its parts, it says what
-///   that is to the game, wherever it is stamped.
-/// - `region FILE X Z W D` leaves a part of a large world to a `.sculpt` of its own, which is only read when somebody comes near or sees it from afar: from
-///   X, Z on, so wide and deep, all by whole chunks of 32. That file goes by the places of the world and not of the region, so lines
-///   can go from one to the other, and be in both if they cross the edge: what a file has outside of its region is left out. It has
-///   all of its colors itself, and its `trail`, `stream` and `strew` only know its own ground. Only a world can have regions.
-///
-/// `sculpt check FILE` finds what clips, is sunk into the ground or hangs in the air: see [[Trace.misfits]]. What is meant to be so says it in a comment:
-/// `// may clip`, `// may sink` or `// may float`, on its line or on that of its `define` or `model`.
+/// [[WORDS]] has all that a line can say, which `sculpt help` lists. `sculpt check FILE` finds what clips, is sunk into the ground or hangs
+/// in the air: see [[Trace.misfits]].
 namespace bve.voxel
 
 /// Which line is wrong, and why.
@@ -402,15 +345,21 @@ priv fn Sculptor.run(mut s: Sculptor, span: Span, frame: Frame, models: [Model],
 /// The words of a line, read from left to right.
 priv struct Words { words: Vec<str>, line: u64, next: u64 = 0 }
 priv fn Words.fault(w: Words, message: str) -> SculptError { SculptError { line: w.line, message: message.clone() } }
+/// What it is about: the shape, and not what is done with that.
+priv fn Words.name(w: Words) -> str { w.words[if w.words.len() > 1 && ["carve", "fill", "paint"].to_vec().contains(w.words[0]) { 1 } else { 0 }].clone() }
+priv fn Words.miswritten(w: Words, message: str) -> SculptError {
+    let form = form_of(w.name())
+    w.fault(if form.is_empty() { message.clone() } else { "$message: it is written `$form`" })
+}
 priv fn Words.has_more(w: Words) -> bool { w.next < w.words.len() }
 priv fn Words.word(mut w: Words, what: str) -> str fails { SculptError } {
-    if !w.has_more() { fail w.fault("`${w.words[0]}` is missing $what") }
+    if !w.has_more() { fail w.miswritten("`${w.name()}` is missing $what") }
     w.next += 1
     w.words[w.next - 1].clone()
 }
 priv fn Words.number(mut w: Words, what: str) -> f32 fails { SculptError } {
     let t = w.word(what)?
-    try { std.num.parse_f64(t)?.to_f32() } catch { std.Malformed => fail w.fault("$what should be a number, not `$t`") }
+    try { std.num.parse_f64(t)?.to_f32() } catch { std.Malformed => fail w.miswritten("$what should be a number, not `$t`") }
 }
 priv fn Words.whole(mut w: Words, what: str) -> i32 fails { SculptError } { w.number(what)?.round().to_i32() }
 priv fn Words.point(mut w: Words) -> math.Vec3 fails { SculptError } { math.Vec3.new(w.number("x")?, w.number("y")?, w.number("z")?) }
@@ -435,7 +384,7 @@ priv fn Words.values(mut w: Words) -> Map<str, str> fails { SculptError } {
     }
     out
 }
-priv fn Words.end(w: Words) fails { SculptError } { if w.has_more() { fail w.fault("`${w.words[w.next]}` is too much") } }
+priv fn Words.end(w: Words) fails { SculptError } { if w.has_more() { fail w.miswritten("`${w.words[w.next]}` is too much") } }
 
 priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [Model], mut palette: Palette) fails { SculptError } {
     let name = w.word("a command")?

@@ -19,7 +19,7 @@ struct Group { title: str, kind: Kind, names: Vec<str>, is_optional: bool = fals
 
 /// What each command takes. A group is `TITLE:KIND:NAMES`, and `?` before it says that it can be left out. In kinds a capital is for
 /// numbers with fractions.
-priv const COMMANDS: [(str, str); 26] = [
+const COMMANDS: [(str, str); 26] = [
     ("box", "Corner:p:x,y,z|Size:i:w,h,d|Material:m"), ("ball", "Middle:P:x,y,z|Radius:N:x,y,z|Material:m"),
     ("cone", "Bottom:P:x,y,z|Radius:N:low,high|Height:i:h|Material:m"), ("line", "From:P:x,y,z|To:P:x,y,z|Radius:N:r|Material:m"),
     ("island", "Middle:P:x,y,z|Radius:N:x,z|Depth:N:d|Top:m|Soil:m|Rock:m"), ("hill", "Middle:P:x,y,z|Radius:N:x,z|Height:N:h|Top:m|Soil:m|Rock:m"),

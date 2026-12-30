@@ -125,7 +125,7 @@ priv fn where_is(sculpt: str, file: str) -> str needs { std.sys.Fs } {
 priv fn check() -> u8 needs { bve.app.System } fails { bve.app.Trouble, bgpu.Error } {
     let (path, picture, since, is_all) = (std.sys.Env.arg(1) ?? "", "", "", false)
     for word in args_from(2) {
-        if word == "all" { is_all = true } else if word.starts_with("since=") { since = word[6..].clone() } else if word.ends_with(".png") { picture = word.clone() } else { fail trouble_of("`$word` says nothing about a check: see `sculpt --help`") }
+        if word == "all" { is_all = true } else if word.starts_with("since=") { since = word[6..].clone() } else if word.ends_with(".png") { picture = word.clone() } else { fail trouble_of("`$word` says nothing about a check: see `sculpt help check`") }
     }
     let past = past_of(path, since)
     if past is .None && !since.is_empty() { fail trouble_of("git knows no `$since`") }

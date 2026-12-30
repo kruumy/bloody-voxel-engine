@@ -34,7 +34,7 @@ fn Request.of(words: [str]) -> Request fails { bve.app.Trouble } {
                 out.width = numbers[0].to_u32()
                 out.height = numbers[1].to_u32()
             }
-            _ => fail bve.app.Trouble { message: "`$word` says nothing about a picture: see `sculpt --help`" },
+            _ => fail bve.app.Trouble { message: "`$word` says nothing about a picture: see `sculpt help picture`" },
         }
     }
     if out.sides.is_empty() { out.sides.push("corner") }

@@ -40,7 +40,7 @@ test "a file that cannot be a model says why" {
     let m = Models {}
     m.take("cup.sculpt", std.bytes.of_str(CUP))?
     for (file, text, wrong) in [
-        ("a.txt", "", "a model is a .sculpt or a .vox file"), ("a.vox", CUP, "this is no MagicaVoxel file"), ("a.sculpt", "box 0", "line 1: `box` is missing y"),
+        ("a.txt", "", "a model is a .sculpt or a .vox file"), ("a.vox", CUP, "this is no MagicaVoxel file"), ("a.sculpt", "box 0", "line 1: `box` is missing y: it is written `box X Y Z W H D MAT`"),
         ("a.sculpt", "model cup cup.sculpt 0.5\nstamp cup 0 0 0", "it stamps `cup.sculpt` with a scale, which only a world can"),
     ] {
         assert (try m.take(file, std.bytes.of_str(text))) is .Err(e) && e.message == wrong
