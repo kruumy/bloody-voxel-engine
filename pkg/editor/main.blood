@@ -7,9 +7,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         if std.os.target() is .Wasm { return bve.app.run(Editor.new(""), setup()) }
         let first = std.sys.Env.arg(0) ?? ""
         // What scripts can use is told by the engine, as for a game.
-        if bve.app.help_asked() is .Some(word) && word != "scripts" { return help(word) }
+        if bve.app.help_asked() is .Some(word) { return if word == "scripts" { bve.app.run_dev(Editor.new(""), setup()) } else { help(word) } }
         match first {
-            "play" | "watch" | "record" | "pack" | "help" => bve.app.run_dev(Editor.new(""), setup()),
+            "play" | "watch" | "record" | "pack" => bve.app.run_dev(Editor.new(""), setup()),
             "picture" => picture(),
             "check" | "at" | "map" => ask(first),
             _ => bve.app.run(Editor.new(first), setup()),

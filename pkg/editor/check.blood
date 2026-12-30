@@ -10,6 +10,8 @@ fn Survey.of(text: str, move shelf: Shelf) -> Survey {
 }
 /// What does not fit. `changed` are the lines that somebody works on.
 fn Survey.misfits(s: Survey, changed: Set<u64>) -> Vec<bve.voxel.Misfit> { s.trace.misfits(s.palette, s.shelf.models.all, s.text, changed) }
+/// Whether a world has what is wrong in the file of a region: not outside of it, and what crosses its edge can stand on other ground.
+fn is_in(r: bve.voxel.Region, m: bve.voxel.Misfit) -> bool { if m.wrong is .Floats { r.holds(m.low, m.high) } else { r.meets(m.low, m.high) } }
 /// A line without its comment.
 fn Survey.line(s: Survey, n: u64) -> str { if n == 0 || n > s.lines.len() { "" } else { std.text.join(Line.of(s.lines[n - 1]).words_all(), " ") } }
 priv fn place_of(p: [i32; 3]) -> str { "${p[0]} ${p[1]} ${p[2]}" }
@@ -129,25 +131,25 @@ priv fn check() -> u8 needs { bve.app.System } fails { bve.app.Trouble, bgpu.Err
     }
     let past = past_of(path, since)
     if past is .None && !since.is_empty() { fail trouble_of("git knows no `$since`") }
-    let count: u64 = 0
-    let files = [where_is(path, file) for file in bve.voxel.regions_in(text_of(path)?)]
-    files.push(path.clone())
-    for i in 0..files.len() {
-        // Of a world in several files each has a picture of its own.
-        let out = if picture.is_empty() || files.len() == 1 { picture.clone() } else { "${picture[..picture.len() - 4]}-${i + 1}.png" }
-        count += check_one(files[i], past, is_all, out)?
+    let world = survey_now(path)?
+    let regions = world.shape.regions.clone()
+    let count = check_one(world, path, .None, past, is_all, picture)?
+    for i in 0..regions.len() {
+        // Each has a picture of its own.
+        let file = where_is(path, regions[i].file)
+        count += check_one(survey_now(file)?, file, .Some(regions[i].clone()), past, is_all, if picture.is_empty() { "" } else { "${picture[..picture.len() - 4]}-${i + 1}.png" })?
     }
     if count > 0 { 1 } else { 0 }
 }
-/// Answers how much is wrong.
-priv fn check_one(path: str, past: Option<str>, is_all: bool, picture: str) -> u64 needs { bve.app.System } fails { bve.app.Trouble, bgpu.Error } {
-    let s = survey_now(path)?
+/// Answers how much is wrong in a world, or in one of its regions.
+priv fn check_one(s: Survey, path: str, edge: Option<bve.voxel.Region>, past: Option<str>, is_all: bool, picture: str) -> u64 needs { bve.app.System } fails { bve.app.Trouble, bgpu.Error } {
     let (before, changed): (str, Set<u64>) = ("", Set.new())
     if past is .Some(commit) {
         before = std.text.from_utf8_lossy(was(path, commit) ?? [])
         for n in new_lines(before.lines(), s.lines) { let _ = changed.insert(n) }
     }
     let all = s.misfits(changed)
+    if edge is .Some(r) { all.retain({ m => is_in(r, m) }) }
     let fresh: Vec<bool> = Vec.filled(all.len(), true)
     if past is .Some(commit) {
         // A model can have changed, though the world has not.
@@ -248,7 +250,7 @@ fn Survey.chart(s: Survey, x0: i32, z0: i32, wide: i32, deep: i32) -> Vec<str> {
         whose.push(own)
     } }
     let (out, names): (Vec<str>, Vec<u16>) = ([], [])
-    out.push(if low > high { "there is no ground here" } else { "How high the ground is: `0` is y $low, and each further letter of 0-9 a-z is one more, up to y $high; `.` is none. A thing stands one above that." })
+    out.push(if low > high { "there is no ground here" } else { "How high the ground is: `0` is y $low, and each further letter of 0-9 a-z is one more, up to y $high${if high - low >= DIGITS.len().to_i32() { ", but `+` is anything above y ${low + DIGITS.len().to_i32() - 1}" } else { "" }}; `.` is none. A thing stands one above that." })
     // The numbers of x, from top to bottom.
     let ruler: Vec<str> = []
     for k in 0..4u64 {
@@ -265,8 +267,8 @@ fn Survey.chart(s: Survey, x0: i32, z0: i32, wide: i32, deep: i32) -> Vec<str> {
         for i in 0..wide {
             let k = (j * wide + i).to_u64()
             if tops[k] is .Some(y) {
-                let n = std.num.min(y - low, 35).to_u64()
-                line.push(DIGITS[n..n + 1])
+                let n = (y - low).to_u64()
+                line.push(if n < DIGITS.len() { DIGITS[n..n + 1] } else { "+" })
             } else { line.push(".") }
         }
         out.push(line)

@@ -32,3 +32,13 @@ test "a column tells its lines from the top, and a map how high and whose" {
     assert map.contains("5\t000000000") && map.contains("5\t.AABBBB..") && map.contains("A `stamp hut 2 0 2` :6")
     assert s.chart(-3, 0, 2, 1).contains("0\t..")
 }
+test "a map says which ground is higher than it has letters for" {
+    let map = world("color stone 808080\nbox 0 0 0 1 1 1 stone\nbox 1 0 0 1 36 1 stone\nbox 2 0 0 1 50 1 stone\n").chart(0, 0, 3, 1)
+    assert map.contains("0\t0z+") && map[0].contains("`+` is anything above y 35")
+}
+test "of a region only what is in it counts" {
+    let r = bve.voxel.Region { file: "a.sculpt", x: 0, z: 0, wide: 32, deep: 32 }
+    let s = world("${WORLD}stamp hut 12 5 12\nstamp hut 30 9 12\nstamp hut 60 5 12\n")
+    let all = s.misfits(Set.new())
+    assert all.len() == 4 && all.filter({ m => is_in(r, m) }).len() == 2
+}
