@@ -1,0 +1,29 @@
+/// Files as they were before, which git knows.
+namespace bve.editor
+
+/// What git answers in a folder, or nothing if it cannot.
+priv fn git(folder: str, args: [str]) -> Option<Vec<u8>> needs { std.sys.Process } {
+    let c = std.sys.command("git")
+    std.sys.in_dir(mut c, if folder.is_empty() { "." } else { folder })
+    for a in args { std.sys.arg(mut c, a) }
+    // Models can be anything, and not only text.
+    let out = try { std.sys.run_bytes(c, 0)? } catch { _ => return .None }
+    if out.status == .Code(0) && !out.truncated { .Some(out.stdout) } else { .None }
+}
+priv fn commit_of(folder: str, args: [str]) -> Option<str> needs { std.sys.Process } { git(folder, args).map({ move x => std.text.from_utf8_lossy(x).trim() }) }
+priv fn folder_of(path: str) -> str { std.path.parent(path.replace("\\", "/")) ?? "" }
+
+/// The commit that `since` names, or else where the branch left the main one of the remote, so that all since then is what somebody
+/// works on now. Without a remote it is the last commit.
+fn past_of(path: str, since: str) -> Option<str> needs { std.sys.Process } {
+    let folder = folder_of(path)
+    if !since.is_empty() { return commit_of(folder, ["rev-parse", "--verify", "--quiet", "$since^{commit}"]) }
+    for main in ["origin/HEAD", "origin/main", "origin/master"] { if commit_of(folder, ["merge-base", "HEAD", main.clone()]) is .Some(x) { return .Some(x) } }
+    commit_of(folder, ["rev-parse", "HEAD"])
+}
+/// A file as it was in a commit, if it was there.
+fn was(path: str, commit: str) -> Option<Vec<u8>> needs { std.sys.Process } {
+    let all = path.replace("\\", "/")
+    let name = all.split("/")
+    git(folder_of(all), ["show", "$commit:./${name[name.len() - 1]}"])
+}

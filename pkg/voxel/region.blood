@@ -8,6 +8,9 @@ namespace bve.voxel
 pub fn Region.from(r: Region) -> ColumnAt { ColumnAt { x: r.x >> 5, z: r.z >> 5 } }
 pub fn Region.end(r: Region) -> ColumnAt { ColumnAt { x: r.x + r.wide >> 5, z: r.z + r.deep >> 5 } }
 pub fn Region.has(r: Region, at: ColumnAt) -> bool { at.x >= r.from().x && at.z >= r.from().z && at.x < r.end().x && at.z < r.end().z }
+/// Whether what goes from one block to another is all in it, or any of that.
+pub fn Region.holds(r: Region, low: [i32; 3], high: [i32; 3]) -> bool { low[0] >= r.x && high[0] < r.x + r.wide && low[2] >= r.z && high[2] < r.z + r.deep }
+pub fn Region.meets(r: Region, low: [i32; 3], high: [i32; 3]) -> bool { high[0] >= r.x && low[0] < r.x + r.wide && high[2] >= r.z && low[2] < r.z + r.deep }
 /// How far a column is from it, squared, in columns that are twice as wide on each further level.
 pub fn Region.away(r: Region, at: ColumnAt, level: u32 = 0) -> i64 {
     let (a, b, by) = (r.from(), r.end(), level.to_i32())

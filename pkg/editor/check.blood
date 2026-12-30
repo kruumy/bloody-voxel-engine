@@ -1,0 +1,306 @@
+/// What an agent asks about a world: whether all fits that it has put there, and what is where.
+namespace bve.editor
+
+/// A world as a text has it.
+struct Survey { text: str, lines: Vec<str>, shape: bve.voxel.Sculpture, trace: bve.voxel.Trace, palette: bve.voxel.Palette, shelf: Shelf }
+fn Survey.of(text: str, move shelf: Shelf) -> Survey {
+    let palette = bve.voxel.Palette.new()
+    let (shape, trace) = bve.voxel.survey(text, mut palette, shelf.models.all)
+    Survey { text: text.clone(), lines: text.lines(), shape, trace, palette, shelf: move shelf }
+}
+/// What does not fit. `changed` are the lines that somebody works on.
+fn Survey.misfits(s: Survey, changed: Set<u64>) -> Vec<bve.voxel.Misfit> { s.trace.misfits(s.palette, s.shelf.models.all, s.text, changed) }
+/// Whether a world has what is wrong in the file of a region: not outside of it, and what crosses its edge can stand on other ground.
+fn is_in(r: bve.voxel.Region, m: bve.voxel.Misfit) -> bool { if m.wrong is .Floats { r.holds(m.low, m.high) } else { r.meets(m.low, m.high) } }
+/// A line without its comment.
+fn Survey.line(s: Survey, n: u64) -> str { if n == 0 || n > s.lines.len() { "" } else { std.text.join(Line.of(s.lines[n - 1]).words_all(), " ") } }
+priv fn place_of(p: [i32; 3]) -> str { "${p[0]} ${p[1]} ${p[2]}" }
+/// What a thing is called where its line made several.
+fn Survey.name(s: Survey, thing: u64) -> str {
+    let t = s.trace.things[thing]
+    let line = s.line(t.line)
+    if line.starts_with("stamp ") { "`$line`" } else { "the ${t.name} at ${place_of(t.at)} of `$line`" }
+}
+/// The same for what is wrong now as before, wherever its lines have gone. What it is in goes by what that is, and not where.
+priv fn Survey.key(s: Survey, m: bve.voxel.Misfit) -> str {
+    if m.other is .Some(o) {
+        // Which of both is named depends on who asks.
+        let (a, b) = if o < m.thing { (o, m.thing) } else { (m.thing, o) }
+        return "${m.wrong.word()} ${s.trace.things[a].name} ${place_of(s.trace.things[a].at)} ${s.trace.things[b].name} ${place_of(s.trace.things[b].at)}"
+    }
+    let t = s.trace.things[m.thing]
+    "${m.wrong.word()} ${t.name} ${place_of(t.at)} ${Line.of(s.line(m.ground)).name()}"
+}
+
+/// What does not fit now and did before, or not as much: all others are of whoever has changed the text since.
+fn fresh_of(now: Survey, all: [bve.voxel.Misfit], old: Survey) -> Vec<bool> {
+    let shares: Map<str, f32> = Map.new()
+    for m in old.misfits(Set.new()) { shares.insert(old.key(m), m.share) }
+    [m.share > (shares.lookup(now.key(m)) ?? -1.0) + 0.1 for m in all]
+}
+
+/// How many are shown and how many are listed, at most.
+priv const SHOWN: u64 = 9
+priv const LISTED: u64 = 40
+
+/// What is wrong in one way for one reason, told by the worst of it: one line in another, or all of one name that float.
+struct Case { misfit: bve.voxel.Misfit, more: u64 = 0, lines: Vec<u64> = [] }
+fn cases_of(s: Survey, all: [bve.voxel.Misfit]) -> Vec<Case> {
+    let (out, seen): (Vec<Case>, Map<str, u64>) = ([], Map.new())
+    for m in all {
+        let t = s.trace.things[m.thing]
+        let key = if m.wrong is .Floats { t.name.clone() } else { "${m.wrong.word()} ${t.line} ${if m.other is .Some(o) { s.trace.things[o].line } else { m.ground }}" }
+        if seen.lookup_str(key) is .Some(i) {
+            out[i].more += 1
+            if t.line != s.trace.things[out[i].misfit.thing].line && !out[i].lines.contains(t.line) { out[i].lines.push(t.line) }
+        } else {
+            seen.insert(key, out.len())
+            out.push(Case { misfit: m })
+        }
+    }
+    out
+}
+priv fn way_text(w: [i32; 3]) -> str {
+    for (i, less, more) in [(0u64, "-x", "+x"), (1, "down", "up"), (2, "-z", "+z")] { if w[i] != 0 { return "${w[i].abs()} ${if w[i] < 0 { less } else { more }}" } }
+    "nowhere"
+}
+priv fn middle_of(m: bve.voxel.Misfit) -> math.Vec3 { math.Vec3.new((m.low[0] + m.high[0] + 1).to_f32() * 0.5, (m.low[1] + m.high[1] + 1).to_f32() * 0.5, (m.low[2] + m.high[2] + 1).to_f32() * 0.5) }
+/// So much around it that one sees where it is.
+priv fn around(m: bve.voxel.Misfit) -> f32 {
+    let long = std.num.max(std.num.max(m.high[0] - m.low[0], m.high[1] - m.low[1]), m.high[2] - m.low[2])
+    (long.to_f32() + 6.0).max(8.0)
+}
+/// A case in words. `changed` are the lines that are new.
+fn Survey.tell(s: Survey, path: str, c: Case, changed: Set<u64>) -> str {
+    let m = c.misfit
+    let own = s.trace.things[m.thing].line
+    let out = "${m.wrong.word()}: ${s.name(m.thing)} $path:$own${mark(changed, own)}\n"
+    if !(m.wrong is .Floats) {
+        let (what, line) = if m.other is .Some(o) { (s.name(o), s.trace.things[o].line) } else { ("`${s.line(m.ground)}`", m.ground) }
+        out.push("    into $what $path:$line${mark(changed, line)}\n    ${(m.share * 100.0).round().to_i32()}% of ${if m.other is .Some(_) { "the smaller" } else { "it" }}, ")
+    } else { out.push(if m.along > 0 { "    nothing holds it, nor ${m.along} more that hang on it; it is " } else { "    nothing holds it; it is " }) }
+    out.push("from ${place_of(m.low)} to ${place_of(m.high)}")
+    if m.way is .Some(w) { out.push(if m.wrong is .Floats { "; ${way_text(w)} it would stand" } else { "; ${way_text(w)} it would be free" }) }
+    if c.more > 0 { out.push("; and ${c.more} more ${if c.lines.is_empty() { "of the same" } else { "`${s.trace.things[m.thing].name}`" }}") }
+    for n in c.lines { out.push(" :$n${mark(changed, n)}") }
+    let at = middle_of(m)
+    out.push("\n    sculpt picture $path OUT.png near=${bve.gui.short(at.x)},${bve.gui.short(at.y)},${bve.gui.short(at.z)},${bve.gui.short(around(m))} lines=$own")
+    out
+}
+priv fn mark(changed: Set<u64>, n: u64) -> str { if changed.contains(n) { " (changed)" } else { "" } }
+
+priv fn trouble_of(message: str) -> bve.app.Trouble { bve.app.Trouble { message: message.clone() } }
+/// `sculpt check`, `sculpt at` and `sculpt map`. Gives the exit status, which is 2 if it could not do as it was told.
+fn ask(what: str) -> u8 needs { bve.app.System } {
+    let trouble = try { return match what { "check" => check()?, "at" => at_place()?, _ => map_of()? } } catch {
+        bve.app.Trouble { message } => message
+        bgpu.Error { message, .. } => message
+    }
+    std.sys.Stdio.eprintln(trouble)
+    2
+}
+priv fn args_from(first: u64) -> Vec<str> needs { std.sys.Env } {
+    let (out, i): (Vec<str>, u64) = ([], first)
+    while std.sys.Env.arg(i) is .Some(word) {
+        out.push(word)
+        i += 1
+    }
+    out
+}
+priv fn of_disk(path: str) -> Survey needs { std.sys.Fs } fails { bve.app.Trouble } {
+    let text = text_of(path)?
+    Survey.of(text, Shelf.of(path, text, { file => (try std.sys.Fs.read(file)).ok() }))
+}
+priv fn survey_now(path: str) -> Survey needs { std.sys.Fs, std.sys.Stdio } fails { bve.app.Trouble } {
+    let s = of_disk(path)?
+    for f in s.trace.faults { std.sys.Stdio.eprintln("$path: ${f.text()}") }
+    for file in s.shelf.troubles.keys_view() { std.sys.Stdio.eprintln("$file: ${s.shelf.troubles.lookup_str(file) ?? ""}") }
+    s
+}
+
+/// Where a file is that a sculpture names.
+priv fn where_is(sculpt: str, file: str) -> str needs { std.sys.Fs } {
+    for place in places(sculpt, file) { if std.sys.Fs.exists(place) ?? false { return place.clone() } }
+    file.clone()
+}
+/// `sculpt check FILE [OUT.png] [all] [since=REV]`: 1 if anything does not fit, or cannot be read.
+priv fn check() -> u8 needs { bve.app.System } fails { bve.app.Trouble, bgpu.Error } {
+    let (path, picture, since, is_all) = (std.sys.Env.arg(1) ?? "", "", "", false)
+    for word in args_from(2) {
+        if word == "all" { is_all = true } else if word.starts_with("since=") { since = word[6..].clone() } else if word.ends_with(".png") { picture = word.clone() } else { fail trouble_of("`$word` says nothing about a check: see `sculpt help check`") }
+    }
+    let past = past_of(path, since)
+    if past is .None && !since.is_empty() { fail trouble_of("git knows no `$since`") }
+    let world = survey_now(path)?
+    let regions = world.shape.regions.clone()
+    let count = check_one(world, path, .None, past, is_all, picture)?
+    for i in 0..regions.len() {
+        // Each has a picture of its own.
+        let file = where_is(path, regions[i].file)
+        count += check_one(survey_now(file)?, file, .Some(regions[i].clone()), past, is_all, if picture.is_empty() { "" } else { "${picture[..picture.len() - 4]}-${i + 1}.png" })?
+    }
+    if count > 0 { 1 } else { 0 }
+}
+/// Answers how much is wrong in a world, or in one of its regions.
+priv fn check_one(s: Survey, path: str, edge: Option<bve.voxel.Region>, past: Option<str>, is_all: bool, picture: str) -> u64 needs { bve.app.System } fails { bve.app.Trouble, bgpu.Error } {
+    let (before, changed): (str, Set<u64>) = ("", Set.new())
+    if past is .Some(commit) {
+        before = std.text.from_utf8_lossy(was(path, commit) ?? [])
+        for n in new_lines(before.lines(), s.lines) { let _ = changed.insert(n) }
+    }
+    let all = s.misfits(changed)
+    if edge is .Some(r) { all.retain({ m => is_in(r, m) }) }
+    let fresh: Vec<bool> = Vec.filled(all.len(), true)
+    if past is .Some(commit) {
+        // A model can have changed, though the world has not.
+        let shelf = Shelf.of(path, before, { file => was(file, commit) })
+        fresh = if before == s.text && shelf.is_as(s.shelf) { Vec.filled(all.len(), false) } else { fresh_of(s, all, Survey.of(before, move shelf)) }
+    }
+    let listed = [all[i] for i in 0..all.len() if is_all || fresh[i]]
+    let (cases, old) = (cases_of(s, listed), all.len() - listed.len())
+    let from = if past is .None { ", old or new, for git knows nothing about it" } else if past is .Some(commit) && !is_all { " new since ${commit[..std.num.min(commit.len(), 9)]}" } else { "" }
+    say("$path: ${s.trace.things.len()} things, ${listed.len()} misfit${if listed.len() == 1 { "" } else { "s" }}$from${if old > 0 { "; `all` lists $old more that were there before" } else { "" }}")
+    for i in 0..std.num.min(cases.len(), LISTED) { say("${i + 1}. ${s.tell(path, cases[i], changed)}") }
+    if !cases.is_empty() { say("What is meant to be so says it in its line or in that of its `define` or `model`: `// may clip`, `// may sink` or `// may float`.") }
+    if cases.len() > LISTED { say("and ${cases.len() - LISTED} more") }
+    if !picture.is_empty() && !cases.is_empty() {
+        s.show(picture, cases)?
+        say("$picture: the first ${std.num.min(cases.len(), SHOWN)}, from left to right and then down")
+    }
+    listed.len() + s.trace.faults.len() + s.shelf.troubles.len()
+}
+/// A picture of each of the first, on one sheet, with the thing in blue.
+priv fn Survey.show(s: Survey, out: str, cases: [Case]) needs { bve.app.System } fails { bve.app.Trouble, bgpu.Error } {
+    let (stage, meshes, chosen): (Stage, bve.render.Store, Set<u64>) = (Stage.new(), bve.render.Store.new(), Set.new())
+    let count = std.num.min(cases.len(), SHOWN)
+    stage.take(s.text, s.shelf.models.all, Set.new(), mut meshes)
+    for i in 0..count { let _ = chosen.insert(s.trace.things[cases[i].misfit.thing].line) }
+    stage.dress(chosen, Set.new(), mut meshes)
+    let pictures = bve.app.pictures(mut meshes, 640, 480, count) { i, mut scene => stage.pose(mut scene, "corner", 0.0, .Some((middle_of(cases[i].misfit), around(cases[i].misfit)))) }?
+    bve.app.write(out, bve.app.sheet(pictures, std.num.min(count, 3).to_u32()).to_png())?
+}
+
+priv fn whole_args(first: u64, count: u64, usage: str) -> Vec<i32> needs { std.sys.Env } fails { bve.app.Trouble } {
+    let words = args_from(first)
+    if words.len() != count { fail trouble_of("it is written `$usage`") }
+    let out: Vec<i32> = []
+    for w in words { out.push(try { std.num.parse_i64(w)?.to_i32() } catch { _ => fail trouble_of("`$w` should be a whole number: it is written `$usage`") }) }
+    out
+}
+
+/// From which block to which the same lines made the same in a column.
+priv struct Run { top: i32, bottom: i32, by: u16, within: u16, voxel: u16 }
+fn Survey.column(s: Survey, x: i32, z: i32) -> Vec<Run> {
+    let out: Vec<Run> = []
+    let .Some((low, high)) = s.shape.grid.bounds() else { return out }
+    for k in 0..high[1] - low[1] + 1 {
+        let y = high[1] - k
+        let voxel = s.shape.grid.at(x, y, z)
+        if voxel == bve.voxel.AIR { continue }
+        let (by, within) = (s.trace.by.grid.at(x, y, z), s.trace.within.grid.at(x, y, z))
+        let n = out.len()
+        if n > 0 && out[n - 1].bottom == y + 1 && out[n - 1].by == by && out[n - 1].within == within && out[n - 1].voxel == voxel { out[n - 1].bottom = y } else { out.push(Run { top: y, bottom: y, by, within, voxel }) }
+    }
+    out
+}
+/// `sculpt at FILE X Z`.
+priv fn at_place() -> u8 needs { bve.app.System } fails { bve.app.Trouble } {
+    let p = whole_args(2, 2, "sculpt at FILE X Z")?
+    let path = std.sys.Env.arg(1) ?? ""
+    let s = survey_now(path)?
+    let (runs, above): (Vec<Run>, i32) = (s.column(p[0], p[1]), std.i32.MAX)
+    if runs.is_empty() { say("nothing is at ${p[0]} ${p[1]}") }
+    for r in runs {
+        if above != r.top + 1 && s.palette.is_solid(r.voxel) { say("y ${r.top + 1}: a thing would stand here${if above == std.i32.MAX { "" } else { ", with ${above - r.top - 1} free above it" }}") }
+        above = r.bottom
+        let within = if r.within == r.by { "" } else { ", from `${s.line(r.within.to_u64())}` :${r.within}" }
+        let (name, kind) = (s.palette.name_of(r.voxel), s.palette.material(r.voxel).words())
+        // A finer model has blocks that nobody sees in its place.
+        let what = if kind == "clear" { "a finer model" } else if kind.is_empty() || name == kind { name } else { "$name ($kind)" }
+        say("y ${if r.top == r.bottom { "${r.top}" } else { "${r.bottom}..${r.top}" }}: $what, `${s.line(r.by.to_u64())}` $path:${r.by}$within")
+    }
+    0
+}
+
+priv const LETTERS: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+priv const DIGITS: str = "0123456789abcdefghijklmnopqrstuvwxyz"
+/// Two maps of a part, with a row for each z: how high the ground is, and which things stand on it.
+fn Survey.chart(s: Survey, x0: i32, z0: i32, wide: i32, deep: i32) -> Vec<str> {
+    let (tops, whose): (Vec<Option<i32>>, Vec<u16>) = ([], [])
+    let (low, high) = (std.i32.MAX, std.i32.MIN)
+    let bounds = s.shape.grid.bounds() ?? ([0, 0, 0], [0, 0, 0])
+    let is_thing: Set<u64> = Set.new()
+    for t in s.trace.things { let _ = is_thing.insert(t.line) }
+    for z in z0..z0 + deep { for x in x0..x0 + wide {
+        let (top, own): (Option<i32>, u16) = (.None, 0)
+        for k in 0..bounds.1[1] - bounds.0[1] + 1 {
+            let y = bounds.1[1] - k
+            let by = s.trace.by.grid.at(x, y, z)
+            if own == 0 && is_thing.contains(by.to_u64()) && !s.palette.is_mist(s.shape.grid.at(x, y, z)) { own = by }
+            if s.trace.ground.grid.at(x, y, z) != bve.voxel.AIR {
+                top = .Some(y)
+                break
+            }
+        }
+        if top is .Some(y) {
+            low = std.num.min(low, y)
+            high = std.num.max(high, y)
+        }
+        tops.push(top)
+        whose.push(own)
+    } }
+    let (out, names): (Vec<str>, Vec<u16>) = ([], [])
+    out.push(if low > high { "there is no ground here" } else { "How high the ground is: `0` is y $low, and each further letter of 0-9 a-z is one more, up to y $high${if high - low >= DIGITS.len().to_i32() { ", but `+` is anything above y ${low + DIGITS.len().to_i32() - 1}" } else { "" }}; `.` is none. A thing stands one above that." })
+    // The numbers of x, from top to bottom.
+    let ruler: Vec<str> = []
+    for k in 0..4u64 {
+        let line = if k == 3 { "z    x\t" } else { "\t" }
+        for x in x0..x0 + wide {
+            let digits = "$x"
+            line.push(if digits.len() + k < 4 { " " } else { digits[digits.len() + k - 4..digits.len() + k - 3] })
+        }
+        ruler.push(line)
+    }
+    for line in ruler { out.push(line.clone()) }
+    for j in 0..deep {
+        let line = "${z0 + j}\t"
+        for i in 0..wide {
+            let k = (j * wide + i).to_u64()
+            if tops[k] is .Some(y) {
+                let n = (y - low).to_u64()
+                line.push(if n < DIGITS.len() { DIGITS[n..n + 1] } else { "+" })
+            } else { line.push(".") }
+        }
+        out.push(line)
+    }
+    out.push("What stands or hangs there:")
+    for line in ruler { out.push(line.clone()) }
+    for j in 0..deep {
+        let line = "${z0 + j}\t"
+        for i in 0..wide {
+            let by = whose[(j * wide + i).to_u64()]
+            if by == 0 {
+                line.push(".")
+                continue
+            }
+            if !names.contains(by) { names.push(by) }
+            let n: u64 = 0
+            while names[n] != by { n += 1 }
+            n = std.num.min(n, LETTERS.len() - 1)
+            line.push(LETTERS[n..n + 1])
+        }
+        out.push(line)
+    }
+    for n in 0..names.len() {
+        let k = std.num.min(n, LETTERS.len() - 1)
+        out.push("${LETTERS[k..k + 1]} `${s.line(names[n].to_u64())}` :${names[n]}")
+    }
+    out
+}
+/// `sculpt map FILE X Z W D`.
+priv fn map_of() -> u8 needs { bve.app.System } fails { bve.app.Trouble } {
+    let p = whole_args(2, 4, "sculpt map FILE X Z W D")?
+    if p[2] < 1 || p[3] < 1 || p[2] > 200 || p[3] > 200 { fail trouble_of("a map is from 1 to 200 wide and deep") }
+    for line in survey_now(std.sys.Env.arg(1) ?? "")?.chart(p[0], p[1], p[2], p[3]) { say(line) }
+    0
+}

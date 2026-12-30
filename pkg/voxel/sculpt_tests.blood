@@ -50,7 +50,7 @@ test "parts hang on each other, and a mirror fills both sides" {
 test "a mistake says its line" {
     let p = Palette.new()
     let r = try { sculpt("color a FFFFFF\nbox 0 0 zero 1 1 1 a", mut p)? }
-    assert r is .Err(e) && e.text() == "line 2: z should be a number, not `zero`"
+    assert r is .Err(e) && e.text() == "line 2: z should be a number, not `zero`: it is written `box X Y Z W H D MAT`"
 }
 
 test "ways lead from one end to the other" {

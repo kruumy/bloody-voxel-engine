@@ -173,7 +173,7 @@ part flame - 0 8 0            // its joint is on top of the stick
 ball 0 2 0  2 2.5 2  fire
 ```
 
-All that it can have is told at the top of `pkg/voxel/sculpt.blood`. Whoever has models from MagicaVoxel can use those too: see below.
+`./sculpt help` lists all that it can say, and `./sculpt help stamp` tells about one word, with an example. Whoever has models from MagicaVoxel can use those too: see below.
 
 ### The editor
 
@@ -182,7 +182,7 @@ All that it can have is told at the top of `pkg/voxel/sculpt.blood`. Whoever has
 ```sh
 blood build bve.editor.main -o sculpt --release
 ./sculpt data/models/lantern.sculpt                    # without a file it lists all that are here
-./sculpt picture lantern.sculpt lantern.png front top  # without a window, for an agent; `./sculpt --help` tells more
+./sculpt picture lantern.sculpt lantern.png front top  # without a window, for an agent; `./sculpt help picture` tells more
 ```
 
 - **Lines stay lines**: a click on a voxel chooses the line that made it. What is changed in the view or in the fields rewrites only
@@ -194,6 +194,29 @@ blood build bve.editor.main -o sculpt --release
 - **In a browser** it runs too, on the [website](https://kruumy.github.io/bloody-voxel-engine/play/editor/): `?open=URL` opens a sculpture from
   elsewhere. Chrome and Edge let it hold a file on the disk, and then it watches that as well. Others keep a copy, and download it.
 - **C** copies where the chosen line is, as `lantern.sculpt:12`, to tell an agent about it. `F1` lists all keys.
+
+### Asking about a world
+
+An agent cannot see at a glance what it has put into a world, so it asks:
+
+```sh
+./sculpt check data/island.sculpt out.png       # what clips, is sunk into the ground or hangs in the air
+./sculpt at data/island.sculpt 104 -102         # what is at a place, from the top, and which lines made it
+./sculpt map data/island.sculpt 90 -112 40 24   # how high the ground is there, and where there is room
+./sculpt picture data/island.sculpt out.png near=104,16,-102 lines=613
+```
+
+`check` goes by single voxels, also those of finer models, and tells the lines of both, where they meet, and the way to where it would fit:
+
+```text
+clips: `stamp drum 116 15 -108` data/island.sculpt:1511 (changed)
+    into `stamp lantern 116 15 -108` data/island.sculpt:605
+    16% of the smaller, from 115 15 -109 to 117 15 -107; 4 -x it would be free
+```
+
+It lists only what is new: git knows how the world and its models were before the branch left the main one, or at `since=REV`. `all` lists
+the rest too. Roots and foundations below the origin of what is stamped are no fault, nor are leaves in leaves. What is meant to be so says it in a comment, on
+its line or on that of its `define` or `model`: `// may clip`, `// may sink` or `// may float`.
 
 ### Models in a world
 
@@ -275,8 +298,20 @@ model fire data/models/fire.vox 0.1 rate=12 snap=on
 ./dev play SCRIPT.track       # plays a script without a window, the same way each time
 ./dev watch SCRIPT.track      # plays a script in a window
 ./dev record SCRIPT.track     # writes what you do as a script, so that an agent can play a fault that you ran into
-./sculpt picture IN.sculpt OUT.png   # shows a model by itself, without a window: see "The editor"
 ./dev help                    # everything else, and all that a script can use: tell your agent to begin here
+./dev help expect             # only what is about a word
+```
+
+And its worlds and models, with the program of [the editor](#the-editor):
+
+```sh
+./sculpt FILE.sculpt                  # edits it in a window
+./sculpt picture FILE.sculpt OUT.png  # shows it without a window
+./sculpt check WORLD.sculpt           # finds what clips, is sunk or floats, and is new: see "Asking about a world"
+./sculpt at WORLD.sculpt X Z          # what is at a place, and which lines made it
+./sculpt map WORLD.sculpt X Z W D     # how high the ground is, and where there is room
+./sculpt help                         # everything else, and all that a `.sculpt` can say: tell your agent to begin here
+./sculpt help stamp                   # only what is about a word, with an example
 ```
 
 An agent checks its work with a script, which plays the game and fails if something is not as expected:

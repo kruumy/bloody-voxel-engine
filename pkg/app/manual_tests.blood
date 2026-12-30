@@ -1,0 +1,16 @@
+namespace bve.app
+
+test "help is asked for in any of the usual ways" {
+    assert asked_in([]) is .None && asked_in(["play", "a.track"]) is .None
+    for words in [["help"], ["--help"], ["-h"]] { assert asked_in(words) == .Some("") }
+    for words in [["help", "play"], ["play", "--help"]] { assert asked_in(words) == .Some("play") }
+    assert asked_in(["play", "a.track", "-h"]) == .Some("play")
+}
+
+test "what is written stands above what it does, in lines that fit" {
+    let all = [("!shot NAME", "a picture"), ("carve|fill SHAPE", std.text.join(Vec.filled(60, "word"), " "))]
+    assert listed_about("shot", all) == "  !shot NAME\n      a picture"
+    assert listed_about("fill", all).starts_with("  carve|fill SHAPE\n      word word")
+    assert listed(all).lines().all({ l => l.len() <= 120 }) && listed(all).lines().len() == 6
+    assert listed_about("SHAPE", all) == ""
+}

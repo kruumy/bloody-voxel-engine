@@ -4,31 +4,21 @@
 namespace bve.app
 
 /// What the program can be told to do.
-const ARGUMENTS: str = "Without arguments the game runs in a window. With them it does this:
-  play SCRIPT [OUT] [WIDTHxHEIGHT]
-      plays a script without a window; its pictures go to the folder OUT, or to one beside the script and named as it;
-      the exit status is 1 if anything was not as the script expects
-  watch SCRIPT [OUT]
-      plays a script in a window
-  record SCRIPT
-      begins a new game in a window, and writes what is done in it as a new script, to play it again
-  check
-      reads all files of the game, and lists all that is wrong with them
-  help
-      lists this, and all that a script can use
-  pack PROGRAM FOLDER [--single]
-      puts the PROGRAM for players into a folder to give to them, with its files beside it, or with them inside;
-      one for browsers becomes a page with all of them inside
-  sculpt MODEL OUT
-      writes a model, such as a .vox, as a sculpture with nothing but boxes, one for each block of one color
+const COMMANDS: [(str, str); 7] = [
+    ("play SCRIPT [OUT] [WIDTHxHEIGHT]", "plays a script without a window, the same way each time; its pictures go to the folder OUT, or to one beside the script and named as it; the exit status is 1 if anything was not as the script expects"),
+    ("watch SCRIPT [OUT]", "plays a script in a window"),
+    ("record SCRIPT", "begins a new game in a window, and writes what is done in it as a new script, to play it again"),
+    ("check", "reads all files of the game, and lists all that is wrong with them"),
+    ("help [WORD]", "lists this, and all that a script can use; or only what is about a WORD: a command such as `play`, a cue such as `expect`, or `scripts`"),
+    ("pack PROGRAM FOLDER [--single]", "puts the PROGRAM for players into a folder to give to them, with its files beside it, or with them inside; one for browsers becomes a page with all of them inside"),
+    ("sculpt MODEL OUT", "writes a model, such as a .vox, as a sculpture with nothing but boxes, one for each block of one color"),
+]
+const BEGIN: str = "Without arguments the game runs in a window. With them it does this:"
+const SCULPTURES: str = "Worlds and models are `.sculpt` files, which have a program of their own. Build it once, with `blood build bve.editor.main -o sculpt --release`:
+  ./sculpt help
+      lists all that a `.sculpt` can say, and how to draw one, to check it and to ask what is where: begin there before you write one"
 
-To see a `.sculpt` by itself, build the editor for them once, with `blood build bve.editor.main -o sculpt --release`:
-  ./sculpt picture FILE OUT.png [WORD ...]
-      draws it without a window, from several sides, at a frame or with some of its lines marked; look at it after each change
-  ./sculpt FILE
-      opens it for a person, who sees at once what is written into it; `./sculpt --help` tells more"
-
-/// Runs a game as the arguments of the program say, which `ARGUMENTS` lists, and gives the exit status: 1 if something went
+/// Runs a game as the arguments of the program say, which `COMMANDS` lists, and gives the exit status: 1 if something went
 /// wrong or was not as a script expects. The game needs `@derive(bve.inspect.Inspect)` for the inspector to look into it.
 pub fn run_dev<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setup) -> u8 needs { System } {
     let files = Files.find() catch { Trouble { message } => {
@@ -38,7 +28,8 @@ pub fn run_dev<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setup) -
     with_loader(files.builders(s)) { l => do_as_told(move g, s, files, l) }
 }
 priv fn do_as_told<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setup, files: Files, l: Loader) -> u8 needs { System } {
-    let how = std.sys.Env.arg(0) ?? ""
+    let asked = help_asked()
+    let how = if asked is .Some(_) { "help" } else { std.sys.Env.arg(0) ?? "" }
     let first = std.sys.Env.arg(1) ?? ""
     let second = std.sys.Env.arg(2)
     let tools = Inspecting<G> { it: Inspector.new() }
@@ -80,6 +71,16 @@ priv fn do_as_told<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setu
             }
             "check" => if check(mut g, s, files)? { 0 } else { 1 },
             "help" => {
+                let word = asked ?? ""
+                if !word.is_empty() && word != "scripts" {
+                    let all = cues()
+                    for c in COMMANDS { all.push(c.clone()) }
+                    let found = listed_about(word, all)
+                    if found.is_empty() { fail Trouble { message: "nothing is named `$word`: `help` lists all" } }
+                    print(found)
+                    return 0
+                }
+                if word.is_empty() { print("$BEGIN\n${listed(COMMANDS)}\n\n$SCULPTURES\n") }
                 let r = begin(move g, s, files.clone())?
                 help(mut r, l, mut tools)?
                 0
@@ -96,7 +97,7 @@ priv fn do_as_told<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setu
                 0
             }
             _ => {
-                std.sys.Stdio.eprintln("there is no `$how`. $ARGUMENTS")
+                std.sys.Stdio.eprintln("there is no `$how`. $BEGIN\n${listed(COMMANDS)}")
                 2
             }
         }

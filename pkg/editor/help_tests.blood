@@ -1,0 +1,18 @@
+namespace bve.editor
+
+test "the help has every command and every word, each once" {
+    let lines = manual().lines()
+    for c in USES { assert lines.filter({ l => l == "  ${c.0}" }).len() == 1 }
+    for w in bve.voxel.WORDS { assert lines.filter({ l => l == "  ${w.form}" }).len() == 1 }
+    for kind in ["Colors", "Shapes", "Stamps", "Parts and frames", "Worlds"] { assert lines.filter({ l => l == "$kind:" }).len() == 1 }
+}
+
+test "help about a word is short, and has an example" {
+    assert about("stamp").contains("stamp drum 8 1 4 1 up=30") && !about("stamp").contains("strew")
+    assert about("carve") == about("paint") && about("check").contains("since=REV")
+    assert about("nonsense") == ""
+}
+
+test "the help knows all that the editor does" {
+    for c in COMMANDS { assert bve.voxel.WORDS.to_vec().any({ w => w.is(c.0) }) }
+}

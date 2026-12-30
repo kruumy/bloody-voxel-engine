@@ -1,0 +1,25 @@
+namespace bve.voxel
+
+const COLORS: str = "color grass 5DBB3F\ncolor dirt 80583A\ncolor stone 808080\ncolor water 3A8FD0 water\n"
+
+test "all examples of the help are right" {
+    let (lamp, models): (Palette, Models) = (Palette.new(), Models {})
+    models.take("lamp.sculpt", std.bytes.of_str("${COLORS}box 0 0 0 4 9 4 stone"))?
+    for w in WORDS {
+        let p = lamp.clone()
+        let wrong = if (try sculpt("$COLORS${w.example}", mut p, models.all)) is .Err(e) { "${w.form}: ${e.text()}" } else { "" }
+        assert wrong == ""
+        // It shows the word that it is for.
+        for name in w.form.split(" ")[0].split("|") { assert w.example.contains(name) }
+    }
+}
+
+test "a line that is wrong is told how it is written" {
+    let p = Palette.new()
+    for (line, why) in [
+        ("box 0", "`box` is missing y: it is written `box X Y Z W H D MAT`"),
+        ("carve ball 1 2", "`ball` is missing z: it is written `ball X Y Z RX RY RZ MAT`"),
+        ("seed 4 5", "`5` is too much: it is written `seed N`"),
+        ("seed much", "a number should be a number, not `much`: it is written `seed N`"),
+    ] { assert (try sculpt(line, mut p)) is .Err(e) && e.message == why }
+}

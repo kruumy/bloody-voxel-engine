@@ -7,13 +7,15 @@
   one's own: `stamp drum 8 1 4 up=30`.
 - Use plain `blood build ENTRY`: no wrappers, link scripts or custom layouts. Ask before going beyond Blood's defaults.
 - Tools have their GUI from `pkg/gui`: the inspector and the editor of `.sculpt` files, `pkg/editor`.
-- `sculpt picture FILE OUT.png` shows a model without a window. See `sculpt --help`.
+- `sculpt picture FILE OUT.png` shows a model without a window. `sculpt help` lists all that the program and a `.sculpt` can do: read it before you write one.
+- After each change to a world run `sculpt check FILE OUT.png`: it finds what you have put there that clips, is sunk or floats. Before you place something,
+  `sculpt at` and `sculpt map` tell how high the ground is and where there is room.
 - The F9 inspector changes memory only. Never have it save edits to files, and never watch files: only its `reload` button reads them again. The editor is another program, which does both.
 
 ## Checking work
 
 - Features for checking belong in `pkg/app/script.blood`, not in each game.
-- Start with `./dev help`.
+- Start with `./dev help`. `help WORD` tells about one command or cue.
 - Run one `blood build` at a time: of two at once, one can fail with "source was superseded by a newer owner".
 - Give each package with tests a `*_tests.blood` file. Without one, `blood test pkg/NAME` also looks for all callers of the package, which takes over 10 GB of memory.
 - Prefer `!until` to counted steps, and put an `!expect` in every script: without one, a pass only proves that nothing crashed.

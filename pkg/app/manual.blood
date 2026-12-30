@@ -1,0 +1,47 @@
+/// How a program tells what it can do: the same for a game and for the editor. What is written stands on a line of its own, and below it
+/// what that does.
+namespace bve.app
+
+/// How wide the lines are.
+priv const WIDE: u64 = 120
+priv const FORM: str = "  "
+priv const WHAT: str = "      "
+
+/// A list of what is written and what it does.
+pub fn listed(all: [(str, str)]) -> str { std.text.join([entry(x.0, x.1) for x in all], "\n") }
+/// Only what is about one word, such as `play` or `!shot`, or nothing if there is none.
+pub fn listed_about(word: str, all: [(str, str)]) -> str { listed([x.clone() for x in all if is_about(x.0, word)]) }
+priv fn is_about(form: str, word: str) -> bool {
+    form.split(" ")[0].split("|").any({ x => x == word || x == "!$word" })
+}
+priv fn entry(form: str, what: str) -> str { "$FORM$form\n${wrapped(what, WHAT)}" }
+
+/// A text in lines that are not too wide, each after `before`. Those that it has stay.
+pub fn wrapped(text: str, before: str) -> str {
+    let out: Vec<str> = []
+    for whole in text.lines() {
+        let line = ""
+        for word in whole.split(" ") {
+            if !line.is_empty() && before.len() + line.len() + 1 + word.len() > WIDE {
+                out.push("$before$line")
+                line = ""
+            }
+            line = if line.is_empty() { word.clone() } else { "$line $word" }
+        }
+        out.push("$before$line")
+    }
+    std.text.join(out, "\n")
+}
+
+/// What the arguments ask help about: a word, or nothing for all. `help play` and `play --help` are the same.
+pub fn help_asked() -> Option<str> needs { std.sys.Env } {
+    let words: Vec<str> = []
+    while std.sys.Env.arg(words.len()) is .Some(word) { words.push(word) }
+    asked_in(words)
+}
+fn asked_in(words: [str]) -> Option<str> {
+    if words.is_empty() { return .None }
+    if words[0] == "help" || is_flag(words[0]) { return .Some(if words.len() > 1 { words[1].clone() } else { "" }) }
+    if words.any({ w => is_flag(w) }) { .Some(words[0].clone()) } else { .None }
+}
+priv fn is_flag(word: str) -> bool { word == "--help" || word == "-h" }
