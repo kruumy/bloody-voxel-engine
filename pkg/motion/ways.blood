@@ -18,6 +18,12 @@ pub fn steered(v: math.Vec3, to: math.Vec3, most: f32) -> math.Vec3 {
     if far < 0.001 || flat_length(to) < 0.05 { return v }
     way_of(turn_toward(yaw_of(v), yaw_of(to), most)).scale(far)
 }
+/// Adds a push to a level way. That makes it no faster than `most`, or than it was if that is more: beyond that a push only turns it.
+pub fn pushed(v: math.Vec3, push: math.Vec3, most: f32) -> math.Vec3 {
+    let next = flat(v.add(push))
+    let (far, limit) = (flat_length(next), flat_length(v).max(most))
+    if far > limit { next.scale(limit / far) } else { next }
+}
 /// A model at a place, turned around and of this size.
 pub fn placed(at: math.Vec3, yaw: f32, size: f32) -> math.Transform { math.Transform.from_scale_rotation_translation(math.Vec3.splat(size), math.Quat.from_rotation_y(yaw), at) }
 /// The same for one that is turned any way.
@@ -47,6 +53,9 @@ test "a heading and its way belong together" {
     for yaw in [-2.0f32, 0.0, 0.7, 3.0] { assert (yaw_of(way_of(yaw)) - yaw).abs() < 0.0001 }
     let left = steered(math.Vec3.new(0.0, 4.0, -5.0), math.Vec3.new(-1.0, 0.0, 0.0), 0.5)
     assert (left.length() - 5.0).abs() < 0.0001 && (yaw_of(left) - 0.5).abs() < 0.0001
+    let (fast, aside) = (math.Vec3.new(0.0, 4.0, -5.0), math.Vec3.new(-5.0, 0.0, 0.0))
+    assert (yaw_of(pushed(fast, aside, 1.0)) - std.f32.HALF_PI * 0.5).abs() < 0.0001 && (pushed(fast, aside, 1.0).length() - 5.0).abs() < 0.0001
+    assert (pushed(fast, aside, 6.0).length() - 6.0).abs() < 0.0001 && pushed(math.Vec3.ZERO, aside, 9.0).distance(aside) < 0.0001
     for way in [look_of(1.0, 0.5), look_of(-2.0, -1.1), math.Vec3.Z] { assert facing(way).mul_vec3(math.Vec3.NEG_Z).distance(way) < 0.0001 }
     assert (around(9.0, 0.0, 10.0) + 1.0).abs() < 0.001 && (around(-3.0, 20.0, 10.0) - 17.0).abs() < 0.001
     assert look_of(1.0, 0.5).y > 0.4 && part_of(3.0, 2.0, 4.0) == 0.5 && smooth(9.0) == 1.0
