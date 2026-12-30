@@ -37,7 +37,7 @@ pub fn Wet.with_current(w: Wet, way: u32, pace: u32, churn: u32) -> Wet { Wet { 
 /// The way of its current, with length 1.
 pub fn Wet.way(w: Wet) -> math.Vec3 {
     if w.pace() == 3 { return math.Vec3.NEG_Y }
-    let a = (w.bits >> 4 & 15).to_f32() / WAYS.to_f32() * 6.2831855
+    let a = (w.bits >> 4 & 15).to_f32() / WAYS.to_f32() * std.f32.TAU
     math.Vec3.new(a.cos(), 0.0, a.sin())
 }
 

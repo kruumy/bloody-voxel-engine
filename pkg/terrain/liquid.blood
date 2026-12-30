@@ -398,7 +398,7 @@ priv fn Body.currents(b: Body) -> Vec<bve.voxel.Wet> {
     out
 }
 /// Which of the ways of a current goes along x and z.
-priv fn way_index(x: f32, z: f32) -> u32 { ((std.f32.atan2(z, x) / 6.2831855 + 1.0) * bve.voxel.WAYS.to_f32()).round().to_u32() }
+priv fn way_index(x: f32, z: f32) -> u32 { ((std.f32.atan2(z, x) / std.f32.TAU + 1.0) * bve.voxel.WAYS.to_f32()).round().to_u32() }
 priv fn Body.height(b: Body, i: u64, far: [u32]) -> f32 { if far[i] < FAR { far[i].to_f32() } else { b.wet[i].run().to_f32() } }
 
 /// Works out where the currents of all go that changed, but for liquids that still move.

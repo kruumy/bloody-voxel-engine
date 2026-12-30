@@ -204,7 +204,7 @@ priv fn nearest_turn(q: math.Quat, before: math.Vec3) -> math.Vec3 {
     // What is not turned can have gone around whole.
     let axis = if way.length() < 0.0001 { before.normalize_or_zero() } else { way.normalize_or_zero() }
     let angle = std.f32.atan2(way.length(), q.w) * 2.0
-    axis.scale(angle + ((before.dot(axis) - angle) / 6.2831855).round() * 6.2831855)
+    axis.scale(angle + ((before.dot(axis) - angle) / std.f32.TAU).round() * std.f32.TAU)
 }
 
 /// An axis of the editor, as it is here.
@@ -227,7 +227,7 @@ priv fn turn_of(from: Place, to: Place) -> Option<math.Quat> {
     for i in 0..3 { for k in 0..3 { for j in 0..3 { rows[i][k] += to.rows[i][j] * from.rows[k][j] } } }
     for n in 0i32..64 {
         let (y, x, z) = ((n & 3).to_f32(), (n >> 2 & 3).to_f32(), (n >> 4).to_f32())
-        let q = math.Quat.from_rotation_y(y * 1.5707964).mul(math.Quat.from_rotation_x(x * 1.5707964)).mul(math.Quat.from_rotation_z(z * 1.5707964))
+        let q = math.Quat.from_rotation_y(y * std.f32.HALF_PI).mul(math.Quat.from_rotation_x(x * std.f32.HALF_PI)).mul(math.Quat.from_rotation_z(z * std.f32.HALF_PI))
         if rows_of(q) == .Some(rows) { return .Some(q) }
     }
     .None

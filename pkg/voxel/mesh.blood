@@ -231,7 +231,7 @@ priv fn Column.take(mut c: Column, g: Grid, from: [i32; 3], end: [i32; 3]) {
 priv const OUT: [[i32; 3]; 6] = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]]
 @inline priv fn step_of(d: [i32; 3]) -> i64 { (d[1] * PAD * PAD + d[2] * PAD + d[0]).to_i64() }
 @inline priv fn ahead_of(at: u64, d: u64) -> u64 { (at.to_i64() + step_of(OUT[d])).to_u64() }
-@inline priv fn kind_bits(k: Kind) -> u32 { match k { .Solid => 0, .Glow => 1, .Leaf => 2, .Water => 3, .Clear => 0 } }
+@inline priv fn kind_bits(k: Kind) -> u32 { match k { .Solid => 0, .Glow => 1, .Leaf => 2, .Water => 3, .Clear | .Mist => 0 } }
 
 priv fn Column.wet_at(c: Column, at: u64) -> Wet { if c.wet.is_empty() { Wet {} } else { Wet { bits: c.wet[at] } } }
 
@@ -275,18 +275,19 @@ priv fn Column.look(c: Column, at: u64, d: u64, t: Traits) -> u64 {
 priv const SHOWN: u64 = 1 << 63
 priv const SLOPES: u64 = 1 << 62
 
-/// What of a material matters here: whether it hides what is behind it, sways, or flows. Leaves sway, and hide only each other: what
-/// they grow on has to be there behind them.
+/// What of a material matters here: whether it hides what is behind it, sways, flows, or can be looked out of. Leaves sway, and hide only
+/// each other: what they grow on has to be there behind them. So does mist, as whoever is in it sees what else is.
 priv const HIDES: u8 = 1
 priv const LEAF: u8 = 2
 priv const LIQUID: u8 = 4
+priv const MIST: u8 = 8
 /// For each voxel these, and what its faces look like without their light.
 priv struct Traits { kinds: Vec<u8> = [0], looks: Vec<u64> = [0], liquids: Vec<Material> = [] }
 priv fn Traits.of(p: Palette) -> Traits {
     let t = Traits {}
     for i in 1..p.len() {
         let m = p.material(i.to_u16())
-        t.kinds.push(match m.kind { .Solid | .Glow => HIDES, .Leaf => LEAF, .Water => LIQUID, .Clear => 0 })
+        t.kinds.push(match m.kind { .Solid | .Glow => HIDES, .Leaf => LEAF, .Mist => MIST, .Water => LIQUID, .Clear => 0 })
         t.looks.push(SHOWN | kind_bits(m.kind).to_u64() << 32 | if m.kind is .Water { t.liquids.len() << 16 } else { m.color.to_u64() << 8 })
         if m.kind is .Water { t.liquids.push(m) }
     }
@@ -310,8 +311,8 @@ pub fn mesh(c: Column, palette: Palette, n: u64 = 0) -> Mesh {
     if c.is_air(n) { return out }
     let t = Traits.of(palette)
     let first = n * 32 * LAYER
-    // What hides, leaves, and both, by rows along x.
-    let (hard, leaf, there): ([u64; 1156], [u64; 1156], [u64; 1156]) = ([0; 1156], [0; 1156], [0; 1156])
+    // What hides, leaves, mist, and all of these, by rows along x.
+    let (hard, leaf, mist, there): ([u64; 1156], [u64; 1156], [u64; 1156], [u64; 1156]) = ([0; 1156], [0; 1156], [0; 1156], [0; 1156])
     let all: u64 = 0
     // Where liquids are, as places and as cells.
     let wet: Vec<(u64, u64, u64, u64)> = []
@@ -323,7 +324,7 @@ pub fn mesh(c: Column, palette: Palette, n: u64 = 0) -> Mesh {
             let voxel = c.cells[from + left.trailing_zeros()]
             let bits = c.alike(from, voxel)
             left &= ~bits
-            if t.is(voxel, HIDES) { hard[r] |= bits } else if t.is(voxel, LEAF) { leaf[r] |= bits }
+            if t.is(voxel, HIDES) { hard[r] |= bits } else if t.is(voxel, LEAF) { leaf[r] |= bits } else if t.is(voxel, MIST) { mist[r] |= bits }
             let (y, z) = (r / 34, r % 34)
             if !t.is(voxel, LIQUID) || y == 0 || y > 32 || z == 0 || z > 32 { continue }
             bits = c.surface_of(from, voxel, bits) >> 1 & 0xFFFF_FFFF
@@ -333,10 +334,10 @@ pub fn mesh(c: Column, palette: Palette, n: u64 = 0) -> Mesh {
                 wet.push((x, y - 1, z - 1, from + x + 1))
             }
         }
-        there[r] = hard[r] | leaf[r]
+        there[r] = hard[r] | leaf[r] | mist[r]
         all |= there[r]
     }
-    if all != 0 { merge_solid(c, first, t, hard, leaf, there, mut out) }
+    if all != 0 { merge_solid(c, first, t, hard, leaf, mist, there, mut out) }
     if !wet.is_empty() {
         merge_liquid(c, t, wet, mut out)
         out.liquids = t.liquids.clone()
@@ -344,20 +345,20 @@ pub fn mesh(c: Column, palette: Palette, n: u64 = 0) -> Mesh {
     out
 }
 /// The faces of all that is not liquid. `first` is where its chunk begins, and the rest is what [[mesh]] found there.
-priv fn merge_solid(c: Column, first: u64, t: Traits, hard: [u64; 1156], leaf: [u64; 1156], there: [u64; 1156], mut out: Mesh) {
+priv fn merge_solid(c: Column, first: u64, t: Traits, hard: [u64; 1156], leaf: [u64; 1156], mist: [u64; 1156], there: [u64; 1156], mut out: Mesh) {
     // Which voxels show each side: 32 slices of 32 rows, and which of the slices have any.
     let (rows, shown): ([[[u32; 32]; 32]; 6], [u32; 6]) = ([[[0; 32]; 32]; 6], [0; 6])
     for y in 0..32u64 { for z in 0..32u64 {
         let r = (y + 1) * 34 + z + 1
         if there[r] == 0 { continue }
-        let (own, leaves) = (hard[r], leaf[r])
+        let (own, leaves, fog) = (hard[r], leaf[r], mist[r])
         for (d, ahead) in [(2u64, r - 34), (3, r + 34), (4, r - 1), (5, r + 1)] {
-            let bits = seen(own, leaves, hard[ahead], there[ahead])
+            let bits = seen(own, leaves, fog, hard[ahead], leaf[ahead], mist[ahead])
             let (s, j) = if d < 4 { (y, z) } else { (z, y) }
             rows[d][s][j] = bits
             if bits != 0 { shown[d] |= 1u32 << s.to_u32() }
         }
-        for (d, bits) in [(0u64, seen(own, leaves, own << 1, there[r] << 1)), (1, seen(own, leaves, own >> 1, there[r] >> 1))] {
+        for (d, bits) in [(0u64, seen(own, leaves, fog, own << 1, leaves << 1, fog << 1)), (1, seen(own, leaves, fog, own >> 1, leaves >> 1, fog >> 1))] {
             shown[d] |= bits
             let left = bits
             while left != 0 {
@@ -418,8 +419,8 @@ priv fn lights() -> [u64; 512] {
     for i in 0..512u64 { out[i] = light_of(i) }
     out
 }
-/// Which voxels of a row can be seen from one side, by what is ahead of them there: leaves hide only each other.
-@inline priv fn seen(hard: u64, leaf: u64, hard_ahead: u64, there_ahead: u64) -> u32 { ((hard & ~hard_ahead | leaf & ~there_ahead) >> 1).to_u32() }
+/// Which voxels of a row can be seen from one side, by what is ahead of them there: leaves hide only each other, and so does mist.
+@inline priv fn seen(hard: u64, leaf: u64, mist: u64, hard_ahead: u64, leaf_ahead: u64, mist_ahead: u64) -> u32 { (((hard | leaf & ~leaf_ahead | mist & ~mist_ahead) & ~hard_ahead) >> 1).to_u32() }
 /// Three voxels along z at one x, from the row `r` on.
 @inline priv fn three(there: [u64; 1156], r: u64, x: u64) -> u64 { there[r] >> x & 1 | (there[r + 1] >> x & 1) << 1 | (there[r + 2] >> x & 1) << 2 }
 /// Which of the row that begins at a cell are this voxel, by a bit for each.
@@ -633,4 +634,21 @@ test "the ground goes on under leaves, which sway" {
     g.set(1, 1, 1, 2)
     // Six of the rock, and five of the leaf.
     assert mesh(g.padded(ChunkAt { x: 0, y: 0, z: 0 }), p).solid.len() == 11
+}
+
+test "mist looks solid, lets bodies through, and does not hide what is in it" {
+    let (p, g) = (Palette.new(), Grid.new())
+    let _ = p.define("rock", Material { color: 0x808080 })
+    let _ = p.define("cloud", Material { color: 0xFFFFFF, kind: .Mist })
+    let _ = p.define("vine", Material { color: 0x208020, kind: .Leaf })
+    g.set(1, 0, 1, 1)
+    g.set(1, 1, 1, 2)
+    let m = mesh(g.padded(ChunkAt { x: 0, y: 0, z: 0 }), p)
+    assert m.solid.len() == 11 && !m.solid.any({ f => f.is_leaf() })
+    // Whoever is in it sees all of a leaf beside it, and two of it are one.
+    g.set(1, 0, 1, 3)
+    assert mesh(g.padded(ChunkAt { x: 0, y: 0, z: 0 }), p).solid.len() == 12
+    g.set(1, 0, 1, 2)
+    assert mesh(g.padded(ChunkAt { x: 0, y: 0, z: 0 }), p).solid.len() == 6
+    assert p.is_shown(2) && p.is_mist(2) && !p.is_solid(2) && !p.is_liquid(2) && !p.is_mist(1)
 }

@@ -18,6 +18,14 @@ pub fn Scene.cube(mut s: Scene, at: math.Transform, paint: Paint = Paint {}) { s
 /// A box with its middle at a place, and so far from there to its sides.
 pub fn Scene.block(mut s: Scene, at: math.Vec3, half: math.Vec3, paint: Paint = Paint {}, turn: math.Quat = math.Quat.IDENTITY) { s.cube(math.Transform.from_scale_rotation_translation(half, turn, at), paint) }
 
+/// An upright frame around a middle: `half` goes to the middle of its bars and says how deep they are, and `thick` is half as wide as they are.
+pub fn Scene.frame(mut s: Scene, at: math.Vec3, half: math.Vec3, thick: f32, paint: Paint = Paint {}, turn: math.Quat = math.Quat.IDENTITY) {
+    for side in [-1.0f32, 1.0] {
+        s.block(at.add(turn.mul_vec3(math.Vec3.new(side * half.x, 0.0, 0.0))), math.Vec3.new(thick, half.y + thick, half.z), paint, turn)
+        s.block(at.add(turn.mul_vec3(math.Vec3.new(0.0, side * half.y, 0.0))), math.Vec3.new(half.x, thick, half.z), paint, turn)
+    }
+}
+
 /// A long box from one place to another, half as wide as it says.
 pub fn Scene.line(mut s: Scene, a: math.Vec3, b: math.Vec3, half: f32, paint: Paint = Paint {}) {
     let way = b.sub(a)

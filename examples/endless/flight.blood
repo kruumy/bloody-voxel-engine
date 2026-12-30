@@ -221,7 +221,7 @@ impl bve.app.Game for Flight {
 /// Air that comes off its wings when it is fast, and what floats in the air.
 priv fn Flight.trail(mut g: Flight, t: bve.terrain.Terrain, dt: f32) {
     if g.pace > 27.0 && (g.clock * 40.0).to_u64() != ((g.clock - dt) * 40.0).to_u64() {
-        let side = bve.motion.way_of(g.yaw - 1.5707964)
+        let side = bve.motion.way_of(g.yaw - std.f32.HALF_PI)
         for k in [-1.0f32, 1.0] { g.bits.push(bve.motion.Bit { at: g.at.add(side.scale(k * 3.0)), size: 0.07, left: 0.32, life: 0.32, weight: 0.0501, color: math.Vec3.new(0.95, 0.9, 0.84), glow: 0.5 }) }
     }
     if g.bits.all.len() < 130 {
@@ -237,7 +237,7 @@ priv fn Flight.draw_bat(g: Flight, mut s: bve.render.Scene, at: math.Vec3) {
     let outline = s.new_outline()
     let (fur, skin, eye) = (hide(0x2A2024, outline), hide(0xC81D37, outline), bve.render.Paint { glow: 1.1, ..hide(0xFFF3EC, outline) })
     let turn = math.Quat.from_rotation_y(g.yaw).mul(math.Quat.from_rotation_x(g.pitch)).mul(math.Quat.from_rotation_z(-g.roll * 0.85))
-    let body = math.Transform.from_scale_rotation_translation(math.Vec3.ONE, turn, at.add(math.Vec3.new(0.0, (g.beat * TAU).cos() * -0.16, 0.0)))
+    let body = math.Transform.from_scale_rotation_translation(math.Vec3.ONE, turn, at.add(math.Vec3.new(0.0, (g.beat * std.f32.TAU).cos() * -0.16, 0.0)))
     s.limb(body, [0.0, 0.0, 0.1], [0.36, 0.34, 0.62], fur)
     s.limb(body, [0.0, 0.0, 0.9], [0.2, 0.16, 0.24], fur)
     s.limb(body, [0.0, 0.18, -0.75], [0.34, 0.32, 0.32], fur)
@@ -245,11 +245,11 @@ priv fn Flight.draw_bat(g: Flight, mut s: bve.render.Scene, at: math.Vec3) {
     for k in [-1.0f32, 1.0] {
         s.limb(body, [0.24 * k, 0.68, -0.7], [0.11, 0.24, 0.08], fur)
         s.limb(body, [0.17 * k, 0.26, -1.07], [0.07, 0.07, 0.03], eye)
-        let inner = joint(body, [0.34 * k, 0.12, -0.1], k * (0.12 + (g.beat * TAU).sin() * 0.62))
+        let inner = joint(body, [0.34 * k, 0.12, -0.1], k * (0.12 + (g.beat * std.f32.TAU).sin() * 0.62))
         s.limb(inner, [0.75 * k, 0.05, -0.42], [0.75, 0.09, 0.09], fur)
         for (x, long) in [(0.25f32, 0.62f32), (0.75, 0.5), (1.25, 0.66)] { s.limb(inner, [x * k, 0.0, long - 0.42], [0.25, 0.045, long], skin) }
         // The tips come after.
-        let outer = joint(inner, [1.5 * k, 0.0, 0.0], k * ((g.beat * TAU - 0.9).sin() * 0.55 - 0.1))
+        let outer = joint(inner, [1.5 * k, 0.0, 0.0], k * ((g.beat * std.f32.TAU - 0.9).sin() * 0.55 - 0.1))
         s.limb(outer, [0.8 * k, 0.05, -0.36], [0.8, 0.08, 0.08], fur)
         for (x, long) in [(0.25f32, 0.5f32), (0.75, 0.36), (1.25, 0.24)] { s.limb(outer, [x * k, 0.0, long - 0.38], [0.25, 0.04, long], skin) }
     }
@@ -263,13 +263,12 @@ priv fn bve.render.Scene.limb(mut s: bve.render.Scene, on: math.Transform, middl
 priv fn joint(on: math.Transform, at: [f32; 3], turn: f32) -> math.Transform {
     math.Transform.mul(on, math.Transform.from_scale_rotation_translation(math.Vec3.ONE, math.Quat.from_rotation_z(turn), math.Vec3.new(at[0], at[1], at[2])))
 }
-priv const TAU: f32 = 6.2831855
 
 /// All that is to be heard, made at the start: wind, wings, and a low chord by night.
 priv struct Sounds { wings: Option<bve.sound.Sound> = .None, wind: Option<bve.sound.Voice> = .None, choir: Option<bve.sound.Voice> = .None }
 priv fn Sounds.prepare(mut s: Sounds, mut m: bve.sound.Mixer) {
     if s.wings is .Some(_) { return }
-    s.wings = .Some(m.add(bve.sound.dull(bve.sound.make(0.3, |t: f32, n: f32| -> f32 { n * (t / 0.3 * 3.1415927).sin().pow(2.0) }), 0.12)))
+    s.wings = .Some(m.add(bve.sound.dull(bve.sound.make(0.3, |t: f32, n: f32| -> f32 { n * (t / 0.3 * std.f32.PI).sin().pow(2.0) }), 0.12)))
     let wind = m.add(bve.sound.looped(bve.sound.dull(bve.sound.make(4.0, |t: f32, n: f32| -> f32 { n * (0.75 + 0.25 * bve.sound.sine(t, 0.5)) }), 0.05)))
     s.wind = .Some(m.play(wind, bve.sound.How { gain: 0.0, is_loop: true }))
     let choir = m.add(bve.sound.looped(bve.sound.make(8.0, |t: f32, _n: f32| -> f32 {

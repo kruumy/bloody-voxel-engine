@@ -6,7 +6,6 @@
 /// ```
 namespace bve.sound
 
-priv const TAU: f32 = 6.2831855
 
 /// A sound of so many seconds. `f` is asked for each sample, with the time and with noise from -1 to 1.
 pub fn make(long: f32, f: (f32, f32) -> f32) -> Vec<f32> {
@@ -29,9 +28,9 @@ pub fn make(long: f32, f: (f32, f32) -> f32) -> Vec<f32> {
 /// From 1 down to nothing.
 pub fn fade(t: f32, rate: f32) -> f32 { (-t * rate).exp() }
 
-pub fn sine(t: f32, hz: f32) -> f32 { (t * hz * TAU).sin() }
+pub fn sine(t: f32, hz: f32) -> f32 { (t * hz * std.f32.TAU).sin() }
 /// A tone that slides: its phase, and not only its pitch.
-pub fn slide(t: f32, from: f32, to: f32, long: f32) -> f32 { (TAU * (from * t + (to - from) * t * t * 0.5 / long)).sin() }
+pub fn slide(t: f32, from: f32, to: f32, long: f32) -> f32 { (std.f32.TAU * (from * t + (to - from) * t * t * 0.5 / long)).sin() }
 /// Takes the high part away.
 pub fn dull(move s: Vec<f32>, much: f32) -> Vec<f32> {
     let low: f32 = 0.0

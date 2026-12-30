@@ -283,3 +283,15 @@ test "a heave lifts the ground where it is, step by step, and nothing in its mid
     // From -5 to -2 and from 2 to 5, but not where the wall is.
     assert scene.count() - was == 8 - 1
 }
+
+test "whoever falls lands in mist, also if nothing is below it, and falls on from within it" {
+    let t = Terrain.new()
+    let (rock, cloud) = (t.palette.define("rock", bve.voxel.Material { color: 0x808080 }), t.palette.define("cloud", bve.voxel.Material { color: 0xFFFFFF, kind: .Mist }))
+    t.set(0, 0, 0, rock)
+    for x in 0i32..2 { for y in 4i32..7 { t.set(x, y, 0, cloud) } }
+    for (at, y) in [(math.Vec3.new(0.5, 12.0, 0.5), 7.0f32), (math.Vec3.new(1.5, 12.0, 0.5), 7.0), (math.Vec3.new(0.5, 5.5, 0.5), 1.0)] {
+        let .Some(g) = t.below(at, 20.0) else { assert false }
+        assert g.y == y
+    }
+    assert t.below(math.Vec3.new(1.5, 5.5, 0.5), 20.0) is .None && t.below(math.Vec3.new(1.5, 12.0, 0.5), 3.0) is .None
+}

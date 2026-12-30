@@ -1,0 +1,73 @@
+/// The letters of dots as something that stands in the world, and not only over the picture.
+namespace bve.render
+
+/// Which dots each letter from ` ` to `~` has: rows of 6, 8 of them, from the top.
+pub struct Dots { priv rows: Vec<u8> = [] }
+pub const LETTER_WIDE: i32 = 6
+pub const LETTER_TALL: i32 = 8
+
+/// Those of nothing.
+pub fn Dots.empty() -> Dots { Dots {} }
+pub fn Dots.new() -> Dots {
+    let all = sides()
+    let out = Dots {}
+    for c in 32u32..127 {
+        let o = Face.Dots.outline(c)
+        let (first, count) = ((o.sides & 0xFFFFF).to_u64(), (o.sides >> 20).to_u64())
+        for y in 0i32..LETTER_TALL {
+            let row: u8 = 0
+            for x in 0i32..LETTER_WIDE {
+                let (px, py) = ((x.to_f32() + 0.5) / 8.0, (y.to_f32() + 0.5) / 8.0)
+                // It is inside if a line to the right goes over an odd number of sides.
+                let is_in = false
+                for i in first..first + count {
+                    let (ax, ay, bx, by) = (all[i * 4], all[i * 4 + 1], all[i * 4 + 2], all[i * 4 + 3])
+                    if (ay > py) != (by > py) && px < ax + (py - ay) / (by - ay) * (bx - ax) { is_in = !is_in }
+                }
+                if is_in { row |= 1u8 << x.to_u8() }
+            }
+            out.rows.push(row)
+        }
+    }
+    out
+}
+/// Whether a letter has this dot, from the left and from the top. What is no ASCII has none.
+pub fn Dots.has(d: Dots, letter: u8, x: i32, y: i32) -> bool {
+    if d.rows.is_empty() || letter < 32 || letter > 126 || x < 0 || x >= LETTER_WIDE || y < 0 || y >= LETTER_TALL { return false }
+    d.rows[(letter - 32).to_u64() * 8 + y.to_u64()] >> x.to_u8() & 1 == 1
+}
+
+/// A line of text that shines, each piece of it in a color of its own. Its middle is at the origin, a dot is as large as 1, and it is read
+/// by whoever looks along -z.
+pub fn Figure.written(d: Dots, pieces: [(str, u32)], mut meshes: Store) -> Figure {
+    let (g, p) = (bve.voxel.Grid.new(), bve.voxel.Palette.new())
+    let long: i32 = 0
+    for (text, _) in pieces { long += text.len().to_i32() * LETTER_WIDE }
+    let left = -long / 2
+    for (text, color) in pieces {
+        let n = p.define("$color", bve.voxel.Material { color, kind: .Glow })
+        for i in 0..text.len() {
+            for y in 0i32..LETTER_TALL { for x in 0i32..LETTER_WIDE { if d.has(text.byte(i), x, y) { g.set(left + x, LETTER_TALL / 2 - 1 - y, 0, n) } } }
+            left += LETTER_WIDE
+        }
+    }
+    Figure { meshes: meshes.add_all(g.pieces(p)) }
+}
+
+test "letters of dots have the dots that they are seen with" {
+    let d = Dots.new()
+    let seen: Vec<str> = []
+    for y in 0i32..LETTER_TALL {
+        let row: str = ""
+        for x in 0i32..LETTER_WIDE { row.push(if d.has('L', x, y) { "#" } else { "." }) }
+        seen.push(move row)
+    }
+    // A stem, and a foot that goes to the right.
+    let foot = seen.find_index({ r => r.contains("###") }) ?? 0
+    assert foot >= 5 && seen[foot - 1].starts_with("#.") && seen[1].starts_with("#.") && !d.has(' ', 2, 3)
+    let store = Store.new()
+    let f = Figure.written(d, [("fn ", 0xFF00FF), ("L", 0xFFFFFF)], mut store)
+    let s = Scene.new()
+    f.draw(mut s, math.Transform.IDENTITY)
+    assert s.count() > 0
+}

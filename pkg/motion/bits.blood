@@ -25,13 +25,12 @@ namespace bve.motion
 }
 /// How much it tilts for each part of its angle, so that it turns about two axes.
 priv const TILT: f32 = 0.7
-priv const QUARTER: f32 = 1.5707964
 /// From its middle to its sides. In the end it shrinks.
 priv fn Bit.half(x: Bit) -> f32 { x.size * 0.5 * (x.left / x.life * 4.0).min(1.0) }
 /// From its middle down to its lowest corner.
 priv fn Bit.low(x: Bit) -> f32 { x.half() * ((x.angle * TILT).cos().abs() + (x.angle * TILT).sin().abs()) }
 /// The nearest angle at which it lies flat.
-priv fn Bit.flat(x: Bit) -> f32 { (x.angle * TILT / QUARTER).round() * QUARTER / TILT }
+priv fn Bit.flat(x: Bit) -> f32 { (x.angle * TILT / std.f32.HALF_PI).round() * std.f32.HALF_PI / TILT }
 
 /// A ring that runs along the ground: its blocks jump up and fall back into their places. If they do not go up nobody sees it, but a
 /// game can have it bend the grass.
@@ -119,7 +118,7 @@ pub fn Bits.star(mut b: Bits, at: math.Vec3, count: u64, wild: f32, color: math.
 pub fn Bits.gust(mut b: Bits, at: math.Vec3, count: u64, most: f32, color: math.Vec3) {
     b.ripples.push(Ripple { at, most, pace: most * 2.0 })
     for i in 0..count {
-        let way = way_of(i.to_f32() / count.to_f32() * 6.2831855 + b.dice() * 0.2)
+        let way = way_of(i.to_f32() / count.to_f32() * std.f32.TAU + b.dice() * 0.2)
         b.spray(1, at.add(way), way.scale(most * 2.2).add(math.Vec3.new(0.0, 1.5, 0.0)), 1.5, Bit { color, size: 0.32, left: 0.6, weight: 0.05, drag: 3.6 })
     }
 }

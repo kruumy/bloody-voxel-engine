@@ -227,6 +227,11 @@ pub fn Camera.project(c: Camera, p: math.Vec3, width: f32, height: f32) -> Optio
     .Some(math.Vec3.new(width * 0.5 + d.dot(right) * k, height * 0.5 - d.dot(up) * k, far))
 }
 
+/// Whether a point is in a picture that is `aspect` times as wide as high, or nearly: `margin` is a part of its height.
+pub fn Camera.sees(c: Camera, p: math.Vec3, aspect: f32, margin: f32 = 0.05) -> bool {
+    let .Some(q) = c.project(p, aspect, 1.0) else { return false }
+    q.x > -margin && q.x < aspect + margin && q.y > -margin && q.y < 1.0 + margin
+}
 /// The way from the eye through a point of a picture of this size.
 pub fn Camera.ray(c: Camera, x: f32, y: f32, width: f32, height: f32) -> math.Vec3 {
     let right = c.way.cross(c.up).normalize_or_zero()
@@ -601,6 +606,7 @@ test "a ray meets the nearest box, and nothing it starts in" {
 test "what is ahead is marked where it is, and all else at the edge that is nearer to it" {
     let c = Camera { eye: math.Vec3.ZERO, way: math.Vec3.NEG_Z }
     let (a, on) = c.mark(math.Vec3.new(0.0, 0.0, -50.0), 1600.0, 900.0, 60.0)
+    assert c.sees(math.Vec3.new(0.0, 0.0, -50.0), 1.78) && !c.sees(math.Vec3.new(0.0, 0.0, 50.0), 1.78) && !c.sees(math.Vec3.new(300.0, 0.0, -50.0), 1.78)
     assert on is .None && (a.x - 800.0).abs() < 0.1 && (a.y - 450.0).abs() < 0.1
     for (x, z) in [(80.0f32, -5.0f32), (3.0, 60.0), (-80.0, -5.0), (-3.0, 60.0)] {
         let (p, way) = c.mark(math.Vec3.new(x, 10.0, z), 1600.0, 900.0, 60.0)

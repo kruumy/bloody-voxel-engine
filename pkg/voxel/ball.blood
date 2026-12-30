@@ -1,0 +1,65 @@
+/// Round shapes in a column of a large world, at each level of detail.
+namespace bve.voxel
+
+/// Divides, and rounds down below 0 too.
+pub fn floored(a: i32, by: i32) -> i32 { if a >= 0 { a / by } else { -((-a + by - 1) / by) } }
+
+/// A ball with its middle at a place in blocks: how far it goes along x, along z, up and down from there.
+@derive(Copy) pub struct Ball {
+    pub x: f32, pub y: f32, pub z: f32
+    pub wide: f32, pub deep: f32, pub up: f32, pub down: f32
+    /// It is made of cubes so large, or is as round as blocks allow if this is 0.
+    pub cube: i32 = 0
+    /// How far to the side its layers are moved at most: see [[Column.ball]].
+    pub slack: i32 = 0
+}
+/// Whether it comes nearer to a place than that, or nearly so.
+pub fn Ball.is_near(b: Ball, at: math.Vec3, room: f32) -> bool {
+    let more = room + (b.cube + b.slack).to_f32()
+    let (x, z, y) = ((at.x - b.x) / (b.wide + more), (at.z - b.z) / (b.deep + more), at.y - b.y)
+    let u = y / (more + if y > 0.0 { b.up } else { b.down })
+    x * x + z * z + u * u < 1.0
+}
+/// The middle of the cube that a block is in along one axis, and the edge of the one that is nearest to a place.
+priv fn Ball.cubed(b: Ball, x: i32) -> f32 { if b.cube == 0 { x.to_f32() + 0.5 } else { (floored(x, b.cube) * b.cube).to_f32() + b.cube.to_f32() * 0.5 } }
+priv fn Ball.edge(b: Ball, x: f32) -> i32 { if b.cube == 0 { x.round().to_i32() } else { (x / b.cube.to_f32()).round().to_i32() * b.cube } }
+
+/// Puts a ball where it belongs, a row at a time. `layer` tells of each block's height, and of the middle of the cube there, how far that layer
+/// is moved along x and z, and what it is made of. From afar thin ones are still seen, and those that are too small are not.
+pub fn Column.ball(mut c: Column, b: Ball, layer: (i32, f32) -> (i32, i32, u16)) {
+    let size = c.size.to_f32()
+    let far = (b.cube + b.slack).to_f32()
+    if b.x + b.wide + far < (c.from[0] * c.size).to_f32() || b.x - b.wide - far > (c.end[0] * c.size).to_f32() || b.z + b.deep + far < (c.from[2] * c.size).to_f32() || b.z - b.deep - far > (c.end[2] * c.size).to_f32() { return }
+    if b.wide * 3.0 < size { return }
+    let (up, down) = (b.up.max(size * 0.5), b.down.max(size * 0.5))
+    for y in std.num.max(c.from[1], c.first((b.y - down).floor().to_i32() - b.cube))..std.num.min(c.end[1], c.first((b.y + up).ceil().to_i32() + 1 + b.cube)) {
+        let high = b.cubed(c.block(y))
+        let u = (high - b.y) / if high > b.y { up } else { down }
+        let left = 1.0 - u * u
+        if left <= 0.0 { continue }
+        let (sx, sz, voxel) = layer(c.block(y), high)
+        let deep = left.sqrt() * b.deep
+        for z in std.num.max(c.from[2], c.first((b.z - deep).floor().to_i32() + sz - b.cube))..std.num.min(c.end[2], c.first((b.z + deep).ceil().to_i32() + sz + 1 + b.cube)) {
+            let dz = (b.cubed(c.block(z) - sz) - b.z) / b.deep
+            let rest = left - dz * dz
+            if rest <= 0.0 { continue }
+            let half = rest.sqrt() * b.wide
+            let (from, end) = (std.num.max(c.from[0], c.first(b.edge(b.x - half) + sx)), std.num.min(c.end[0], c.first(b.edge(b.x + half) + sx)))
+            if from < end { c.set_row(from, end, y, z, voxel) }
+        }
+    }
+}
+
+test "a ball is as large from afar, can be flat below, and its layers go where they are moved to" {
+    assert floored(-1, 4) == -1 && floored(-8, 4) == -2 && floored(7, 4) == 1
+    let b = Ball { x: 16.0, y: 12.0, z: 16.0, wide: 9.0, deep: 6.0, up: 10.0, down: 2.0 }
+    for size in [1i32, 2, 4] {
+        let c = Column.empty(ColumnAt { x: 0, z: 0 }, 0, 0, size)
+        c.ball(b) { _, high => (0, 0, if high < 12.0 { 2u16 } else { 1 }) }
+        for (x, y, z, voxel) in [(16i32, 18i32, 16i32, 1u16), (16, 11, 16, 2), (16, 4, 16, AIR), (16, 28, 16, AIR), (4, 12, 16, AIR), (16, 12, 26, AIR)] { assert c.cells[c.index(x / size, y / size, z / size)] == voxel }
+    }
+    let c = Column.empty(ColumnAt { x: 0, z: 0 }, 0, 0)
+    c.ball(Ball { slack: 8, ..b }) { y, _ => (if y > 14 { 8 } else { 0 }, 0, 1) }
+    assert c.cells[c.index(8, 13, 16)] == 1 && c.cells[c.index(30, 16, 16)] == 1 && c.cells[c.index(8, 16, 16)] == AIR
+    assert b.is_near(math.Vec3.new(16.0, 23.0, 16.0), 2.0) && !b.is_near(math.Vec3.new(16.0, 7.0, 16.0), 2.0)
+}

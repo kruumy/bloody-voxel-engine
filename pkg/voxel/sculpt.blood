@@ -5,7 +5,7 @@
 /// `bve.editor` edits, and shows without a window: `sculpt picture FILE OUT.png`. Lengths are in voxels.
 ///
 /// ```text
-/// color grass 5DBB3F            // name, RRGGBB, then maybe glow, leaf, water or clear
+/// color grass 5DBB3F            // name, RRGGBB, then maybe glow, leaf, water, clear or mist
 /// box 0 0 0  8 1 8  grass       // lowest corner, size, material
 /// ball 4 5 4  3 3 3  leaf       // middle and half sizes, which can have fractions
 /// ```
@@ -108,7 +108,7 @@ pub fn Mark.word(m: Mark, key: str, fallback: str) -> str { m.values.lookup_str(
     pub snaps: bool = false
 }
 pub fn Prop.place(p: Prop) -> math.Transform {
-    math.Transform.from_scale_rotation_translation(math.Vec3.splat(p.scale), math.Quat.from_rotation_y(p.turns.to_f32() * -1.5707964), p.at)
+    math.Transform.from_scale_rotation_translation(math.Vec3.splat(p.scale), math.Quat.from_rotation_y(p.turns.to_f32() * -std.f32.HALF_PI), p.at)
 }
 
 /// What a text came to.

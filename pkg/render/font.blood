@@ -72,6 +72,20 @@ pub fn Ui.label(mut u: Ui, x: f32, y: f32, dot: f32, color: math.Vec4, text: str
 }
 /// The same with its middle at `x`.
 pub fn Ui.centered(mut u: Ui, x: f32, y: f32, dot: f32, color: math.Vec4, text: str) { u.label(x - text_width(dot, text) * 0.5, y, dot, color, text) }
+/// The same, but never out of a picture that is so wide.
+pub fn Ui.caption(mut u: Ui, x: f32, y: f32, dot: f32, color: math.Vec4, text: str, wide: f32) {
+    let edge = text_width(dot, text) * 0.5 + 6.0 * dot
+    u.centered(x.clamp(edge, (wide - edge).max(edge)), y, dot, color, text)
+}
+/// A tail that gets thinner and points from a place to where [[Camera.mark]] says that something is: `long` and `half` as wide where it begins,
+/// and all of it so much larger, for a line around it.
+pub fn Ui.tail(mut u: Ui, x: f32, y: f32, to: math.Vec2, long: f32, half: f32, color: math.Vec4, more: f32 = 0.0) {
+    for i in 0..9u64 {
+        let k = i.to_f32() / 8.0
+        let own = half * (1.0 - k) + more
+        u.rect(x + to.x * k * long - own, y + to.y * k * long - own, own * 2.0, own * 2.0, color, own * 0.4)
+    }
+}
 /// A bar on a dark ground that shows how much there is of something, from 0 to 1. It has joints, as bamboo has.
 pub fn Ui.bar(mut u: Ui, x: f32, y: f32, long: f32, dot: f32, joints: u64, much: f32, color: math.Vec4, ground: math.Vec4) {
     u.rect(x - 2.0 * dot, y - 2.0 * dot, long + 4.0 * dot, 9.0 * dot, ground, 4.0 * dot)
@@ -129,7 +143,7 @@ pub fn text_width(dot: f32, text: str) -> f32 { Face.Dots.width(text, dot * 8.0)
 @derive(Copy) struct Outline { advance: f32, sides: u32, box: u32 }
 
 /// The outline of a letter, or of `?` for one that no face has.
-priv fn Face.outline(f: Face, c: u32) -> Outline {
+fn Face.outline(f: Face, c: u32) -> Outline {
     let at: u64 = 31
     if c >= 32 && c < 127 { at = (c - 32).to_u64() } else {
         let i: u64 = 95

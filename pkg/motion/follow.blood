@@ -19,6 +19,8 @@ namespace bve.motion
     /// It keeps so far away from walls, and comes no nearer than that to whom it follows.
     pub margin: f32 = 0.35
     pub nearest: f32 = 1.2
+    /// Whether it stays on the same side of the edge of mist as whom it follows. It may not, for whoever is only through it for a moment.
+    pub minds_mist: bool = true
     /// How much of what shakes it is seen, for a setting of the player.
     pub shakiness: f32 = 1.0
     /// How long the player has left it alone, in seconds.
@@ -86,10 +88,20 @@ priv fn Follow.room(e: Follow, from: math.Vec3, place: math.Vec3, t: bve.terrain
     let way = place.sub(from).scale(1.0 / far)
     let room = far
     for (dx, dy) in [(0.0f32, 0.0f32), (e.margin, 0.0), (-e.margin, 0.0), (0.0, e.margin)] {
-        let side = way_of(e.yaw + 1.5707964).scale(dx).add(math.Vec3.new(0.0, dy, 0.0))
+        let side = way_of(e.yaw + std.f32.HALF_PI).scale(dx).add(math.Vec3.new(0.0, dy, 0.0))
         if t.cast(from.add(side), way, far + e.margin + 0.05) is .Some(h) { room = room.min((h.far - e.margin).max(e.nearest)) }
     }
-    room / far
+    (if e.minds_mist { e.mist_room(from, way, room, t) } else { room }) / far
+}
+/// How far it can go until it would look out of mist, or into it.
+priv fn Follow.mist_room(e: Follow, from: math.Vec3, way: math.Vec3, room: f32, t: bve.terrain.Terrain) -> f32 {
+    let is_in = t.palette.is_mist(t.voxel_at(from))
+    let far: f32 = 0.5
+    while far < room + e.margin {
+        if t.palette.is_mist(t.voxel_at(from.add(way.scale(far)))) != is_in { return room.min((far - e.margin).max(e.nearest * 2.5)) }
+        far += 0.5
+    }
+    room
 }
 
 /// Goes after `to`, by these rates along each axis: see [[ease]]. `whom` is what it keeps in sight, and has to be in the open.
@@ -131,6 +143,24 @@ test "the camera follows, but not into a wall" {
     assert e.now.eye.z < 5.0 && e.now.eye.z > 4.0
     e.turn(-1.0, 0.0, 0.5)
     assert e.yaw > 1.5 && e.since_look == 0.0
+}
+
+test "the camera is in the same mist as whom it follows, and outside of it with whoever is outside" {
+    let t = bve.terrain.Terrain.new()
+    let _ = t.palette.define("cloud", bve.voxel.Material { color: 0x808080, kind: .Mist })
+    for z in -5i32..6 { for y in -4i32..8 { for x in -8i32..8 { t.set(x, y, z, 1) } } }
+    for (z, is_in) in [(0.5f32, true), (-7.5, false)] {
+        let e = Follow {}
+        e.jump_to(0.0, 0.0)
+        let at = math.Vec3.new(0.5, 2.0, z)
+        e.step(at, at, math.Vec3.splat(9.0), t, 0.01)
+        assert e.now.eye.distance(at) >= 3.0 && e.now.eye.distance(at) < 6.0
+        if is_in { assert t.palette.is_mist(t.voxel_at(e.now.eye)) }
+        e.minds_mist = false
+        e.jump_to(0.0, 0.0)
+        e.step(at, at, math.Vec3.splat(9.0), t, 0.01)
+        assert e.now.eye.distance(at) > 8.0
+    }
 }
 
 /// A stair that goes up by a block for each, and a roof so high above it.

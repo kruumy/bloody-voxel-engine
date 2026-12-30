@@ -1,0 +1,62 @@
+/// What there is to see from within mist: hardly anything, in the color of the mist.
+namespace bve.motion
+
+@derive(bve.inspect.Inspect) pub struct Veil {
+    /// How much of the picture it is, from 0 to 1, and its color.
+    pub much: f32 = 0.0
+    pub color: math.Vec3 = math.Vec3.ONE
+    /// How thick the air in there is.
+    pub thick: f32 = 0.066
+}
+/// To be asked with each step where the camera is.
+pub fn Veil.step(mut v: Veil, eye: math.Vec3, t: bve.terrain.Terrain, dt: f32) {
+    let voxel = t.voxel_at(eye)
+    if !t.palette.is_mist(voxel) {
+        v.much = ease(v.much, 0.0, 9.0, dt)
+        return
+    }
+    v.color = if v.much < 0.05 { t.color(voxel) } else { ease3(v.color, t.color(voxel), 6.0, dt) }
+    v.much = ease(v.much, 1.0, 16.0, dt)
+}
+/// Hides the world behind it. It is as light as the sky is at this hour, times `light`.
+pub fn Veil.cover(v: Veil, mut l: bve.render.Look, light: f32 = 1.0) {
+    let u = v.much
+    if u < 0.01 { return }
+    let color = v.color.scale((l.mist.x * 0.3 + l.mist.y * 0.5 + l.mist.z * 0.2) * 1.12 * light)
+    l.air = l.air.lerp(v.thick, u)
+    l.mist = l.mist.lerp(color, u)
+    l.sky_high = l.sky_high.lerp(color, u)
+    l.sky_low = l.sky_low.lerp(color, u)
+    l.twilight = l.twilight.scale(1.0 - u)
+    l.stars *= 1.0 - u
+    l.sun_size *= 1.0 - u
+    l.moon_size *= 1.0 - u
+    l.ambient += 0.25 * u
+}
+/// Wisps that go by, or nobody would see how fast it is in there.
+pub fn Veil.draw_wisps(v: Veil, mut s: bve.render.Scene) {
+    if v.much < 0.2 { return }
+    let eye = s.camera.eye
+    let color = v.color.lerp(math.Vec3.ONE, 0.25)
+    for i in 0..26u32 {
+        let at = math.Vec3.new(around(bve.voxel.chance(i, 21) * 30.0, eye.x, 30.0), around(bve.voxel.chance(i, 22) * 24.0 - s.time * 2.0, eye.y, 24.0), around(bve.voxel.chance(i, 23) * 30.0, eye.z, 30.0))
+        let d = at.sub(eye)
+        if d.length_sq() < 16.0 || d.dot(s.camera.way) < 0.0 { continue }
+        let size = 0.7 + bve.voxel.chance(i, 24) * 1.5
+        s.puff(at, math.Vec3.new(size, size * 0.6, size), color, 0.35 * v.much * (1.0 - d.length() / 20.0).max(0.0), 0.0, bve.voxel.chance(i, 25) * 6.0)
+    }
+}
+
+test "the veil comes with the mist, has its color, and goes again" {
+    let t = bve.terrain.Terrain.new()
+    t.set(0, 0, 0, t.palette.define("smoke", bve.voxel.Material { color: 0xFF0000, kind: .Mist }))
+    let (v, l) = (Veil {}, bve.render.Look {})
+    for _ in 0..60 { v.step(math.Vec3.splat(0.5), t, 0.01) }
+    v.cover(mut l)
+    assert v.much > 0.9 && l.air > 0.05 && l.mist.x > l.mist.y * 2.0
+    let s = bve.render.Scene.new()
+    v.draw_wisps(mut s)
+    assert s.count() > 3
+    for _ in 0..60 { v.step(math.Vec3.splat(5.0), t, 0.01) }
+    assert v.much < 0.01
+}

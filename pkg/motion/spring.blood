@@ -5,7 +5,7 @@ namespace bve.motion
 
 /// `pace` is how often it would swing in a second. With `calm` at 1 it does not swing at all, and at 0 it never stops.
 pub fn Spring.step(mut s: Spring, to: f32, pace: f32, calm: f32, dt: f32) {
-    let w = pace * 6.2831855
+    let w = pace * std.f32.TAU
     s.speed += ((to - s.at) * w * w - s.speed * 2.0 * calm * w) * dt
     s.at += s.speed * dt
 }
@@ -13,7 +13,7 @@ pub fn Spring.step(mut s: Spring, to: f32, pace: f32, calm: f32, dt: f32) {
 @derive(Copy, bve.inspect.Inspect) pub struct Spring3 { pub at: math.Vec3 = math.Vec3.ZERO, pub speed: math.Vec3 = math.Vec3.ZERO }
 
 pub fn Spring3.step(mut s: Spring3, to: math.Vec3, pace: f32, calm: f32, dt: f32) {
-    let w = pace * 6.2831855
+    let w = pace * std.f32.TAU
     s.speed = s.speed.add(to.sub(s.at).scale(w * w * dt)).sub(s.speed.scale(2.0 * calm * w * dt))
     s.at = s.at.add(s.speed.scale(dt))
 }
@@ -24,7 +24,7 @@ pub fn ease3(at: math.Vec3, to: math.Vec3, rate: f32, dt: f32) -> math.Vec3 { to
 /// Goes nearer by no more than `most`.
 pub fn toward(at: f32, to: f32, most: f32) -> f32 { if (to - at).abs() <= most { to } else if to > at { at + most } else { at - most } }
 /// An angle between -pi and pi.
-pub fn wrapped(a: f32) -> f32 { a - ((a + 3.1415927) / 6.2831855).floor() * 6.2831855 }
+pub fn wrapped(a: f32) -> f32 { a - ((a + std.f32.PI) / std.f32.TAU).floor() * std.f32.TAU }
 /// The same for angles, by the shorter way.
 pub fn ease_angle(at: f32, to: f32, rate: f32, dt: f32) -> f32 { at + wrapped(to - at) * (1.0 - (-rate * dt).exp()) }
 pub fn turn_toward(at: f32, to: f32, most: f32) -> f32 { at + wrapped(to - at).clamp(-most, most) }

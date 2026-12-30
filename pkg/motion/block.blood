@@ -1,0 +1,21 @@
+/// A box in the world that is no voxels, such as a door.
+namespace bve.motion
+
+/// Its middle, half of what it measures along each of its sides, and how it is turned.
+@derive(Copy) pub struct Block { pub at: math.Vec3, pub half: math.Vec3, pub turn: math.Quat = math.Quat.IDENTITY }
+pub fn Block.draw(b: Block, mut s: bve.render.Scene, paint: bve.render.Paint = bve.render.Paint {}) { s.block(b.at, b.half, paint, b.turn) }
+/// The shortest way out of it for somebody who has to be `room` away from its sides, or nothing for whoever is.
+pub fn Block.way_out(b: Block, from: math.Vec3, room: f32) -> Option<math.Vec3> {
+    let d = b.turn.inverse().mul_vec3(from.sub(b.at))
+    let left = b.half.add(math.Vec3.splat(room)).sub(d.abs())
+    if left.x <= 0.0 || left.y <= 0.0 || left.z <= 0.0 { return .None }
+    let out = if left.x < left.y && left.x < left.z { math.Vec3.new(if d.x < 0.0 { -left.x } else { left.x }, 0.0, 0.0) } else if left.y < left.z { math.Vec3.new(0.0, if d.y < 0.0 { -left.y } else { left.y }, 0.0) } else { math.Vec3.new(0.0, 0.0, if d.z < 0.0 { -left.z } else { left.z }) }
+    .Some(b.turn.mul_vec3(out))
+}
+
+test "whoever is in a block leaves it by the nearest side, however it is turned" {
+    let b = Block { at: math.Vec3.new(5.0, 2.0, 0.0), half: math.Vec3.new(3.0, 4.0, 0.5), turn: math.Quat.from_rotation_y(std.f32.HALF_PI) }
+    let .Some(out) = b.way_out(math.Vec3.new(5.2, 2.0, 1.0), 0.6) else { assert false }
+    assert out.distance(math.Vec3.new(0.9, 0.0, 0.0)) < 0.001
+    assert b.way_out(math.Vec3.new(6.2, 2.0, 1.0), 0.6) is .None && b.way_out(math.Vec3.new(5.0, 2.0, 3.7), 0.6) is .None
+}

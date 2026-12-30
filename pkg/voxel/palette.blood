@@ -53,5 +53,7 @@ pub fn Palette.join(mut p: Palette, from: Palette, by: str) -> Vec<u16> {
 /// Whether there is something to see.
 @inline pub fn Palette.is_shown(p: Palette, voxel: u16) -> bool { voxel != AIR && !(p.materials[voxel.to_u64()].kind is .Clear) }
 /// Whether bodies stop at it.
-@inline pub fn Palette.is_solid(p: Palette, voxel: u16) -> bool { voxel != AIR && !(p.materials[voxel.to_u64()].kind is .Water) }
+@inline pub fn Palette.is_solid(p: Palette, voxel: u16) -> bool { voxel != AIR && !(p.materials[voxel.to_u64()].kind is .Water | .Mist) }
+/// Whether bodies are inside of it, and it is no liquid.
+@inline pub fn Palette.is_mist(p: Palette, voxel: u16) -> bool { p.materials[voxel.to_u64()].kind is .Mist }
 @inline pub fn Palette.is_liquid(p: Palette, voxel: u16) -> bool { p.materials[voxel.to_u64()].kind is .Water }

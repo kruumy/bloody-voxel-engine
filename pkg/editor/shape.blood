@@ -161,7 +161,7 @@ priv fn Editor.show_group(mut e: Editor, mut rows: bve.gui.Area, n: u64, l: Line
             }
         }
         .ColorKind => {
-            let all = ["solid", "glow", "leaf", "water", "clear"]
+            let all = bve.voxel.Kind.words()
             if e.gui.menu(row, id, all, if is_there { word } else { "solid" }) is .Some(i) {
                 // What it says of a liquid goes with that.
                 let bare = if is_there { e.doc.line(n).cut(at) } else { e.doc.line(n) }
@@ -340,7 +340,7 @@ priv fn Editor.show_tint(mut e: Editor, a: bve.gui.Area) {
             e.doc.rest()
         } else { e.say("a color is six digits, as in 5DBB3F") }
     }
-    let kinds = ["solid", "glow", "leaf", "water", "clear"]
+    let kinds = bve.voxel.Kind.words()
     let kind = if l.len() > 3 { l.word(3) } else { "solid" }
     if e.gui.menu(low, "tint kind", kinds, kind) is .Some(i) {
         e.change("a kind of color", n, if i == 0 { l.cut(3) } else { l.with(3, kinds[i]) })

@@ -28,7 +28,7 @@ pub fn Almanac.moon_at(a: Almanac, days: f64) -> math.Vec3 { a.on_circle(part_of
 priv fn Almanac.on_circle(a: Almanac, part: f32, lean: f32) -> math.Vec3 {
     // Around a pole that is straight up nothing is highest, so any side will do.
     let top = if a.pole.y.abs() > 0.9999 { math.Vec3.Z } else { math.Vec3.Y.sub(a.pole.scale(a.pole.y)).normalize_or_zero() }
-    let turn = (part - 0.5) * 6.2831855
+    let turn = (part - 0.5) * std.f32.TAU
     a.pole.scale(lean.sin()).add(top.scale(turn.cos()).sub(a.pole.cross(top).scale(turn.sin())).scale(lean.cos()))
 }
 
@@ -36,7 +36,7 @@ priv fn Almanac.on_circle(a: Almanac, part: f32, lean: f32) -> math.Vec3 {
 pub fn Almanac.over(a: Almanac, look: Look, days: f64) -> Look {
     // It is the same moon for as long as it can be seen.
     let month = (days - a.moon_after.to_f64()).floor() / a.month
-    Look { sun: a.sun_at(days), moon: a.moon_at(days), moon_phase: part_of_one(month), stars_pole: a.pole, stars_turn: part_of_one(days) * 6.2831855, ..look }
+    Look { sun: a.sun_at(days), moon: a.moon_at(days), moon_phase: part_of_one(month), stars_pole: a.pole, stars_turn: part_of_one(days) * std.f32.TAU, ..look }
 }
 /// How the world looks after so many days. `looks` has a look for each of some hours, from the first to the last, and between two of
 /// them one goes over into the other. The sky moves by itself, wherever they have the sun.

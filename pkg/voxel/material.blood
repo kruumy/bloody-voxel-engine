@@ -13,12 +13,20 @@ namespace bve.voxel
     Water,
     /// Bodies stop at it, but nothing is to be seen: it stands in for what is drawn otherwise.
     Clear,
+    /// The other way around: it looks solid, and bodies go through it, as into a cloud.
+    Mist,
 }
 /// Those that have a word in a `.sculpt` file, which all but `Solid` do.
-priv const KINDS: [(str, Kind); 4] = [("glow", .Glow), ("leaf", .Leaf), ("water", .Water), ("clear", .Clear)]
+priv const KINDS: [(str, Kind); 5] = [("glow", .Glow), ("leaf", .Leaf), ("water", .Water), ("clear", .Clear), ("mist", .Mist)]
 pub fn Kind.of(word: str) -> Option<Kind> {
     for (name, k) in KINDS { if name == word { return .Some(k) } }
     .None
+}
+/// What to choose from, with `solid` first, which is the one that is not written down.
+pub fn Kind.words() -> Vec<str> {
+    let all: Vec<str> = ["solid"]
+    for (name, _) in KINDS { all.push(name.clone()) }
+    all
 }
 pub fn Kind.word(k: Kind) -> str {
     for (name, own) in KINDS { if own == k { return name.clone() } }
@@ -88,7 +96,7 @@ pub fn Material.words(m: Material) -> str {
 pub fn Material.learn(mut m: Material, word: str) -> str {
     let at = word.find("=") ?? word.len()
     if at == word.len() {
-        let .Some(k) = Kind.of(word) else { return "`$word` is not glow, leaf, water or clear" }
+        let .Some(k) = Kind.of(word) else { return "`$word` is not one of ${std.text.join(Kind.words(), ", ")}" }
         m.kind = k
         return ""
     }

@@ -193,7 +193,7 @@ impl bve.app.Game for Crypt {
         let t = g.clock - (1.0 - between) * bve.app.DT
         draw_beam(mut s, t)
         for i in 0..CENSERS.len() { draw_censer(mut s, CENSERS[i], t + i.to_f32() * 1.9) }
-        for i in 0..WISPS { draw_wisp(mut s, t * 0.55 + i.to_f32() * 6.2831855 / WISPS.to_f32(), i) }
+        for i in 0..WISPS { draw_wisp(mut s, t * 0.55 + i.to_f32() * std.f32.TAU / WISPS.to_f32(), i) }
         for i in 0..g.lanterns.len() { draw_lantern(mut s, g.lanterns[i], between, g.clock + i.to_f32() * 7.3) }
         for i in 0..g.candles.len() { draw_candle(mut s, g.candles[i], g.clock + i.to_f32() * 3.7) }
         g.bits.draw(mut s, e.terrain, between)
@@ -282,7 +282,7 @@ priv fn Sounds.prepare(mut s: Sounds, mut m: bve.sound.Mixer) {
     s.chime = .Some(m.add(bve.sound.make(2.4, |t: f32, _n: f32| -> f32 { bve.sound.bell(t, 220.0, 2.2) * 0.5 })))
     s.clank = .Some(m.add(bve.sound.make(0.5, |t: f32, n: f32| -> f32 { (bve.sound.bell(t, 640.0, 12.0) + n * bve.sound.fade(t, 60.0) * 0.4) * 0.6 })))
     s.plop = .Some(m.add(bve.sound.dull(bve.sound.make(0.5, |t: f32, n: f32| -> f32 { bve.sound.slide(t, 160.0, 420.0, 0.5) * bve.sound.fade(t, 14.0) * 0.6 + n * bve.sound.fade(t, 9.0) * 0.5 }), 0.4)))
-    s.whoosh = .Some(m.add(bve.sound.dull(bve.sound.make(0.5, |t: f32, n: f32| -> f32 { n * (t / 0.5 * 3.1415927).sin().max(0.0) }), 0.14)))
+    s.whoosh = .Some(m.add(bve.sound.dull(bve.sound.make(0.5, |t: f32, n: f32| -> f32 { n * (t / 0.5 * std.f32.PI).sin().max(0.0) }), 0.14)))
     let hum = m.add(bve.sound.looped(bve.sound.make(8.0, |t: f32, _n: f32| -> f32 {
         let all: f32 = 0.0
         for (hz, slow) in [(55.0f32, 0.125f32), (82.5, 0.25), (110.25, 0.125), (164.875, 0.375)] { all += bve.sound.sine(t, hz) * (0.6 + 0.4 * bve.sound.sine(t, slow)) }
