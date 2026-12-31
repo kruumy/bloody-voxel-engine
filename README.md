@@ -42,9 +42,10 @@ examples/lanterns/run             # or `play examples/lanterns/check.track`, or 
   through a `Passage`: the world stands still while the picture gets dark and is another one. `Visit` is a camera that flies to a place and
   finds where it can be seen from. What a rig wears is a model of its own, with parts named as those of the rig that they go with
   (`Rig.worn_on`). A `Cord` hangs between two places, slack or tight, and may lie on water. A `Swimmer` goes where it wants to and never leaves
-  its liquid. A `Bow` is the way of what is thrown. An `Egg` is the body of somebody large, and tells who is hidden behind it and how far it is to its skin.
+  its liquid. A `Bow` is the way of what is thrown. An `Egg` is the body of somebody large, and tells who is hidden behind it and how far it
+  is to its skin.
 - `bve.sound`: plays songs and effects that are written as text and follow the game, or WAV files, also in stereo. It mixes them, on buses and
-  from places in the world, and keeps the beat of music.
+  from places in the world, and keeps the beat of music. A `Climb` has what comes soon after another sound a note higher, in tune with the song.
 - `bve.ui`: menus for pads, keys and the mouse: pages, sliders, switches, and rows to bind buttons with. Also what somebody says, with
   answers to choose from, in a box that the game draws (`Talk`), or by the way in a bubble (`Remark`), what points to a place
   in the world (`Pointer`), and things in a row in the world to choose from (`Shelf`).

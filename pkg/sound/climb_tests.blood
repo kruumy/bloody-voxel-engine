@@ -1,0 +1,22 @@
+namespace bve.sound
+
+test "what comes soon is a note higher, up to the highest, and what comes late begins anew" {
+    // Without a song it goes by whole tones.
+    let (m, c) = (Mixer.new(), Climb { from: 60.0, most: 66.0 })
+    for note in [61.0f32, 63.0, 65.0, 65.0] {
+        c.next(m)
+        assert c.note == note && (c.rate() - half_tones(note - 60.0)).abs() < 0.0001
+        c.step(0.9)
+    }
+    c.hold()
+    c.step(0.9)
+    c.next(m)
+    assert c.note == 65.0
+    c.step(1.1)
+    c.next(m)
+    assert c.note == 61.0
+    c.next(m)
+    c.forget()
+    c.next(m)
+    assert c.note == 61.0
+}

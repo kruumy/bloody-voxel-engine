@@ -1,0 +1,33 @@
+/// What sounds a note higher each time, up the chord of the song, as long as the next one comes soon: coins in a row, or one blow after another.
+///
+/// ```text
+/// g.coins.step(dt)
+/// g.coins.next(e.sound)                                          // One more of them.
+/// e.sound.play_named("coin", How { rate: g.coins.rate() })
+/// ```
+namespace bve.sound
+
+@derive(Copy, bve.inspect.Inspect) pub struct Climb {
+    /// The note that its sound is made at. The first one is that, or the next above it that is in tune.
+    pub from: f32 = 72.0
+    /// It goes no higher than this, but stays on the last note below.
+    pub most: f32 = 96.0
+    /// For how many seconds the last one counts.
+    pub soon: f32 = 1.0
+    /// Which note the last one was, and how long that still counts.
+    pub note: f32 = 72.0, pub left: f32 = 0.0
+}
+
+pub fn Climb.step(mut c: Climb, dt: f32) { c.left -= dt }
+/// Goes on to the note of the next one.
+pub fn Climb.next(mut c: Climb, m: Mixer) {
+    let up = m.above(if c.left > 0.0 { c.note } else { c.from - 1.0 })
+    if c.left <= 0.0 || up <= c.most { c.note = up }
+    c.hold()
+}
+/// Has the last one count from now on: for what goes on for a while, and only then is over.
+pub fn Climb.hold(mut c: Climb) { c.left = c.soon }
+/// Has the next one begin anew.
+pub fn Climb.forget(mut c: Climb) { c.left = 0.0 }
+/// How fast to play its sound, so that it is at that note.
+pub fn Climb.rate(c: Climb) -> f32 { half_tones(c.note - c.from) }
