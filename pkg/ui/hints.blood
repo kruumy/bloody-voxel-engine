@@ -9,7 +9,7 @@ pub fn bubble(mut ui: bve.render.Ui, x: f32, y: f32, k: f32, text: str, much: f3
     if much < 0.02 { return }
     let (wide, high) = (bve.render.text_width(k, text) + 14.0 * k, 16.0 * k)
     let middle = if w > wide { x.clamp(wide * 0.5, w - wide * 0.5) } else { x }
-    let top = y - high - 8.0 * k + (1.0 - much) * 6.0 * k
+    let top = (y - high - 8.0 * k).max(3.0 * k) + (1.0 - much) * 6.0 * k
     let (paper, ink) = (bve.render.fainter(style.panel, much), bve.render.fainter(style.text, much))
     for (more, color) in [(k, ink), (0.0f32, paper)] {
         ui.tail(x, top + high - 2.0 * k, math.Vec2 { x: 0.0, y: 1.0 }, 7.0 * k, 3.5 * k, color, more)
