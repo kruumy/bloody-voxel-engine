@@ -202,13 +202,13 @@ priv fn size_of(at: math.Transform) -> f32 { at.x_axis.length_sq().max(at.y_axis
 
 /// A thing that a ray meets: its box, with half its size along each axis of `at`.
 @derive(Copy) pub struct Met { pub at: math.Transform, pub half: math.Vec3, pub far: f32, pub faces: u32, pub paint: Paint }
-/// The nearest thing that a ray meets from outside, but for the ground. `way` has length 1.
+/// The nearest thing to be seen that a ray meets from outside, but for the ground. `way` has length 1.
 pub fn Scene.cast(s: Scene, from: math.Vec3, way: math.Vec3, reach: f32) -> Option<Met> {
     let (best, near): (Option<Met>, f32) = (.None, reach)
     for t in s.things {
         let to = t.middle.sub(from)
         let along = to.dot(way)
-        if t.paint.is_ground || along < 0.0 || to.length_sq() - along * along > t.radius * t.radius { continue }
+        if t.paint.is_ground || !t.paint.shows || along < 0.0 || to.length_sq() - along * along > t.radius * t.radius { continue }
         let (low, high): (f32, f32) = (0.0, near)
         for (axis, half) in [(t.at.x_axis, t.mesh.half.x), (t.at.y_axis, t.mesh.half.y), (t.at.z_axis, t.mesh.half.z)] {
             // In voxels of the thing, whatever their size.

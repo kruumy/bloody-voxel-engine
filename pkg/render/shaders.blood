@@ -630,7 +630,8 @@ fn cone_of(k: u32) -> f32 {
         let way = normalize(w.lamps[k].way.xyz);
         let side = normalize(cross(way, select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(way.y) > 0.9)));
         let wide = sqrt(1.0 - edge * edge) / edge;
-        out.at = lamp.xyz + (way + (side * (c.x * 2.0 - 1.0) + cross(side, way) * (c.y * 2.0 - 1.0)) * wide) * c.z * lamp.w;
+        // The sides turn the same way as those of the box, or its near faces would be drawn, and an eye in the cone would see none.
+        out.at = lamp.xyz + (way + (side * (c.x * 2.0 - 1.0) + cross(way, side) * (c.y * 2.0 - 1.0)) * wide) * c.z * lamp.w;
     }
     out.clip = w.view_proj * vec4<f32>(out.at, 1.0);
     return out;
