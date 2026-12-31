@@ -73,7 +73,7 @@ pub fn Ripple.draw(r: Ripple, mut s: bve.render.Scene, t: bve.terrain.Terrain) {
 @derive(bve.inspect.Inspect) pub struct Bits {
     pub all: Vec<Bit> = []
     pub ripples: Vec<Ripple> = []
-    /// Whoever draws the paths asks these how they are.
+    /// Whoever draws the paths asks [[Bits.shiver_at]] how they are.
     pub shivers: Vec<Shiver> = []
     /// No more than so many at once.
     pub most: u64 = 1400
@@ -115,6 +115,28 @@ pub fn Bits.star(mut b: Bits, at: math.Vec3, count: u64, wild: f32, color: math.
         let way = b.dice3().normalize_or_zero()
         b.push(Bit { at: at.add(way.scale(0.6)), speed: way.scale(wild * (1.0 + 0.4 * b.dice())), color, size: 0.13, left: 0.2, life: 0.2, weight: 0.0, glow: 1.3, drag: 5.0, long: 0.06 })
     }
+}
+
+/// Lines away from something on all sides of its way, which come along with it: a star around it for whoever looks after it.
+pub fn Bits.burst(mut b: Bits, at: math.Vec3, along: math.Vec3, count: u64, wild: f32, color: math.Vec3 = math.Vec3.ONE) {
+    let right = right_of(way_of(yaw_of(along)))
+    for i in 0..count {
+        let a = (i.to_f32() + b.dice() * 0.3) / count.to_f32() * std.f32.TAU
+        let way = right.scale(a.cos()).add(math.Vec3.Y.scale(a.sin()))
+        b.push(Bit { at: at.add(way.scale(0.5)), speed: along.scale(0.95).add(way.scale(wild * (1.0 + 0.3 * b.dice()))), color, size: 0.16, left: 0.26, life: 0.26, weight: 0.0, glow: 1.4, long: 0.07 })
+    }
+}
+
+/// How far up from its place a path of this number is so far along it, and how it looks there, for all the shivers on it.
+pub fn Bits.shiver_at(b: Bits, path: u64, along: f32) -> (f32, bve.render.Paint) {
+    let (up, paint) = (0.0f32, bve.render.Paint {})
+    for x in b.shivers { if x.path == path {
+        let much = x.much(along)
+        up += much * x.high
+        paint.glow += much * x.glow
+        paint.tint = paint.tint.lerp(x.tint, much)
+    } }
+    (up, paint)
 }
 
 /// Dust that is blown away from a place along the ground, with a ripple.
@@ -249,4 +271,19 @@ test "two lines at once stay apart, and one that was let go of begins anew" {
     assert b.traces.len() == 8 && b.traces.all { x => x.from.y == x.at.y && x.at.x - x.from.x <= 0.5 }
     b.trace(math.Vec3.new(9.0, 0.0, 0.0), 0.02, 1.0, math.Vec3.ONE)
     assert b.traces[8].from == b.traces[8].at
+}
+
+test "shivers add up on their own path, and leave the others alone" {
+    let b = Bits {}
+    for _ in 0..2 { b.shivers.push(Shiver { path: 1, at: 5.0, most: 40.0, pace: 50.0, high: 0.25, glow: 0.5 }) }
+    let (up, paint) = b.shiver_at(1, 5.0)
+    assert up == 0.5 && paint.glow == 1.0 && b.shiver_at(0, 5.0).0 == 0.0 && b.shiver_at(1, 9.0).0 == 0.0
+}
+
+test "a burst goes to all sides of a way, also of one that goes nowhere" {
+    for along in [math.Vec3.new(0.0, 3.0, -9.0), math.Vec3.ZERO] {
+        let b = Bits {}
+        b.burst(math.Vec3.ZERO, along, 8, 4.0)
+        assert b.all.len() == 8 && b.all.any { x => x.at.x > 0.3 } && b.all.any { x => x.at.x < -0.3 } && b.all.all { x => x.at.z.abs() < 0.001 }
+    }
 }
