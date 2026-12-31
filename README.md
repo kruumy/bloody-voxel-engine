@@ -131,6 +131,7 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
 - **Soft ground**, such as leaves, hay or deep snow: `solid=off` after a color has bodies go into it. `Terrain.buried` tells how much of one is in
   there, so that the game can hold it as it likes, and `Terrain.surface` where it begins, which `Terrain.ground` goes past. A camera
   that follows goes in as well: with `Scene.hollow` whatever sways, as leaves do, opens around who is in there, and is stirred by it.
+  `Terrain.covers` tells what is hidden all the same.
 - **Lamps**: `Scene.light` puts a `bve.render.Light` into a frame, which shines all around, or in a `cone`. There can be 128 near the
   camera. Those with `shadows` throw some: a cone takes one picture for that, and a light all around up to six, of which only those
   are drawn that show something new. `Quality.lamp_pictures` is how many there can be: with 768 all of the 128 have shadows to every

@@ -325,6 +325,16 @@ test "leaves are drawn one by one around whoever is in them, but not where they 
     // A tunnel of six from its middle to the edge, with four walls, and what is around its end.
     assert near - bare > 6 * 4 && near - bare < 6 * 24 && seen_with(mut t, mut store, mut scene, .Some(bve.render.Hollow { at: math.Vec3.new(0.5, 0.5, 9.0), wide: 1.0 })) == bare
 }
+
+test "leaves cover what is behind them, but for what a hollow opens, and stone always does" {
+    let t = Terrain.new()
+    let (leaf, rock) = (t.palette.define("leaf", bve.voxel.Material { color: 0x208020, kind: .Leaf, is_soft: true }), t.palette.define("rock", bve.voxel.Material { color: 0x808080 }))
+    for z in -2i32..3 { for y in -5i32..6 { for x in -5i32..6 { t.set(x, y, z, leaf) } } }
+    let (eye, to, h) = (math.Vec3.new(0.5, 0.5, 12.0), math.Vec3.new(0.5, 0.5, -6.0), bve.render.Hollow { at: math.Vec3.new(0.5, 0.5, -4.0) })
+    assert t.covers(eye, to, bve.render.Hollow { wide: 0.0, ..h }) && !t.covers(eye, to, h) && t.covers(eye, to.add(math.Vec3.new(9.0, 0.0, 0.0)), h)
+    t.set(0, 0, 0, rock)
+    assert t.covers(eye, to, h) && !t.covers(eye, math.Vec3.new(0.5, 0.5, 5.0), h)
+}
 priv fn seen_with(mut t: Terrain, mut store: bve.render.Store, mut scene: bve.render.Scene, how: Option<bve.render.Hollow>) -> u64 {
     scene.clear()
     scene.camera.eye = math.Vec3.new(0.5, 0.5, 20.0)

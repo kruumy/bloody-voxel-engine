@@ -155,6 +155,18 @@ pub fn Terrain.cast(t: Terrain, from: math.Vec3, way: math.Vec3, reach: f32) -> 
 pub fn Terrain.look(t: Terrain, from: math.Vec3, way: math.Vec3, reach: f32) -> Option<bve.voxel.Hit> { t.grid.look(t.palette, from, way, reach) }
 /// What is first in sight on the way from one place to another, if anything is.
 pub fn Terrain.between(t: Terrain, from: math.Vec3, to: math.Vec3) -> Option<bve.voxel.Hit> { t.look(from, to.sub(from).normalize_or_zero(), from.distance(to)) }
+/// Whether something at a place cannot be seen from the eye, be it for the ground or for leaves that this hollow does not open.
+pub fn Terrain.covers(t: Terrain, eye: math.Vec3, to: math.Vec3, h: bve.render.Hollow) -> bool {
+    let (way, far) = (to.sub(eye).normalize_or_zero(), eye.distance(to))
+    let gone: f32 = 0.0
+    while gone < far {
+        let .Some(hit) = t.look(eye.add(way.scale(gone)), way, far - gone) else { return false }
+        let c = Cell { x: hit.cell[0], y: hit.cell[1], z: hit.cell[2] }
+        if !t.is_leaf(c) || h.part(eye, c.middle()) < 0.5 { return true }
+        gone += hit.far + 0.5
+    }
+    false
+}
 /// See [[bve.voxel.Grid.ground]].
 pub fn Terrain.ground(t: Terrain, feet: math.Vec3, up: f32, down: f32) -> Option<bve.voxel.Ground> { t.grid.ground(t.palette, feet, up, down) }
 /// See [[bve.voxel.Grid.surface]].
@@ -321,7 +333,7 @@ priv const TINY: f32 = 0.12
 /// How unlike each other leaves shrink.
 priv const UNEVEN: f32 = 0.7
 /// The leaves around a [[bve.render.Hollow]]: one by one those that shrink, and those that are seen only as others are gone, for the ground has no
-/// faces between leaves.
+/// faces between leaves. That still throws the shadow of all of them.
 priv fn Terrain.draw_hollow(t: Terrain, mut s: bve.render.Scene, h: bve.render.Hollow) {
     let eye = s.camera.eye
     let (end, most) = (h.end(eye), math.Vec3.splat(h.most(eye) + 1.0))
@@ -337,7 +349,7 @@ priv fn Terrain.draw_hollow(t: Terrain, mut s: bve.render.Scene, h: bve.render.H
         let size = (1.0 - gone) * if part == 0.0 && sides.any({ n => t.at(n.x, n.y, n.z) == bve.voxel.AIR }) { DOUBLED } else { STAND_IN }
         if size < TINY { continue }
         let corner = c.middle().sub(math.Vec3.splat(size * 0.5))
-        s.draw(t.blocks[t.at(x, y, z).to_u64()], math.Transform.from_scale_rotation_translation(math.Vec3.splat(size), math.Quat.IDENTITY, corner), bve.render.Paint { is_ground: true })
+        s.draw(t.blocks[t.at(x, y, z).to_u64()], math.Transform.from_scale_rotation_translation(math.Vec3.splat(size), math.Quat.IDENTITY, corner), bve.render.Paint { is_ground: true, casts: false })
     } } }
 }
 priv fn cell_at(p: math.Vec3) -> Cell { Cell { x: p.x.floor().to_i32(), y: p.y.floor().to_i32(), z: p.z.floor().to_i32() } }

@@ -78,8 +78,8 @@ priv fn Terrain.source_at(t: Terrain, c: Cell) -> Option<(u16, bve.voxel.Wet)> {
     let .Some((voxel, wet)) = t.liquid_at(c) else { return .None }
     if t.palette.material(voxel).liquid.flows() { .Some((voxel, wet)) } else { .None }
 }
-/// Whether a liquid rests on a voxel. It does on what is not there.
-priv fn Terrain.holds(t: Terrain, c: Cell) -> bool { t.is_solid(c.x, c.y, c.z) || !t.is_made(bve.voxel.ChunkAt.of(c.x, c.y, c.z)) }
+/// Whether a liquid rests on a voxel. It does on what is soft, as it cannot go into that, and on what is not there.
+priv fn Terrain.holds(t: Terrain, c: Cell) -> bool { t.palette.hides(t.at(c.x, c.y, c.z)) || !t.is_made(bve.voxel.ChunkAt.of(c.x, c.y, c.z)) }
 /// Below this there is nothing, and liquids are gone.
 priv fn Terrain.depth(t: Terrain) -> i32 { t.reach.lowest * 32 }
 
@@ -453,6 +453,15 @@ test "a spring goes on over flat ground so far, and runs dry without it" {
     t.set(0, 0, 0, 0)
     for _ in 0..200 { t.flow(0.1) }
     assert t.pool(math.Vec3.new(3.5, 0.1, 0.5)) is .None && t.pool(math.Vec3.new(0.5, 0.1, 0.5)) is .None
+}
+
+test "a spring goes on over what is soft as over any ground" {
+    let t = table(12)
+    let snow = t.palette.define("snow", bve.voxel.Material { color: 0xFFFFFF, is_soft: true })
+    for z in -12i32..13 { for x in -12i32..13 { t.set(x, 0, z, snow) } }
+    t.set(0, 1, 0, 2)
+    for _ in 0..200 { t.flow(0.1) }
+    assert t.at(7, 1, 0) == 2 && t.at(7, 0, 0) == snow && t.pool(math.Vec3.new(3.5, 1.1, 0.5)) is .Some(p) && !p.is_fall && p.flow.x > 1.0
 }
 
 test "each liquid flows as fast and as far as it says, and none waits for another to settle" {

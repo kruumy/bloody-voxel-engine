@@ -27,7 +27,7 @@ pub fn Hollow.most(h: Hollow, eye: math.Vec3) -> f32 { h.wide + h.flare * h.end(
 /// How much of the leaves of a block with its middle there is gone for this eye, from 0 to 1.
 pub fn Hollow.part(h: Hollow, eye: math.Vec3, middle: math.Vec3) -> f32 { if h.wide <= 0.0 { 0.0 } else { (h.depth(eye, middle) * 0.5 / EDGE + 0.5).clamp(0.0, 1.0) } }
 /// Whether any of what is in a ball can be open for this eye.
-@inline fn Hollow.meets(h: Hollow, eye: math.Vec3, middle: math.Vec3, radius: f32) -> bool { h.depth(eye, middle) > -EDGE - radius * (1.0 + h.flare) }
+@inline fn Hollow.meets(h: Hollow, eye: math.Vec3, middle: math.Vec3, radius: f32) -> bool { h.wide > 0.0 && h.depth(eye, middle) > -EDGE - radius * (1.0 + h.flare) }
 /// How far inside of its edge a place is.
 priv fn Hollow.depth(h: Hollow, eye: math.Vec3, at: math.Vec3) -> f32 {
     let (way, off) = (h.end(eye).sub(h.at), at.sub(h.at))
@@ -63,7 +63,7 @@ test "it is open all the way to the eye, wider there if it is told so, and nowhe
     for x in [-1.0f32, 0.0, 5.0, 11.0] { assert h.part(eye, math.Vec3.new(x, 0.0, 0.0)) == 1.0 }
     for at in [math.Vec3.new(-3.0, 0.0, 0.0), math.Vec3.new(5.0, 2.6, 0.0), math.Vec3.new(13.0, 0.0, 0.0)] { assert h.part(eye, at) == 0.0 && !h.meets(eye, at, 0.0) && h.meets(eye, at, 1.0) }
     let edge = h.part(eye, math.Vec3.new(5.0, 2.0, 0.0))
-    assert (edge - 0.5).abs() < 0.001 && Hollow { wide: 0.0, ..h }.part(eye, math.Vec3.ZERO) == 0.0
+    assert (edge - 0.5).abs() < 0.001 && Hollow { wide: 0.0, ..h }.part(eye, math.Vec3.ZERO) == 0.0 && !Hollow { wide: 0.0, ..h }.meets(eye, math.Vec3.ZERO, 1.0)
     let flared = Hollow { flare: 0.5, ..h }
     assert flared.part(eye, math.Vec3.new(9.0, 5.0, 0.0)) == 1.0 && flared.part(eye, math.Vec3.new(0.0, 3.0, 0.0)) == 0.0 && flared.most(eye) == 7.0 + EDGE
     // An eye far away does not open all that is on the way there.
