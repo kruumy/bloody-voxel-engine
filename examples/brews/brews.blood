@@ -68,7 +68,7 @@ impl bve.app.Game for Brews {
         s.camera = g.orbit.camera(between, s.aspect())
         s.look = g.look.with_shadows(hands.room(s.aspect()))
         // What glows does not light what is around it by itself.
-        let flicker = 1.0 + 0.12 * (g.clock * 3.1).sin() * (g.clock * 1.7).cos()
+        let flicker = 1.0 + 0.12 * bve.render.flicker(g.clock * 0.3)
         for (at, reach) in [(math.Vec3.new(15.0, 6.0, 18.0), 17.0f32), (math.Vec3.new(15.0, 14.0, 4.0), 11.0)] {
             s.light(bve.render.Light { at, reach, color: math.Vec3.new(0.9, 0.3, 0.06).scale(flicker) })
         }

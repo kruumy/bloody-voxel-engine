@@ -167,13 +167,9 @@ fn Stage.dress(mut t: Stage, chosen: Set<u64>, fresh: Set<u64>, mut meshes: bve.
 
 /// Where a part is at a frame, with all that it hangs on.
 fn Stage.place(t: Stage, part: Option<u64>, frame: f32) -> math.Transform {
-    let (out, on) = (math.Transform.IDENTITY, part)
-    while on is .Some(i) {
-        let (to, turn) = bve.voxel.place_at(t.shape.parts[i].path(), frame, t.shape.snaps)
-        out = math.Transform.mul(math.Transform.from_rotation_translation(turn, to), out)
-        on = t.shape.parts[i].parent
-    }
-    out
+    let .Some(i) = part else { return math.Transform.IDENTITY }
+    let (at, turn) = t.shape.place_of(i, frame)
+    math.Transform.from_rotation_translation(turn, at)
 }
 /// Whether a layer is what is seen of its part at a frame.
 priv fn Stage.is_seen(t: Stage, l: Layer, frame: f32) -> bool {
@@ -192,6 +188,12 @@ fn Stage.draw(t: Stage, mut s: bve.render.Scene, frame: f32, glow: f32) {
         l.rest.draw(mut s, at, bve.render.Paint {})
         l.chosen.draw(mut s, at, CHOSEN_PAINT)
         l.fresh.draw(mut s, at, bve.render.Paint { tint: math.Vec4 { x: 1.0, y: 0.78, z: 0.25, w: glow * 0.5 }, glow: glow * 0.12 })
+    }
+    for i in 0..t.shape.parts.len() {
+        if t.shape.parts[i].hang is .Some(h) && h.long > 0 {
+            let at = t.place(.Some(i), frame)
+            s.line(at.translation, at.transform_point3(math.Vec3.new(0.0, h.long.to_f32(), 0.0)), bve.render.CORD, bve.render.Paint { tint: bve.render.hex(t.palette.material(h.voxel).color).extend(1.0) })
+        }
     }
     for l in t.shape.lamps { s.shine(l, math.Transform.IDENTITY) }
     for i in 0..t.shape.parts.len() { for l in t.shape.parts[i].lamps { s.shine(l, t.place(.Some(i), frame)) } }

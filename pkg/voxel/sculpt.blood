@@ -29,6 +29,8 @@ pub struct Part {
     /// What it looks like later, and where it goes by itself, in order.
     pub cels: Vec<Cel> = []
     pub keys: Vec<Key> = []
+    /// How it hangs on its joint, if it does that by its own weight.
+    pub hang: Option<Hang> = .None
     pub lamps: Vec<Lamp> = []
 }
 
@@ -321,11 +323,11 @@ pub fn sculpt(text: str, mut palette: Palette, models: [Model] = []) -> Sculptur
 }
 
 /// Commands that make no voxels, but say what those after them do. They count even if they are hidden.
-priv const SETTINGS: [str; 10] = ["color", "seed", "mirror", "part", "frame", "morph", "move", "loop", "snap", "model"]
+priv const SETTINGS: [str; 11] = ["color", "seed", "mirror", "part", "frame", "morph", "move", "hang", "loop", "snap", "model"]
 /// Those that begin other voxels.
 priv const BLOCKS: [str; 3] = ["part", "frame", "morph"]
 /// Those that say nothing about the voxels of a frame.
-priv const ASIDES: [str; 7] = ["color", "move", "loop", "snap", "model", "mark", "light"]
+priv const ASIDES: [str; 8] = ["color", "move", "hang", "loop", "snap", "model", "mark", "light"]
 
 /// Where the words of a line are, and where its comment begins, or its end if it has none.
 pub struct Spans { pub words: Vec<(u64, u64)> = [], pub end: u64, pub has_open_quote: bool = false }
@@ -423,6 +425,12 @@ priv fn Words.materials(mut w: Words, palette: Palette) -> Vec<u16> fails { Scul
     }
     out
 }
+/// The one that something has all of.
+priv fn Words.material(mut w: Words, palette: Palette) -> u16 fails { SculptError } {
+    let all = w.materials(palette)?
+    if all.len() > 1 { fail w.fault("only what is made of voxels can be of several colors") }
+    all[0]
+}
 /// What a shape is made of, which is nothing if it takes voxels away.
 priv fn Words.stuff(mut w: Words, how: How, palette: Palette) -> Vec<u16> fails { SculptError } { if how is .Carve { [AIR] } else { w.materials(palette)? } }
 /// All that is left, by name.
@@ -471,6 +479,12 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             let under = w.word("a parent")?
             let parent = s.out.part(under)
             if under != "-" && parent is .None { fail w.fault("there is no part `$under`") }
+            // Or the model would leave what hangs to the game as well, which knows nothing of it.
+            let on = parent
+            while on is .Some(k) && !what.starts_with("_") {
+                if s.out.parts[k].hang is .Some(_) { fail w.fault("nothing that is for the game can be on a part that hangs by itself: call it `_$what`") }
+                on = s.out.parts[k].parent
+            }
             s.begin_part(Part { name: what, parent, joint: w.point()?, grid: Grid.new() })
             s.begin_pose()
             if w.has_more() {
@@ -493,9 +507,23 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             let .Some(i) = s.out.open else { fail w.fault("only a part can move") }
             let (at, to) = (w.whole("a frame")?, w.point()?)
             let turn = if w.has_more() { w.point()?.normalize_or_zero().scale(w.number("degrees")? * 0.017453292) } else { math.Vec3.ZERO }
+            if s.out.parts[i].hang is .Some(_) { fail w.fault(EITHER) }
             let n = s.out.parts[i].keys.len()
             if n > 0 && at < s.out.parts[i].keys[n - 1].at { fail w.fault("frame $at is before the last one") }
             s.out.parts[i].keys.push(Key { at, to, turn })
+        }
+        "hang" => {
+            let .Some(i) = s.out.open else { fail w.fault("only a part can hang") }
+            let hang = Hang {}
+            if w.has_more() {
+                let long = w.whole("how long its cord is")?
+                if long < 0 { fail w.fault("a cord cannot be $long voxels long") }
+                hang.long = long.to_u32()
+                hang.voxel = w.material(palette)?
+            }
+            if !s.out.parts[i].name.starts_with("_") { fail w.fault("only a part that is not for the game can hang by itself: call it `_${s.out.parts[i].name}`") }
+            if !s.out.parts[i].keys.is_empty() { fail w.fault(EITHER) }
+            s.out.parts[i].hang = .Some(hang)
         }
         "loop" => {
             let n = w.whole("a number of frames")?
@@ -513,7 +541,7 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
         }
         "light" => {
             let at = frame.point(w.point()?)
-            let color = palette.material(w.materials(palette)?[0]).color
+            let color = palette.material(w.material(palette)?).color
             let lamp = Lamp { at, color }
             let values = w.values()?
             for key in values.keys_view() {
@@ -840,6 +868,7 @@ priv fn Sculptor.mark(mut s: Sculptor, m: Model, frame: Frame, origin: math.Vec3
         s.out.marks.push(Mark { at: frame.point(origin.add(x.at.scale(scale))), turns: f.turns, flip: f.flip, part: s.out.open, ..x.clone() })
     }
 }
+priv const EITHER: str = "a part goes where a `move` says, or it hangs, but not both"
 priv fn too_fine(name: str) -> str { "`$name` is finer than the ground, so it cannot be flipped or be in a part" }
 /// Whether there is nothing in it to stamp.
 priv fn Model.is_all_parts(m: Model) -> bool {
@@ -869,7 +898,8 @@ priv fn Sculptor.become(mut s: Sculptor, name: str, w: Words, models: [Model], m
     for l in m.shape.lamps { s.shine(l) }
     for x in m.shape.parts {
         let parent = if x.parent is .Some(p) { on + 1 + p } else { on }
-        s.begin_part(Part { name: name_within(s.out.parts[on].name, x.name), parent: .Some(parent), joint: x.joint, keys: x.keys.clone(), lamps: x.lamps.clone(), grid: Grid.new() })
+        let hang: Option<Hang> = if x.hang is .Some(h) { .Some(Hang { voxel: palette.adopt_from(m.palette, h.voxel, mut Map.new()), ..h }) } else { .None }
+        s.begin_part(Part { name: name_within(s.out.parts[on].name, x.name), parent: .Some(parent), joint: x.joint, keys: x.keys.clone(), hang, lamps: x.lamps.clone(), grid: Grid.new() })
         s.take(x.grid, x.cels, m.palette, mut palette)
     }
     s.go_on(.Some(on))
@@ -923,7 +953,7 @@ priv fn Sculptor.grid(s: Sculptor) -> view Grid from { s } { s.out.last_grid() }
 /// The highest voxel of a column that is in the open, if it is one of `on`.
 priv fn Sculptor.top(s: Sculptor, x: i32, z: i32, on: [u16]) -> Option<i32> {
     let best: Option<i32> = .None
-    for cy in -8i32..8 {
+    for cy in LOWEST >> 5..8 {
         let .Some(c) = s.grid().chunk(ChunkAt { x: x >> 5, y: cy, z: z >> 5 }) else { continue }
         for y in 0i32..32 { if c.cells[cell_index(x, y, z)] != AIR { best = .Some(cy * 32 + y) } }
     }
@@ -932,6 +962,19 @@ priv fn Sculptor.top(s: Sculptor, x: i32, z: i32, on: [u16]) -> Option<i32> {
     if on.len() > 0 && !on.any({ v => v == own }) { return .None }
     .Some(y)
 }
+
+/// The highest that is under whatever is soft, such as treetops: paths and streams are on the ground.
+priv fn Sculptor.bare_top(s: Sculptor, palette: Palette, x: i32, z: i32) -> Option<i32> {
+    let .Some(y) = s.top(x, z, []) else { return .None }
+    while y >= LOWEST {
+        let voxel = s.grid().at(x, y, z)
+        if voxel != AIR && !palette.is_soft(voxel) { return .Some(y) }
+        y -= 1
+    }
+    .None
+}
+/// As far down as the ground is looked for.
+priv const LOWEST: i32 = -256
 
 priv fn Sculptor.is_liquid(s: Sculptor, p: Palette, x: i32, y: i32, z: i32) -> bool {
     let voxel = s.grid().at(x, y, z)
@@ -1062,7 +1105,7 @@ priv fn Sculptor.shape(mut s: Sculptor, name: str, how: How, frame: Frame, mut w
                     let (ex, ez) = (px - ax - dx * t, pz - az - dz * t)
                     if (ex * ex + ez * ez).sqrt() > r + s.noise.simplex2(px * 0.3, pz * 0.3).value * 0.6 { continue }
                     let (gx, _, gz) = frame.of(i, 0, k)
-                    let .Some(y) = s.top(gx, gz, []) else { continue }
+                    let .Some(y) = s.bare_top(palette, gx, gz) else { continue }
                     s.put(Frame {}, how, gx, y, gz, of)
                 }
             }
@@ -1084,9 +1127,9 @@ priv fn Sculptor.shape(mut s: Sculptor, name: str, how: How, frame: Frame, mut w
                     let u = (ex * ex + ez * ez).sqrt() / (r + s.noise.simplex2(px * 0.3, pz * 0.3).value * 0.6)
                     let (gx, _, gz) = frame.of(i, 0, k)
                     if u > 1.0 { continue }
-                    let .Some(top) = s.top(gx, gz, []) else { continue }
+                    let .Some(top) = s.bare_top(palette, gx, gz) else { continue }
                     let level = top
-                    for z in gz - 1..gz + 2 { for x in gx - 1..gx + 2 { level = std.num.min(level, s.top(x, z, []) ?? level) } }
+                    for z in gz - 1..gz + 2 { for x in gx - 1..gx + 2 { level = std.num.min(level, s.bare_top(palette, x, z) ?? level) } }
                     dug.push((gx, gz, top, level, level - (deep * (1.0 - u * u)).round().max(1.0).to_i32()))
                 }
             }
