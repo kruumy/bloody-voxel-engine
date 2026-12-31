@@ -31,3 +31,8 @@
 +2 !expect copied = out/pulse/walk.pulse:16__chords_Am_F
 +0 !tap space
 +2 !expect is_paused = 1
+
+// All that can be said is there to be looked through.
++0 !tap f1
++30 !shot manual
++0 !tap f1

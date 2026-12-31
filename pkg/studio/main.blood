@@ -3,13 +3,15 @@ namespace bve.studio
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     provide { std.Unsafe } { provide { bgpu.Gpu, bve.platform.Native, std.Log.Null, std.tasks.PoolTasks } {
+        // A page has no arguments, and none of what they are for.
+        if std.os.target() is .Wasm { return bve.app.run(Window.new(""), setup()) }
         let first = std.sys.Env.arg(0) ?? ""
         if bve.app.help_asked() is .Some(word) { return if word == "scripts" { bve.app.run_dev(Window.new(""), setup()) } else { help(word) } }
         let went = match first {
             "check" => try check(),
             "render" => try render(),
             "picture" => try picture(),
-            "play" | "watch" | "record" => return bve.app.run_dev(Window.new(""), setup()),
+            "play" | "watch" | "record" | "pack" => return bve.app.run_dev(Window.new(""), setup()),
             _ => return bve.app.run(Window.new(first), setup()),
         }
         if went is .Err(e) { std.sys.Stdio.eprintln(e.message) }

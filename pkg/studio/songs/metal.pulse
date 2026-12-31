@@ -1,0 +1,42 @@
+// Metal: a string through a loud amplifier, twice, one for each ear, and a drummer with two feet.
+tempo 172
+
+voice guitar most=3 mute=0
+  pick = noise(luck * 9) * fade(500)
+  fifth = string(pick, hz, 2.5, 0.25) + string(pick, hz * 1.498, 2.5, 0.25) * 0.8 * (1 - mute) + string(pick, hz * 2, 2, 0.3) * 0.5
+  out = fifth * (mute * fade(16) + 1 - mute) * adsr(1ms, 1, 1, 25ms) * vel
+voice lead most=1 slide=0.05
+  out = string(noise * fade(400), hz * half(sine(5.5) * 0.25 * soft(t * 4 - 0.6)), 5, 0.2) * adsr(1ms, 1, 1, 60ms) * vel
+voice bass most=1 = tanh((string(noise * fade(300), hz, 2, 0.3) + saw(hz) * 0.2) * 3) * adsr(1ms, 1, 1, 30ms) * vel
+voice kick most=2 = tanh(sine(55 + 130 * fade(60)) * fade(18) * 2 + high(noise, 2.5k) * fade(260) * 0.8) * vel
+voice snare most=1 = tanh((band(noise, 2.2k, 0.5) * fade(17) + sine(210 + 60 * fade(80)) * fade(26)) * 2.2) * vel
+voice crash most=2 = high(noise + square(537, 0.4) * 0.2, 4.5k) * fade(1.6) * vel
+voice ride most=2 = high(noise * 0.4 + square(812) * 0.4 + square(1217) * 0.3, 5k) * fade(8) * vel
+
+mix
+  // Two takes that are never quite the same sound wide.
+  rig = stereo(amp(left(guitar), 14), amp(delay(left(guitar), 13ms), 17))
+  solo = echo(amp(lead, 9), 0.35, 0.3) * 0.75
+  kit = kick * 0.62 + snare * 0.6 + crash * 0.22 + pan(ride, 0.4) * 0.22
+  hall = reverb(snare * 0.3 + solo * 0.25 + crash * 0.1, 1.4, 0.8)
+  low_end = low(bass, 700) * 0.38
+  out = limit((rig * 0.42 + low_end + solo * 0.4 + kit + hall * 0.4) * 0.85, -2db)
+
+section riff 4
+  play guitar step=1/2 mute=1 vel=0.9: E2 E2 . E2 E2 . E2 E2 | E2 . E2 E2 .:2
+  play guitar step=1/2: @2.5 F2 @5 G2:1 @6 Bb2:1 A2:1
+  play bass step=1/2 vel=0.8: E1 E1 F1 E1 E1 F1 E1 E1 | E1 E1 G1:1 Bb1:1 A1:1
+  play kick step=1/2 vel=0.9: x x . x x . x x | x . x x x . x .
+  play snare vel=0.9: . x . x
+  play crash once: x:16
+  play ride step=1/2 vary=0.3 vel=0.6: x
+section blast 4
+  play guitar step=1/4 vel=0.7 vary=0.2: E2*16 | C2*16 | G2*16 | D2*8 B1*8
+  play bass step=1/2: E1*8 | C1*8 | G1*8 | D1*4 B1*4
+  play kick step=1/4 vel=0.8 vary=0.15: x
+  play snare step=1/2 vel=0.8: . x
+  play crash step=4: x
+section solo 8
+  like blast
+  play lead step=1/4 vel=0.9 once: B4 E5 G5 E5 B5:1 ~A5:1 G5 F#5 E5 D5 | E5 G5 C6 G5 E6:2 ~D6:1 | B5 D6 G6 D6 B5 G5 D5 B4 G5:2 | F#5:1 A5:1 ~B5:2 | [E5 F#5 G5 A5 B5 A5 G5 F#5]:1*2 .:2 | C6:2 ~B5:2 | D6:1 B5:1 G5:1 D5:1 | ~E5:4
+form riff riff blast riff solo

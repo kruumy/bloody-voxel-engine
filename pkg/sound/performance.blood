@@ -1,25 +1,53 @@
 /// Plays a song, and works out effects.
 namespace bve.sound
 
-/// A note that sounds.
-priv struct Live {
-    voice: u64 = 0
+/// What a voice makes of one note, as far as it is worked out: a [[Program]] that runs, and what came of it. A song says the same again and
+/// again, so a note that is the same as one before is not worked out once more, but heard from here. How loud each block is stands beside
+/// it, so that quiet ones are as fine as loud ones in half the room.
+struct Take {
+    /// Whose it is, and how many sides that has.
+    voice: u64 = 0, wide: u64 = 1
+    /// Which note it is, for all that sound the same. 0 is only for the one that plays it, as it follows the game or slides.
+    key: u64 = 0
     memory: Vec<f32> = []
-    /// How high it is, and where it slides to.
-    note: f32 = 0.0, to: f32 = 0.0
-    vel: f32 = 0.0, luck: f32 = 0.0, params: [f32; 8] = [0.0; 8], seed: u32 = 0
-    /// In samples: until it begins, since it began, and how long it is held.
-    wait: u64 = 0, age: u64 = 0, held: u64 = 0
+    note: f32 = 0.0, vel: f32 = 0.0, luck: f32 = 0.0, params: [f32; 8] = [0.0; 8], seed: u32 = 0
+    /// In samples: how long it is held, how much there is, and how much of that is gone from its beginning.
+    held: u64 = 0, made: u64 = 0, gone: u64 = 0
+    loud: Vec<f32> = [], samples: Vec<i16> = []
     /// For how many blocks it was quiet since it was let go.
     quiet: u64 = 0
+    is_done: bool = false
+    /// How many play it, and when somebody began to last.
+    players: u64 = 0, used: u64 = 0
 }
+/// A note that sounds.
+priv struct Live {
+    voice: u64 = 0, take: u64 = 0
+    /// Where it slides to.
+    to: f32 = 0.0
+    /// In samples: until it begins, and where in its take it is.
+    wait: u64 = 0, at: f64 = 0.0
+    /// How loud it still is, and how much less with each block, if it was cut off.
+    gain: f32 = 1.0, less: f32 = 0.0
+}
+/// So many samples of notes are kept at most, for each song: 64 megabytes.
+priv const KEPT: u64 = 33554432
+/// Voices with noise or luck in them have so many of the same note, if it comes again so soon.
+priv const VARIETY: u64 = 4
+priv const SOON: u64 = 72000
 
 /// A song that is being played.
 pub struct Performance {
     pub pulse: Pulse
     priv live: Vec<Live> = []
+    /// What there is of notes, where to find each, places that are free, and how much it is.
+    priv takes: Vec<Take> = [], priv known: Map<u64, u64> = Map.new(), priv free: Vec<u64> = [], priv kept_samples: u64 = 0
+    /// Of each voice: whether a section begins with one of its notes that is slid to.
+    priv leads: Vec<bool> = []
     /// The memory of notes that are over, for the next ones.
     priv spare: Vec<(u64, Vec<f32>)> = []
+    /// Where the mix takes each voice from, left and right, if it does.
+    priv into: Vec<Option<(u64, u64)>> = []
     priv memory: Vec<f32> = []
     /// What the inputs are, and where they go to.
     priv now: Vec<f32> = [], priv to: Vec<f32> = []
@@ -46,7 +74,14 @@ pub struct Performance {
 
 pub fn Performance.new(move p: Pulse) -> Performance {
     let usual = [i.usual for i in p.inputs]
-    let out = Performance { memory: Vec.filled(p.mix.memory, 0.0), now: usual.clone(), to: usual, pulse: move p }
+    let leads: Vec<bool> = Vec.filled(p.voices.len(), false)
+    for x in p.sections { for v in 0..leads.len() { if x.notes.find_index({ n => n.voice == v }) is .Some(i) && x.notes[i].is_slur { leads[v] = true } } }
+    let into: Vec<Option<(u64, u64)>> = Vec.filled(p.voices.len(), .None)
+    for (t, r) in p.mix.told { if t is .Signal { n, side } {
+        let (l, other) = into[n] ?? (r, r)
+        into[n] = .Some(if side == 0 { (r, other) } else { (l, r) })
+    } }
+    let out = Performance { leads, into, memory: Vec.filled(p.mix.memory, 0.0), now: usual.clone(), to: usual, pulse: move p }
     out.begin(0)
     out
 }
@@ -74,12 +109,12 @@ fn Performance.follow(mut p: Performance, o: Performance) {
     p.is_moved = true
     while p.next < p.pulse.sections[p.section].notes.len() && p.pulse.sections[p.section].notes[p.next].at < beat { p.next += 1 }
 }
+
 /// How many beats a bar has now.
 pub fn Performance.meter(p: Performance) -> f64 { p.pulse.sections[p.section].meter }
 /// How many beats there were since it began.
 pub fn Performance.beat(p: Performance) -> f64 { p.beats }
 pub fn Performance.notes(p: Performance) -> u64 { p.live.len() }
-
 priv fn Performance.begin(mut p: Performance, at: u64) {
     p.at = at
     p.enter(p.pulse.form[at])
@@ -102,6 +137,7 @@ pub fn Performance.go(mut p: Performance, name: str) -> bool {
 
 /// What a number is now that is worked out for all of a block.
 priv fn Program.number(mut q: Program, inputs: [f32], beats: f64, beat: f64, meter: f64, tempo: f32, age: u64, luck: f32, mut none: Vec<f32>) -> f32 {
+    if q.stays() { return q.regs[q.left].of[0][0] }
     for i in 0..inputs.len() { q.tell(.Input { n: i }, inputs[i]) }
     q.tell(.Beat, beats.to_f32())
     q.tell(.Bar, (beat / meter).floor().to_f32())
@@ -111,8 +147,8 @@ priv fn Program.number(mut q: Program, inputs: [f32], beats: f64, beat: f64, met
     // Whatever has a memory begins anew each time, for a number has none.
     none.clear()
     for _ in 0..q.memory { none.push(0.0) }
-    q.run(mut none, BLOCK, true, 0)
-    q.regs[q.left][0]
+    q.run(mut none, true, 0)
+    q.regs[q.left].of[0][0]
 }
 priv fn chance_of(count: u32) -> f32 { hiss(count) * 0.5 + 0.5 }
 
@@ -184,28 +220,69 @@ priv fn Performance.strike(mut p: Performance, n: Note, wait: f64, a_beat: f64, 
     let held = std.num.max((n.held * a_beat).to_u64(), BLOCK)
     if p.keeps_notes { p.kept.push(Note { at: (p.age.to_f64() + wait) / RATE.to_f64(), held: held.to_f64() / RATE.to_f64(), ..n }) }
     if n.is_slur {
-        let last: Option<u64> = .None
-        for i in 0..p.live.len() { if p.live[i].voice == n.voice && p.live[i].age <= p.live[i].held + 4800 && (last is .None || p.live[i].age < p.live[last ?? 0].age) { last = .Some(i) } }
-        if last is .Some(i) {
+        let last: Option<(u64, u64)> = .None
+        for i in 0..p.live.len() {
+            let x = p.live[i]
+            let t = p.takes[x.take]
+            if x.voice == n.voice && t.key == 0 && x.less == 0.0 && t.made <= t.held + 4800 && (last is .None || t.made < (last ?? (0, 0)).1) { last = .Some((i, t.made)) }
+        }
+        if last is .Some((i, made)) {
+            let k = p.live[i].take
             p.live[i].to = n.note
-            p.live[i].vel = n.vel
-            p.live[i].held = p.live[i].age + wait.to_u64() + held
+            p.takes[k].vel = n.vel
+            p.takes[k].held = made + wait.to_u64() + held
             return
         }
     }
     let same: u64 = 0
     let oldest: Option<u64> = .None
     for i in 0..p.live.len() {
-        if p.live[i].voice != n.voice { continue }
+        if p.live[i].voice != n.voice || p.live[i].less > 0.0 { continue }
         same += 1
-        if oldest is .None || p.live[i].age > p.live[oldest ?? 0].age { oldest = .Some(i) }
+        if oldest is .None || p.live[i].at > p.live[oldest ?? 0].at { oldest = .Some(i) }
     }
-    if same >= p.pulse.voices[n.voice].most { if oldest is .Some(i) { p.forget(i) } }
-    let memory = p.memory_for(n.voice)
-    p.live.push(Live {
-        voice: n.voice, memory: move memory, note: n.note, to: n.note, vel: n.vel, luck, params: n.params, seed: p.count,
-        wait: (wait + (n.late + n.loose * chance_of(p.count * 2 + 9)).to_f64() * RATE.to_f64()).max(0.0).to_u64(), held,
-    })
+    // It goes in a few thousandths of a second: at once would be a click.
+    if same >= p.pulse.voices[n.voice].most { if oldest is .Some(i) { p.live[i].less = 0.25 } }
+    let take = p.take_for(n, held, luck)
+    p.takes[take].players += 1
+    p.live.push(Live { voice: n.voice, take, to: n.note, wait: (wait + (n.late + n.loose * chance_of(p.count * 2 + 9)).to_f64() * RATE.to_f64()).max(0.0).to_u64() })
+}
+/// Whether the next note of its voice slides on from here.
+priv fn Performance.is_slid_from(p: Performance, voice: u64) -> bool {
+    let all = p.pulse.sections[p.section].notes.view_of()
+    for i in p.next..all.len() { if all[i].voice == voice { return all[i].is_slur } }
+    p.leads[voice]
+}
+/// Finds what there is of a note, or begins it.
+priv fn Performance.take_for(mut p: Performance, n: Note, held: u64, luck: f32) -> u64 {
+    let v = n.voice
+    if n.is_slur || !p.pulse.voices[v].program.is_own() || p.is_slid_from(v) { return p.begin_take(Take { voice: v, note: n.note, vel: n.vel, luck, params: n.params, seed: p.count, held }) }
+    // A hair longer or shorter is the same: a song that gets faster by and by would never say the same twice.
+    let step: u64 = 1
+    while step * 64 < held { step *= 2 }
+    let about = std.num.max(held / step * step, BLOCK)
+    let key = std.hash.wymix(std.hash.wymix(v + 1, about) ^ n.note.to_bits().to_u64(), n.vel.to_bits().to_u64() + 1)
+    for x in n.params { key = std.hash.wymix(key ^ x.to_bits().to_u64(), 0x9E3779B97F4A7C15) }
+    let variety = if p.pulse.voices[v].program.is_varied() { VARIETY } else { 1 }
+    for which in 0..variety {
+        key = std.num.max(std.hash.wymix(key, 0xD6E8FEB86659FD93), 1)
+        let .Some(k) = p.known.lookup(key) else { break }
+        // The same twice in a row would sound like a machine, but nobody knows it again later.
+        if which + 1 < variety && p.age - p.takes[k].used < SOON && p.age >= p.takes[k].used { continue }
+        p.takes[k].used = p.age
+        return k
+    }
+    let own = (key & 0xFFFFFF).to_u32()
+    p.begin_take(Take { voice: v, key, note: n.note, vel: n.vel, luck: chance_of(own), params: n.params, seed: own, held: about, used: p.age })
+}
+priv fn Performance.begin_take(mut p: Performance, move t: Take) -> u64 {
+    t.memory = p.memory_for(t.voice)
+    t.wide = if p.pulse.voices[t.voice].program.left != p.pulse.voices[t.voice].program.right { 2 } else { 1 }
+    let key = t.key
+    let k = p.free.pop() catch { _ => p.takes.len() }
+    if k == p.takes.len() { p.takes.push(move t) } else { p.takes[k] = move t }
+    if key > 0 { let _ = p.known.insert(key, k) }
+    k
 }
 priv fn Performance.memory_for(mut p: Performance, voice: u64) -> Vec<f32> {
     if p.spare.find_index({ x => x.0 == voice }) is .Some(k) {
@@ -215,10 +292,188 @@ priv fn Performance.memory_for(mut p: Performance, voice: u64) -> Vec<f32> {
     }
     Vec.filled(p.pulse.voices[voice].program.memory, 0.0)
 }
+/// Its note needs nothing to be worked out any more.
+priv fn Performance.finish(mut p: Performance, k: u64) {
+    p.takes[k].is_done = true
+    let memory = std.mem.replace(mut p.takes[k].memory, [])
+    if !memory.is_empty() { p.spare.push((p.takes[k].voice, move memory)) }
+}
+priv fn Performance.lose(mut p: Performance, k: u64) {
+    p.finish(k)
+    p.kept_samples -= p.takes[k].samples.len()
+    let _ = p.known.remove(p.takes[k].key)
+    p.takes[k] = Take {}
+    p.free.push(k)
+}
 priv fn Performance.forget(mut p: Performance, i: u64) {
     let gone = p.live.swap_remove(i) ?? return
-    let Live { voice, memory, .. } = move gone
-    p.spare.push((voice, move memory))
+    let k = gone.take
+    p.takes[k].players -= 1
+    // What was left before its end is worked out anew, if it comes again.
+    if p.takes[k].players == 0 && (p.takes[k].key == 0 || !p.takes[k].is_done) { p.lose(k) }
+}
+/// Forgets all notes that nobody plays, for as long as the song is not heard.
+fn Performance.rest(mut p: Performance) { for k in 0..p.takes.len() { if p.takes[k].players == 0 && p.takes[k].key > 0 { p.lose(k) } } }
+/// Forgets notes once there is too much of them: at first those that were not heard for minutes, and then what costs least to work out
+/// again. Of these the latest goes: a song that is longer than what is kept comes back to its beginning, and there the oldest is next.
+priv fn Performance.tidy_up(mut p: Performance) {
+    while p.kept_samples > KEPT {
+        let (least, worth, used): (Option<u64>, u64, u64) = (.None, 0, 0)
+        for k in 0..p.takes.len() {
+            let t = p.takes[k]
+            if t.players > 0 || t.key == 0 { continue }
+            let own = if p.age > t.used + OLD { 0 } else { p.pulse.voices[t.voice].program.ops.len() * 2 / t.wide }
+            if least is .None || own < worth || (own == worth && t.used > used) {
+                worth = own
+                used = t.used
+                least = .Some(k)
+            }
+        }
+        p.lose(least ?? return)
+    }
+}
+priv const OLD: u64 = 14400000
+
+/// Ends a note before its time.
+priv fn Performance.let_go(mut p: Performance, i: u64) {
+    let (k, x) = (p.live[i].take, p.live[i])
+    let t = p.takes[k]
+    if x.at >= t.held.to_f64() || x.less > 0.0 { return }
+    if t.key > 0 && t.is_done {
+        // It is heard as it was kept, so all that can be done is to have it fade for as long as it would have.
+        let after = std.num.max(t.made - std.num.min(t.made, t.held + 20 * BLOCK), BLOCK)
+        p.live[i].less = (64.0 / after.to_f32()).max(0.002)
+        return
+    }
+    if t.key > 0 && t.players > 1 {
+        p.live[i].less = 0.1
+        return
+    }
+    if t.key > 0 {
+        let _ = p.known.remove(t.key)
+        p.takes[k].key = 0
+    }
+    p.takes[k].held = std.num.min(p.takes[k].held, p.takes[k].made)
+}
+/// How much of its section is over, from 0 to 1.
+priv fn Performance.through(p: Performance) -> f32 { (p.beat / p.pulse.sections[p.section].beats).to_f32() }
+/// Works out more of a take. `note` is how high it is now. One that is kept will go on as it is, so there is more of it at once.
+priv fn Performance.work(mut p: Performance, k: u64, note: f32) {
+    let v = p.takes[k].voice
+    let q = std.mem.replace(mut p.pulse.voices[v].program, Program {})
+    if !q.is_own() {
+        for i in 0..p.now.len() { q.tell(.Input { n: i }, p.now[i]) }
+        q.tell(.Beat, p.beats.to_f32())
+        q.tell(.Bar, (p.beat / p.pulse.sections[p.section].meter).floor().to_f32())
+        q.tell(.Through, p.through())
+        q.tell(.Tempo, p.tempo)
+    }
+    q.tell(.Note, note)
+    q.tell(.Hz, 440.0 * half_tones(note - 69.0))
+    q.tell(.Velocity, p.takes[k].vel)
+    q.tell(.Long, p.takes[k].held.to_f32() / RATE.to_f32())
+    q.tell(.Luck, p.takes[k].luck)
+    for i in 0..PARAMS { q.tell(.Param { n: i }, p.takes[k].params[i]) }
+    for _ in 0..(if p.takes[k].key == 0 { 1 } else { AHEAD }) {
+        let is_held = p.takes[k].made < p.takes[k].held
+        q.tell(.Gate, if is_held { 1.0 } else { 0.0 })
+        q.tell_time(p.takes[k].made)
+        q.run(mut p.takes[k].memory, p.takes[k].made == 0, p.takes[k].seed)
+        let loud = p.takes[k].keep(q.regs[q.left].view())
+        if q.left != q.right { loud = loud.max(p.takes[k].keep(q.regs[q.right].view())) }
+        p.kept_samples += 64 * p.takes[k].wide
+        p.takes[k].made += BLOCK
+        p.takes[k].quiet = if is_held || loud > 0.00005 { 0 } else { p.takes[k].quiet + 1 }
+        // Low tones go through nothing on their way.
+        if p.takes[k].quiet > 20 {
+            p.finish(k)
+            break
+        }
+    }
+    p.pulse.voices[v].program = move q
+}
+priv const AHEAD: u64 = 8
+/// Puts a block of one side away, and tells how loud it is.
+priv fn Take.keep(mut t: Take, x: [f32; 64]) -> f32 {
+    let loud: f32 = 0.0
+    for i in 0..64u64 { loud = loud.max(x[i].abs()) }
+    let (by, all): (f32, [i16; 64]) = (if loud > 0.0 { 32767.0 / loud } else { 0.0 }, [0; 64])
+    for i in 0..64u64 { all[i] = (x[i] * by).to_i16() }
+    t.loud.push(loud / 32767.0)
+    t.samples.append_copy(all.to_vec())
+    loud
+}
+
+/// Adds a block of a note to what its voice sounds like. Answers whether it is over.
+priv fn Performance.play(mut p: Performance, i: u64, tune: f32) -> bool {
+    let (x, from) = (p.live[i], p.live[i].wait)
+    p.live[i].wait = 0
+    let (k, v, n) = (x.take, x.voice, BLOCK - from)
+    let is_own = p.takes[k].key == 0
+    // One that is kept is bent by going through it faster or slower, as on a tape.
+    let rate = if is_own || tune == 0.0 { 1.0 } else { half_tones(tune).to_f64() }
+    if is_own && p.takes[k].note != x.to {
+        let (gap, by) = (x.to - p.takes[k].note, 1.0 - (-3.0 * BLOCK.to_f32() / (p.pulse.voices[v].slide.max(0.001) * RATE.to_f32())).exp())
+        p.takes[k].note = if gap.abs() < 0.002 { x.to } else { p.takes[k].note + gap * by }
+    }
+    let end = x.at + n.to_f64() * rate
+    while !p.takes[k].is_done && p.takes[k].made.to_f64() < end + 1.0 { p.work(k, p.takes[k].note + if is_own { tune } else { 0.0 }) }
+    p.live[i].at = end
+    p.live[i].gain = (x.gain - x.less).max(0.0)
+    if p.into[v] is .Some((l, r)) {
+        let by = -x.less.min(x.gain) / 64.0
+        for side in 0..2u64 {
+            let to = if side == 0 { l } else { r }
+            p.pulse.mix.regs[to].is_quiet = false
+            p.pulse.mix.regs[to].is_even = false
+            if rate == 1.0 { p.takes[k].add(mut p.pulse.mix.regs[to].of[0], side, from, x.at.to_u64(), x.gain, by) } else { p.takes[k].add_bent(mut p.pulse.mix.regs[to].of[0], side, from, x.at, rate, x.gain, by) }
+        }
+    }
+    if is_own { p.takes[k].drop_before(end.to_u64(), mut p.kept_samples) }
+    (p.takes[k].is_done && end >= p.takes[k].made.to_f64()) || p.live[i].gain <= 0.0
+}
+/// Adds what there is of one side from a sample on, as it is. `by` is how much louder it gets with each sample.
+priv fn Take.add(t: Take, mut out: [f32; 64], side: u64, from: u64, at: u64, gain: f32, by: f32) {
+    let wide = t.wide
+    let (i, j) = (from, at - t.gone)
+    while i < 64 && j + t.gone < t.made {
+        let (block, first) = (j / 64, j % 64)
+        let row = block * wide + if wide == 2 { side } else { 0 }
+        let n = std.num.min(64 - i, 64 - first)
+        let g = t.loud[row]
+        let of = t.samples[row * 64 + first..row * 64 + first + n]
+        if by == 0.0 {
+            let much = g * gain
+            for k in 0..n { out[i + k] += of[k].to_f32() * much }
+        } else { for k in 0..n { out[i + k] += of[k].to_f32() * g * (gain + by * (i + k - from).to_f32()).max(0.0) } }
+        i += n
+        j += n
+    }
+}
+priv fn Take.sample(t: Take, side: u64, at: u64) -> f32 {
+    if at >= t.made { return 0.0 }
+    let j = at - t.gone
+    let row = j / 64 * t.wide + if t.wide == 2 { side } else { 0 }
+    t.samples[row * 64 + j % 64].to_f32() * t.loud[row]
+}
+/// The same, faster or slower.
+priv fn Take.add_bent(t: Take, mut out: [f32; 64], side: u64, from: u64, at: f64, rate: f64, gain: f32, by: f32) {
+    for i in from..64 {
+        let x = at + (i - from).to_f64() * rate
+        let j = x.to_u64()
+        let part = (x - j.to_f64()).to_f32()
+        out[i] += (t.sample(side, j) * (1.0 - part) + t.sample(side, j + 1) * part) * (gain + by * (i - from).to_f32())
+    }
+}
+/// Forgets what was heard, of one that nobody else plays.
+priv fn Take.drop_before(mut t: Take, at: u64, mut all: u64) {
+    let blocks = (std.num.min(at, t.made) - t.gone) / 64
+    if blocks == 0 { return }
+    let wide = t.wide
+    t.loud = t.loud[blocks * wide..].to_vec()
+    t.samples = t.samples[blocks * wide * 64..].to_vec()
+    t.gone += blocks * 64
+    all -= blocks * wide * 64
 }
 
 /// The next [[BLOCK]] of what is heard, left and right.
@@ -260,74 +515,37 @@ fn Performance.block(mut p: Performance) -> ([f32; 64], [f32; 64]) {
         p.beat = whole
         if cut is .Some(to) {
             // Nothing of what was cut off goes on into what is next.
-            for x in mut p.live { x.held = std.num.min(x.held, x.age) }
+            for i in 0..p.live.len() { p.let_go(i) }
             p.turn(to)
         } else { p.go_on(mut none) }
         p.beat = 0.0
     }
     p.beats += BLOCK.to_f64() / a_beat
 
-    let sums: Vec<([f32; 64], [f32; 64])> = Vec.filled(p.pulse.voices.len(), ([0.0; 64], [0.0; 64]))
-    let bar = (p.beat / p.pulse.sections[p.section].meter).floor().to_f32()
-    // What is the same for all notes of a voice.
-    let is_heard: Vec<bool> = Vec.filled(p.pulse.voices.len(), false)
-    for x in p.live { is_heard[x.voice] = true }
-    for k in 0..p.pulse.voices.len() {
-        if !is_heard[k] { continue }
-        for i in 0..p.now.len() { p.pulse.voices[k].program.tell(.Input { n: i }, p.now[i]) }
-        p.pulse.voices[k].program.tell(.Beat, p.beats.to_f32())
-        p.pulse.voices[k].program.tell(.Bar, bar)
-        p.pulse.voices[k].program.tell(.Tempo, p.tempo)
-    }
+    for x in p.into { if x is .Some((l, r)) {
+        let _ = p.pulse.mix.regs[l].fill(0.0)
+        let _ = p.pulse.mix.regs[r].fill(0.0)
+    } }
     let i: u64 = 0
     while i < p.live.len() {
         if p.live[i].wait >= BLOCK {
             p.live[i].wait -= BLOCK
             i += 1
-            continue
-        }
-        let from = p.live[i].wait
-        let (v, n) = (p.live[i].voice, BLOCK - from)
-        p.live[i].wait = 0
-        if p.live[i].note != p.live[i].to {
-            let (gap, by) = (p.live[i].to - p.live[i].note, 1.0 - (-3.0 * BLOCK.to_f32() / (p.pulse.voices[v].slide.max(0.001) * RATE.to_f32())).exp())
-            p.live[i].note = if gap.abs() < 0.002 { p.live[i].to } else { p.live[i].note + gap * by }
-        }
-        let note = p.live[i].note + tune
-        let is_held = p.live[i].age < p.live[i].held
-        p.pulse.voices[v].program.tell(.Note, note)
-        p.pulse.voices[v].program.tell(.Hz, 440.0 * half_tones(note - 69.0))
-        p.pulse.voices[v].program.tell(.Velocity, p.live[i].vel)
-        p.pulse.voices[v].program.tell(.Gate, if is_held { 1.0 } else { 0.0 })
-        p.pulse.voices[v].program.tell(.Long, p.live[i].held.to_f32() / RATE.to_f32())
-        p.pulse.voices[v].program.tell(.Luck, p.live[i].luck)
-        for k in 0..PARAMS { p.pulse.voices[v].program.tell(.Param { n: k }, p.live[i].params[k]) }
-        p.pulse.voices[v].program.tell_time(p.live[i].age)
-        p.pulse.voices[v].program.run(mut p.live[i].memory, n, p.live[i].age == 0, p.live[i].seed)
-        p.live[i].age += n
-        let (l, r) = (p.pulse.voices[v].program.regs[p.pulse.voices[v].program.left], p.pulse.voices[v].program.regs[p.pulse.voices[v].program.right])
-        let loud: f32 = 0.0
-        for k in 0..n {
-            sums[v].0[from + k] += l[k]
-            sums[v].1[from + k] += r[k]
-            loud = loud.max(l[k].abs()).max(r[k].abs())
-        }
-        p.live[i].quiet = if is_held || loud > 0.00005 { 0 } else { p.live[i].quiet + 1 }
-        // Low tones go through nothing on their way.
-        if p.live[i].quiet > 20 { p.forget(i) } else { i += 1 }
+        } else if p.play(i, tune) { p.forget(i) } else { i += 1 }
     }
+    p.tidy_up()
     p.most = std.num.max(p.most, p.live.len())
 
-    p.pulse.mix.tell_voices(sums)
     for i in 0..p.now.len() { p.pulse.mix.tell(.Input { n: i }, p.now[i]) }
     p.pulse.mix.tell(.Beat, p.beats.to_f32())
-    p.pulse.mix.tell(.Bar, bar)
+    p.pulse.mix.tell(.Bar, (p.beat / p.pulse.sections[p.section].meter).floor().to_f32())
+    p.pulse.mix.tell(.Through, p.through())
     p.pulse.mix.tell(.Tempo, p.tempo)
     p.pulse.mix.tell_time(p.age)
-    p.pulse.mix.run(mut p.memory, BLOCK, p.age == 0 || p.is_moved, 0)
+    p.pulse.mix.run(mut p.memory, p.age == 0 || p.is_moved, 0)
     p.is_moved = false
     p.age += BLOCK
-    let (l, r) = (p.pulse.mix.regs[p.pulse.mix.left], p.pulse.mix.regs[p.pulse.mix.right])
+    let (l, r) = (p.pulse.mix.regs[p.pulse.mix.left].of[0], p.pulse.mix.regs[p.pulse.mix.right].of[0])
     if p.has_ended && p.live.is_empty() {
         let loud: f32 = 0.0
         for k in 0..BLOCK { loud = loud.max(l[k].abs()).max(r[k].abs()) }
@@ -356,9 +574,9 @@ fn Stream.block(mut s: Stream, inputs: [f32]) -> ([f32; 64], [f32; 64]) {
     let q = std.mem.replace(mut s.effect.program, Program {})
     for i in 0..inputs.len() { q.tell(.Input { n: i }, inputs[i]) }
     q.tell_time(s.age)
-    q.run(mut s.memory, BLOCK, s.age == 0, 0)
+    q.run(mut s.memory, s.age == 0, 0)
     s.age += BLOCK
-    let out = (q.regs[q.left], q.regs[q.right])
+    let out = (q.regs[q.left].of[0], q.regs[q.right].of[0])
     s.effect.program = move q
     out
 }

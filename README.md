@@ -248,7 +248,13 @@ blood build bve.studio.main -o pulse --release
 ./pulse help                                  # all that a `.pulse` can say: tell your agent to begin here
 ```
 
-A slider stands for each input, a click on a note chooses its line, and `C` copies where a line is, as `walk.pulse:16`, to tell an agent about it.
+`pkg/studio/songs` has ten short songs in as many styles, from techno and metal to jazz and an orchestra, to begin from or to learn from. In a
+browser it runs too, on the [website](https://kruumy.github.io/bloody-voxel-engine/play/studio/), where `?open=URL` opens a song from elsewhere.
+
+A note that comes again as it was is not worked out again but kept, so a song costs the least once it has been round. `pulse check` tells how much
+of a core one takes the first time.
+
+`F1` shows all that a `.pulse` can say, to be searched. A slider stands for each input, a click on a note chooses its line, and `C` copies where a line is, as `walk.pulse:16`, to tell an agent about it.
 
 ### Asking about a world
 

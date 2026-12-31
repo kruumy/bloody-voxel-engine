@@ -60,3 +60,4 @@ jobs:
           ./sculpt play pkg/editor/check/check.track out/editor 1280x720
           blood build bve.studio.main -o pulse --dev
           ./pulse play pkg/studio/check/check.track out/pulse 1280x720
+          ./pulse check pkg/studio/songs/*.pulse

@@ -1,0 +1,31 @@
+// Trap: a bass drum that is the melody, hats that roll, and a lot of room.
+tempo 142
+chord Cm C3 Eb3 G3 Bb3
+chord Ab Ab2 C3 Eb3 G3
+
+voice boom most=1 slide=0.09 = tanh((sine(hz * (1 + 2.5 * fade(60))) * fade(0.9) + high(noise, 2k) * fade(500) * 0.2) * 1.9) * adsr(1ms, 1, 1, 60ms) * vel
+voice clap most=1 = band(noise, 1.6k, 0.9) * (fade(160) + fade(150, 9ms) + fade(18, 19ms)) * vel
+voice hat most=2 = high(noise, 8k) * fade(75) * vel
+voice open most=1 = high(noise, 7k) * fade(8) * adsr(1ms, 1, 1, 20ms) * vel
+voice bells most=8 = (bell(hz, 2.2) + sine(hz * 2.01) * fade(4) * 0.2) * adsr(1ms, 1, 1, 0.5) * vel
+voice choir most=8 = vowel(saw(hz * half(sine(5, luck) * 0.1)) + noise * 0.05, 3.3) * adsr(0.3, 1, 1, 0.8) * vel
+
+mix
+  far = echo(bells, 60 / tempo * 1.5, 0.4, 0.5) * 0.4 + choir * 0.14
+  hall = reverb(far * 0.6 + clap * 0.2, 2.8, 1.2) * 0.6
+  out = limit((boom * 0.6 + clap * 0.62 + pan(hat, 0.15) * 0.3 + pan(open, -0.2) * 0.2 + duck(far + hall, boom, 0.35)) * 0.85, -2db)
+
+section dark 4
+  play bells step=1/2 vel=0.7 vary=0.2: C5 G5 Eb5 C5 . Bb4 G4 . | Ab4 Eb5 C5 Ab4 . G4 Bb4 .
+  play choir vel=0.6: Cm:4 Ab:4
+section heavy 8
+  like dark
+  play boom hold=1 vel=0.9: C2:1.5 C2:1 .:0.5 Eb2:1 | Ab1:2.5 ~G1:0.5 Bb1:1
+  play clap: . . x .
+  play hat step=1/2 vel=0.6 vary=0.3: x x [x x x] x x x*3 | x [x x x x] x x [x x x x x x]:1 x x
+  play open step=1/2 vel=0.6: @3.5 x @8
+section double 8
+  like heavy
+  key -2
+  play hat step=1/4 vel=0.35 vary=0.5: x(7,16)
+form dark heavy double
