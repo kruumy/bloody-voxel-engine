@@ -34,6 +34,30 @@ test "a call stays while it goes on, and cuts nothing short" {
     assert r.is_said() && r.text == "Psst!"
 }
 
+test "whoever comes by is greeted once until they have been away, unless that was cut short" {
+    let r = Remark {}
+    r.greet("Hello!", 0.5, false, false)
+    assert !r.is_said()
+    r.greet("Hello!", 0.5, true, false)
+    assert r.is_said()
+    r.step(0.1)
+    r.hush()
+    r.step(0.1)
+    r.greet("Hello!", 0.5, true, false)
+    assert r.is_said()
+    for _ in 0..200 {
+        r.step(0.01)
+        r.greet("Hello!", 0.5, true, false)
+    }
+    assert !r.is_said() && r.is_known
+    r.greet("Hello!", 0.5, false, true)
+    r.greet("Hello!", 0.5, true, false)
+    assert r.is_said()
+    // They are gone before it is over.
+    r.greet("Hello!", 0.5, false, true)
+    assert !r.is_said() && !r.is_known
+}
+
 test "the button for whoever says something waits until the bubble is gone" {
     let (r, ui) = (Remark { text: "Psst!", left: 1.0, much: 1.0 }, bve.render.Ui.new())
     r.draw(mut ui, 100.0, 100.0, 1.0, 200.0)
