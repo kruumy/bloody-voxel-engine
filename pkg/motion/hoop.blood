@@ -1,0 +1,56 @@
+/// A ring to go through, for races and for tricks.
+namespace bve.motion
+
+/// Its middle, the way through it, with length 1, and how far it is from the middle to the rim.
+@derive(Copy, bve.inspect.Inspect) pub struct Hoop { pub at: math.Vec3 = math.Vec3.ZERO, pub way: math.Vec3 = math.Vec3.NEG_Z, pub wide: f32 = 1.0 }
+/// Where somebody went through one: after what part of their step, and how far from the middle, from 0 to 1 at the rim.
+@derive(Copy) pub struct Crossing { pub part: f32, pub off: f32 }
+
+/// Hoops at places in a row, each across the way that comes from the one before, or from `from`, and leads to the next. They tilt with it: one at the
+/// top of a shaft lies flat.
+pub fn Hoop.along(from: math.Vec3, places: [(math.Vec3, f32)]) -> Vec<Hoop> {
+    let out: Vec<Hoop> = []
+    for i in 0..places.len() {
+        let (at, wide) = places[i]
+        let comes = at.sub(if i == 0 { from } else { places[i - 1].0 }).normalize_or_zero()
+        let goes = if i + 1 < places.len() { places[i + 1].0.sub(at).normalize_or_zero() } else { comes }
+        let way = comes.add(goes).normalize_or_zero()
+        // Where it turns right back it is crossed the way that it was come to.
+        out.push(Hoop { at, way: if way.length_sq() > 0.5 { way } else { comes }, wide })
+    }
+    out
+}
+
+/// Whether somebody goes through it on their way between two places, however fast, and in either direction. `room` is how much of them there is around
+/// that way, so that whoever only brushes the rim is through as well.
+pub fn Hoop.crossed(h: Hoop, from: math.Vec3, to: math.Vec3, room: f32 = 0.0) -> Option<Crossing> {
+    let (a, b) = (from.sub(h.at).dot(h.way), to.sub(h.at).dot(h.way))
+    // Whoever ends right on it is through, and not once more with the next step.
+    if a == b || a == 0.0 || a * b > 0.0 { return .None }
+    let part = a / (a - b)
+    let off = from.lerp(to, part).distance(h.at) / h.wide
+    if off <= 1.0 + room / h.wide { .Some(Crossing { part, off: off.min(1.0) }) } else { .None }
+}
+/// How it is turned, for a model of one that is looked through along z.
+pub fn Hoop.turn(h: Hoop) -> math.Quat { facing(h.way) }
+
+test "a hoop is crossed through its middle and past its rim, by whoever is fast, and not beside it" {
+    let h = Hoop { at: math.Vec3.new(2.0, 5.0, 0.0), way: math.Vec3.X, wide: 4.0 }
+    let .Some(c) = h.crossed(math.Vec3.new(-28.0, 5.0, 2.0), math.Vec3.new(12.0, 5.0, 2.0)) else { assert false }
+    assert (c.part - 0.75).abs() < 0.0001 && (c.off - 0.5).abs() < 0.0001
+    for (y, room, is_in) in [(8.5f32, 0.0f32, true), (9.5, 0.0, false), (9.5, 0.8, true), (-4.0, 0.8, false)] {
+        for (a, b) in [(0.0f32, 4.0f32), (4.0, 0.0)] { assert (h.crossed(math.Vec3.new(a, y, 0.0), math.Vec3.new(b, y, 0.0), room) is .Some(_)) == is_in }
+    }
+    // Along it, up to it, and once for whoever stops right on it.
+    assert h.crossed(math.Vec3.new(2.0, 0.0, 0.0), math.Vec3.new(2.0, 9.0, 0.0)) is .None && h.crossed(math.Vec3.new(0.0, 5.0, 0.0), math.Vec3.new(1.9, 5.0, 0.0)) is .None
+    assert h.crossed(math.Vec3.new(0.0, 5.0, 0.0), h.at) is .Some(_) && h.crossed(h.at, math.Vec3.new(4.0, 5.0, 0.0)) is .None
+}
+
+test "hoops stand across the way through them, and lie flat where that goes up" {
+    let p = [(math.Vec3.new(10.0, 0.0, 0.0), 2.0f32), (math.Vec3.new(10.0, 0.0, 10.0), 2.0), (math.Vec3.new(10.0, 20.0, 10.0), 3.0), (math.Vec3.new(10.0, 40.0, 10.0), 3.0), (math.Vec3.new(10.0, 20.0, 10.0), 3.0)]
+    let all = Hoop.along(math.Vec3.ZERO, p)
+    assert all.len() == 5 && all[0].way.distance(math.Vec3.new(0.7071, 0.0, 0.7071)) < 0.001 && all[2].way.distance(math.Vec3.Y) < 0.001 && all[2].wide == 3.0
+    // The last leads on as it was come to, and one where the way turns back is still across it.
+    assert all[3].way.distance(math.Vec3.Y) < 0.001 && all[4].way.distance(math.Vec3.NEG_Y) < 0.001
+    for h in all { assert (h.way.length() - 1.0).abs() < 0.001 && h.turn().mul_vec3(math.Vec3.NEG_Z).distance(h.way) < 0.01 }
+}
