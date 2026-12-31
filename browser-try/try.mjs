@@ -70,6 +70,20 @@ await say('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, devi
 await say('Page.navigate', { url: 'http://localhost:4478/walk.pulse' }); await sleep(1000)
 console.log('adapter', await js(`navigator.gpu?.requestAdapter().then(a => a ? JSON.stringify([a.info.vendor, a.info.architecture, a.info.description]) : 'none')`))
 if (mode === 'real') setInterval(async () => console.log(Date.now() - began, await pace(), await js(`performance.now() + ' ' + document.querySelector('canvas')?.width`)), 40000).unref()
+if (mode === 'real') {
+  const seen = async name => {
+    for (let i = 0; i < 8; i++) {
+      const data = await js(`new Promise(f => requestAnimationFrame(() => { const c = document.querySelector('canvas'); f(c.toDataURL('image/webp', 0.5)) }))`)
+      console.log(name, i, data?.length)
+      if (data?.length > 6000) { console.log(`PICTURE ${name} ${data.split(',')[1]}`); break }
+      await sleep(1500)
+    }
+  }
+  await say('Page.navigate', { url: 'http://localhost:4478/' }); await sleep(40000); await seen('real-start')
+  await say('Page.navigate', { url: 'http://localhost:4478/?open=walk.pulse' }); await sleep(30000); await seen('real-walk')
+  await say('Emulation.setDeviceMetricsOverride', { width: 430, height: 930, deviceScaleFactor: 2, mobile: true }); await sleep(8000); await seen('real-phone')
+  chrome.kill(); process.exit(0)
+}
 console.log('gpu', await (async () => { await go('', 5000); return thrown })())
 await shot('start')
 if (thrown || (await js(`navigator.gpu.requestAdapter().then(a => !!a)`)) !== true) { chrome.kill(); process.exit(3) }
