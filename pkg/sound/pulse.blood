@@ -90,6 +90,8 @@ struct Ways {
 /// A note of a section: where it begins in beats, and how much later, in seconds.
 @derive(Copy) pub struct Note {
     pub at: f64, pub held: f64, pub voice: u64, pub note: f32, pub vel: f32
+    /// How loud it is without `vary`.
+    pub said: f32 = 0.0
     /// The line that it is written in.
     pub line: u64
     /// Which [[Pattern]] of the section it is of, which stroke of that, which of its tones, and in which round of it.
@@ -972,7 +974,7 @@ priv fn Pulse.play(mut p: Pulse, t: Text, play: Play, h: Harmony, beats: f64, me
                 let many = (s.long / x.step - 0.001).ceil().max(1.0).to_u64()
                 for k in 0..many {
                     let (when, (note, tone, vel)) = (at + x.step * k.to_f64(), notes[way.nth(k, notes.len())])
-                    if when < x.to - 0.0001 { into.notes.push(Note { note, tone, vel: (vel * much).clamp(0.0, 1.5), at: x.swung(when), held: x.step.min(s.long) * x.hold, ..one }) }
+                    if when < x.to - 0.0001 { into.notes.push(Note { note, tone, said: vel, vel: (vel * much).clamp(0.0, 1.5), at: x.swung(when), held: x.step.min(s.long) * x.hold, ..one }) }
                 }
                 continue
             }
@@ -980,7 +982,7 @@ priv fn Pulse.play(mut p: Pulse, t: Text, play: Play, h: Harmony, beats: f64, me
             for i in 0..notes.len() {
                 let order = if strum < 0.0 { notes.len() - 1 - i } else { i }
                 let (note, tone, vel) = notes[i]
-                into.notes.push(Note { note, tone, vel: (vel * much).clamp(0.0, 1.5), late: late + strum.abs() * order.to_f32(), ..one })
+                into.notes.push(Note { note, tone, said: vel, vel: (vel * much).clamp(0.0, 1.5), late: late + strum.abs() * order.to_f32(), ..one })
             }
         }
         if x.is_once || long <= 0.0 { break }

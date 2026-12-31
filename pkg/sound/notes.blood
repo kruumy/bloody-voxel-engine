@@ -26,8 +26,8 @@ pub struct Stroke {
 
 /// What the words of a pattern are, one after the other.
 @derive(Copy, Eq) pub enum CellKind { Note, Group, Turns, Phrase, Rest, More, Bar, At }
-/// One of them: where it stands, also without its `*4`, how often it comes, and from which beat to which it goes.
-@derive(Copy) pub struct Cell { pub kind: CellKind, pub from: u64, pub to: u64, pub one: u64, pub times: u64 = 1, pub at: f64, pub until: f64 }
+/// One of them: where it stands, also without its `*4`, how often it comes, from which beat to which it goes, and which strokes are of it.
+@derive(Copy) pub struct Cell { pub kind: CellKind, pub from: u64, pub to: u64, pub one: u64, pub times: u64 = 1, pub at: f64, pub until: f64, pub first: u64 = 0, pub many: u64 = 0 }
 
 /// Notes with a name, to be used like a group.
 struct Phrase { name: str, line: u64, step: f64, places: Vec<Piece> = [], notes: str }
@@ -127,13 +127,13 @@ fn Pen.all(mut p: Pen, end: u8 = 0) -> (Vec<Stroke>, f64) fails { Unclear } {
             p.at += 1
             let bars = now / p.meter
             if !p.is_inside && (bars - bars.round()).abs() > 0.001 { fail Unclear { message: "a bar ends after ${plain_number((now - bars.floor() * p.meter).to_f32())} beats, and not ${plain_number(p.meter.to_f32())}: `${p.near()}`" } }
-            p.cell(.Bar, from, p.at, 1, was, now)
+            p.cell(.Bar, from, p.at, 1, was, now, out.len(), 0)
             continue
         }
         if c == '@' {
             p.at += 1
             now = p.beats("where it goes on")?
-            p.cell(.At, from, p.at, 1, was, now)
+            p.cell(.At, from, p.at, 1, was, now, out.len(), 0)
             continue
         }
         if c == '-' && (p.at + 1 >= p.text.len() || p.text.byte(p.at + 1) <= ' ' || p.text.byte(p.at + 1) == '|' || p.text.byte(p.at + 1) == ']') {
@@ -143,7 +143,7 @@ fn Pen.all(mut p: Pen, end: u8 = 0) -> (Vec<Stroke>, f64) fails { Unclear } {
             let last = out.len() - 1
             out[last].long += p.step
             now += p.step
-            p.cell(.More, from, p.at, 1, was, now)
+            p.cell(.More, from, p.at, 1, was, now, out.len(), 0)
             continue
         }
         let first = out.len()
@@ -166,10 +166,10 @@ fn Pen.all(mut p: Pen, end: u8 = 0) -> (Vec<Stroke>, f64) fails { Unclear } {
         }
         let after = p.byte()
         if after > ' ' && after != '|' && after != ']' && after != end { fail Unclear { message: "`${p.near()}` cannot be understood" } }
-        p.cell(kind, from, one, times, was, now)
+        p.cell(kind, from, one, times, was, now, first, out.len() - first)
     }
 }
-priv fn Pen.cell(mut p: Pen, kind: CellKind, from: u64, one: u64, times: u64, at: f64, until: f64) { if !p.is_inside && p.depth == 0 { p.cells.push(Cell { kind, from, to: p.at, one, times, at, until }) } }
+priv fn Pen.cell(mut p: Pen, kind: CellKind, from: u64, one: u64, times: u64, at: f64, until: f64, first: u64, many: u64) { if !p.is_inside && p.depth == 0 { p.cells.push(Cell { kind, from, to: p.at, one, times, at, until, first, many }) } }
 /// What is written around here.
 priv fn Pen.near(p: Pen) -> str {
     let (from, to) = (p.at, p.at)

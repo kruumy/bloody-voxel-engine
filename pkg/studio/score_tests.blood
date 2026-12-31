@@ -1,0 +1,132 @@
+namespace bve.studio
+
+/// The notes of a line, after something was done to it: the new line, and whether it can be read.
+priv struct Tried { line: str, notes: Vec<(f64, f32)> }
+priv const HEAD: str = "voice v = sine(hz)\nscale C major\nphrase hook step=1/2: C5 D5\nchord Am A2 / A3 C4 E4\nchord F F2 / F3 A3 C4\nsection s 4\n  chords Am F\n  play v "
+priv fn score_of(line: str) -> (Score, bve.sound.Pulse) fails { bve.sound.PulseError } {
+    let p = bve.sound.pulse("$HEAD$line")?
+    (Score.of(p.patterns("s")[0], p.book, 4.0), p)
+}
+priv fn tried(line: str, f: (mut Score) -> ()) -> Tried fails { bve.sound.PulseError } {
+    let (s, _) = score_of(line)?
+    f(mut s)
+    let all = std.text.join(placed("$HEAD$line".split("\n"), s.of.places, s.of.text, s.write()), "\n")
+    let p = bve.sound.pulse(all)?
+    Tried { line: all[HEAD.len()..].clone(), notes: [(n.at, n.note) for n in p.notes("s") if n.at < 4.0] }
+}
+priv fn louder(w: Word, spot: Spot) -> str { w.with('!', "!0.9") }
+priv fn gone(w: Word, spot: Spot) -> str { "" }
+priv fn made(line: str, f: (mut Score) -> ()) -> str fails { bve.sound.PulseError } { tried(line, f)?.line }
+priv fn moved(line: str, stroke: u64, by: f64) -> str fails { bve.sound.PulseError } { made(line, { s => if s.loosen(stroke) is .Some(id) { s.shift([id], by) } })? }
+
+test "a line that nobody touches stays as it is" {
+    for line in [
+        ": C4 D4 E4 F4", "step=1/2 : C4   D4 - -  | .*4 x // so", ": [C4 D4]:2 @3 E4 | x(3,8):0.25 .:2 // a\n    | <C4 D4> hook:2 .  // b\n    | $$!0.4 $$0:2 .", ": C4:4 @0 E4:2 G4:2", "step=1/4: x*16",
+        ": C4 @2.5 D4:1.5", ":", ": . . | .",
+    ] { if (try score_of(line)).ok() is .Some(_) { assert made(line, { _ => () })? == line } }
+    // But for a group over several lines, which stands in one from then on.
+    assert made(": [C4 // a\n  | D4]:4 // b", { _ => () })? == ": [C4 | D4]:4 // a"
+}
+
+test "one of several is made louder, and the others stay together" {
+    assert made("step=1/4: x*16", { s => s.change([Spot { stroke: 4, slots: [0] }], { w, y => louder(w, y) }) })? == "step=1/4: x*4 x!0.9 x*11"
+    assert made(": x x!0.3 [x x]*2", { s => s.change([Spot { stroke: 1, slots: [0] }, Spot { stroke: 5, slots: [0] }], { w, y => louder(w, y) }) })? == ": x x!0.9 [x x] [x x!0.9]"
+    assert made("step=1/2: x(3,8)", { s => s.change([Spot { stroke: 1, slots: [0] }], { w, y => louder(w, y) }) })? == "step=1/2: x . . x!0.9 . . x ."
+    // All of them are changed where they are written.
+    assert made("step=1/4: x*3 .", { s => s.change([Spot { stroke: k, slots: [0] } for k in 0..3u64], { w, y => louder(w, y) }) })? == "step=1/4: x!0.9*3 ."
+    assert made("step=1/2: x(3,8)", { s => s.change([Spot { stroke: k, slots: [0] } for k in 0..3u64], { w, y => louder(w, y) }) })? == "step=1/2: x!0.9(3,8)"
+}
+
+test "what is taken away leaves a rest" {
+    assert made(": C4 D4 E4 F4", { s => s.change([Spot { stroke: 1, slots: [0] }], { w, y => gone(w, y) }) })? == ": C4 . E4 F4"
+    assert made(": [C4 D4 E4:2] F4 . .", { s => s.change([Spot { stroke: 2, slots: [0] }], { w, y => gone(w, y) }) })? == ": [C4 D4 .:2] F4 . ."
+    assert made(": C4 - - D4 | E4:4", { s => s.change([Spot { stroke: 0, slots: [0] }], { w, y => gone(w, y) }) })? == ": . . . D4 | E4:4"
+    assert made("step=1/4: x*16", { s => s.change([Spot { stroke: 0, slots: [0] }, Spot { stroke: 8, slots: [0] }], { w, y => gone(w, y) }) })? == "step=1/4: . x*7 . x*7"
+}
+
+test "a note goes to another beat, and only what is between changes" {
+    assert moved(": C4 . . D4 // so", 0, 1.0)? == ": . C4 . D4 // so"
+    assert moved(": C4 . . D4 | E4 . . . | F4:4", 2, 2.0)? == ": C4 . . D4 | . . E4 . | F4:4"
+    assert moved(": C4 . . D4 | E4 . . . \n    | F4:4 // end", 1, 1.5)? == ": C4 . . . | E4:0.5=0.95 D4 .:0.5 . . \n    | F4:4 // end"
+    assert moved(": C4:2 D4:2", 1, -1.0)? == ": C4=1.9 D4:2 ."
+    assert moved(": C4 D4 E4 F4", 3, -2.0)? == ": C4 (D4 F4) E4 ."
+    assert moved("step=1/2: C4 D4 [E4 F4]:1 . .:1 .", 3, 1.0)? == "step=1/2: C4 D4 E4 . . F4 . ."
+    assert moved(": C4:4 | D4:4", 0, 2.0)? == ": . . C4:2=3.8 | D4:4"
+    assert moved(": C4:4 @0 E4:2 G4:2", 1, 1.0)? == ": C4:4 @0 . E4=1.9 G4:2"
+    assert moved("step=1/4: x*16", 3, 0.125)? == "step=1/4: x*3 .:0.125 x:0.125 x*12"
+    // It does not go over the edges.
+    assert moved(": C4 D4 . .", 0, -9.0)? == ": C4 D4 . ." && moved(": C4 D4 . .", 1, 9.0)? == ": C4 . . D4"
+}
+
+test "a note is as long as it is pulled, over others as well" {
+    assert made(": C4 . . D4", { s => if s.loosen(0) is .Some(id) { s.stretch(id, 2.0) } })? == ": C4:2 . D4"
+    assert made(": C4 D4 . .", { s => if s.loosen(0) is .Some(id) { s.stretch(id, 3.0) } })? == ": C4=2.85 D4 . ."
+    assert made(": C4:3 D4", { s => if s.loosen(0) is .Some(id) { s.stretch(id, 0.5) } })? == ": C4:0.5 .:2.5 D4"
+    assert made(": C4 - - D4", { s => if s.loosen(0) is .Some(id) { s.stretch(id, 2.0) } })? == ": C4:2 . D4"
+    assert made(": . . . C4 | . . . .", { s => if s.loosen(0) is .Some(id) { s.stretch(id, 2.0) } })? == ": . . . C4=1.9 | . . . ."
+}
+
+test "new notes go where they are drawn" {
+    assert made(": . . . .", { s => { let _ = s.insert(2.0, 1.0, "E4") } })? == ": . . E4 ."
+    assert made("step=1/4: .*16", { s => { let _ = s.insert(1.0, 0.25, "x") } })? == "step=1/4: .*4 x .*11"
+    assert made(": C4 D4 E4 F4", { s => { let _ = s.insert(1.0, 1.0, "A4") } })? == ": C4 (D4 A4) E4 F4"
+    assert made(": C4!0.5 D4!0.5 . .", { s => { let _ = s.insert(1.0, 1.0, "A4") } })? == ": C4!0.5 (D4!0.5 A4!0.7) . ."
+    // One that is heard once goes on as far as it has to.
+    assert made("once: C4 D4 E4 F4 | G4:4", { s => { let _ = s.insert(9.0, 1.0, "A4") } })? == "once: C4 D4 E4 F4 | G4:4 | . A4 . ."
+    assert made("once:", { s => { let _ = s.insert(5.0, 1.0, "A4") } })? == "once: .:5 A4"
+}
+
+test "one note of a chord can go alone" {
+    let line = made(": (C4 E4 G4) . D4 .", { s => if s.loosen(0) is .Some(id) {
+        let own = s.part(id, [1])
+        s.shift([own], 1.0)
+    } })?
+    assert line == ": (C4 G4) E4 D4 ."
+}
+
+/// Lines as people have written them, of many songs.
+priv const LINES: [str; 22] = [
+    "step=1/2: $$1 $$2 $$3 $$2 $$1 $$3 $$2 $$3", "step=2: $$0 $$0+7", ": . x . x", "step=1/2 swing=0.64 vary=0.25 vel=0.7: x:1 x x!0.5 x:1 x x!0.5",
+    "swing=0.64 hold=0.5 vel=0.5: @1.5 $$:0.5 @3 $$!0.35:0.5 @4 | @5 $$:1 @7.5 $$!0.6:1.5 @8", "step=1/2 vel=0.8 once: A4:1 C5 E5 D5:1 . C5 | B4:1.5 D5 ~F5:1 E5 D5 | E5:2.5 D5 B4 G4",
+    "strum=0.018 vel=0.6 once: $$:1.5 $$!0.4:2.5 | $$:2.5 $$!0.4:1.5 | $$:1.5 $$!0.4:2.5 | $$:2 $$!0.5:2", "step=1/4 vary=0.5 vel=0.5: x*15 .", "step=1/2: $$0(5,8)", "step=1/2: x x [x x x] x x x*3 | x [x x x x] x x [x x x x x x]:1 x x",
+    "step=1/2: . A4 C5 E5:1.5 D5:1 | B4:2 . A4 G4:1 | . G4 B4 D5:1.5 ~E5:1 | C5:3 .:1", "step=1/4: E2*16 | C2*16 | G2*16 | D2*8 B1*8", "step=1/4: B4 E5 G5 E5 B5:1 ~A5:1 G5 F5 E5 D5 | [E5 F5 G5 A5 B5 A5 G5 F5]:1*2 .:2",
+    "bars=3..4 step=1/2: .*3 F5 .*3 C5 | .*3 F5 .*3 F5", "step=4 hold=2: ($$4 $$3+12 $$4+12) | . | $$2..4+12 | .", ": .:0.05 $$0+12:3.95 | .:4 | .:4 | .:4", "step=1/4: x . x?0.3 [x x]!0.5 .:3 | hook hook:1 <x [x x]> x*2 .:0.5 .:0.25 .:0.25",
+    ": C4:4 @0 E4:2 G4:2 | A4:4 @4 . C5:3", ": C4:1=3 E4 G4^0.1 - | (C4 E4!0.3)^0.05:2 - .", "step=1/2: x(3,8) | x(5,8,2)", "step=1/3: C4 D4 E4 F4*3 G4:2 .*4", ": $$0 - $$2 - | - - - $$1",
+]
+/// What is heard of each stroke: when, how high, how loud and for how long, in the order that it is written in.
+priv fn heard_of(p: bve.sound.Pulse) -> Vec<(f64, f32, f32, f64)> {
+    let q = p.patterns("s")[0].clone()
+    let out = [(q.written.strokes[n.stroke].at, n.note, n.said, n.held) for n in p.notes("s") if n.round == 0 && q.written.strokes[n.stroke].turn is .None]
+    out.sort_by({ (a: (f64, f32, f32, f64), b: (f64, f32, f32, f64)) -> std.Ordering => if a.0 < b.0 - SAME { .Less } else if a.0 > b.0 + SAME { .Greater } else if a.1 < b.1 { .Less } else if a.1 > b.1 { .Greater } else { .Equal } })
+    out
+}
+test "whatever is moved, all others stay where they are" {
+    for i in 0..LINES.len() {
+        let line = LINES[i].clone()
+        assert (if (try score_of(line)) is .Err(e) { "$line: ${e.text()}" } else { "" }) == ""
+        let (one, was) = score_of(line)?
+        for stroke in 0..one.of.written.strokes.len() { for by in [-1.5f64, -1.0, -0.25, 0.25, 0.5, 1.0, 3.0] {
+            let s = one.clone()
+            let .Some(id) = s.loosen(stroke) else { continue }
+            let first = s.items[s.item(id)].clone()
+            s.shift([id], by)
+            let went = s.items[s.item(id)].at - first.at
+            let all = std.text.join(placed("$HEAD$line".split("\n"), s.of.places, s.of.text, s.write()), "\n")
+            let went_well = try bve.sound.pulse(all)
+            let told = if went_well is .Err(e) { e.text() } else { "" }
+            let what = "$line, $stroke by $by: ${all[HEAD.len()..]} $told"
+            let .Ok(p) = move went_well else {
+                assert what == ""
+                return
+            }
+            assert (p.patterns("s")[0].written.long - was.patterns("s")[0].written.long).abs() < SAME || line.contains("once") || what == ""
+            // Those that are left, and those that are new.
+            let (a, b) = (heard_of(was), heard_of(p))
+            let missing = [x for x in a if !b.any({ y => (x.0 - y.0).abs() < 0.002 && (x.1 - y.1).abs() < 0.01 })]
+            let is_whole = first.kind is .Block
+            for x in missing { assert (x.0 >= first.at - SAME && x.0 <= first.at + first.long + SAME) || what == "" }
+            // It is where it went to.
+            if !is_whole && !line.contains("$$") { for x in a { if (x.0 - first.at).abs() < SAME && missing.any({ m => m.1 == x.1 && (m.0 - x.0).abs() < SAME }) { assert b.any({ y => (y.0 - x.0 - went).abs() < 0.002 && y.1 == x.1 && ((y.2 - x.2).abs() < 0.011 || a.any({ z => (z.0 - y.0).abs() < SAME && z.1 == x.1 })) }) || what == "" } } }
+        } }
+    }
+}

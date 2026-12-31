@@ -1,0 +1,667 @@
+/// The notes of one `play`, to be changed one by one while all that nobody touches stays as it is written.
+///
+/// Notes stand one after the other in the text, so whoever moves one changes what is between them. This takes the words of the line apart
+/// only as far as it has to: of `x*16` the fifth can be made louder, and what is written is `x*4 x!0.9 x*11`. Bars, comments, rests and the
+/// way that the line has of writing them stay.
+namespace bve.studio
+
+/// How near two beats are that are the same.
+const SAME: f64 = 0.0005
+fn is_same(a: f64, b: f64) -> bool { (a - b).abs() < SAME }
+
+/// A stroke alone: its text, and what that says.
+struct Word { text: str, is: bve.sound.Stroke }
+/// Its pitches, each with where it stands: those of a chord that has a name are one.
+fn Word.slots(w: Word) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for t in w.is.what { if !out.contains((t.from, t.to)) { out.push((t.from, t.to)) } }
+    out
+}
+priv fn Word.part(w: Word, sign: u8) -> Option<(u64, u64)> { for p in w.is.parts { if p.sign == sign { return .Some((p.from, p.to)) } }; .None }
+/// The text with something else at a place.
+fn put_in(text: str, from: u64, to: u64, new: str) -> str { "${text[..from]}$new${text[to..]}" }
+/// The text with another part of this sign, or without one if that is empty.
+fn Word.with(w: Word, sign: u8, new: str) -> str {
+    if w.part(sign) is .Some((from, to)) { return put_in(w.text, from, to, new) }
+    if new.is_empty() { return w.text.clone() }
+    if sign == '~' { return "$new${w.text}" }
+    // They stand in this order, if nobody wrote them in another one.
+    let order = "+:=!^?("
+    let at = w.body_end()
+    for p in w.is.parts { if p.sign != '~' && (order.find(std.text.from_scalar(p.sign.to_u32())) ?? 9) < (order.find(std.text.from_scalar(sign.to_u32())) ?? 0) { at = std.num.max(at, p.to) } }
+    put_in(w.text, at, at, new)
+}
+/// Where its pitches end, with the bracket behind them.
+priv fn Word.body_end(w: Word) -> u64 {
+    let (at, open) = (0u64, 0u64)
+    let from = if w.is.is_slur { 1u64 } else { 0 }
+    if from < w.text.len() && w.text.byte(from) == '(' {
+        at = (w.text.find(")") ?? w.text.len() - 1) + 1
+        open = 1
+    }
+    if open == 0 { for t in w.is.what { at = std.num.max(at, t.to) } }
+    at
+}
+fn Word.is_hit(w: Word) -> bool { w.is.what.all({ t => t.pitch is .Hit }) }
+
+/// What an item of a line is: a stroke; the same several times; a rhythm such as `x(3,8)`; a group; or something that goes only as a whole.
+@derive(Copy, Eq) enum ItemKind { One, Run, Rhythm, Group, Block }
+struct Item {
+    kind: ItemKind
+    /// Its number, which it keeps, and which strokes of the line it is.
+    id: u64 = 0, first: u64, many: u64
+    at: f64, long: f64
+    text: str
+    /// Where its text begins in that of the line.
+    from: u64 = 0
+    /// How long it is held, if somebody said so just now.
+    held: Option<f64> = .None
+    /// Which word of the line it is, and up to before which one there are only `-` after it, and bars.
+    cell: u64 = 0, tail: u64 = 0
+    layer: u64 = 0
+    /// Of a [[ItemKind.Run]]: how often, and the text of each.
+    times: u64 = 1, each: str = ""
+    /// Whether it is not where or as long as it was.
+    is_moved: bool = false
+}
+/// Words that go on from left to right. Where a line jumps back with `@`, another layer begins.
+@derive(Copy) priv struct Layer { from: u64, to: u64, start: f64, end: f64 }
+
+struct Score {
+    of: bve.sound.Pattern
+    book: bve.sound.Book
+    meter: f64
+    items: Vec<Item> = []
+    priv layers: Vec<Layer> = []
+    priv count: u64 = 0
+}
+fn Score.read(s: Score, text: str) -> Option<bve.sound.Written> { (try s.book.read(text, s.of.step, s.meter)).ok() }
+fn Score.word(s: Score, text: str) -> Option<Word> {
+    let w = s.read(text) ?? return .None
+    if w.strokes.is_empty() { return .None }
+    .Some(Word { text: text.clone(), is: w.strokes[0].clone() })
+}
+fn Score.of(p: bve.sound.Pattern, book: bve.sound.Book, meter: f64) -> Score {
+    let s = Score { of: p.clone(), book: book.clone(), meter }
+    let cells = p.written.cells.view_of()
+    let from: u64 = 0
+    for i in 0..cells.len() + 1 {
+        let is_back = i < cells.len() && cells[i].kind is .At && cells[i].until < cells[i].at - SAME
+        if i == cells.len() || is_back {
+            let start = if s.layers.is_empty() { 0.0f64 } else { cells[from].until }
+            s.layers.push(Layer { from, to: i, start, end: if i > 0 { cells[i - 1].until } else { 0.0 } })
+            from = i
+        }
+    }
+    s.items = s.items_of(p.written, p.text, 0, 1.0, 0.0, false)
+    s
+}
+/// The items of some words. In a group they are moved and scaled to where they are heard.
+priv fn Score.items_of(mut s: Score, w: bve.sound.Written, text: str, first: u64, scale: f64, start: f64, is_inside: bool) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for i in 0..w.cells.len() {
+        let c = w.cells[i]
+        if c.kind is .More {
+            // It is of the note before, and there is no such thing if that is several.
+            if !out.is_empty() {
+                let last = out.len() - 1
+                out[last].long += (c.until - c.at) * scale
+                out[last].tail = i + 1
+            }
+            continue
+        }
+        if c.kind is .Rest | .Bar | .At { continue }
+        let is_rhythm = c.kind is .Note && c.many > c.times
+        let kind: ItemKind = if c.times > 1 { .Run } else if is_rhythm { .Rhythm } else { match c.kind { .Note => .One, .Group => .Group, _ => .Block } }
+        s.count += 1
+        let layer = s.layers.find_index({ l => i >= l.from && i < l.to }) ?? 0
+        out.push(Item { kind, id: s.count, first: first + c.first, many: c.many, at: start + c.at * scale, long: (c.until - c.at) * scale, text: text[c.from..c.to].clone(), from: c.from, layer: if is_inside { 0 } else { layer }, times: c.times, each: text[c.from..c.one].clone(), cell: i, tail: i + 1, is_moved: is_inside })
+    }
+    out
+}
+fn Score.item(s: Score, id: u64) -> u64 { s.items.find_index({ x => x.id == id }) ?? 0 }
+fn Score.has(s: Score, id: u64) -> bool { s.items.any({ x => x.id == id }) }
+priv fn Score.item_of(s: Score, stroke: u64) -> Option<u64> { s.items.find_index({ x => stroke >= x.first && stroke < x.first + x.many }) }
+
+/// Takes an item apart, once. Of one that comes several times only those from `from` to before `to` are apart, and the others stay together.
+priv fn Score.open(mut s: Score, i: u64, from: u64, to: u64) {
+    let x = s.items[i].clone()
+    let out: Vec<Item> = []
+    match x.kind {
+        .Run => {
+            let (unit, each) = (x.long / x.times.to_f64(), x.many / x.times)
+            let kind = s.kind_of(x.each)
+            for (a, b) in [(0u64, from), (from, to), (to, x.times)] {
+                if b <= a { continue }
+                let is_apart = a == from && b == to
+                let k = a
+                while k < b {
+                    let n = if is_apart { 1 } else { b - a }
+                    s.count += 1
+                    out.push(Item { kind: if n > 1 { .Run } else { kind }, id: s.count, first: x.first + k * each, many: each * n, at: x.at + unit * k.to_f64(), long: unit * n.to_f64(), text: if n > 1 { "${x.each}*$n" } else { x.each.clone() }, times: n, each: x.each.clone(), tail: 0, ..x.clone() })
+                    k += n
+                }
+            }
+        }
+        .Rhythm => if s.word(x.text) is .Some(w) {
+            let bare = w.with('(', "")
+            for (k, at) in s.hits(x.text) {
+                s.count += 1
+                out.push(Item { kind: .One, id: s.count, first: x.first + k, many: 1, at: x.at + at, long: w.is.long * x.long / s.long_of(x.text), text: bare.clone(), tail: 0, ..x.clone() })
+            }
+        },
+        .Group => {
+            let close = s.close_of(x.text)
+            let inner = x.text[1..close].clone()
+            if s.read(inner) is .Some(w) {
+                let (rest, scale) = (x.text[close + 1..].clone(), x.long / w.long)
+                let all = s.items_of(w, inner, x.first, scale, x.at, true)
+                // What is said of all of it is said of each.
+                let (up, much) = suffix_of(rest)
+                for y in move all {
+                    y.layer = x.layer
+                    y.from += x.from + 1
+                    y.tail = 0
+                    if y.kind is .One {
+                        if s.word(y.text) is .Some(one) {
+                            let text = one.text.clone()
+                            if up != "" { text = s.word(text).map({ move z => z.with('+', added(z, up)) }) ?? text }
+                            if much != 1.0 { text = s.word(text).map({ move z => z.with('!', "!${loudness((z.is.vel ?? s.of.vel) * much)}") }) ?? text }
+                            y.text = text
+                        }
+                    }
+                    out.push(move y)
+                }
+            }
+        }
+        _ => {}
+    }
+    if out.is_empty() {
+        s.items[i].kind = .Block
+        return
+    }
+    let _ = try s.items.remove(i)
+    for x in move out { s.items.push(x) }
+    s.sort()
+}
+priv fn Score.sort(mut s: Score) {
+    s.items.sort_by({ (a: Item, b: Item) -> std.Ordering => if a.layer != b.layer { if a.layer < b.layer { .Less } else { .Greater } } else if is_same(a.at, b.at) {
+        // What cannot be cut short comes last.
+        if (a.kind is .One) == (b.kind is .One) { if a.first < b.first { .Less } else if a.first > b.first { .Greater } else { .Equal } } else if a.kind is .One { .Less } else { .Greater }
+    } else if a.at < b.at { .Less } else { .Greater } })
+}
+/// What a text is alone.
+priv fn Score.kind_of(s: Score, text: str) -> ItemKind {
+    let w = s.read(text) ?? return .Block
+    if w.cells.len() != 1 { return .Block }
+    match w.cells[0].kind { .Note => if w.cells[0].many > 1 { .Rhythm } else { .One }, .Group => .Group, _ => .Block }
+}
+/// Which hits a rhythm has, and when.
+priv fn Score.hits(s: Score, text: str) -> Vec<(u64, f64)> {
+    let w = s.read(text) ?? return []
+    [(i, w.strokes[i].at) for i in 0..w.strokes.len()]
+}
+/// How long a text says that it is.
+priv fn Score.long_of(s: Score, text: str) -> f64 { let w = s.read(text) ?? return s.of.step; w.long }
+/// Where the bracket ends that a text begins with.
+priv fn Score.close_of(s: Score, text: str) -> u64 {
+    let deep: i32 = 0
+    for i in 0..text.len() {
+        if text.byte(i) == '[' { deep += 1 }
+        if text.byte(i) == ']' {
+            deep -= 1
+            if deep == 0 { return i }
+        }
+    }
+    text.len() - 1
+}
+/// How much higher and louder a group is, by what stands behind it.
+priv fn suffix_of(rest: str) -> (str, f32) {
+    let (up, much, i) = ("", 1.0f32, 0u64)
+    while i < rest.len() && rest.byte(i) != ':' && rest.byte(i) != '!' { i += 1 }
+    up = rest[..i].clone()
+    if (try rest.find("!")).ok() is .Some(at) {
+        let to = at + 1
+        while to < rest.len() && (rest.byte(to) == '.' || (rest.byte(to) >= '0' && rest.byte(to) <= '9')) { to += 1 }
+        much = (std.num.parse_f64(rest[at + 1..to]) ?? 1.0).to_f32()
+    }
+    (up, much)
+}
+/// How much higher a stroke is, and so much more.
+priv fn added(w: Word, up: str) -> str {
+    let own = if w.part('+') is .Some((from, to)) { w.text[from..to].clone() } else { return up.clone() }
+    let (a, b) = (ups_in(own), ups_in(up))
+    ups_text(a.0 + b.0, a.1 + b.1)
+}
+/// Steps of the scale and half tones, as in `>2+12`.
+priv fn ups_in(text: str) -> (i32, f32) {
+    let (steps, i) = (0i32, 0u64)
+    if text.starts_with(">") {
+        i = 1
+        while i < text.len() && (text.byte(i) == '-' && i == 1 || text.byte(i) >= '0' && text.byte(i) <= '9') { i += 1 }
+        steps = (std.num.parse_i64(text[1..i]) ?? 0).to_i32()
+    }
+    let rest = text[i..].clone()
+    let sign: f32 = if rest.starts_with("-") { -1.0 } else { 1.0 }
+    (steps, if rest.is_empty() { 0.0 } else { sign * (std.num.parse_f64(rest[1..]) ?? 0.0).to_f32() })
+}
+fn ups_text(steps: i32, tones: f32) -> str { "${if steps == 0 { "" } else { ">$steps" }}${if tones == 0.0 { "" } else if tones < 0.0 { "-${bve.gui.short(-tones)}" } else { "+${bve.gui.short(tones)}" }}" }
+/// How loud something is, as it is written.
+fn loudness(x: f32) -> str { bve.gui.short((x * 100.0).round() / 100.0) }
+/// A number of beats as somebody would write it: `1.5`, `2/3`.
+fn beats_text(x: f64) -> str {
+    for d in [1.0f64, 2.0, 4.0, 8.0, 10.0, 20.0] { if ((x * d).round() - x * d).abs() < 0.0004 { return bve.gui.short(((x * d).round() / d).to_f32()) } }
+    for d in [3.0f64, 6.0, 7.0, 9.0, 12.0, 24.0] { if ((x * d).round() - x * d).abs() < 0.0004 { return "${(x * d).round().to_u64()}/${d.to_u64()}" } }
+    bve.gui.short(((x * 1000.0).round() / 1000.0).to_f32())
+}
+
+/// Has a stroke be an item of its own, or tells which one it can only be moved with. Answers its number.
+fn Score.loosen(mut s: Score, stroke: u64) -> Option<u64> {
+    for _ in 0..24 {
+        let i = s.item_of(stroke) ?? return .None
+        let x = s.items[i].clone()
+        match x.kind {
+            .One | .Block => return .Some(x.id),
+            .Run => {
+                let k = (stroke - x.first) / (x.many / x.times)
+                s.open(i, k, k + 1)
+            }
+            _ => s.open(i, 0, 0),
+        }
+    }
+    .None
+}
+
+/// Some of the pitches of a stroke, by their places in [[Word.slots]].
+struct Spot { stroke: u64, slots: Vec<u64> }
+/// Puts together what is of the same stroke.
+fn gathered(all: [(u64, u64)]) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    for (stroke, slot) in all {
+        if out.find_index({ x => x.stroke == stroke }) is .Some(i) { if !out[i].slots.contains(slot) { out[i].slots.push(slot) } } else { out.push(Spot { stroke, slots: [slot] }) }
+    }
+    out
+}
+
+/// Changes strokes where they stand. `f` has the stroke and which of its pitches are meant, and answers its new text, or nothing for it to
+/// go. What is written once and heard several times is taken apart if not all of that is meant.
+fn Score.change(mut s: Score, spots: [Spot], f: (Word, Spot) -> str) {
+    let left = spots.to_vec()
+    while (try left.pop()).ok() is .Some(spot) {
+        let Some(i) = s.item_of(spot.stroke) else { continue }
+        let x = s.items[i].clone()
+        // All that are meant of the same item.
+        let own: Vec<Spot> = [spot]
+        let others: Vec<Spot> = []
+        for y in move left { if y.stroke >= x.first && y.stroke < x.first + x.many { own.push(y) } else { others.push(y) } }
+        left = move others
+        let each = x.many / std.num.max(x.times, 1)
+        match x.kind {
+            .One => if s.word(x.text) is .Some(w) { s.replace(i, f(w, own[0])) },
+            .Run => {
+                let places: Vec<u64> = []
+                for y in own { if !places.contains((y.stroke - x.first) % each) { places.push((y.stroke - x.first) % each) } }
+                if places.len() * x.times == own.len() {
+                    let new = s.changed(x.each, x.from, [Spot { stroke: (y.stroke - x.first) % each, slots: y.slots.clone() } for y in own if (y.stroke - x.first) / each == 0], f)
+                    if new is .Some(text) { s.replace(i, if text.is_empty() { "" } else { "$text*${x.times}" }) } else { s.apart(i, own, mut left) }
+                } else { s.apart(i, own, mut left) }
+            }
+            .Rhythm => if own.len() == x.many {
+                if s.word(x.text) is .Some(w) { s.replace(i, f(w, own[0])) }
+            } else { s.apart(i, own, mut left) },
+            .Group | .Block => {
+                let new = s.changed(x.text, x.from, [Spot { stroke: y.stroke - x.first, slots: y.slots.clone() } for y in own], f)
+                if new is .Some(text) { s.replace(i, text) } else if x.kind is .Group { s.apart(i, own, mut left) }
+            }
+        }
+    }
+}
+/// Takes an item apart for the first of what is meant, and leaves all of that to be done.
+priv fn Score.apart(mut s: Score, i: u64, own: [Spot], mut left: Vec<Spot>) {
+    let x = s.items[i].clone()
+    let each = std.num.max(x.many / std.num.max(x.times, 1), 1)
+    let k = (own[0].stroke - x.first) / each
+    s.open(i, k, k + 1)
+    for y in own { left.push(Spot { stroke: y.stroke, slots: y.slots.clone() }) }
+}
+priv fn Score.replace(mut s: Score, i: u64, text: str) {
+    if text.is_empty() {
+        let _ = try s.items.remove(i)
+        return
+    }
+    s.items[i].text = text.clone()
+    if s.items[i].kind is .Run { s.items[i].each = text[..text.len() - "*${s.items[i].times}".len()].clone() }
+}
+/// A text of several strokes in which some are changed, or nothing if one of them is written once and heard several times. An empty one is gone.
+priv fn Score.changed(s: Score, text: str, from: u64, spots: [Spot], f: (Word, Spot) -> str) -> Option<str> {
+    let w = s.read(text) ?? return .None
+    let all = [y.stroke for y in spots]
+    // From the right, so that places stay what they are.
+    let order = [(w.strokes[y.stroke].from, y.stroke) for y in spots if y.stroke < w.strokes.len()]
+    order.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else { .Equal } })
+    let (out, last) = (text.clone(), text.len() + 1)
+    for (at, n) in order {
+        let own = w.strokes[n].clone()
+        if own.phrase is .Some(_) { return .None }
+        for k in 0..w.strokes.len() { if w.strokes[k].from == own.from && w.strokes[k].phrase is .None && !all.contains(k) { return .None } }
+        if at == last { continue }
+        last = at
+        let one = s.word(text[own.from..own.to].clone()) ?? return .None
+        let k = spots.find_index({ y => y.stroke == n }) ?? return .None
+        let new = f(one, spots[k])
+        if own.from == 0 && own.to == text.len() { return .Some(new) }
+        out = put_in(out, own.from, own.to, if !new.is_empty() { new } else if one.part(':') is .Some((a, b)) { ".${one.text[a..b]}" } else { "." })
+    }
+    .Some(out)
+}
+
+/// Adds a stroke. It goes where nothing else sounds, if one of the layers has such a place.
+fn Score.insert(mut s: Score, at: f64, long: f64, text: str) -> u64 {
+    let layer: u64 = 0
+    for k in 0..s.layers.len() { if at >= s.layers[k].start - SAME && !s.items.any({ x => x.layer == k && x.at < at + long - SAME && x.at + x.long > at + SAME }) {
+        layer = k
+        break
+    } }
+    s.count += 1
+    let first: u64 = 1000000 + s.count
+    s.items.push(Item { kind: .One, id: s.count, first, many: 1, at, long, text: text.clone(), layer, is_moved: true })
+    s.sort()
+    s.count
+}
+/// Moves items, all of them by as much. None goes before the beginning, and none behind the end unless it can go on there.
+fn Score.shift(mut s: Score, ids: [u64], by: f64) {
+    let (least, most): (f64, f64) = (0.0, if s.of.is_once { s.of.to - s.of.from } else { s.of.written.long })
+    let by = by
+    for id in ids {
+        let x = s.items[s.item(id)].clone()
+        by = by.max(least - x.at).min((most - s.of.step.min(x.long)).max(0.0) - x.at)
+    }
+    if by == 0.0 { return }
+    for id in ids {
+        let i = s.item(id)
+        s.items[i].at += by
+        s.items[i].is_moved = true
+    }
+    s.sort()
+}
+/// Has an item be so long. It goes on under those that begin meanwhile.
+fn Score.stretch(mut s: Score, id: u64, long: f64) {
+    let i = s.item(id)
+    s.items[i].long = long
+    s.items[i].is_moved = true
+    if s.items[i].kind is .One && s.word(s.items[i].text) is .Some(w) { s.items[i].text = w.with('=', "") }
+}
+/// Takes one of the pitches of a chord out of it, to go elsewhere, and answers its number.
+fn Score.part(mut s: Score, id: u64, slots: [u64]) -> u64 {
+    let i = s.item(id)
+    let x = s.items[i].clone()
+    if !(x.kind is .One) { return id }
+    let w = s.word(x.text) ?? return id
+    let all = w.slots()
+    if slots.len() >= all.len() { return id }
+    let (mine, rest): (Vec<str>, Vec<str>) = ([], [])
+    for k in 0..all.len() { if slots.any({ x => x == k }) { mine.push(w.text[all[k].0..all[k].1].clone()) } else { rest.push(w.text[all[k].0..all[k].1].clone()) } }
+    s.items[i].text = w.with_pitches(rest)
+    s.count += 1
+    s.items.push(Item { id: s.count, first: 1000000 + s.count, text: w.with_pitches(mine), is_moved: true, tail: 0, ..x })
+    s.count
+}
+/// The same stroke with other pitches: alone, or in brackets.
+fn Word.with_pitches(w: Word, all: [str]) -> str {
+    let from = if w.is.is_slur { 1u64 } else { 0 }
+    // One of a chord can say how loud it is, which stands behind it alone as well, unless the chord says that too.
+    let (is_one, is_said) = (all.len() == 1, w.part('!') is .Some(_))
+    let inside = if is_one { if is_said { all[0].split("!")[0].clone() } else { all[0].clone() } } else { "(${std.text.join(all.to_vec(), " ")})" }
+    put_in(w.text, from, w.body_end(), inside)
+}
+
+/// Whether something else begins in the middle of an item.
+priv fn Score.cut_at(s: Score, i: u64) -> Option<f64> {
+    let x = s.items[i].clone()
+    for y in s.items { if y.id != x.id && y.layer == x.layer && y.at > x.at + SAME && y.at < x.at + x.long - SAME { return .Some(y.at) } }
+    for y in s.items { if y.id != x.id && y.layer == x.layer && is_same(y.at, x.at) && y.is_moved && !x.is_moved { return .Some(y.at) } }
+    .None
+}
+/// Takes apart what others went into, and makes chords of what begins at once.
+priv fn Score.settle(mut s: Score) {
+    for _ in 0..400 {
+        let went = false
+        for i in 0..s.items.len() {
+            let x = s.items[i].clone()
+            if x.kind is .One | .Block { continue }
+            let .Some(at) = s.cut_at(i) else { continue }
+            let k = std.num.min(((at - x.at) / x.long * x.times.to_f64() + 0.0001).floor().to_u64(), x.times - 1)
+            s.open(i, k, k + 1)
+            went = true
+            break
+        }
+        if !went { break }
+    }
+    let i: u64 = 0
+    while i + 1 < s.items.len() {
+        let (a, b) = (s.items[i].clone(), s.items[i + 1].clone())
+        if a.layer == b.layer && is_same(a.at, b.at) && (a.is_moved || b.is_moved) && a.kind is .One && b.kind is .One {
+            if s.together(a, b) is .Some(text) {
+                // Hits are as loud as the one that came, and as long as the one that was there.
+                let is_new = text == a.text && a.is_moved || text == b.text && b.is_moved
+                s.items[i] = Item { text, is_moved: is_new || a.is_moved && b.is_moved, ..if a.is_moved && !b.is_moved { b } else { a } }
+                let _ = try s.items.remove(i + 1)
+                continue
+            }
+        }
+        i += 1
+    }
+}
+/// Two strokes as one, if they can be: hits are the same, and notes that are as long are a chord.
+priv fn Score.together(s: Score, a: Item, b: Item) -> Option<str> {
+    let (x, y) = (s.word(a.text) ?? return .None, s.word(b.text) ?? return .None)
+    if a.text == b.text || x.is_hit() && y.is_hit() { return .Some(if b.is_moved { b.text.clone() } else { a.text.clone() }) }
+    if !is_same(a.long, b.long) || a.held != b.held || x.is.held != y.is.held { return .None }
+    for w in [x.clone(), y.clone()] { for p in w.is.parts { if !(p.sign == ':' || p.sign == '!' || p.sign == '=' || p.sign == '+' && w.slots().len() == 1) { return .None } } }
+    let (all, is_even): (Vec<str>, bool) = ([], x.is.vel == y.is.vel)
+    for w in [x.clone(), y.clone()] {
+        let own = if w.part('+') is .Some((from, to)) { w.text[from..to].clone() } else { "" }
+        for (from, to) in w.slots() {
+            let one = w.text[from..to].clone()
+            let text = if !is_even && !one.contains("!") { "$one$own!${loudness(w.is.vel ?? s.of.vel)}" } else { "$one$own" }
+            if !all.contains(text) { all.push(text) }
+        }
+    }
+    let bare = s.word(x.with('+', "")) ?? return .None
+    let even = if is_even { bare } else { s.word(bare.with('!', "")) ?? return .None }
+    .Some(even.with_pitches(all))
+}
+
+/// A word that is written, with the blanks before it. One that `is_joint` is the `|` that begins a line.
+priv struct Out { lead: str, text: str, is_joint: bool = false }
+
+/// The notes as they are now, one text for each line that they stand in; or all in one, if they went on in the middle of a group.
+fn Score.write(s: Score) -> Vec<str> {
+    let s = s.clone()
+    s.settle()
+    s.sort()
+    let out: Vec<Out> = []
+    for k in 0..s.layers.len() { s.write_layer(k, mut out) }
+    let all: Vec<str> = [""]
+    for i in 0..out.len() {
+        if out[i].is_joint { all.push(out[i].text.clone()) } else {
+            let last = all.len() - 1
+            all[last].push("${if all[last] == "" && i > 0 { "" } else { out[i].lead }}${out[i].text}")
+        }
+    }
+    all
+}
+priv fn Score.lead(s: Score, i: u64) -> str {
+    let from = if i == 0 { 0 } else { s.of.written.cells[i - 1].to }
+    let text = s.of.text[from..s.of.written.cells[i].from].clone()
+    if text.is_empty() && i > 0 { " " } else { text }
+}
+priv fn Score.is_joint(s: Score, i: u64) -> bool { s.of.places.any({ p => p.from > 0 && p.from == s.of.written.cells[i].from }) }
+
+priv fn Score.write_layer(s: Score, k: u64, mut out: Vec<Out>) {
+    let (l, cells) = (s.layers[k], s.of.written.cells.view_of())
+    let items = [x.clone() for x in s.items if x.layer == k]
+    let end = l.end
+    // Only what is heard once can become longer.
+    for x in items { if s.of.is_once || k > 0 { while x.at + x.long.min(s.of.step) > end + SAME { end += if cells.any({ c => c.kind is .Bar }) { s.meter } else { s.of.step } } } }
+    if s.of.is_once { end = end.min((s.of.to - s.of.from).max(l.end)) }
+    let (now, first) = (l.start, l.from)
+    if k > 0 {
+        out.push(Out { lead: s.lead(l.from), text: s.of.text[cells[l.from].from..cells[l.from].to].clone() })
+        first += 1
+    }
+    // The bars that are not written yet.
+    let bars = [(cells[i].at, i) for i in first..l.to if cells[i].kind is .Bar]
+    // A line that has bars goes on with them.
+    let bar = if cells.any({ c => c.kind is .Bar }) { (l.end / s.meter - 0.0001).ceil() * s.meter } else { end }
+    while bar < end - SAME {
+        if !bars.any({ b => is_same(b.0, bar) }) { bars.push((bar, cells.len())) }
+        bar += s.meter
+    }
+    let p = Page { s, first, to: l.to, now, bars }
+    for i in 0..items.len() {
+        let x = items[i].clone()
+        p.go_to(x.at, mut out)
+        let next = if i + 1 < items.len() { items[i + 1].at } else { end }
+        // As it was, if nothing came into it.
+        let lead = if out.is_empty() { s.first_lead() } else { s.lead_of(x) }
+        if !x.is_moved && x.held is .None && x.at + x.long <= next + SAME {
+            out.push(Out { lead, text: x.text.clone() })
+            // What goes on with it, over bars as well.
+            for c in x.cell + 1..x.tail {
+                out.push(Out { lead: s.lead(c), text: s.of.text[cells[c].from..cells[c].to].clone(), is_joint: s.is_joint(c) })
+                p.bars.retain({ b => b.1 != c })
+            }
+            p.now = x.at + x.long
+            continue
+        }
+        let bar = p.next_bar(x.at)
+        let room = next.min(bar) - x.at
+        if !(x.kind is .One) {
+            let text = s.with_long(x)
+            out.push(Out { lead, text })
+            p.now = x.at + x.long
+            continue
+        }
+        let w = s.word(x.text) ?? continue
+        let (long, held) = (x.long, w.is.held)
+        // What was cut short by another one, and is not any more, is as long as it is held again.
+        if held is .Some(h) && !w.is_hit() {
+            let whole = h / s.of.hold.max(0.01)
+            if whole <= room + SAME && ((whole * 4.0).round() - whole * 4.0).abs() < 0.01 {
+                long = whole
+                held = .None
+            }
+        }
+        if long > room + SAME {
+            if held is .None && !w.is_hit() { held = .Some(long * s.of.hold) }
+            long = room.max(0.0)
+        }
+        let text = w.with(':', if is_same(long, s.of.step) { "" } else { ":${beats_text(long)}" })
+        let again = s.word(text) ?? w.clone()
+        text = again.with('=', if held is .Some(h) { "=${beats_text(h)}" } else { "" })
+        out.push(Out { lead, text })
+        p.now = x.at + long
+    }
+    p.go_to(end, mut out)
+}
+/// The blanks before the first word of all.
+priv fn Score.first_lead(s: Score) -> str { if s.of.written.cells.is_empty() { " " } else { s.lead(0) } }
+priv fn Score.lead_of(s: Score, x: Item) -> str {
+    if !x.is_moved && x.from == s.of.written.cells[x.cell].from { s.lead(x.cell) } else { " " }
+}
+/// What goes only as a whole, as long as it is now.
+priv fn Score.with_long(s: Score, x: Item) -> str {
+    let one = if x.kind is .Run { x.each.clone() } else { x.text.clone() }
+    let unit = if x.kind is .Run { x.long / x.times.to_f64() } else { x.long }
+    let was = s.long_of(one)
+    let text = if is_same(was, unit) { one } else {
+        // Its length stands behind its last bracket or its name.
+        let at = one.len()
+        let from = last_of(one)
+        let (a, b): (Option<u64>, u64) = (.None, at)
+        for i in from..one.len() { if one.byte(i) == ':' { a = .Some(i) } else if a is .Some(_) && b == at && !(one.byte(i) == '.' || one.byte(i) == '/' || (one.byte(i) >= '0' && one.byte(i) <= '9')) { b = i } }
+        put_in(one, a ?? at, if a is .Some(_) { b } else { at }, ":${beats_text(unit)}")
+    }
+    if x.kind is .Run { "$text*${x.times}" } else { text }
+}
+priv fn last_of(text: str) -> u64 {
+    let out: u64 = 0
+    for i in 0..text.len() { if text.byte(i) == ']' || text.byte(i) == '>' { out = i } }
+    out
+}
+/// Where somebody is who writes a layer.
+priv struct Page { s: view Score, first: u64, to: u64, now: f64, bars: Vec<(f64, u64)> }
+priv fn Page.next_bar(p: Page, at: f64) -> f64 {
+    for (t, _) in p.bars { if t > at + SAME { return t } }
+    999999.0
+}
+/// Rests until a beat, and the bars on the way.
+priv fn Page.go_to(mut p: Page, at: f64, mut out: Vec<Out>) {
+    while !p.bars.is_empty() && p.bars[0].0 <= at + SAME {
+        let (t, i) = p.bars[0]
+        p.rest(t, mut out)
+        let is_new = i == p.s.of.written.cells.len()
+        out.push(Out { lead: if is_new { " " } else { p.s.lead(i) }, text: "|", is_joint: !is_new && p.s.is_joint(i) })
+        let _ = try p.bars.remove(0)
+    }
+    p.rest(at, mut out)
+}
+priv fn Page.rest(mut p: Page, to: f64, mut out: Vec<Out>) {
+    if p.now > to + SAME {
+        out.push(Out { lead: " ", text: "@${beats_text(to)}" })
+        p.now = to
+        return
+    }
+    let (cells, step) = (p.s.of.written.cells.view_of(), p.s.of.step)
+    let likes_times = cells.any({ c => c.kind is .Rest && c.times > 1 })
+    while p.now < to - SAME {
+        let (next, went) = (to, false)
+        for i in p.first..p.to {
+            let c = cells[i]
+            let lead = if out.is_empty() { p.s.first_lead() } else if p.s.is_joint(i) { " " } else { p.s.lead(i) }
+            if c.kind is .At && c.until > p.now + SAME && c.until <= to + SAME && c.at <= p.now + SAME {
+                out.push(Out { lead, text: p.s.of.text[c.from..c.to].clone() })
+                p.now = c.until
+                went = true
+                break
+            }
+            if !(c.kind is .Rest) || c.until <= p.now + SAME || c.at >= to - SAME { continue }
+            if c.at > p.now + SAME {
+                next = next.min(c.at)
+                continue
+            }
+            // As many of it as there is room for.
+            let unit = (c.until - c.at) / c.times.to_f64()
+            let gone = (p.now - c.at) / unit
+            if (gone - gone.round()).abs() > 0.001 { continue }
+            let many = ((to.min(c.until) - p.now) / unit + 0.001).floor().to_u64()
+            if many == 0 { continue }
+            let one = p.s.of.text[c.from..c.one].clone()
+            out.push(Out { lead, text: if many > 1 { "$one*$many" } else { one } })
+            p.now += unit * many.to_f64()
+            went = true
+            break
+        }
+        if went { continue }
+        let n = (next - p.now) / step
+        let is_whole = (n - n.round()).abs() < 0.001 && n > 0.5
+        if is_whole && (n < 4.5 && !(likes_times && n > 2.5)) { for _ in 0..n.round().to_u64() { out.push(Out { lead: if out.is_empty() { p.s.first_lead() } else { " " }, text: "." }) } } else {
+            out.push(Out { lead: if out.is_empty() { p.s.first_lead() } else { " " }, text: if is_whole && likes_times { ".*${n.round().to_u64()}" } else { ".:${beats_text(next - p.now)}" } })
+        }
+        p.now = next
+    }
+}
+
+/// Puts the notes of a `play` or a `phrase` into the lines of a file, whose comments and blanks stay. `text` is what they were.
+fn placed(lines: [str], places: [bve.sound.Piece], text: str, new: [str]) -> Vec<str> {
+    let (out, gone): (Vec<str>, Vec<u64>) = (lines.to_vec(), [])
+    for k in 0..places.len() {
+        let x = places[k]
+        let to = if k + 1 < places.len() { places[k + 1].from - 1 } else { text.len() }
+        let was = out[x.line - 1].clone()
+        // In the middle of a group no line can be told from the next: then all stands in the first.
+        if new.len() == places.len() || k == 0 { out[x.line - 1] = "${was[..x.column]}${new[k]}${was[x.column + to - x.from..]}" } else { gone.push(x.line - 1) }
+    }
+    if gone.is_empty() { out } else { [out[i].clone() for i in 0..out.len() if !gone.contains(i)] }
+}
