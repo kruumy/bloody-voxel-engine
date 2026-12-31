@@ -63,3 +63,14 @@ fn file_of(channels: u16, rate: u32, bits: u16, body: [u8]) -> Vec<u8> {
     if long % 2 == 1 { out.push(0) }
     out
 }
+
+/// Its samples as left, right, left, right, whatever it has.
+pub fn Wave.both_sides(w: Wave) -> Vec<f32> {
+    if w.is_stereo { return w.samples.clone() }
+    let out: Vec<f32> = Vec.with_capacity(w.samples.len() * 2)
+    for x in w.samples {
+        out.push(x)
+        out.push(x)
+    }
+    out
+}

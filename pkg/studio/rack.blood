@@ -1,0 +1,41 @@
+/// A `.pulse` with all others that it uses. It names them from the folder of its game, which is one of those that it is in.
+namespace bve.studio
+
+struct Rack { files: Vec<(str, Vec<u8>)> = [], missing: Vec<str> = [] }
+
+/// All that a file needs, in the order that it is to be read, itself last. `look` has the bytes of a path, or nothing if it is not there.
+fn Rack.gather(mut r: Rack, path: str, name: str, bytes: [u8], look: (str) -> Option<Vec<u8>>, depth: u64 = 0) {
+    if name.ends_with(".pulse") && depth < 9 {
+        for file in bve.sound.files_in(std.text.from_utf8_lossy(bytes)) {
+            if r.files.any({ x => x.0 == file }) { continue }
+            let is_there = false
+            for place in bve.app.around(path, file) {
+                let .Some(found) = look(place) else { continue }
+                r.gather(place, file, found, look, depth + 1)
+                is_there = true
+                break
+            }
+            if !is_there { r.missing.push(file.clone()) }
+        }
+    }
+    r.files.push((name.clone(), bytes.to_vec()))
+}
+/// Reads all of them, and answers the last. What is wrong in another file is told with its name.
+fn Rack.read(r: Rack) -> bve.sound.Pulse fails { bve.app.Trouble } {
+    let shelf = bve.sound.Shelf {}
+    for i in 0..r.files.len() {
+        let went = shelf.take(r.files[i].0, r.files[i].1) catch { bve.sound.PulseError { line, message } => {
+            fail bve.app.Trouble { message: if line == 0 { "${r.files[i].0}: $message" } else { "${r.files[i].0}:$line: $message" } }
+        } }
+        if i + 1 == r.files.len() { if went is .Some(p) { return p } }
+    }
+    fail bve.app.Trouble { message: "it is no `.pulse`" }
+}
+/// The same from the disk.
+fn pulse_at(path: str) -> bve.sound.Pulse needs { std.sys.Fs } fails { bve.app.Trouble } {
+    let bytes = try { std.sys.Fs.read(path)? } catch { _ => fail bve.app.Trouble { message: "$path cannot be read" } }
+    let r = Rack {}
+    r.gather(path, path, bytes, { place => (try std.sys.Fs.read(place)).ok() })
+    for x in r.missing { fail bve.app.Trouble { message: "$path uses $x, which is neither beside it nor in a folder around it" } }
+    r.read()?
+}

@@ -102,6 +102,7 @@ fn Files.regions(f: Files, s: Setup) -> Vec<str> needs { std.sys.Fs } {
 /// All files that a game is made of. Regions are before the worlds that name them.
 fn Files.paths(f: Files, s: Setup) -> Vec<str> needs { std.sys.Fs } {
     let all = s.models.clone()
+    for path in s.sounds { all.push(path.clone()) }
     for path in f.regions(s) { all.push(path.clone()) }
     for path in s.files { all.push(path.clone()) }
     if s.shader is .Some(path) { all.push(path.clone()) }

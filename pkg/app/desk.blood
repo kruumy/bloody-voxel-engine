@@ -166,6 +166,22 @@ fn Desk.take_copy(mut d: Desk) -> bool {
     was
 }
 
+/// Where a file may be: in the folder of another one that names it, or in one of those around that.
+pub fn around(beside: str, file: str) -> Vec<str> {
+    let (out, folder): (Vec<str>, str) = ([], beside.replace("\\", "/"))
+    for _ in 0..8 {
+        folder = std.path.parent(folder) ?? ""
+        out.push(if folder.is_empty() { file.clone() } else if folder.ends_with("/") { "$folder$file" } else { "$folder/$file" })
+        if folder.is_empty() || folder == "/" || folder == "." { break }
+    }
+    out
+}
+
+test "a file is looked for in all folders around" {
+    assert around("/games/flood/data/town.sculpt", "data/lamp.sculpt") == ["/games/flood/data/data/lamp.sculpt", "/games/flood/data/lamp.sculpt", "/games/data/lamp.sculpt", "/data/lamp.sculpt"]
+    assert around("town.sculpt", "lamp.sculpt") == ["lamp.sculpt"]
+}
+
 test "files are looked for anew each time that somebody begins to" {
     provide { std.sys.MemFs, bve.page.Page } {
         let d = Desk {}

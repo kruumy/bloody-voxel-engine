@@ -47,7 +47,8 @@ priv const BODY: bve.voxel.Body = bve.voxel.Body { radius: 0.45, height: 1.1 }
     pub thrown: u64 = 0
     clock: f32 = 0.0
     @bve.inspect.Inspect(skip) look: bve.render.Look = bve.render.Look {}
-    @bve.inspect.Inspect(skip) sounds: Sounds = Sounds {}
+    /// What goes on all the time.
+    @bve.inspect.Inspect(skip) hum: Option<bve.sound.Voice> = .None
 }
 
 pub fn Crypt.new() -> Crypt {
@@ -65,7 +66,7 @@ pub fn Crypt.throw(mut g: Crypt, mut e: bve.app.Engine, to: math.Vec3) {
     if g.lanterns.len() >= MOST { g.lanterns = g.lanterns[1..].to_vec() }
     g.lanterns.push(Lantern { at: from, before: from, speed })
     g.thrown += 1
-    g.sounds.whoosh(mut e.sound)
+    let _ = e.sound.play_named("whoosh", bve.sound.How { gain: 0.35 })
 }
 
 /// What a hand does, or nobody's while there is none.
@@ -98,7 +99,7 @@ fn Crypt.fly(mut g: Crypt, mut e: bve.app.Engine, dt: f32) {
             if !was_wet && l.speed.y < -4.0 {
                 e.terrain.splash(l.at, 1.0, 2.2)
                 g.bits.spray(16, l.at, math.Vec3.new(0.0, 6.0, 0.0), 3.0, bve.motion.Bit { color: math.Vec3.new(0.25, 0.02, 0.05), size: 0.2, left: 0.8 })
-                g.sounds.plop(mut e.sound, l.at, -l.speed.y / 30.0)
+                plop(mut e.sound, l.at, -l.speed.y / 30.0)
             }
             l.speed = bve.motion.ease3(l.speed, math.Vec3.new(p.flow.x, (p.deep - 0.3) * 6.0, p.flow.z), 5.0, dt)
             l.rests = true
@@ -108,7 +109,7 @@ fn Crypt.fly(mut g: Crypt, mut e: bve.app.Engine, dt: f32) {
         if touch.wall is .Some(out) {
             let into = l.speed.dot(out)
             if into < -3.0 && !l.is_wet {
-                g.sounds.clank(mut e.sound, l.at, -into / 40.0)
+                clank(mut e.sound, l.at, -into / 40.0)
                 g.bits.spray(8, l.at, out.scale(4.0), 4.0, bve.motion.Bit { color: math.Vec3.new(1.0, 0.55, 0.15), size: 0.09, left: 0.5, glow: 2.0 })
                 l.swing.speed += 6.0
             }
@@ -117,7 +118,7 @@ fn Crypt.fly(mut g: Crypt, mut e: bve.app.Engine, dt: f32) {
         if e.terrain.ground(math.Vec3.new(l.at.x, was.y.max(l.at.y), l.at.z), 0.7, 0.02 + (was.y - l.at.y).max(0.0)) is .Some(floor) && l.speed.y < 0.0 && l.at.y <= floor.y {
             l.at.y = floor.y
             if l.speed.y < -3.0 && !l.is_wet {
-                g.sounds.clank(mut e.sound, l.at, -l.speed.y / 40.0)
+                clank(mut e.sound, l.at, -l.speed.y / 40.0)
                 g.bits.spray(10, l.at, math.Vec3.new(0.0, 4.0, 0.0), 4.0, bve.motion.Bit { color: math.Vec3.new(1.0, 0.55, 0.15), size: 0.09, left: 0.6, glow: 2.0 })
                 l.swing.speed += 5.0
                 l.speed = math.Vec3.new(l.speed.x * 0.45, l.speed.y * -0.38, l.speed.z * 0.45)
@@ -145,7 +146,7 @@ fn Crypt.wake(mut g: Crypt, mut e: bve.app.Engine, dt: f32) {
             c.wait -= dt
             if c.wait < 0.0 {
                 c.left = GLOWS
-                g.sounds.chime(mut e.sound, c.at, i)
+                chime(mut e.sound, c.at, i)
                 g.bits.spray(3, c.at.add(math.Vec3.new(0.0, 1.0, 0.0)), math.Vec3.new(0.0, 2.0, 0.0), 1.0, bve.motion.Bit { color: math.Vec3.new(1.0, 0.6, 0.2), size: 0.08, left: 0.7, weight: 0.0501, glow: 2.0 })
             }
         }
@@ -167,7 +168,7 @@ impl bve.app.Game for Crypt {
         for m in place.marks { if m.name == "candle" { g.candles.push(Candle { at: m.at, floats: p.is_liquid(place.grid.at(m.at.x.floor().to_i32(), m.at.y.floor().to_i32() - 1, m.at.z.floor().to_i32())) }) } }
         let bve.voxel.Sculpture { grid, .. } = move place
         e.terrain.set_ground(move grid, move p)
-        g.sounds.prepare(mut e.sound)
+        if g.hum is .None { g.hum = .Some(e.sound.play_named("hum", bve.sound.How { gain: 0.35, is_loop: true, bus: bve.sound.MUSIC })) }
         ""
     }
 
@@ -274,26 +275,10 @@ priv fn draw_candle(mut s: bve.render.Scene, c: Candle, t: f32) {
     s.light(bve.render.Light { at: c.at.add(math.Vec3.new(0.0, 1.3, 0.0)), color: AMBER.scale(3.2 * much), reach: 13.0, shadows: true, clear: 0.3 })
 }
 
-/// All that is to be heard. The candles have five notes, and three times these.
-priv struct Sounds { chime: Option<bve.sound.Sound> = .None, clank: Option<bve.sound.Sound> = .None, plop: Option<bve.sound.Sound> = .None, whoosh: Option<bve.sound.Sound> = .None }
+/// Plays one of `data/crypt.pulse`, which is heard in all of the crypt.
+priv fn hear(mut m: bve.sound.Mixer, name: str, at: math.Vec3, gain: f32, rate: f32) { let _ = m.play_named(name, bve.sound.How { gain, rate, at: .Some(at), reach: 130.0 }) }
+/// The candles have five notes, and three times these.
 priv const NOTES: [f32; 5] = [0.0, 3.0, 5.0, 7.0, 10.0]
-priv fn Sounds.prepare(mut s: Sounds, mut m: bve.sound.Mixer) {
-    if s.chime is .Some(_) { return }
-    s.chime = .Some(m.add(bve.sound.make(2.4, |t: f32, _n: f32| -> f32 { bve.sound.bell(t, 220.0, 2.2) * 0.5 })))
-    s.clank = .Some(m.add(bve.sound.make(0.5, |t: f32, n: f32| -> f32 { (bve.sound.bell(t, 640.0, 12.0) + n * bve.sound.fade(t, 60.0) * 0.4) * 0.6 })))
-    s.plop = .Some(m.add(bve.sound.dull(bve.sound.make(0.5, |t: f32, n: f32| -> f32 { bve.sound.slide(t, 160.0, 420.0, 0.5) * bve.sound.fade(t, 14.0) * 0.6 + n * bve.sound.fade(t, 9.0) * 0.5 }), 0.4)))
-    s.whoosh = .Some(m.add(bve.sound.dull(bve.sound.make(0.5, |t: f32, n: f32| -> f32 { n * (t / 0.5 * std.f32.PI).sin().max(0.0) }), 0.14)))
-    let hum = m.add(bve.sound.looped(bve.sound.make(8.0, |t: f32, _n: f32| -> f32 {
-        let all: f32 = 0.0
-        for (hz, slow) in [(55.0f32, 0.125f32), (82.5, 0.25), (110.25, 0.125), (164.875, 0.375)] { all += bve.sound.sine(t, hz) * (0.6 + 0.4 * bve.sound.sine(t, slow)) }
-        all * 0.12
-    })))
-    let _ = m.play(hum, bve.sound.How { gain: 0.35, is_loop: true, bus: bve.sound.MUSIC })
-}
-priv fn Sounds.chime(s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3, n: u64) {
-    let tones = NOTES[n % 5] + 12.0 * ((n / 5) % 3).to_f32()
-    if s.chime is .Some(x) { let _ = m.play(x, bve.sound.How { gain: 0.4, rate: bve.sound.half_tones(tones), at: .Some(at), reach: 130.0 }) }
-}
-priv fn Sounds.clank(s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3, much: f32) { if s.clank is .Some(x) { let _ = m.play(x, bve.sound.How { gain: much.min(0.7), rate: 0.85 + much * 0.2, at: .Some(at), reach: 130.0 }) } }
-priv fn Sounds.plop(s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3, much: f32) { if s.plop is .Some(x) { let _ = m.play(x, bve.sound.How { gain: 0.4 + much.min(1.0) * 0.6, rate: 1.2 - much.min(1.0) * 0.4, at: .Some(at), reach: 130.0 }) } }
-priv fn Sounds.whoosh(s: Sounds, mut m: bve.sound.Mixer) { if s.whoosh is .Some(x) { let _ = m.play(x, bve.sound.How { gain: 0.35 }) } }
+priv fn chime(mut m: bve.sound.Mixer, at: math.Vec3, n: u64) { hear(mut m, "chime", at, 0.4, bve.sound.half_tones(NOTES[n % 5] + 12.0 * ((n / 5) % 3).to_f32())) }
+priv fn clank(mut m: bve.sound.Mixer, at: math.Vec3, much: f32) { hear(mut m, "clank", at, much.min(0.7), 0.85 + much * 0.2) }
+priv fn plop(mut m: bve.sound.Mixer, at: math.Vec3, much: f32) { hear(mut m, "plop", at, 0.4 + much.min(1.0) * 0.6, 1.2 - much.min(1.0) * 0.4) }

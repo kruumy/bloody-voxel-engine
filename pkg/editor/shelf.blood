@@ -9,17 +9,6 @@ struct Shelf {
     priv seen: u64 = 0
 }
 
-/// Where a file may be: in the folder of the sculpture, or in one of those around it.
-priv fn places(sculpt: str, file: str) -> Vec<str> {
-    let (out, folder): (Vec<str>, str) = ([], sculpt.replace("\\", "/"))
-    for _ in 0..8 {
-        folder = std.path.parent(folder) ?? ""
-        out.push(if folder.is_empty() { file.clone() } else if folder.ends_with("/") { "$folder$file" } else { "$folder/$file" })
-        if folder.is_empty() || folder == "/" || folder == "." { break }
-    }
-    out
-}
-
 /// Looks for all that a text names. Answers whether anything is other than before.
 fn Shelf.look(mut s: Shelf, path: str, text: str, mut d: bve.app.Desk) -> bool {
     let (all, digest): (Vec<(str, Vec<u8>)>, u64) = ([], 7)
@@ -47,7 +36,7 @@ priv fn Shelf.gather(mut s: Shelf, path: str, text: str, mut d: bve.app.Desk, mu
     for file in bve.voxel.models_in(text) {
         if depth > 8 || all.any({ x => x.0 == file }) { continue }
         let (found, waits) = (false, false)
-        for place in places(path, file) {
+        for place in bve.app.around(path, file) {
             d.watch(place)
             let bytes = if d.file(place) is .Some(f) && f.is_there { f.bytes.clone() } else {
                 if d.file(place) is .Some(f) && f.changes == 0 { waits = true }
@@ -60,9 +49,4 @@ priv fn Shelf.gather(mut s: Shelf, path: str, text: str, mut d: bve.app.Desk, mu
         }
         if !found && !waits { s.troubles.insert(file.clone(), "it is neither beside this file nor in a folder around it") }
     }
-}
-
-test "a model is looked for in all folders around" {
-    assert places("/games/flood/data/town.sculpt", "data/lamp.sculpt") == ["/games/flood/data/data/lamp.sculpt", "/games/flood/data/lamp.sculpt", "/games/data/lamp.sculpt", "/data/lamp.sculpt"]
-    assert places("town.sculpt", "lamp.sculpt") == ["lamp.sculpt"]
 }

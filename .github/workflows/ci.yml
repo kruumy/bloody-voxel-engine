@@ -48,7 +48,7 @@ jobs:
       - run: blood test pkg
       - run: blood test examples
       # Without a GPU, the CPU draws.
-      - name: Play the checks of the examples and the editor
+      - name: Play the checks of the examples and the tools
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q && sudo apt-get install -qy mesa-vulkan-drivers
@@ -58,3 +58,5 @@ jobs:
           done
           blood build bve.editor.main -o sculpt --dev
           ./sculpt play pkg/editor/check/check.track out/editor 1280x720
+          blood build bve.studio.main -o pulse --dev
+          ./pulse play pkg/studio/check/check.track out/pulse 1280x720

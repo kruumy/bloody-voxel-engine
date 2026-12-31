@@ -57,6 +57,7 @@ fn begin<G: Game>(move g: G, s: Setup, move files: Files) -> Running<G> needs { 
 
 /// Has a game take in a file, which the engine reads first if it is a model. Answers what is wrong with it, or nothing.
 fn take_in<G: Game>(mut g: G, mut e: Engine, s: Setup, path: str, bytes: [u8]) -> str {
+    if s.sounds.contains(path) { return e.sound.take(path, bytes) }
     if s.models.contains(path) { if (try e.models.take(path, bytes)) is .Err(wrong) { return wrong.message } }
     g.take(mut e, path, bytes)
 }
@@ -127,6 +128,9 @@ pub struct Setup {
     pub actions: Vec<bve.input.Action>
     /// Models of the game, each a `.sculpt` or a `.vox`, which are read first. One can stamp those before it.
     pub models: Vec<str> = []
+    /// Sounds of the game: `.pulse` files with songs and effects, and `.wav` recordings. They are read next, and one can use those before it. `Engine.sound`
+    /// plays them by their names, so that [[Game.take]] is not asked about them.
+    pub sounds: Vec<str> = []
     /// Files of the game's own. Paths are from where the program is. The regions that a world names come along by themselves.
     pub files: Vec<str> = []
     /// A shader of the game's own, if it has one: see `bve.render.Renderer.take_shader`.
@@ -139,6 +143,7 @@ pub struct Setup {
 /// All that a game takes in, in order.
 fn Setup.assets(s: Setup) -> Vec<str> {
     let all = s.models.clone()
+    for path in s.sounds { all.push(path.clone()) }
     for path in s.files { all.push(path.clone()) }
     all
 }

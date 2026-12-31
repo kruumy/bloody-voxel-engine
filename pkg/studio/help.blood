@@ -1,0 +1,67 @@
+/// `pulse help`: all that the program can do, and all that a `.pulse` can say, so that an agent needs to read nothing else.
+namespace bve.studio
+
+const USES: [(str, str); 6] = [
+    ("FILE", "plays it in a window, and has it change at once when another program writes into it"),
+    ("check FILE ... [WORD ...]", "finds what is wrong, with its line, and tells how loud each voice and each effect is and whether it is low or high. The exit status is 1 if something is wrong"),
+    ("render FILE OUT.wav [WORD ...]", "makes a recording. These words say of what:
+seconds=20: how much, or else all sections once
+from=verse: from this section on
+alone=lead,bass: only these voices
+sound=jump: this effect, and not the song
+danger=1: what an input is; danger=0..1 goes from one to the other meanwhile"),
+    ("picture FILE OUT.png [WORD ...]", "draws which notes there are, how loud it is and what it is made of, for whoever cannot hear it; with the same words. FILE can be a `.wav` too, to compare with"),
+    ("help [WORD]", "lists this; or only what is about a WORD, such as `play` or `reverb`, with an example"),
+    ("play|watch|record SCRIPT", "for scripts, as every program of the engine has them: `help scripts` lists all that these can use"),
+]
+const STEPS: str = "To make a song:
+  ./pulse check SONG.pulse                         # is it right, and is anything too loud, or not to be heard?
+  ./pulse picture SONG.pulse OUT.png seconds=20    # does it look as it should sound?
+  ./pulse render SONG.pulse OUT.wav danger=0..1    # for somebody to listen to
+  ./pulse SONG.pulse                               # or for them to listen while you write"
+
+/// `pulse help [WORD]`: 1 if nothing has this name.
+fn help(word: str) -> u8 needs { std.sys.Stdio } {
+    let text = if word.is_empty() { manual() } else { about(word) }
+    if text.is_empty() {
+        std.sys.Stdio.eprintln("nothing is named `$word`: `pulse help` lists all")
+        return 1
+    }
+    say(text)
+    0
+}
+priv fn words() -> Vec<bve.sound.Word> {
+    let out = bve.sound.WORDS.to_vec()
+    for w in bve.sound.UNITS { out.push(w.clone()) }
+    for w in bve.sound.RULES { out.push(w.clone()) }
+    out
+}
+fn manual() -> str {
+    let all = [(w.kind.clone(), w.form.clone(), w.what.clone()) for w in words()]
+    let usual = [line[4..].clone() for line in bve.sound.USUAL.lines()]
+    std.text.join([
+        "Without arguments it lists all songs that are here, in a window. With them it does this:\n${bve.app.listed(USES)}", STEPS.clone(), bve.app.wrapped(bve.sound.LINES, ""),
+        "Notes, in a `play`:\n${bve.app.listed(bve.sound.NOTES)}", bve.app.listed_by_kind(all), "Names:\n${bve.app.listed(bve.sound.NAMES)}",
+        "Made of the others, as with `def`:\n  ${std.text.join(usual, "\n  ")}",
+    ], "\n\n")
+}
+/// What is about one word, with an example, or nothing if there is none.
+fn about(word: str) -> str {
+    let out: Vec<str> = []
+    for all in [USES.to_vec(), bve.sound.NAMES.to_vec()] {
+        let found = bve.app.listed_about(word, all)
+        if !found.is_empty() { out.push(found) }
+    }
+    if word == "notes" || word == "play" { out.push("Notes, in a `play`:\n${bve.app.listed(bve.sound.NOTES)}") }
+    for line in bve.sound.USUAL.lines() { if line.starts_with("def $word(") { out.push("  $line") } }
+    for w in words() {
+        if !w.is(word) { continue }
+        out.push("${bve.app.listed([(w.form.clone(), w.what.clone())])}${if w.example.is_empty() { "" } else { "\n\n  Such as:\n      ${w.example.replace("\n", "\n      ")}" }}")
+    }
+    std.text.join(out, "\n\n")
+}
+
+test "each word has help, and there is none for others" {
+    for w in ["voice", "play", "reverb", "check", "beat", "squash", "sum"] { assert !about(w).is_empty() }
+    assert about("jump").is_empty() && manual().contains("section NAME BARS")
+}

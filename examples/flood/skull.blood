@@ -200,7 +200,6 @@ impl bve.app.Game for Skull {
         g.wounds.clear()
         let bve.voxel.Sculpture { grid, .. } = move island
         e.terrain.set_ground(move grid, move p)
-        g.sounds.prepare(mut e.sound)
         ""
     }
 
@@ -280,21 +279,15 @@ priv fn draw_boat(mut s: bve.render.Scene, b: Boat, between: f32) {
     s.block(at.add(turn.mul_vec3(math.Vec3.new(0.0, 1.6, -0.14))), math.Vec3.new(0.62, 0.55, 0.05), hull, turn)
 }
 
-/// All that is to be heard: blood that falls, more of it the more there is, and bone that breaks.
-priv struct Sounds { smash: Option<bve.sound.Sound> = .None, knock: Option<bve.sound.Sound> = .None, roar: Option<bve.sound.Voice> = .None, much: f32 = 0.0, turn: u32 = 0 }
-priv fn Sounds.prepare(mut s: Sounds, mut m: bve.sound.Mixer) {
-    if s.smash is .Some(_) { return }
-    s.smash = .Some(m.add(bve.sound.dull(bve.sound.make(0.7, |t: f32, n: f32| -> f32 { (n * (-t * 9.0).exp() + bve.sound.sine(t, 62.0 - t * 30.0) * (-t * 7.0).exp()) * 0.8 }), 0.35)))
-    s.knock = .Some(m.add(bve.sound.make(0.25, |t: f32, n: f32| -> f32 { (bve.sound.sine(t, 180.0) + n * 0.3) * (-t * 26.0).exp() * 0.7 })))
-    let roar = m.add(bve.sound.looped(bve.sound.dull(bve.sound.make(3.0, |t: f32, n: f32| -> f32 { n * (0.8 + 0.2 * bve.sound.sine(t, 1.0)) }), 0.09)))
-    s.roar = .Some(m.play(roar, bve.sound.How { gain: 0.0, is_loop: true }))
-}
+/// What is heard of it: see `data/skull.pulse`. The more blood falls, the more it roars.
+priv struct Sounds { roar: Option<bve.sound.Voice> = .None, much: f32 = 0.0, turn: u32 = 0 }
 priv fn Sounds.smash(mut s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3) {
     s.turn = (s.turn + 1) % 5
-    if s.smash is .Some(x) { let _ = m.play(x, bve.sound.How { rate: 0.8 + s.turn.to_f32() * 0.09, at: .Some(at), reach: 140.0 }) }
+    let _ = m.play_named("smash", bve.sound.How { rate: 0.8 + s.turn.to_f32() * 0.09, at: .Some(at), reach: 140.0 })
 }
-priv fn Sounds.knock(s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3) { if s.knock is .Some(x) { let _ = m.play(x, bve.sound.How { at: .Some(at), reach: 140.0 }) } }
+priv fn Sounds.knock(s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3) { let _ = m.play_named("knock", bve.sound.How { at: .Some(at), reach: 140.0 }) }
 priv fn Sounds.step(mut s: Sounds, mut m: bve.sound.Mixer, falls: f32) {
     s.much = bve.motion.ease(s.much, (falls / 90.0).min(1.0), 1.5, bve.app.DT)
-    if s.roar is .Some(v) { m.change(v, bve.sound.How { gain: 0.12 + s.much * 0.8, rate: 0.75 + s.much * 0.3, is_loop: true }) }
+    let how = bve.sound.How { gain: 0.12 + s.much * 0.8, rate: 0.75 + s.much * 0.3, is_loop: true }
+    if s.roar is .Some(v) { m.change(v, how) } else { s.roar = .Some(m.play_named("roar", how)) }
 }

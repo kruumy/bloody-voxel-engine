@@ -3,7 +3,7 @@ namespace endless
 
 pub fn setup() -> bve.app.Setup {
     bve.app.Setup {
-        title: "Endless", actions: hands.actions(), files: ["data/looks.json"],
+        title: "Endless", actions: hands.actions(), files: ["data/looks.json"], sounds: ["data/flight.pulse"],
         reach: bve.terrain.Reach { chunks: 2, sight: 6, far: 1024, lowest: -1, highest: 2, fills: 2, meshes: 2, arrival: 1.25 },
     }
 }

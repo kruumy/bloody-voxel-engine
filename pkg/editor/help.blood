@@ -37,18 +37,8 @@ fn help(word: str) -> u8 needs { std.sys.Stdio } {
     0
 }
 fn manual() -> str {
-    let out: Vec<str> = ["Without arguments it lists all sculptures that are here, in a window. With them it does this:\n${bve.app.listed(USES)}", STEPS.clone(), bve.app.wrapped(bve.voxel.LINES, "")]
-    let (kind, words): (str, Vec<(str, str)>) = ("", [])
-    for w in bve.voxel.WORDS {
-        if w.kind != kind {
-            if !words.is_empty() { out.push("$kind:\n${bve.app.listed(words)}") }
-            kind = w.kind.clone()
-            words = []
-        }
-        words.push((w.form.clone(), w.what.clone()))
-    }
-    out.push("$kind:\n${bve.app.listed(words)}")
-    std.text.join(out, "\n\n")
+    let words = [(w.kind.clone(), w.form.clone(), w.what.clone()) for w in bve.voxel.WORDS]
+    "Without arguments it lists all sculptures that are here, in a window. With them it does this:\n${bve.app.listed(USES)}\n\n$STEPS\n\n${bve.app.wrapped(bve.voxel.LINES, "")}\n\n${bve.app.listed_by_kind(words)}"
 }
 /// What is about one word, with an example, or nothing if there is none.
 fn about(word: str) -> str {

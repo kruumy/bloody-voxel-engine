@@ -1,0 +1,203 @@
+/// What a song or an effect sounds like, as numbers: for whoever cannot hear it.
+namespace bve.studio
+
+/// How something is to be played. Words say it, as `seconds=20 from=verse alone=lead,pad danger=0..1`.
+struct Request {
+    seconds: f32 = 0.0
+    from: str = ""
+    alone: Vec<str> = []
+    sound: str = ""
+    /// Inputs, and what they are at the beginning and at the end.
+    inputs: Vec<(str, f32, f32)> = []
+}
+fn Request.of(words: [str]) -> Request fails { bve.app.Trouble } {
+    let out = Request {}
+    for word in words {
+        let i = word.find("=") ?? fail bve.app.Trouble { message: "`$word` should be NAME=VALUE: see `pulse help render`" }
+        let (name, value) = (word[..i].clone(), word[i + 1..].clone())
+        match name {
+            "from" => out.from = value,
+            "sound" => out.sound = value,
+            "alone" => out.alone = [x.clone() for x in value.split(",")],
+            _ => {
+                let ends = [(std.num.parse_f64(x) catch { _ => fail bve.app.Trouble { message: "`$word` needs a number, or two as in `$name=0..1`" } }).to_f32() for x in value.split("..")]
+                if name == "seconds" { out.seconds = ends[0].clamp(0.1, 1200.0) } else { out.inputs.push((name, ends[0], ends[ends.len() - 1])) }
+            }
+        }
+    }
+    out
+}
+/// The words after so many arguments.
+fn words_from(first: u64) -> Vec<str> needs { std.sys.Env } {
+    let (out, i): (Vec<str>, u64) = ([], first)
+    while std.sys.Env.arg(i) is .Some(word) {
+        out.push(word)
+        i += 1
+    }
+    out
+}
+
+/// What was heard, left, right, left, right, and how it came to be.
+struct Take { samples: Vec<f32> = [], notes: Vec<bve.sound.Note> = [], voices: Vec<str> = [], sections: Vec<(f32, str)> = [], tempos: Vec<(f32, f32)> = [], most: u64 = 0 }
+fn Take.seconds(t: Take) -> f32 { t.samples.len().to_f32() / 2.0 / bve.sound.RATE.to_f32() }
+
+/// Plays it. Without `seconds` that is the form once, but not more than two minutes.
+fn Take.of(p: bve.sound.Pulse, want: Request) -> Take fails { bve.app.Trouble } {
+    if !want.sound.is_empty() || !p.is_song() {
+        let name = if want.sound.is_empty() { p.sounds().get_cloned(0) ?? fail bve.app.Trouble { message: "there is nothing in it to be heard" } } else { want.sound }
+        let w = p.sound(name) ?? fail bve.app.Trouble { message: "there is no sound `$name`, only ${std.text.join(p.sounds(), ", ")}" }
+        return Take { samples: w.both_sides() }
+    }
+    for x in want.inputs { if !p.inputs.any({ i => i.name == x.0 }) { fail bve.app.Trouble { message: "there is no input `${x.0}`" } } }
+    for x in want.alone { if !p.voices().contains(x) { fail bve.app.Trouble { message: "there is no voice `$x`, only ${std.text.join(p.voices(), ", ")}" } } }
+    let (out, s) = (Take { voices: p.voices() }, bve.sound.Performance.new(p.clone()))
+    if !want.from.is_empty() && !s.go(want.from) { fail bve.app.Trouble { message: "there is no section `${want.from}`, only ${std.text.join([x.0.clone() for x in p.sections()], ", ")}" } }
+    s.keeps_notes = true
+    s.alone = want.alone.clone()
+    for (name, from, _) in want.inputs { s.set(name, from) }
+    let long = if want.seconds > 0.0 { want.seconds } else { 120.0 }
+    let (at, last, before): (f32, str, f64) = (0.0, "", -1.0)
+    // Without a length it ends where the form begins again.
+    let (turns, first) = (p.form_length(), s.place().0)
+    while at < long && !s.is_over {
+        let (name, beat) = s.place()
+        if name != last || beat < before {
+            if want.seconds == 0.0 && out.sections.len() >= turns { break }
+            out.sections.push((at, name.clone()))
+            last = name
+        }
+        before = beat
+        if want.seconds > 0.0 { for (name, from, to) in want.inputs { s.tell(name, from + (to - from) * at / long) } }
+        for x in s.render(0.05) { out.samples.push(x) }
+        out.tempos.push((at, s.tempo))
+        at = out.seconds()
+    }
+    out.most = s.most
+    out.notes = s.kept.clone()
+    out
+}
+
+/// How loud something is, in decibels: over all of it, and at the most. And how much of it is low, in the middle and high, as parts of 1.
+@derive(Copy) struct Level { loud: f32 = -99.0, peak: f32 = -99.0, low: f32 = 0.0, middle: f32 = 0.0, high: f32 = 0.0 }
+fn decibels(x: f32) -> f32 { if x < 0.00001 { -99.0 } else { 20.0 * x.ln() / 2.302585 } }
+fn Take.level(t: Take) -> Level {
+    let (sum, peak, parts, low, bright): (f32, f32, [f32; 3], [f32; 2], [f32; 2]) = (0.0, 0.0, [0.0; 3], [0.0; 2], [0.0; 2])
+    if t.samples.is_empty() { return Level {} }
+    for i in 0..t.samples.len() {
+        let (x, side) = (t.samples[i], i % 2)
+        sum += x * x
+        peak = peak.max(x.abs())
+        // Below 200 hz, above 2500, and what is between.
+        low[side] += (x - low[side]) * 0.0258
+        bright[side] += (x - bright[side]) * 0.279
+        let (a, c) = (low[side], x - bright[side])
+        let b = x - a - c
+        parts[0] += a * a
+        parts[1] += b * b
+        parts[2] += c * c
+    }
+    let all = (parts[0] + parts[1] + parts[2]).max(0.0000001)
+    Level { loud: decibels((sum / t.samples.len().to_f32()).sqrt()), peak: decibels(peak), low: parts[0] / all, middle: parts[1] / all, high: parts[2] / all }
+}
+priv fn tenth(x: f32) -> str { if x < -90.0 { "-" } else { bve.app.short((x * 10.0).round() / 10.0) } }
+/// As a row of a table.
+fn Level.row(l: Level, name: str) -> str {
+    let out = name.clone()
+    for x in [tenth(l.loud), tenth(l.peak), "${(l.low * 100.0).round().to_i32()}%", "${(l.middle * 100.0).round().to_i32()}%", "${(l.high * 100.0).round().to_i32()}%"] {
+        while out.len() < 16 { out.push(" ") }
+        let gap: str = ""
+        while gap.len() + x.len() < 8 { gap.push(" ") }
+        out.push("$gap$x")
+    }
+    out
+}
+
+/// How strong each of `rows` pitches is at each of `columns` moments, in decibels, from 40 hz up to 16000 by even steps of pitch.
+fn Take.spectrum(t: Take, columns: u64, rows: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+    let all = [i for i in 0..columns]
+    let frames = t.samples.len() / 2
+    let each = std.tasks.par_map_dynamic(all, 8, |i: u64| -> Vec<f32> {
+        let (re, im): (Vec<f32>, Vec<f32>) = (Vec.filled(WINDOW, 0.0), Vec.filled(WINDOW, 0.0))
+        let from = i * frames / columns
+        for k in 0..WINDOW {
+            if from + k >= frames { break }
+            let hann = 0.5 - 0.5 * (k.to_f32() / WINDOW.to_f32() * TURN).cos()
+            re[k] = (t.samples[(from + k) * 2] + t.samples[(from + k) * 2 + 1]) * 0.5 * hann
+        }
+        fourier(mut re, mut im)
+        let out: Vec<f32> = []
+        for r in 0..rows {
+            let (a, b) = (row_hz(r.to_f32(), rows), row_hz(r.to_f32() + 1.0, rows))
+            let (x, y) = ((a * WINDOW.to_f32() / bve.sound.RATE.to_f32()).round().to_u64(), (b * WINDOW.to_f32() / bve.sound.RATE.to_f32()).round().to_u64())
+            let most: f32 = 0.0
+            for k in x..std.num.max(y, x + 1) { most = most.max(re[k] * re[k] + im[k] * im[k]) }
+            out.push(decibels(most.sqrt() / WINDOW.to_f32() * 4.0))
+        }
+        out
+    })
+    let out: Vec<f32> = Vec.with_capacity(columns * rows)
+    for column in each { for x in column { out.push(x) } }
+    out
+}
+priv const WINDOW: u64 = 4096
+priv const TURN: f32 = 6.2831855
+/// How high a row is, counted from the lowest.
+fn row_hz(row: f32, rows: u64) -> f32 { 40.0 * (row / rows.to_f32() * 5.9914645).exp() }
+/// The Fourier transform, in place, of as many numbers as a power of two is.
+fn fourier(mut re: [f32], mut im: [f32]) {
+    let (n, j) = (re.len(), 0u64)
+    for i in 1..n {
+        let bit = n / 2
+        while j & bit != 0 {
+            j ^= bit
+            bit /= 2
+        }
+        j ^= bit
+        if i < j {
+            let (a, b) = (re[i], im[i])
+            re[i] = re[j]
+            im[i] = im[j]
+            re[j] = a
+            im[j] = b
+        }
+    }
+    let long: u64 = 2
+    while long <= n {
+        let by = -TURN / long.to_f32()
+        for k in 0..long / 2 {
+            let (c, s) = ((by * k.to_f32()).cos(), (by * k.to_f32()).sin())
+            let i = k
+            while i < n {
+                let o = i + long / 2
+                let (x, y) = (re[o] * c - im[o] * s, re[o] * s + im[o] * c)
+                re[o] = re[i] - x
+                im[o] = im[i] - y
+                re[i] += x
+                im[i] += y
+                i += long
+            }
+        }
+        long *= 2
+    }
+}
+
+test "a tone is where it is on the spectrum, and as loud as it is" {
+    let t = Take {}
+    for i in 0..48000u64 {
+        let x = (i.to_f32() * TURN * 1000.0 / 48000.0).sin() * 0.5
+        t.samples.push(x)
+        t.samples.push(x)
+    }
+    let l = t.level()
+    assert (l.loud + 9.03).abs() < 0.1 && (l.peak + 6.02).abs() < 0.1 && l.middle > 0.7
+    provide { std.tasks.PoolTasks } {
+        let (s, best) = (t.spectrum(4, 60), 0u64)
+        for r in 0..60u64 { if s[60 + r] > s[60 + best] { best = r } }
+        assert row_hz(best.to_f32(), 60) <= 1010.0 && row_hz(best.to_f32() + 1.0, 60) >= 990.0
+    }
+}
+test "words say how it is played" {
+    let r = Request.of(["seconds=8", "alone=a,b", "danger=0..1", "from=verse"])?
+    assert r.seconds == 8.0 && r.alone == ["a", "b"] && r.from == "verse" && r.inputs[0].2 == 1.0
+    assert (try Request.of(["loud"])) is .Err(_) && (try Request.of(["loud=x"])) is .Err(_)
+}

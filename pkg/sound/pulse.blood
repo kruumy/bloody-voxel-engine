@@ -1,0 +1,667 @@
+/// Sound from text: instruments, songs that follow the game, and effects.
+///
+/// It is kept in a `.pulse` file, which a person and an agent both edit. There is no recording: everything is worked out as it is heard, so
+/// that a game can change any of it at any time.
+///
+/// ```text
+/// input danger 0 1.5              // the game tells this one
+/// tempo 96 + danger * 30
+/// voice pluck
+///   out = string(noise * fade(90), hz, 1.5) * adsr(1ms, 1, 1, 80ms) * vel
+/// section verse 4
+///   play pluck step=1/2: C4 E4 G4 B4 . G4 E4 D4
+/// ```
+///
+/// [[WORDS]], [[NOTES]] and [[UNITS]] have all that it can say, which `pulse help` lists. `pulse check FILE` finds what is wrong with one,
+/// `pulse render FILE OUT.wav` makes a sound of it, and `pulse picture FILE OUT.png` shows it to whoever cannot hear.
+namespace bve.sound
+
+/// Which line is wrong, and why.
+@derive(Eq) pub struct PulseError { pub line: u64, pub message: str }
+pub fn PulseError.text(e: PulseError) -> str { if e.line == 0 { e.message.clone() } else { "line ${e.line}: ${e.message}" } }
+
+/// A line of a block, as it is written.
+struct Line { line: u64, name: str, is: Vec<Token>, is_used: bool = false }
+
+pub struct Input {
+    pub name: str, pub usual: f32, pub over: f32
+    /// How far it goes, for a slider: it can be told more.
+    pub most: f32
+    is_used: bool = false
+}
+/// How many numbers of its own a voice can have.
+const PARAMS: u64 = 8
+
+struct VoiceText { line: u64, name: str, most: u64 = 16, slide: f32 = 0.05, params: Vec<(str, f32)> = [], usual: Vec<(str, str)> = [], lines: Vec<Line> = [], is_used: bool = false }
+struct SoundText { line: u64, name: str, long: f32, is_loop: bool, lines: Vec<Line> = [], is_used: bool = false }
+struct Play { line: u64, voice: str, keys: Vec<(str, str)>, notes: str }
+struct SectionText { line: u64, name: str, bars: f64, meter: Option<f64> = .None, tempo: Option<Line> = .None, chords: Option<(u64, str)> = .None, plays: Vec<Play> = [], thens: Vec<ThenText> = [] }
+/// Where a section goes on, if it is so: at its end, or at the next bar for a `cut`.
+struct ThenText { line: u64, to: str, condition: Vec<Token> = [], is_cut: bool }
+struct Then { to: u64, when: Option<Program>, is_cut: bool }
+
+/// When a song comes in after another.
+@derive(Copy, Eq) pub enum When { Now, Beat, Bar }
+/// How a song comes and goes.
+@derive(Copy) struct Manners { when: When = .Bar, enter: f32 = 1.5, leave: f32 = 2.5, stays: bool = false }
+
+/// A file as it was read, before anything is made of it.
+struct Text {
+    known: Known = Known {}
+    inputs: Vec<Input> = []
+    voices: Vec<VoiceText> = []
+    sounds: Vec<SoundText> = []
+    mix: Vec<Line> = []
+    chords: Vec<Chord> = []
+    sections: Vec<SectionText> = []
+    tempo: Option<Line> = .None
+    tune: Option<Line> = .None
+    meter: f64 = 4.0
+    form: Option<(u64, Vec<str>)> = .None
+    manners: Manners = Manners {}
+}
+
+/// An instrument, ready to be played.
+struct Instrument { name: str, program: Program, most: u64, slide: f32, params: [f32; 8] }
+/// An effect. It `follows` the game if it uses an input, and is then worked out while it is heard.
+struct Effect { name: str, program: Program, long: f32, is_loop: bool, follows: bool }
+/// A note of a section: where it begins in beats, and how much later, in seconds.
+@derive(Copy) pub struct Note { pub at: f64, pub held: f64, pub voice: u64, pub note: f32, pub vel: f32, pub line: u64, chance: f32, late: f32, loose: f32, is_slur: bool, only: Option<u64>, params: [f32; 8] }
+struct Section {
+    name: str, line: u64, beats: f64, meter: f64, tempo: Program, notes: Vec<Note> = [], thens: Vec<Then> = []
+    /// Which chord there is from which beat on, again and again after so many beats.
+    chords: Vec<(f64, Chord)> = [], round: f64 = 0.0
+}
+
+/// All that a `.pulse` came to.
+pub struct Pulse {
+    pub inputs: Vec<Input> = []
+    voices: Vec<Instrument> = []
+    effects: Vec<Effect> = []
+    mix: Program = Program {}
+    tune: Program = Program {}
+    sections: Vec<Section> = []
+    /// Conditions that notes ask for.
+    conditions: Vec<Program> = []
+    form: Vec<u64> = []
+    /// Where the form begins again, or nowhere.
+    again: Option<u64> = .None
+    manners: Manners = Manners {}
+    /// What is not wrong, but most likely not meant.
+    pub doubts: Vec<PulseError> = []
+}
+pub fn Pulse.is_song(p: Pulse) -> bool { !p.sections.is_empty() }
+pub fn Pulse.sounds(p: Pulse) -> Vec<str> { [e.name.clone() for e in p.effects] }
+pub fn Pulse.voices(p: Pulse) -> Vec<str> { [v.name.clone() for v in p.voices] }
+/// How many sections there are until the form begins again or ends.
+pub fn Pulse.form_length(p: Pulse) -> u64 { p.form.len() }
+/// All notes of a section, in order: when each begins and how long it is held, in beats.
+pub fn Pulse.notes(p: Pulse, section: str) -> Vec<Note> { for s in p.sections { if s.name == section { return s.notes.clone() } }; [] }
+/// The sections, and how many beats each has.
+pub fn Pulse.sections(p: Pulse) -> Vec<(str, f64)> { [(s.name.clone(), s.beats) for s in p.sections] }
+
+/// Files that others use: texts and recordings, by their paths.
+pub struct Shelf { texts: Map<str, str> = Map.new(), waves: Map<str, Wave> = Map.new() }
+/// Reads a file, and keeps it for those that use it. A recording comes to nothing else.
+pub fn Shelf.take(mut s: Shelf, path: str, bytes: [u8]) -> Option<Pulse> fails { PulseError } {
+    if path.ends_with(".wav") {
+        s.waves.insert(path.clone(), read_wav(bytes) catch { NoWave { message } => fail PulseError { line: 0, message } })
+        return .None
+    }
+    let text = std.text.from_utf8_lossy(bytes)
+    let p = pulse(text, s)?
+    s.texts.insert(path.clone(), text)
+    .Some(p)
+}
+/// The files that a text uses, for whoever has to find them.
+pub fn files_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        let w = words_in(line)
+        if w.len() == 2 && w[0] == "use" { out.push(w[1].clone()) }
+        if w.len() == 3 && w[0] == "sample" { out.push(w[2].clone()) }
+    }
+    out
+}
+
+fn without_note(line: str) -> str {
+    for i in 1..line.len() { if line.byte(i) == '/' && line.byte(i - 1) == '/' { return line[..i - 1].trim().clone() } }
+    line.trim().clone()
+}
+priv fn words_in(line: str) -> Vec<str> { [w.clone() for w in without_note(line).replace("\t", " ").split(" ") if !w.is_empty()] }
+
+/// The block that lines go to.
+@derive(Copy, Eq) priv enum Block { Nothing, Voice, Sound, Mix, Section }
+
+priv struct Reader { out: Text = Text {}, block: Block = .Nothing, line: u64 = 0 }
+priv fn Reader.wrong(r: Reader, message: str) -> PulseError { PulseError { line: r.line, message: message.clone() } }
+priv fn Reader.miswritten(r: Reader, name: str) -> PulseError {
+    for w in WORDS { if w.is(name) { return r.wrong("it is written `${w.form}`") } }
+    r.wrong("it cannot be understood")
+}
+priv fn Reader.tokens(r: Reader, text: str) -> Vec<Token> fails { PulseError } { tokens(text) catch { Unclear { message } => fail r.wrong(message) } }
+priv fn Reader.number(r: Reader, text: str, what: str) -> f32 fails { PulseError } {
+    let t = r.tokens(text)?
+    let (k, i): (f32, u64) = if t.len() == 2 && t[0] is .Sign(sign) && sign == "-" { (-1.0, 1) } else { (1.0, 0) }
+    if t.len() == i + 1 && t[i] is .Number(x) { return x * k }
+    fail r.wrong("$what should be a number, not `$text`")
+}
+priv fn is_name(text: str) -> bool {
+    if text.is_empty() || (text.byte(0) >= '0' && text.byte(0) <= '9') { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') { return false }
+    }
+    true
+}
+priv fn Reader.name(r: Reader, text: str) -> str fails { PulseError } {
+    if !is_name(text) { fail r.wrong("`$text` is no name: it can have letters, digits and `_`") }
+    text.clone()
+}
+/// Where the first `=` is that is not part of another sign.
+priv fn equals_in(text: str) -> Option<u64> {
+    for i in 0..text.len() {
+        if text.byte(i) != '=' { continue }
+        if i + 1 < text.len() && text.byte(i + 1) == '=' { return .None }
+        if i > 0 && (text.byte(i - 1) == '<' || text.byte(i - 1) == '>' || text.byte(i - 1) == '!') { return .None }
+        return .Some(i)
+    }
+    .None
+}
+
+/// Reads lines. Those of a file that is used bring all but its song.
+priv fn Reader.read(mut r: Reader, text: str, shelf: Shelf, is_used: bool, depth: u64) fails { PulseError } {
+    let lines = text.lines()
+    for i in 0..lines.len() {
+        r.line = i + 1
+        let line = without_note(lines[i])
+        if line.is_empty() { continue }
+        if line.starts_with("|") {
+            if !(r.block is .Section) { fail r.wrong("a line that begins with `|` goes on with a `play`") }
+            if is_used { continue }
+            let at = r.out.sections.len() - 1
+            if r.out.sections[at].plays.is_empty() { fail r.wrong("a line that begins with `|` goes on with a `play`, but there is none above it") }
+            let k = r.out.sections[at].plays.len() - 1
+            r.out.sections[at].plays[k].notes.push(" $line")
+            continue
+        }
+        let words = words_in(line)
+        let rest = line[words[0].len()..].trim().clone()
+        let is_word = WORDS.any({ w => w.is(words[0]) }) && !rest.starts_with("=")
+        if !is_word {
+            r.expression(line, is_used)?
+            continue
+        }
+        let is_song = ["tempo", "meter", "tune", "section", "chords", "play", "like", "without", "then", "cut", "form", "enter", "leave", "live"].to_vec().contains(words[0])
+        if is_used && is_song {
+            if words[0] == "section" { r.block = .Section }
+            continue
+        }
+        r.command(words, rest, shelf, is_used, depth)?
+    }
+}
+/// NAME = EXPRESSION, in a block.
+priv fn Reader.expression(mut r: Reader, line: str, is_used: bool) fails { PulseError } {
+    let .Some(at) = equals_in(line) else {
+        let first = words_in(line)[0].clone()
+        fail r.wrong("no line begins with `$first`: `pulse help` lists all that there is")
+    }
+    let name = r.name(line[..at].trim())?
+    let l = Line { line: r.line, name, is: r.tokens(line[at + 1..])?, is_used }
+    if l.is.is_empty() { fail r.wrong("there is nothing after `=`") }
+    match r.block {
+        .Voice => {
+            let v = r.out.voices.len() - 1
+            if r.out.voices[v].lines.any({ x => x.name == l.name }) { fail r.wrong("`${l.name}` is there already") }
+            r.out.voices[v].lines.push(move l)
+        }
+        .Sound => {
+            let v = r.out.sounds.len() - 1
+            if r.out.sounds[v].lines.any({ x => x.name == l.name }) { fail r.wrong("`${l.name}` is there already") }
+            r.out.sounds[v].lines.push(move l)
+        }
+        .Mix => {
+            if r.out.mix.find_index({ x => x.name == l.name }) is .Some(k) {
+                if !r.out.mix[k].is_used { fail r.wrong("`${l.name}` is there already") }
+                // Its own name is then what it was before: `drums = drums * 0.5`.
+                let was = "${l.name}'"
+                while r.out.mix.any({ x => x.name == was }) { was = "$was'" }
+                if l.is.any({ x => if x is .Name(text) { text == l.name } else { false } }) {
+                    let own = l.name.clone()
+                    l.is = [if x is .Name(text) && text == own { .Name { text: was.clone() } } else { x.clone() } for x in l.is]
+                    r.out.mix[k].name = was
+                    r.out.mix.push(move l)
+                } else { r.out.mix[k] = move l }
+            } else { r.out.mix.push(move l) }
+        }
+        _ => fail r.wrong("`${l.name} = ...` is only there in a `voice`, a `sound` or the `mix`"),
+    }
+}
+
+/// Where a condition begins, and all after it.
+priv fn Reader.section(mut r: Reader, word: str) -> u64 fails { PulseError } {
+    if !(r.block is .Section) { fail r.wrong("`$word` is only there in a `section`") }
+    r.out.sections.len() - 1
+}
+priv fn Reader.command(mut r: Reader, words: [str], rest: str, shelf: Shelf, is_used: bool, depth: u64) fails { PulseError } {
+    let word = words[0].clone()
+    let line = r.line
+    match word {
+        "use" => {
+            if words.len() != 2 { fail r.miswritten(word) }
+            let .Some(text) = shelf.texts.get_cloned_str(words[1]) else { fail r.wrong("`${words[1]}` was not read before this file, or could not be") }
+            if depth > 8 { fail r.wrong("files use each other in a circle") }
+            r.block = .Nothing
+            r.read(text, shelf, true, depth + 1) catch { PulseError { message, line: at } => {
+                r.line = line
+                fail r.wrong("in `${words[1]}`, line $at: $message")
+            } }
+            r.block = .Nothing
+            r.line = line
+        }
+        "input" => {
+            if words.len() < 3 || words.len() > 5 { fail r.miswritten(word) }
+            let usual = r.number(words[2], "what it is")?
+            let x = Input { name: r.name(words[1])?, usual, over: 0.1, most: usual.max(1.0), is_used }
+            for i in 3..words.len() { if words[i].starts_with("to=") { x.most = r.number(words[i][3..], "how far it goes")? } else { x.over = r.number(words[i], "how long it takes")? } }
+            if r.out.inputs.find_index({ i => i.name == x.name }) is .Some(k) {
+                if !r.out.inputs[k].is_used { fail r.wrong("the input `${x.name}` is there already") }
+                r.out.inputs[k] = move x
+            } else {
+                r.out.known.inputs.push(x.name.clone())
+                r.out.inputs.push(move x)
+            }
+        }
+        "sample" => {
+            if words.len() != 3 { fail r.miswritten(word) }
+            let .Some(w) = shelf.waves.get_view_str(words[2]) else { fail r.wrong("`${words[2]}` was not read before this file, or could not be") }
+            r.out.known.samples.push((r.name(words[1])?, Wave { samples: w.samples.clone(), is_stereo: w.is_stereo }))
+        }
+        "def" => {
+            let f = r.formula(rest)?
+            if r.out.known.formulas.find_index({ x => x.name == f.name }) is .Some(k) {
+                if !r.out.known.formulas[k].is_usual { fail r.wrong("`${f.name}` is there already") }
+                r.out.known.formulas[k] = move f
+            } else { r.out.known.formulas.push(move f) }
+        }
+        "chord" => {
+            if words.len() < 3 { fail r.miswritten(word) }
+            let (notes, bass): (Vec<f32>, Option<f32>) = ([], .None)
+            for i in 2..words.len() {
+                if words[i] == "/" {
+                    if notes.len() != 1 || i != 3 { fail r.miswritten(word) }
+                    bass = .Some(notes[0])
+                    notes = []
+                    continue
+                }
+                notes.push(note_of(words[i]) ?? fail r.wrong("`${words[i]}` is no note"))
+            }
+            if notes.is_empty() { fail r.miswritten(word) }
+            let name = words[1].clone()
+            if note_of(name) is .Some(_) || name == "x" || !is_name(name) { fail r.wrong("`$name` cannot be the name of a chord") }
+            r.out.chords.retain({ c => c.name != name })
+            r.out.chords.push(Chord { name, bass: bass ?? notes[0] - 12.0, notes })
+        }
+        "voice" => {
+            let (head, one) = r.head(rest)?
+            let w = words_in(head)
+            if w.is_empty() { fail r.miswritten(word) }
+            let v = VoiceText { line, name: r.name(w[0])?, is_used }
+            for i in 1..w.len() {
+                let at = equals_in(w[i]) ?? fail r.miswritten(word)
+                let (name, value) = (w[i][..at].clone(), w[i][at + 1..].clone())
+                // What each `play` of it has, if that does not say.
+                if ["vel", "hold", "up", "strum", "loose", "swing"].any({ x => x == name }) {
+                    v.usual.push((name, value))
+                    continue
+                }
+                let (key, x) = (r.name(name)?, r.number(value, "what comes after `=`")?)
+                match key {
+                    "most" => v.most = std.num.clamp(x.to_i32(), 1, 64).to_u64(),
+                    "slide" => v.slide = x.max(0.0),
+                    _ => {
+                        if v.params.len() == PARAMS { fail r.wrong("a voice can have $PARAMS numbers of its own at most") }
+                        v.params.push((key, x))
+                    }
+                }
+            }
+            if r.out.voices.find_index({ x => x.name == v.name }) is .Some(k) {
+                if !r.out.voices[k].is_used { fail r.wrong("the voice `${v.name}` is there already") }
+                r.out.voices.retain({ x => x.name != v.name })
+            }
+            r.block = .Voice
+            r.out.voices.push(move v)
+            if one is .Some(text) { r.expression("out = $text", is_used)? }
+        }
+        "sound" => {
+            let (head, one) = r.head(rest)?
+            let w = words_in(head)
+            let is_loop = w.len() == 3 && w[2] == "loop"
+            if w.len() != 2 && !is_loop { fail r.miswritten(word) }
+            let s = SoundText { line, name: r.name(w[0])?, long: r.number(w[1], "how long it is")?, is_loop, is_used }
+            if !(s.long > 0.0 && s.long <= 120.0) { fail r.wrong("a sound can be 120 seconds long at most") }
+            if r.out.sounds.find_index({ x => x.name == s.name }) is .Some(k) {
+                if !r.out.sounds[k].is_used { fail r.wrong("the sound `${s.name}` is there already") }
+                r.out.sounds.retain({ x => x.name != s.name })
+            }
+            r.block = .Sound
+            r.out.sounds.push(move s)
+            if one is .Some(text) { r.expression("out = $text", is_used)? }
+        }
+        "mix" => {
+            if words.len() != 1 { fail r.miswritten(word) }
+            r.block = .Mix
+        }
+        "tempo" | "tune" => {
+            let l = Line { line, name: word.clone(), is: r.tokens(rest)? }
+            if l.is.is_empty() { fail r.miswritten(word) }
+            if word == "tune" { r.out.tune = .Some(move l) } else if r.block is .Section {
+                let at = r.out.sections.len() - 1
+                r.out.sections[at].tempo = .Some(move l)
+            } else { r.out.tempo = .Some(move l) }
+        }
+        "meter" => {
+            if words.len() != 2 { fail r.miswritten(word) }
+            let x = r.number(words[1], "how many beats a bar has")?.to_f64()
+            if !(x > 0.0) { fail r.miswritten(word) }
+            if r.block is .Section {
+                let at = r.out.sections.len() - 1
+                r.out.sections[at].meter = .Some(x)
+            } else { r.out.meter = x }
+        }
+        "section" => {
+            if words.len() != 3 { fail r.miswritten(word) }
+            let s = SectionText { line, name: r.name(words[1])?, bars: r.number(words[2], "how many bars it has")?.to_f64() }
+            if !(s.bars > 0.0 && s.bars <= 512.0) { fail r.wrong("a section has from 1 to 512 bars") }
+            if r.out.sections.any({ x => x.name == s.name }) { fail r.wrong("the section `${s.name}` is there already") }
+            r.block = .Section
+            r.out.sections.push(move s)
+        }
+        "chords" => {
+            let at = r.section(word)?
+            if words.len() < 2 { fail r.miswritten(word) }
+            r.out.sections[at].chords = .Some((line, rest.clone()))
+        }
+        "play" => {
+            let at = r.section(word)?
+            let colon = rest.find(":") ?? fail r.miswritten(word)
+            let w = words_in(rest[..colon])
+            if w.is_empty() { fail r.miswritten(word) }
+            let keys: Vec<(str, str)> = []
+            for i in 1..w.len() {
+                if equals_in(w[i]) is .Some(k) { keys.push((w[i][..k].clone(), w[i][k + 1..].clone())) } else if w[i].starts_with("if=") { keys.push(("if", w[i][3..].clone())) } else if w[i] == "once" { keys.push(("once", "")) } else { fail r.wrong("`${w[i]}` should be KEY=VALUE, or `once`") }
+            }
+            r.out.sections[at].plays.push(Play { line, voice: w[0].clone(), keys, notes: rest[colon + 1..].clone() })
+        }
+        "like" => {
+            let at = r.section(word)?
+            if words.len() != 2 { fail r.miswritten(word) }
+            let from = r.out.sections.find_index({ x => x.name == words[1] }) ?? fail r.wrong("there is no section `${words[1]}` above this one")
+            if from == at { fail r.wrong("a section cannot be like itself") }
+            let (plays, chords, tempo, meter) = (r.out.sections[from].plays.clone(), r.out.sections[from].chords.clone(), r.out.sections[from].tempo.clone(), r.out.sections[from].meter)
+            for p in move plays { r.out.sections[at].plays.push(p) }
+            if r.out.sections[at].chords is .None { r.out.sections[at].chords = chords }
+            if r.out.sections[at].tempo is .None { r.out.sections[at].tempo = tempo }
+            if r.out.sections[at].meter is .None { r.out.sections[at].meter = meter }
+        }
+        "without" => {
+            let at = r.section(word)?
+            if words.len() != 2 { fail r.miswritten(word) }
+            if !r.out.sections[at].plays.any({ p => p.voice == words[1] }) { fail r.wrong("`${words[1]}` is not played in this section") }
+            r.out.sections[at].plays.retain({ p => p.voice != words[1] })
+        }
+        "then" | "cut" => {
+            let at = r.section(word)?
+            let is_cut = word == "cut"
+            if words.len() == 2 && !is_cut { r.out.sections[at].thens.push(ThenText { line, to: words[1].clone(), is_cut }) } else {
+                if words.len() < 4 || words[2] != "if" { fail r.miswritten(word) }
+                let after = rest[words[1].len()..].trim()[2..].clone()
+                r.out.sections[at].thens.push(ThenText { line, to: words[1].clone(), condition: r.tokens(after)?, is_cut })
+            }
+        }
+        "form" => {
+            if words.len() < 2 { fail r.miswritten(word) }
+            r.out.form = .Some((line, words[1..].to_vec()))
+            r.block = .Nothing
+        }
+        "enter" => {
+            for i in 1..words.len() {
+                match words[i].clone() {
+                    "beat" => r.out.manners.when = .Beat,
+                    "bar" => r.out.manners.when = .Bar,
+                    "now" => r.out.manners.when = .Now,
+                    _ => r.out.manners.enter = r.number(words[i], "how long it takes")?.max(0.0),
+                }
+            }
+        }
+        "leave" => {
+            if words.len() != 2 { fail r.miswritten(word) }
+            r.out.manners.leave = r.number(words[1], "how long it takes")?.max(0.0)
+        }
+        "live" => r.out.manners.stays = true,
+        _ => fail r.miswritten(word),
+    }
+}
+/// What is before a `=` that stands alone, and the expression after it, if there is one.
+priv fn Reader.head(r: Reader, rest: str) -> (str, Option<str>) fails { PulseError } {
+    if (try rest.find(" = ")).ok() is .Some(at) { return (rest[..at].clone(), .Some(rest[at + 3..].clone())) }
+    (rest.clone(), .None)
+}
+/// NAME(A, B=1) = EXPRESSION
+priv fn Reader.formula(r: Reader, rest: str) -> Formula fails { PulseError } {
+    let (open, close) = (rest.find("(") ?? fail r.miswritten("def"), rest.find(")") ?? fail r.miswritten("def"))
+    if close < open { fail r.miswritten("def") }
+    let takes: Vec<(str, Vec<Token>)> = []
+    let inside = rest[open + 1..close].trim().clone()
+    if !inside.is_empty() {
+        for one in inside.split(",") {
+            if equals_in(one) is .Some(at) { takes.push((r.name(one[..at].trim())?, r.tokens(one[at + 1..])?)) } else { takes.push((r.name(one.trim())?, [])) }
+        }
+    }
+    let after = rest[close + 1..].trim().clone()
+    if !after.starts_with("=") { fail r.miswritten("def") }
+    let f = Formula { name: r.name(rest[..open].trim())?, takes, is: r.tokens(after[1..])? }
+    if f.is.is_empty() { fail r.wrong("there is nothing after `=`") }
+    f
+}
+
+/// Makes a program of a block of lines. All of them have to be right, also those that nothing needs.
+priv fn made(lines: [Line], k: Known, place: Place, at: u64) -> Program fails { PulseError } {
+    let b = Builder { place, lines: [(l.name.clone(), l.is.clone()) for l in lines] }
+    for l in lines { let _ = b.line(l.name, k) catch { Unclear { message } => fail PulseError { line: l.line, message } } }
+    b.settle(k) catch { Unclear { message } => fail PulseError { line: at, message } }
+    let out: Option<Value> = .None
+    for (name, v) in b.made { if name == "out" { out = .Some(v) } }
+    // One line is enough, whatever its name is.
+    if out is .None && b.made.len() == 1 { out = .Some(b.made[0].1) }
+    let .Some(v) = out else { fail PulseError { line: at, message: if lines.is_empty() { "it has no lines: `out = ...` is what is heard" } else { "none of its lines is `out`, which is what is heard" } } }
+    b.done(v)
+}
+priv fn number_of(l: Line, k: Known) -> Program fails { PulseError } { made([Line { line: l.line, name: "out", is: l.is.clone() }], k, .Number, l.line)? }
+
+/// Makes a [[Pulse]] of a text. `shelf` has the files that it can use.
+pub fn pulse(text: str, shelf: Shelf = Shelf {}) -> Pulse fails { PulseError } {
+    let r = Reader {}
+    for line in USUAL.lines() {
+        let f = r.formula(line[4..])?
+        r.out.known.formulas.push(Formula { is_usual: true, ..f })
+    }
+    r.read(text, shelf, false, 0)?
+    let Reader { out: t, .. } = move r
+    let p = Pulse { manners: t.manners }
+    t.known.signals = [v.name.clone() for v in t.voices]
+    for v in t.voices {
+        t.known.params = [x.0.clone() for x in v.params]
+        let usual: [f32; 8] = [0.0; 8]
+        for i in 0..v.params.len() { usual[i] = v.params[i].1 }
+        let program = made(v.lines, t.known, .Note, v.line) catch { PulseError { line, message } => fail PulseError { line: if v.is_used { 0 } else { line }, message: if v.is_used { "in the voice `${v.name}` of another file: $message" } else { message } } }
+        p.voices.push(Instrument { name: v.name.clone(), program, most: v.most, slide: v.slide, params: usual })
+    }
+    t.known.params = []
+    for s in t.sounds {
+        // Those of another file are there by that.
+        if s.is_used { continue }
+        let program = made(s.lines, t.known, .Number, s.line)?
+        let follows = program.told.any({ x => x.0 is .Input { .. } })
+        p.effects.push(Effect { name: s.name.clone(), program, long: s.long, is_loop: s.is_loop, follows })
+    }
+    for i in t.inputs { p.inputs.push(Input { name: i.name.clone(), usual: i.usual, over: i.over, most: i.most }) }
+    if t.sections.is_empty() { return p }
+
+    if t.mix.is_empty() {
+        let sum: Vec<Token> = []
+        for v in t.voices {
+            if !sum.is_empty() { sum.push(.Sign { text: "+" }) }
+            sum.push(.Name { text: v.name.clone() })
+        }
+        if sum.is_empty() { fail PulseError { line: t.sections[0].line, message: "there is no `voice` to play it" } }
+        t.mix.push(Line { line: 0, name: "out", is: sum })
+    }
+    t.known.silent = [v.name.clone() for v in t.voices if !t.sections.any({ s => s.plays.any({ x => x.voice == v.name }) })]
+    p.mix = made(t.mix, t.known, .Mix, t.mix[0].line)?
+    p.tune = number_of(t.tune ?? Line { line: 0, name: "tune", is: [.Number { x: 0.0 }] }, t.known)?
+    for s in t.sections { p.sections.push(p.section(t, s)?) }
+    p.arrange(t)?
+    for i in 0..p.voices.len() {
+        let is_played = p.sections.any({ s => s.notes.any({ n => n.voice == i }) })
+        let is_heard = p.mix.asks(.Signal { n: i, side: 0 }) || p.mix.asks(.Signal { n: i, side: 1 })
+        if is_played && !is_heard { p.doubts.push(PulseError { line: t.voices[i].line, message: "`${p.voices[i].name}` is played, but the mix does not have it" }) }
+        if !is_played && !t.voices[i].is_used { p.doubts.push(PulseError { line: t.voices[i].line, message: "nothing plays `${p.voices[i].name}`" }) }
+    }
+    p
+}
+/// The order of the sections.
+priv fn Pulse.arrange(mut p: Pulse, t: Text) fails { PulseError } {
+    p.form = [i for i in 0..t.sections.len()]
+    p.again = .Some(0)
+    if t.form is .Some((line, names)) {
+        p.form = []
+        for i in 0..names.len() {
+            let name = names[i].clone()
+            if name == "loop" {
+                p.again = .Some(p.form.len())
+                continue
+            }
+            if name == "end" {
+                if i + 1 != names.len() { fail PulseError { line, message: "`end` comes last" } }
+                p.again = .None
+                continue
+            }
+            p.form.push(t.sections.find_index({ s => s.name == name }) ?? fail PulseError { line, message: "there is no section `$name`" })
+        }
+        if p.form.is_empty() || p.again == .Some(p.form.len()) { fail PulseError { line, message: "there is no section to go on with" } }
+    }
+    for i in 0..t.sections.len() {
+        for ThenText { line, to: name, condition, is_cut } in t.sections[i].thens {
+            let to = t.sections.find_index({ s => s.name == name }) ?? fail PulseError { line, message: "there is no section `$name`" }
+            let when: Option<Program> = if condition.is_empty() { .None } else { .Some(number_of(Line { line, name: "out", is: condition.clone() }, t.known)?) }
+            p.sections[i].thens.push(Then { to, when, is_cut })
+        }
+        let is_reached = p.form.contains(i) || t.sections.any({ s => s.thens.any({ x => x.to == t.sections[i].name }) })
+        if !is_reached { p.doubts.push(PulseError { line: t.sections[i].line, message: "nothing leads to `${t.sections[i].name}`" }) }
+    }
+}
+
+/// All notes of a section, in order.
+priv fn Pulse.section(mut p: Pulse, t: Text, s: SectionText) -> Section fails { PulseError } {
+    let meter = s.meter ?? t.meter
+    let beats = s.bars * meter
+    let tempo = number_of(s.tempo ?? t.tempo ?? Line { line: 0, name: "tempo", is: [.Number { x: 120.0 }] }, t.known)?
+    let out = Section { name: s.name.clone(), line: s.line, beats, meter, tempo }
+    // Which chord there is from which beat on.
+    let (chords, whole): (Vec<(f64, u64)>, f64) = ([], 0.0)
+    if s.chords is .Some((line, text)) {
+        for w in words_in(text) {
+            if w == "|" { continue }
+            let parts = w.split(":")
+            let i = t.chords.find_index({ c => c.name == parts[0] }) ?? fail PulseError { line, message: "there is no chord `${parts[0]}`" }
+            chords.push((whole, i))
+            whole += if parts.len() == 1 { meter } else { beats_of(parts[1]) ?? fail PulseError { line, message: "`$w` should be NAME:BEATS" } }
+        }
+        if !(whole > 0.0) { fail PulseError { line, message: "there are no chords" } }
+        out.chords = [(x.0, t.chords[x.1].clone()) for x in chords]
+        out.round = whole
+    }
+    for play in s.plays { p.play(t, play, s.line, chords, whole, beats, meter, mut out.notes)? }
+    out.notes.sort_by({ (a: Note, b: Note) -> std.Ordering => if a.at < b.at { .Less } else if a.at > b.at { .Greater } else { .Equal } })
+    out
+}
+priv fn Pulse.play(mut p: Pulse, t: Text, play: Play, at_line: u64, chords: [(f64, u64)], whole: f64, beats: f64, meter: f64, mut out: Vec<Note>) fails { PulseError } {
+    let line = play.line
+    let voice = p.voices.find_index({ v => v.name == play.voice }) ?? fail PulseError { line, message: "there is no voice `${play.voice}`" }
+    let n = Note { at: 0.0, held: 0.0, voice, note: 60.0, vel: 0.7, line, chance: 1.0, late: 0.0, loose: 0.0, is_slur: false, only: .None, params: p.voices[voice].params }
+    let (step, hold, up, strum, swing, pedal, is_once): (f64, f64, f32, f32, f64, f64, bool) = (1.0, 0.95, 0.0, 0.0, 0.5, 0.0, false)
+    let (first, beats) = (0.0f64, beats)
+    let r = Reader { line }
+    let keys = t.voices[voice].usual.clone()
+    for k in play.keys { keys.push(k.clone()) }
+    for (key, value) in keys {
+        match key {
+            "step" => step = beats_of(value) ?? fail PulseError { line, message: "`step` should be a number of beats, such as 1/2" },
+            "hold" => hold = r.number(value, "`hold`")?.to_f64(),
+            "vel" => n.vel = r.number(value, "`vel`")?,
+            "up" => up = r.number(value, "`up`")?,
+            "strum" => strum = r.number(value, "`strum`")?,
+            "bars" => {
+                let ends = [beats_of(x) ?? 0.0 for x in value.split("..")]
+                let to = ends[ends.len() - 1] * meter
+                if ends.len() > 2 || ends[0] < 1.0 || to <= (ends[0] - 1.0) * meter || to > beats + 0.001 { fail PulseError { line, message: "`bars` should be from 1 to ${plain_number((beats / meter).to_f32())}, such as 1..2 or 1" } }
+                first = (ends[0] - 1.0) * meter
+                beats = to
+            }
+            "pedal" => pedal = beats_of(value) ?? fail PulseError { line, message: "`pedal` should be a number of beats" },
+            "loose" => n.loose = r.number(value, "`loose`")?,
+            "swing" => swing = r.number(value, "`swing`")?.to_f64(),
+            "once" => is_once = true,
+            "if" => {
+                p.conditions.push(number_of(Line { line, name: "out", is: r.tokens(value)? }, t.known)?)
+                n.only = .Some(p.conditions.len() - 1)
+            }
+            _ => {
+                let of = t.voices[voice].params.find_index({ x => x.0 == key }) ?? fail PulseError { line, message: "neither `play` nor the voice `${play.voice}` has a `$key`" }
+                n.params[of] = r.number(value, "`$key`")?
+            }
+        }
+    }
+    if !(step > 0.0) || !(swing > 0.0 && swing < 1.0) { fail PulseError { line, message: "`step` has to be more than 0, and `swing` from 0 to 1" } }
+    let pen = Pen { text: play.notes.clone(), step, meter, chords: t.chords.view_of() }
+    let (strokes, long) = pen.all() catch { Unclear { message } => fail PulseError { line, message } }
+    if strokes.is_empty() { return }
+    if long > beats - first + 0.001 { fail PulseError { line, message: "it takes ${plain_number(long.to_f32())} beats, but there are only ${plain_number((beats - first).to_f32())}" } }
+    let from = first
+    while from < beats - 0.001 {
+        for s in strokes {
+            let at = from + s.at
+            if at >= beats - 0.0001 { continue }
+            let notes: Vec<f32> = []
+            for (what, own) in s.what {
+                let more = up + s.up + own
+                if what is .Fixed(note) {
+                    notes.push(note + more)
+                    continue
+                }
+                if chords.is_empty() { fail PulseError { line, message: "`$$` needs `chords` in the section" } }
+                let (now, c) = (at - (at / whole).floor() * whole, chords[0].1)
+                for (begins, i) in chords { if begins <= now + 0.0001 { c = i } }
+                let (a, b): (i32, i32) = match what { .OfChord { from, to } => (from, to), _ => (1, t.chords[c].notes.len().to_i32()) }
+                for k in a..b + 1 { notes.push(t.chords[c].note(k) + more) }
+            }
+            let held = s.held ?? s.long * hold
+            // Up to a little before it is pressed again.
+            if pedal > 0.0 { held = held.max(((at / pedal + 0.0001).floor() + 1.0) * pedal - at - 0.1) }
+            let one = Note { at: swung(at, swing), held, vel: (s.vel ?? n.vel).clamp(0.0, 1.5), chance: s.chance, is_slur: s.is_slur, ..n }
+            let strum = s.strum ?? strum
+            for i in 0..notes.len() {
+                let order = if strum < 0.0 { notes.len() - 1 - i } else { i }
+                out.push(Note { note: notes[i], late: strum.abs() * order.to_f32(), ..one })
+            }
+        }
+        if is_once || long <= 0.0 { break }
+        from += long
+    }
+}
+/// Moves the middle of each beat to where `swing` is.
+priv fn swung(at: f64, swing: f64) -> f64 {
+    let (whole, part) = (at.floor(), at - at.floor())
+    whole + if part < 0.5 { part * 2.0 * swing } else { swing + (part - 0.5) * 2.0 * (1.0 - swing) }
+}

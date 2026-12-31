@@ -1,0 +1,19 @@
+/// The program: `pulse FILE` plays a `.pulse` in a window and shows what is in it, and `pulse` alone lists those that are here.
+namespace bve.studio
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, bve.platform.Native, std.Log.Null, std.tasks.PoolTasks } {
+        let first = std.sys.Env.arg(0) ?? ""
+        if bve.app.help_asked() is .Some(word) { return if word == "scripts" { bve.app.run_dev(Window.new(""), setup()) } else { help(word) } }
+        let went = match first {
+            "check" => try check(),
+            "render" => try render(),
+            "picture" => try picture(),
+            "play" | "watch" | "record" => return bve.app.run_dev(Window.new(""), setup()),
+            _ => return bve.app.run(Window.new(first), setup()),
+        }
+        if went is .Err(e) { std.sys.Stdio.eprintln(e.message) }
+        if went is .Ok(true) { 0 } else { 1 }
+    } }
+}
+fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? () }

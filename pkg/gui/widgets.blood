@@ -49,6 +49,19 @@ pub fn Gui.choice(mut g: Gui, a: Area, all: [str], now: u64) -> Option<u64> {
     out
 }
 
+/// A number between two others, to be pulled along. Answers what it is now, while it is held.
+pub fn Gui.slider(mut g: Gui, a: Area, id: str, now: f32, low: f32, high: f32, color: math.Vec4 = BLUE) -> Option<f32> {
+    let rail = a.within(6.0, 0.0)
+    let bar = Area { y: a.y + a.h * 0.5 - 2.0, h: 4.0, ..rail }
+    let x = rail.x + rail.w * ((now - low) / (high - low)).clamp(0.0, 1.0)
+    g.fill(bar, LIT, 2.0)
+    g.fill(Area { w: x - bar.x, ..bar }, color, 2.0)
+    let is_held = g.holds_on(id, a)
+    g.fill(Area { x: x - 6.0, y: a.y + a.h * 0.5 - 6.0, w: 12.0, h: 12.0 }, if is_held || g.is_over(a) { INK } else { FAINT }, 6.0)
+    if is_held || g.is_over(a) { g.cursor = .Hand }
+    if is_held { .Some(low + (high - low) * ((g.x - rail.x) / rail.w).clamp(0.0, 1.0)) } else { .None }
+}
+
 /// A switch. Answers whether it was clicked.
 pub fn Gui.switch(mut g: Gui, a: Area, is_on: bool) -> bool {
     let body = Area { x: a.x, y: a.y + (a.h - 16.0) * 0.5, w: 28.0, h: 16.0 }

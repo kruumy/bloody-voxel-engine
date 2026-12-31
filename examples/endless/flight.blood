@@ -151,7 +151,6 @@ impl bve.app.Game for Flight {
         g.looks = try { bve.render.read_looks(std.text.from_utf8_lossy(bytes))? } catch { x => return x.text() }
         for (_, name) in HOURS { if g.looks.lookup_str(name) is .None { return "there is no look `$name`" } }
         g.stuff = .Some(Stuff.new(mut e.terrain.palette))
-        g.sounds.prepare(mut e.sound)
         ""
     }
 
@@ -264,22 +263,12 @@ priv fn joint(on: math.Transform, at: [f32; 3], turn: f32) -> math.Transform {
     math.Transform.mul(on, math.Transform.from_scale_rotation_translation(math.Vec3.ONE, math.Quat.from_rotation_z(turn), math.Vec3.new(at[0], at[1], at[2])))
 }
 
-/// All that is to be heard, made at the start: wind, wings, and a low chord by night.
-priv struct Sounds { wings: Option<bve.sound.Sound> = .None, wind: Option<bve.sound.Voice> = .None, choir: Option<bve.sound.Voice> = .None }
-priv fn Sounds.prepare(mut s: Sounds, mut m: bve.sound.Mixer) {
-    if s.wings is .Some(_) { return }
-    s.wings = .Some(m.add(bve.sound.dull(bve.sound.make(0.3, |t: f32, n: f32| -> f32 { n * (t / 0.3 * std.f32.PI).sin().pow(2.0) }), 0.12)))
-    let wind = m.add(bve.sound.looped(bve.sound.dull(bve.sound.make(4.0, |t: f32, n: f32| -> f32 { n * (0.75 + 0.25 * bve.sound.sine(t, 0.5)) }), 0.05)))
-    s.wind = .Some(m.play(wind, bve.sound.How { gain: 0.0, is_loop: true }))
-    let choir = m.add(bve.sound.looped(bve.sound.make(8.0, |t: f32, _n: f32| -> f32 {
-        let all: f32 = 0.0
-        for (hz, slow) in [(55.0f32, 0.125f32), (82.5, 0.25), (110.25, 0.375), (130.75, 0.125), (164.875, 0.25)] { all += bve.sound.sine(t, hz) * (0.6 + 0.4 * bve.sound.sine(t, slow)) }
-        all * 0.12
-    })))
-    s.choir = .Some(m.play(choir, bve.sound.How { gain: 0.0, is_loop: true, bus: bve.sound.MUSIC }))
-}
-priv fn Sounds.flap(s: Sounds, mut m: bve.sound.Mixer, much: f32) { if s.wings is .Some(w) { let _ = m.play(w, bve.sound.How { gain: 0.35 + much * 0.4, rate: 0.8 + much * 0.4 }) } }
-priv fn Sounds.step(s: Sounds, mut m: bve.sound.Mixer, much: f32, night: f32) {
-    if s.wind is .Some(v) { m.change(v, bve.sound.How { gain: 0.2 + much * much * 0.9, rate: 0.7 + much * 0.7, is_loop: true }) }
-    if s.choir is .Some(v) { m.change(v, bve.sound.How { gain: 0.25 + bve.motion.smooth(night * 2.0 + 0.5) * 0.45, is_loop: true, bus: bve.sound.MUSIC }) }
+/// What is heard of it: see `data/flight.pulse`.
+priv struct Sounds { wind: Option<bve.sound.Voice> = .None, choir: Option<bve.sound.Voice> = .None }
+priv fn Sounds.flap(s: Sounds, mut m: bve.sound.Mixer, much: f32) { let _ = m.play_named("wings", bve.sound.How { gain: 0.35 + much * 0.4, rate: 0.8 + much * 0.4 }) }
+priv fn Sounds.step(mut s: Sounds, mut m: bve.sound.Mixer, much: f32, night: f32) {
+    let wind = bve.sound.How { gain: 0.2 + much * much * 0.9, rate: 0.7 + much * 0.7, is_loop: true }
+    let choir = bve.sound.How { gain: 0.25 + bve.motion.smooth(night * 2.0 + 0.5) * 0.45, is_loop: true, bus: bve.sound.MUSIC }
+    if s.wind is .Some(v) { m.change(v, wind) } else { s.wind = .Some(m.play_named("wind", wind)) }
+    if s.choir is .Some(v) { m.change(v, choir) } else { s.choir = .Some(m.play_named("choir", choir)) }
 }

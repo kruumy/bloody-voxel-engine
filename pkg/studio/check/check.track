@@ -1,0 +1,33 @@
+// What the window has to be able to do. It is played with a picture of 1280 by 720, from the root of the repository:
+//   pulse play pkg/studio/check/check.track out/pulse 1280x720
+0 !copy pkg/studio/check/walk.pulse out/pulse/walk.pulse
++0 !tell open out/pulse/walk.pulse
++0 !until section = walk 120
++0 !expect fault = -1
++0 !expect tempo > 99
++60 !shot walk
+
+// The song follows what it is told, at the next bar.
++0 !tell input 0 1
++0 !until section = run 400
++90 !expect tempo > 135
++0 !shot run
+
+// A line that is changed is in the file and is heard at once, and one that is wrong is told, while the song goes on.
++0 !tell line 3 tempo_200
++0 !until tempo > 199 120
++0 !expect reads = 2
++0 !expect section = run
++0 !tell line 3 tempo_200_+
++0 !until fault = 3 120
++0 !shot wrong
++0 !expect tempo > 199
++0 !tap ctrl+z
++0 !until fault = -1 120
+
+// Where a line is can be given to an agent.
++0 !tell choose 16
++1 !tap c
++2 !expect copied = out/pulse/walk.pulse:16__chords_Am_F
++0 !tap space
++2 !expect is_paused = 1

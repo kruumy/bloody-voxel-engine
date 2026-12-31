@@ -1,0 +1,132 @@
+/// Sound to look at: which notes there are, how loud it is and what it is made of.
+namespace bve.studio
+
+priv const HUES: [f32; 12] = [0.56, 0.08, 0.35, 0.95, 0.75, 0.14, 0.48, 0.02, 0.65, 0.25, 0.85, 0.42]
+/// The color of a voice.
+fn hue_of(voice: u64) -> math.Vec4 { bve.gui.seen(bve.gui.color_of(HUES[voice % 12], 0.6, 1.0)) }
+
+/// `pulse picture FILE OUT.png [WORD ...]`, also of a recording, to compare them.
+fn picture() -> bool needs { bve.app.System } fails { bve.app.Trouble } {
+    let (path, out) = (std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "")
+    if !out.ends_with(".png") { fail bve.app.Trouble { message: "`picture` needs a `.pulse` or a `.wav`, and a name for the `.png`" } }
+    let want = Request.of(words_from(3))?
+    let t = if path.ends_with(".wav") {
+        let bytes = try { std.sys.Fs.read(path)? } catch { _ => fail bve.app.Trouble { message: "$path cannot be read" } }
+        let w = bve.sound.read_wav(bytes) catch { bve.sound.NoWave { message } => fail bve.app.Trouble { message: "$path: $message" } }
+        let all = w.both_sides()
+        if want.seconds > 0.0 { all.truncate((want.seconds * bve.sound.RATE.to_f32()).to_u64() * 2) }
+        Take { samples: all }
+    } else { Take.of(pulse_at(path)?, want)? }
+    let spectrum = t.spectrum(COLUMNS, ROWS)
+    let meshes = bve.render.Store.new()
+    let all = bve.app.pictures(mut meshes, 1400, 900, 1) { _, mut s => {
+        let g = bve.gui.Gui.new()
+        g.resize(s.width, s.height)
+        t.draw(mut g, bve.gui.Area { w: g.width, h: g.height }, path, spectrum)
+        g.show(mut s.ui)
+    } } catch { bgpu.Error { message, .. } => fail bve.app.Trouble { message } }
+    bve.app.write(out, all[0].to_png())?
+    say("$out: ${bve.app.short(t.seconds())} s\n${t.level().row("all")}")
+    true
+}
+priv const COLUMNS: u64 = 640
+priv const ROWS: u64 = 96
+
+/// All of it: the notes above, what it is made of below, and between them how loud it is.
+fn Take.draw(t: Take, mut g: bve.gui.Gui, a: bve.gui.Area, name: str, spectrum: [f32]) {
+    g.fill(a, bve.gui.NIGHT)
+    let body = a.within(12.0, 8.0)
+    let head = body.cut_top(24.0, 6.0)
+    g.label(head.cut_left(g.wide(name, 14.0, .Bold) + 16.0), name, face: .Bold, size: 14.0)
+    for i in 0..t.voices.len() {
+        if !t.notes.any({ n => n.voice == i }) { continue }
+        g.fill(head.cut_left(12.0, 5.0).middle(10.0, 10.0), hue_of(i), 3.0)
+        g.label(head.cut_left(g.wide(t.voices[i], bve.gui.SMALL) + 2.0, 12.0), t.voices[i], size: bve.gui.SMALL, color: bve.gui.FAINT)
+    }
+    let long = t.seconds().max(0.001)
+    if !t.notes.is_empty() {
+        let roll = body.cut_top(body.h * 0.46, 20.0)
+        let bars = [Bar { at: n.at.to_f32() / long, long: n.held.to_f32() / long, note: n.note, voice: n.voice, vel: n.vel } for n in t.notes]
+        draw_roll(mut g, roll, bars)
+        for (at, name) in t.sections {
+            let x = roll.x + KEYS_WIDE + (roll.w - KEYS_WIDE) * at / long
+            g.line(x, roll.y, x, a.bottom() - 26.0, bve.gui.DIM)
+            g.write(x + 4.0, roll.bottom() + 3.0, name, bve.gui.INK, bve.gui.SMALL)
+        }
+    }
+    let times = body.cut_bottom(16.0)
+    let loud = body.cut_top(70.0, 8.0)
+    let (keys, _) = (loud.cut_left(KEYS_WIDE), body.cut_left(KEYS_WIDE))
+    g.write(keys.x, keys.y, "loud", bve.gui.DIM, bve.gui.SMALL)
+    g.fill(loud, bve.gui.SUNK)
+    let columns = COLUMNS
+    let (w, frames) = (loud.w / columns.to_f32(), t.samples.len() / 2)
+    for i in 0..columns {
+        let (sum, peak, from, to): (f32, f32, u64, u64) = (0.0, 0.0, i * frames / columns * 2, (i + 1) * frames / columns * 2)
+        for k in from..to {
+            sum += t.samples[k] * t.samples[k]
+            peak = peak.max(t.samples[k].abs())
+        }
+        let rms = (sum / (to - from).to_f32().max(1.0)).sqrt()
+        for (x, color) in [(peak, bve.gui.DIM), (rms, bve.gui.BLUE)] {
+            // From -60 decibels up.
+            let h = loud.h * ((decibels(x) + 60.0) / 60.0).clamp(0.0, 1.0)
+            g.fill(bve.gui.Area { x: loud.x + i.to_f32() * w, y: loud.bottom() - h, w: w + 0.2, h }, if x > 0.98 { bve.gui.RED } else { color })
+        }
+    }
+    let h = body.h / ROWS.to_f32()
+    for i in 0..columns { for r in 0..ROWS {
+        // Higher tones are quieter in all music: three decibels for each octave.
+        let much = ((spectrum[i * ROWS + r] + r.to_f32() / ROWS.to_f32() * 26.0 + 84.0) / 72.0).clamp(0.0, 1.0)
+        if much > 0.02 { g.fill(bve.gui.Area { x: body.x + i.to_f32() * w, y: body.bottom() - (r + 1).to_f32() * h, w: w + 0.3, h: h + 0.3 }, heat(much)) }
+    } }
+    for hz in [50.0f32, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0] {
+        let y = body.bottom() - body.h * (hz / 40.0).ln() / 5.9914645
+        g.write(a.x + 12.0, y - 6.0, if hz < 1000.0 { "${hz.to_i32()}" } else { "${(hz / 1000.0).to_i32()}k" }, bve.gui.DIM, bve.gui.SMALL)
+    }
+    let step: f32 = 1.0
+    while long / step > 24.0 { step *= if step == 2.0 || step == 20.0 { 2.5 } else { 2.0 } }
+    let at: f32 = 0.0
+    while at < long {
+        g.write(body.x + body.w * at / long, times.y + 3.0, "${bve.app.short(at)}s", bve.gui.DIM, bve.gui.SMALL)
+        at += step
+    }
+}
+/// From dark over blue and red to a light yellow.
+priv fn heat(x: f32) -> math.Vec4 { math.Vec4 { x: (x * 2.2 - 0.5).clamp(0.0, 1.0), y: (x * 2.4 - 1.2).clamp(0.0, 1.0), z: (0.9 - (x - 0.45).abs() * 1.9).clamp(0.0, 1.0).max(x * 3.0 - 2.3), w: (x * 4.0).min(1.0) } }
+
+/// How wide the names of the notes are.
+const KEYS_WIDE: f32 = 34.0
+/// A note to be drawn: where it begins and how long it is, as parts of the whole.
+@derive(Copy) struct Bar { at: f32, long: f32, note: f32, voice: u64, vel: f32, line: u64 = 0, is_lit: bool = false }
+/// Draws notes, higher ones higher up. Answers the line of the one that the mouse is over, or 0.
+fn draw_roll(mut g: bve.gui.Gui, a: bve.gui.Area, bars: [Bar]) -> u64 {
+    let (low, high): (f32, f32) = (127.0, 0.0)
+    for b in bars {
+        low = low.min(b.note)
+        high = high.max(b.note)
+    }
+    if high < low { return 0 }
+    low = (low - 2.0).floor()
+    high = (high + 2.0).ceil()
+    let (row, inner) = (a.h / (high - low + 1.0), bve.gui.Area { x: a.x + KEYS_WIDE, w: a.w - KEYS_WIDE, ..a })
+    g.fill(inner, bve.gui.SUNK)
+    let n = low
+    while n <= high {
+        if (n / 12.0).floor() * 12.0 == n {
+            let y = a.bottom() - (n - low) * row
+            g.line(inner.x, y, inner.right(), y, bve.gui.EDGE)
+            g.write(a.x, y - 11.0, bve.sound.name_of(n), bve.gui.DIM, bve.gui.SMALL)
+        }
+        n += 1.0
+    }
+    let under: u64 = 0
+    for b in bars {
+        let area = bve.gui.Area { x: inner.x + inner.w * b.at, y: a.bottom() - (b.note - low + 1.0) * row, w: (inner.w * b.long).max(1.5).min(inner.right() - inner.x - inner.w * b.at), h: row.max(2.0) }
+        let color = hue_of(b.voice)
+        g.fill(area, math.Vec4 { w: if b.is_lit { 1.0 } else { 0.35 + 0.5 * b.vel.min(1.0) }, ..color }, (row * 0.3).min(3.0))
+        if b.is_lit { g.rim(area, bve.gui.INK, 2.0) }
+        if g.is_over(area) { under = b.line }
+    }
+    under
+}

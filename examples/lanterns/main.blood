@@ -2,7 +2,7 @@
 namespace lanterns
 
 pub fn setup() -> bve.app.Setup {
-    bve.app.Setup { title: "Lanterns", actions: hands.actions(), files: ["data/looks.json", "data/cathedral.sculpt"], shader: .Some("data/ink.wgsl") }
+    bve.app.Setup { title: "Lanterns", actions: hands.actions(), files: ["data/looks.json", "data/cathedral.sculpt"], sounds: ["data/crypt.pulse"], shader: .Some("data/ink.wgsl") }
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
