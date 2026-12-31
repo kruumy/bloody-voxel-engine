@@ -45,7 +45,7 @@ examples/lanterns/run             # or `play examples/lanterns/check.track`, or 
   `Sway` has the parts of a model that `hang` in its `.sculpt` swing with all that it does. A `Swimmer` goes where it wants to and never
   leaves its liquid. A `Bow` is the way of what is thrown. An `Egg` is the body of somebody large, and tells who is hidden behind it.
 - `bve.sound`: plays songs and effects that are written as text and follow the game, or WAV files, also in stereo. It mixes them, on buses and
-  from places in the world, and keeps the beat of music.
+  from places in the world, and keeps the beat of music. `Loops` are those that go on for as long as something does, such as a slide.
 - `bve.ui`: menus for pads, keys and the mouse: pages, sliders, switches, and rows to bind buttons with. Also what somebody says, with
   answers to choose from, in a box that the game draws (`Talk`), or by the way in a bubble (`Remark`), what points to a place
   in the world (`Pointer`), and things in a row in the world to choose from (`Shelf`).
