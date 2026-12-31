@@ -246,7 +246,14 @@ test "an effect and a voice can read an effect that is above them, backwards too
     let song = Performance.new(move p)
     assert loudest(song.render(0.2)) > 0.5
     // It has to be there by then.
-    assert (try pulse("sound a 1 = read(b)\nsound b 1 = sine(200)")) is .Err(_)
+    // They can stand in any order, but not read each other.
+    assert pulse("sound a 1 = read(b)\nsound b 1 = sine(200)")?.sound("a")[0].loudest() > 0.5
+    assert (try pulse("sound a 1 = read(b)\nsound b 1 = read(a)")) is .Err(_)
+    // One that is written anew is what those of the other file read.
+    let shelf = Shelf {}
+    let _ = shelf.take("a.pulse", std.bytes.of_str("def back(x) = read(low, x)\nsound low 0.5 = sine(200)\nsound two 0.5 = back(t)"))?
+    let q = pulse("use a.pulse\nsound hit 0.5 = sine(300) * 0.1\nsound low 0.5 = read(hit)\nsound out 0.5 = read(two)", shelf)?
+    assert q.sound("out")[0].loudest() < 0.1 && q.sound("out")[0].loudest() > 0.05
 }
 
 test "what a sound cannot be is told" {

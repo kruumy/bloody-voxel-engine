@@ -64,8 +64,9 @@ struct Text {
 
 /// An instrument, ready to be played.
 struct Instrument { name: str, program: Program, most: u64, slide: f32, params: [f32; 8] }
-/// An effect. It `follows` the game if it uses an input, and is then worked out while it is heard.
-struct Effect { name: str, program: Program, long: f32, is_loop: bool, follows: bool, ways: Ways = Ways {} }
+/// An effect. It `follows` the game if it uses an input, and is then worked out while it is heard. All takes of it are `ready` if something
+/// else needed them already.
+struct Effect { name: str, program: Program, long: f32, is_loop: bool, follows: bool, ways: Ways = Ways {}, ready: Vec<Wave> = [] }
 /// How an effect is to be played, whoever plays it.
 struct Ways {
     /// How many of it there are, each a little another one.
@@ -534,6 +535,34 @@ priv fn read_in(is: [Token], mut out: Vec<str>) {
     for i in 2..is.len() { if is[i - 2] is .Name(word) && word == "read" && is[i] is .Name(what) { out.push(what.clone()) } }
 }
 
+/// The same of some lines, and of the formulas that they use.
+priv fn Text.read_by(t: Text, is: [Token], mut seen: Set<str>, mut out: Vec<str>) {
+    read_in(is, mut out)
+    for x in is {
+        let .Name(name) = x else { continue }
+        let i = t.known.formulas.find_index({ f => f.name == name }) ?? continue
+        if seen.insert(name.clone()) { t.read_by(t.known.formulas[i].is, mut seen, mut out) }
+    }
+}
+/// The numbers of its sounds, each after those that it reads, and otherwise as they are written.
+priv fn Text.in_order(t: Text) -> Vec<u64> {
+    let reads: Vec<Vec<str>> = []
+    for s in t.sounds {
+        let (out, seen): (Vec<str>, Set<str>) = ([], Set.new())
+        for l in s.lines { t.read_by(l.is, mut seen, mut out) }
+        reads.push(move out)
+    }
+    let (left, out): (Vec<u64>, Vec<u64>) = ([i for i in 0..t.sounds.len()], [])
+    while !left.is_empty() {
+        // Of those that read each other in a circle the first one finds nothing to read, and says so.
+        let waits = [t.sounds[i].name.clone() for i in left]
+        let k = left.find_index({ i => !waits.any({ x => x != t.sounds[i].name && reads[i].contains(x) }) }) ?? 0
+        out.push(left[k])
+        let _ = try left.remove(k)
+    }
+    out
+}
+
 /// Makes a [[Pulse]] of a text. `shelf` has the files that it can use.
 pub fn pulse(text: str, shelf: Shelf = Shelf {}) -> Pulse fails { PulseError } {
     let r = Reader {}
@@ -545,10 +574,11 @@ pub fn pulse(text: str, shelf: Shelf = Shelf {}) -> Pulse fails { PulseError } {
     let Reader { out: t, .. } = move r
     let p = Pulse { manners: t.manners }
     t.known.signals = [v.name.clone() for v in t.voices]
-    // Effects come first, as whatever is after them can `read` them.
+    // Effects come first, as all others can `read` them.
     let is_read = t.read()
     let usual = [i.usual for i in t.inputs]
-    for s in t.sounds {
+    for i in t.in_order() {
+        let s = t.sounds[i].clone()
         // Those of another file are there by that.
         if s.is_used && !is_read.contains(s.name) { continue }
         let program = made(s.lines, t.known, .Number, s.line) catch { PulseError { line, message } => fail PulseError { line: if s.is_used { 0 } else { line }, message: if s.is_used { "in the sound `${s.name}` of another file: $message" } else { message } } }
@@ -557,7 +587,8 @@ pub fn pulse(text: str, shelf: Shelf = Shelf {}) -> Pulse fails { PulseError } {
         let e = Effect { name: s.name.clone(), program, long: s.long, is_loop: s.is_loop, follows, ways: s.ways.clone() }
         if is_read.contains(s.name) {
             let all = e.whole(usual, [])
-            t.known.samples.push((s.name.clone(), all.remove(0) ?? continue))
+            t.known.samples.push((s.name.clone(), all.get_cloned(0) ?? continue))
+            if !follows { e.ready = move all }
         }
         if !s.is_used { p.effects.push(move e) }
     }
