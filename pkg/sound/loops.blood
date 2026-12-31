@@ -1,0 +1,45 @@
+/// Sounds that go on for as long as something does, such as wind, a slide or a stream.
+///
+/// Each begins once it is to be heard, gets louder and quieter softly, and is gone once it is quiet: what nobody hears costs nothing.
+///
+/// ```text
+/// g.loops.play(mut e.sound, "slide", How { gain: if is_sliding { 1.0 } else { 0.0 }, rate: 0.7 + pace * 0.02 }, dt)    // Each step.
+/// g.loops.hush(mut e.sound)                                                                                          // While a menu is open.
+/// ```
+namespace bve.sound
+
+/// How fast they get louder and quieter, as in `bve.motion.ease`. They end more softly than they begin, and so go on over a small gap.
+priv const UP: f32 = 12.0
+priv const DOWN: f32 = 6.0
+/// What is quieter than this is not heard.
+priv const FAINT: f32 = 0.001
+
+struct Going { name: str, which: u64, voice: Voice, gain: f32 }
+pub struct Loops { all: Vec<Going> = [] }
+
+/// Tells how a sound is to go on, by its name: to be told as long as it may be heard, also that its `gain` is 0. `dt` is how long ago that was.
+/// Of those with one name, `which` tells one from another, such as the wind at each ear.
+pub fn Loops.play(mut l: Loops, mut m: Mixer, name: str, how: How, dt: f32, which: u64 = 0) {
+    let i = l.find(name, which) ?? l.all.len()
+    if i == l.all.len() {
+        if how.gain < FAINT { return }
+        l.all.push(Going { name: name.clone(), which, voice: m.play_named(name, How { gain: 0.0, is_loop: true, ..how }), gain: 0.0 })
+    }
+    let (voice, was) = (l.all[i].voice, l.all[i].gain)
+    let gain = how.gain + (was - how.gain) * (-dt * if how.gain < was { DOWN } else { UP }).exp()
+    if gain < FAINT && how.gain < FAINT {
+        m.stop(voice)
+        let _ = try l.all.remove(i)
+        return
+    }
+    l.all[i].gain = gain
+    m.change(voice, How { gain, is_loop: true, ..how })
+}
+priv fn Loops.find(l: Loops, name: str, which: u64) -> Option<u64> { l.all.find_index({ x => x.name == name && x.which == which }) }
+/// Ends all of them at once, but without a click. Those that are played again begin anew.
+pub fn Loops.hush(mut l: Loops, mut m: Mixer) {
+    for x in l.all { m.stop(x.voice) }
+    l.all.clear()
+}
+/// How loud one of them is by now.
+pub fn Loops.gain(l: Loops, name: str, which: u64 = 0) -> f32 { if l.find(name, which) is .Some(i) { l.all[i].gain } else { 0.0 } }

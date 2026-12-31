@@ -1,0 +1,32 @@
+namespace bve.sound
+
+test "a loop is there for as long as it is heard, and comes and goes softly" {
+    let (l, m) = (Loops {}, Mixer.new())
+    assert m.take("a.pulse", std.bytes.of_str("sound hum 1 loop = sine(200) * 0.5\nsound hiss 1 loop = noise * 0.5")) == ""
+    let last: f32 = 0.0
+    for (gain, steps) in [(0.0f32, 30u64), (1.0, 60), (0.0, 12), (1.0, 60), (0.0, 180)] {
+        for _ in 0..steps {
+            l.play(mut m, "hum", How { gain }, 1.0 / 60.0)
+            // As the whole of it is a sine, no step of it is a click.
+            let out = m.mix(800)
+            for i in 0..800u64 {
+                assert (out[i * 2] - last).abs() < 0.02
+                last = out[i * 2]
+            }
+        }
+        // A short gap does not end it.
+        assert (l.gain("hum") > 0.0) == (gain > 0.0 || steps == 12) && m.voices() == l.all.len()
+    }
+}
+
+test "loops of one name are told apart, and all are hushed at once" {
+    let (l, m) = (Loops {}, Mixer.new())
+    assert m.take("a.pulse", std.bytes.of_str("sound hum 1 loop = sine(200) * 0.5")) == ""
+    for _ in 0..60u64 { for i in 0..2u64 { l.play(mut m, "hum", How { gain: 0.5 + i.to_f32() * 0.5 }, 1.0 / 60.0, i) } }
+    assert m.voices() == 2 && (l.gain("hum") - 0.5).abs() < 0.01 && l.gain("hum", 1) > 0.99
+    l.hush(mut m)
+    let _ = m.mix(9600)
+    assert m.voices() == 0 && l.gain("hum", 1) == 0.0
+    l.play(mut m, "hum", How {}, 1.0 / 60.0)
+    assert m.voices() == 1
+}
