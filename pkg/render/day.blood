@@ -20,6 +20,17 @@ namespace bve.render
 priv fn part_of_one(x: f64) -> f32 { (x - x.floor()).to_f32() }
 /// The hour that it is after so many days.
 pub fn Almanac.hour_of(a: Almanac, days: f64) -> f32 { part_of_one(days) * a.hours }
+/// How much of a day so many hours are.
+pub fn Almanac.days_of(a: Almanac, hours: f32) -> f64 { (hours / a.hours).to_f64() }
+/// When it is one of these hours next, in days, and no sooner than `least` hours after `days`.
+pub fn Almanac.next(a: Almanac, days: f64, hours: [f32], least: f32 = 0.0) -> f64 {
+    let (from, first) = (days + a.days_of(least), std.f64.INFINITY)
+    for h in hours {
+        let at = from.floor() + a.days_of(h)
+        first = first.min(if at < from { at + 1.0 } else { at })
+    }
+    first
+}
 /// The way to the sun after so many days, which can be a part of one.
 pub fn Almanac.sun_at(a: Almanac, days: f64) -> math.Vec3 { a.on_circle(part_of_one(days), a.summer) }
 pub fn Almanac.moon_at(a: Almanac, days: f64) -> math.Vec3 { a.on_circle(part_of_one(days - a.moon_after.to_f64()), a.moon_summer) }

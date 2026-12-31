@@ -39,6 +39,41 @@ pub fn vantage(t: bve.terrain.Terrain, at: math.Vec3, whom: math.Vec3, far: f32)
     out
 }
 
+/// The lowest place straight above `at` that has nothing over it: on its roof, or on the hill that it is under.
+priv fn open_above(t: bve.terrain.Terrain, at: math.Vec3) -> math.Vec3 {
+    let top = at
+    while top.y < at.y + 160.0 && t.cast(top, math.Vec3.Y, 120.0) is .Some(h) { top.y += h.far + 1.0 }
+    top
+}
+
+/// How the sky over a place is seen best, with the place below it: from the open, no farther away than `far`, and rather looking along
+/// `toward`, such as to where the sun is at noon. What is deep in the ground is seen as the ground above it. Answers also where the open
+/// begins above the place.
+pub fn under_sky(t: bve.terrain.Terrain, at: math.Vec3, toward: math.Vec3, far: f32 = 17.0) -> (bve.render.Camera, math.Vec3) {
+    let top = open_above(t, at)
+    let (wish, best, out) = (flat(toward).normalize_or_zero(), -1.0f32, bve.render.Camera.looking_at(top.add(math.Vec3.new(0.0, 6.0, far)), top))
+    for whom in [at, top] {
+        for i in 0..24u64 { for up in [0.16f32, 0.3, 0.5] { for part in [1.0f32, 0.7] {
+            let yaw = i.to_f32() / 24.0 * std.f32.TAU
+            let eye = whom.sub(way_of(yaw).scale(far * part)).add(math.Vec3.new(0.0, far * part * up, 0.0))
+            if t.voxel_at(eye) != bve.voxel.AIR || t.cast(eye, math.Vec3.Y, 60.0) is .Some(_) { continue }
+            // Its walls may hide it, but nothing else.
+            if t.between(eye, whom) is .Some(h) && eye.distance(whom) - h.far > 6.0 { continue }
+            let sky: f32 = 0.0
+            for side in [-0.6f32, -0.3, 0.0, 0.3, 0.6] { for pitch in [0.12f32, 0.3, 0.55] { if t.cast(eye, look_of(yaw + side, pitch), 90.0) is .None { sky += 1.0 / 15.0 } } }
+            if sky < 0.6 { continue }
+            let much = sky + way_of(yaw).dot(wish) * 0.3 + part * 0.1 - up * 0.2
+            if much > best {
+                best = much
+                // The place is in the lowest quarter.
+                out = bve.render.Camera { eye, way: look_of(yaw, 0.3 - up.atan()), angle: 1.05 }
+            }
+        } } }
+        if best >= 0.0 { break }
+    }
+    (out, top)
+}
+
 /// The lowest bow from one place to another that goes through nothing, or through as little as it can, and how often it does.
 priv fn bow(t: bve.terrain.Terrain, from: math.Vec3, to: math.Vec3) -> (Path, u64) {
     let (way, least): (Path, u64) = (Path { points: [from, to] }, std.u64.MAX)
@@ -46,10 +81,7 @@ priv fn bow(t: bve.terrain.Terrain, from: math.Vec3, to: math.Vec3) -> (Path, u6
         let up = math.Vec3.new(0.0, from.distance(to) * 0.09 * i.to_f32(), 0.0)
         let one = Path.through([from, from.lerp(to, 0.3).add(up), from.lerp(to, 0.7).add(up), to], 14)
         let hits: u64 = 0
-        for k in 1..one.points.len() {
-            let (a, by) = (one.points[k - 1], one.points[k].sub(one.points[k - 1]))
-            if t.cast(a, by.normalize_or_zero(), by.length()) is .Some(_) { hits += 1 }
-        }
+        for k in 1..one.points.len() { if t.between(one.points[k - 1], one.points[k]) is .Some(_) { hits += 1 } }
         if hits < least {
             least = hits
             way = move one

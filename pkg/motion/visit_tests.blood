@@ -26,7 +26,19 @@ test "a visit flies over what is in the way, and ends where the place can be see
             was = c
             time += 0.01
         }
-        let far = at.sub(was.eye)
-        assert t.cast(was.eye, far.normalize_or_zero(), far.length()) is .None && far.length() > 1.5
+        assert t.between(was.eye, at) is .None && was.eye.distance(at) > 1.5
+    }
+}
+
+test "the sky over a place is seen from the open, with the place below it, and over what is buried from above that" {
+    let t = country()
+    for x in -20i32..21 { for z in -60i32..5 { for y in -30i32..0 { if y != -5 { t.set(x, y, z, 1) } } } }
+    for (at, low) in [(math.Vec3.new(0.5, 1.5, -5.5), 1.0f32), (math.Vec3.new(0.5, 2.5, -39.5), 1.0), (math.Vec3.new(0.5, -5.0, -5.5), 1.0)] {
+        for toward in [math.Vec3.Z, math.Vec3.X] {
+            let (c, top) = under_sky(t, at, toward)
+            assert top.y >= at.y && t.cast(top, math.Vec3.Y, 60.0) is .None
+            assert c.eye.y > low && t.cast(c.eye, math.Vec3.Y, 60.0) is .None && t.cast(c.eye, look_of(yaw_of(c.way), 0.55), 90.0) is .None
+            assert c.sees(math.Vec3.new(at.x, at.y.max(1.0), at.z), 1.78)
+        }
     }
 }

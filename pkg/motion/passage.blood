@@ -24,7 +24,10 @@ namespace bve.motion
 priv const LEANS: f32 = 0.34
 priv const LEAVES: f32 = 0.16
 
-pub fn Passage.begin(mut p: Passage) { p.time = 0.0 }
+/// Gets dark, from where as much is covered as now: it can turn back on its way to light.
+pub fn Passage.begin(mut p: Passage) { p.time = p.shuts * p.cover().cbrt() * p.cover().cbrt() }
+/// Only gets light, from where so much is covered. With its own [[Passage.cover]] it turns back on its way to the dark, and nothing changes behind it.
+pub fn Passage.open(mut p: Passage, much: f32) { p.time = p.shuts + p.dark + p.opens * (1.0 - much.cbrt()) }
 /// It is over at once.
 pub fn Passage.end(mut p: Passage) { p.time = Passage {}.time }
 pub fn Passage.is_on(p: Passage) -> bool { p.time < p.shuts + p.dark + p.opens }
@@ -47,10 +50,7 @@ pub fn Passage.drawn(p: Passage, between: f32, dt: f32) -> Passage { p.at((p.tim
 
 /// How much of the picture is covered, from 0 to 1 and back. It falls shut, and is thrown open.
 pub fn Passage.cover(p: Passage) -> f32 {
-    if p.time < p.shuts {
-        let u = p.time / p.shuts
-        return u * u * (1.6 - 0.6 * u)
-    }
+    if p.time < p.shuts { return p.time / p.shuts * (p.time / p.shuts).sqrt() }
     let left = 1.0 - ((p.time - p.shuts - p.dark) / p.opens).clamp(0.0, 1.0)
     left * left * left
 }
@@ -95,4 +95,16 @@ test "a passage is dark when the picture changes, and lets the world go on befor
     assert l.vignette == 1.0 && l.exposure < usual.exposure && l.saturation < usual.saturation
     p.end()
     assert !p.is_on() && !p.holds()
+}
+
+test "a passage turns back from wherever it is, and nobody sees it jump" {
+    let p = Passage {}
+    for i in 0..23u64 {
+        let q = p.at(i.to_f32() * 0.05)
+        let (much, shuts, opens) = (q.cover(), q, q)
+        shuts.begin()
+        opens.open(much)
+        assert (shuts.cover() - much).abs() < 0.001 && !shuts.is_turned() && (opens.cover() - much).abs() < 0.001
+        while opens.is_on() { assert !opens.step(0.01) }
+    }
 }

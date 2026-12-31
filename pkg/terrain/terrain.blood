@@ -151,6 +151,8 @@ pub fn Terrain.set(mut t: Terrain, x: i32, y: i32, z: i32, voxel: u16) {
 pub fn Terrain.color(t: Terrain, voxel: u16) -> math.Vec3 { bve.render.hex(t.palette.material(voxel).color) }
 /// See [[bve.voxel.Grid.cast]].
 pub fn Terrain.cast(t: Terrain, from: math.Vec3, way: math.Vec3, reach: f32) -> Option<bve.voxel.Hit> { t.grid.cast(t.palette, from, way, reach) }
+/// What is first in the way from one place to another, if anything is.
+pub fn Terrain.between(t: Terrain, from: math.Vec3, to: math.Vec3) -> Option<bve.voxel.Hit> { t.cast(from, to.sub(from).normalize_or_zero(), from.distance(to)) }
 /// See [[bve.voxel.Grid.ground]].
 pub fn Terrain.ground(t: Terrain, feet: math.Vec3, up: f32, down: f32) -> Option<bve.voxel.Ground> { t.grid.ground(t.palette, feet, up, down) }
 /// Where somebody would land who falls from here: on the ground, on a liquid that rests on it, or in mist, which can hang over nothing.

@@ -12,6 +12,12 @@ test "the sun rises, is highest at noon and sets, and the moon is there when it 
     }
 }
 
+test "the next of some hours is today or tomorrow, and not too soon" {
+    let a = Almanac {}
+    assert a.next(2.5, [6.0, 18.0]) == 2.75 && a.next(2.8, [6.0, 18.0]) == 3.25 && a.next(2.0, [6.0]) == 2.25
+    assert a.next(2.7, [6.0, 18.0], 2.0) == 3.25 && a.next(2.99, [0.0], 1.0) == 4.0
+}
+
 test "a game can have another sky" {
     // As long a day as a night, or a short one in winter.
     let (even, winter) = (Almanac { summer: 0.0 }, Almanac { summer: -0.35 })
@@ -21,7 +27,7 @@ test "a game can have another sky" {
     for i in 0..8u64 { assert (pole.sun_at(i.to_f64() / 8.0).y - 0.19867).abs() < 0.001 }
     // Ten hours, and a moon beside the sun that is always full.
     let small = Almanac { hours: 10.0, moon_after: 0.0, month: 1.0 }
-    assert small.hour_of(3.5) == 5.0 && small.moon_at(0.4) == small.sun_at(0.4) && small.over(Look {}, 5.5).moon_phase == 0.0
+    assert small.hour_of(3.5) == 5.0 && small.days_of(5.0) == 0.5 && small.moon_at(0.4) == small.sun_at(0.4) && small.over(Look {}, 5.5).moon_phase == 0.0
     assert small.look_at([(2.0f32, Look { air: 1.0 }), (8.0f32, Look { air: 3.0 })], 0.0).air == 2.0
     assert small.look_at([], 0.5).sun == small.sun_at(0.5)
 }

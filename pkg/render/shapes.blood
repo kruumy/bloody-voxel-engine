@@ -52,6 +52,8 @@ pub fn Scene.puff(mut s: Scene, at: math.Vec3, half: math.Vec3, color: math.Vec3
 
 /// `0xRRGGBB` as a tint.
 pub fn hex(c: u32) -> math.Vec3 { math.Vec3.new(((c >> 16) & 255).to_f32() / 255.0, ((c >> 8) & 255).to_f32() / 255.0, (c & 255).to_f32() / 255.0) }
+/// The same for a color of a mark, or `usual` if it has none.
+pub fn dyed(m: bve.voxel.Mark, key: str, usual: math.Vec3) -> math.Vec3 { if m.color(key) is .Some(c) { hex(c) } else { usual } }
 
 test "every store begins with the cube" {
     let s = Store.new()

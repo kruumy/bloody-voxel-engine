@@ -46,8 +46,22 @@ pub fn part_of(t: f32, from: f32, to: f32) -> f32 { smooth((t - from) / (to - fr
 /// How much there is of a wave so far beyond its top, or behind it if that is less than 0: 1 at the top, and 0 from `ahead` and
 /// `behind` on.
 pub fn crest(off: f32, ahead: f32, behind: f32) -> f32 { smooth(if off > 0.0 { 1.0 - off / ahead } else { 1.0 + off / behind }) }
+/// Whether it got to a moment just now, in a step of `dt` that ends at `time`.
+pub fn comes_to(time: f32, moment: f32, dt: f32) -> bool { time >= moment && time - dt < moment }
+/// Whether one of so many beats a second was just now.
+pub fn beats(time: f32, rate: f32, dt: f32) -> bool { (time * rate).floor() != ((time - dt) * rate).floor() }
 /// From 1 to 0 and a little too far, as whatever comes in on a spring.
 pub fn settling(time: f32) -> f32 { (-time.max(0.0) * 5.0).exp() * (time.max(0.0) * 13.0).cos() }
+
+test "a moment comes once, and a beat as often as it should" {
+    let (moments, all) = (0u64, 0u64)
+    for i in 1..257u64 {
+        let time = i.to_f32() / 64.0
+        if comes_to(time, 1.5, 1.0 / 64.0) { moments += 1 }
+        if beats(time, 2.0, 1.0 / 64.0) { all += 1 }
+    }
+    assert moments == 1 && all == 8
+}
 
 test "a heading and its way belong together" {
     for yaw in [-2.0f32, 0.0, 0.7, 3.0] { assert (yaw_of(way_of(yaw)) - yaw).abs() < 0.0001 }

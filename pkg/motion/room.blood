@@ -26,10 +26,9 @@ pub fn Room.of(m: bve.voxel.Mark) -> Room {
     Room {
         wide: m.number("wide", r.wide), high: m.number("high", r.high), angle: m.number("angle", r.angle),
         doorstep: m.number("doorstep", r.doorstep), hop: m.number("hop", r.hop), heed: m.number("heed", r.heed),
-        cloth: bve.render.Cloth { color: dyed(m, "cloth", r.cloth.color), other: dyed(m, "cloth2", r.cloth.other), hem: dyed(m, "hem", r.cloth.hem), ..r.cloth }, ..r
+        cloth: bve.render.Cloth { color: bve.render.dyed(m, "cloth", r.cloth.color), other: bve.render.dyed(m, "cloth2", r.cloth.other), hem: bve.render.dyed(m, "hem", r.cloth.hem), ..r.cloth }, ..r
     }
 }
-priv fn dyed(m: bve.voxel.Mark, key: str, usual: math.Vec3) -> math.Vec3 { if m.color(key) is .Some(c) { bve.render.hex(c) } else { usual } }
 /// All that the marks of a sculpture tell of.
 pub fn Room.all(marks: [bve.voxel.Mark]) -> Vec<Room> { [Room.of(m) for m in marks if m.name == "room"] }
 
