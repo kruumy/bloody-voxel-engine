@@ -356,6 +356,11 @@ pub fn Mixer.is_playing(m: Mixer, v: Voice) -> bool {
     for p in m.playing { if p.voice == v { return true } }
     false
 }
+/// How loud a voice was last asked to be, or 0 if it is not heard any more.
+pub fn Mixer.gain_of(m: Mixer, v: Voice) -> f32 {
+    for p in m.playing { if p.voice == v { return p.how.gain } }
+    0.0
+}
 pub fn Mixer.voices(m: Mixer) -> u64 { m.playing.len() }
 
 /// The next `frames` of what is heard: left, right, left, right.
