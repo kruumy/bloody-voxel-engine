@@ -67,11 +67,14 @@ pub fn Ripple.draw(r: Ripple, mut s: bve.render.Scene, t: bve.terrain.Terrain) {
     }
 }
 
-@derive(Copy) priv struct Trace { at: math.Vec3, half: f32, color: math.Vec3, left: f32, life: f32 }
+/// A piece of a line: `from` is where that was before.
+@derive(Copy) priv struct Trace { from: math.Vec3, at: math.Vec3, half: f32, paint: bve.render.Paint, left: f32, life: f32, line: u64 }
 
 @derive(bve.inspect.Inspect) pub struct Bits {
     pub all: Vec<Bit> = []
     pub ripples: Vec<Ripple> = []
+    /// Whoever draws the paths asks [[Bits.shiver_at]] how they are.
+    pub shivers: Vec<Shiver> = []
     /// No more than so many at once.
     pub most: u64 = 1400
     priv traces: Vec<Trace> = []
@@ -114,6 +117,28 @@ pub fn Bits.star(mut b: Bits, at: math.Vec3, count: u64, wild: f32, color: math.
     }
 }
 
+/// Lines away from something on all sides of its way, which come along with it: a star around it for whoever looks after it.
+pub fn Bits.burst(mut b: Bits, at: math.Vec3, along: math.Vec3, count: u64, wild: f32, color: math.Vec3 = math.Vec3.ONE) {
+    let right = right_of(way_of(yaw_of(along)))
+    for i in 0..count {
+        let a = (i.to_f32() + b.dice() * 0.3) / count.to_f32() * std.f32.TAU
+        let way = right.scale(a.cos()).add(math.Vec3.Y.scale(a.sin()))
+        b.push(Bit { at: at.add(way.scale(0.5)), speed: along.scale(0.95).add(way.scale(wild * (1.0 + 0.3 * b.dice()))), color, size: 0.16, left: 0.26, life: 0.26, weight: 0.0, glow: 1.4, long: 0.07 })
+    }
+}
+
+/// How far up from its place a path of this number is so far along it, and how it looks there, for all the shivers on it.
+pub fn Bits.shiver_at(b: Bits, path: u64, along: f32) -> (f32, bve.render.Paint) {
+    let (up, paint) = (0.0f32, bve.render.Paint {})
+    for x in b.shivers { if x.path == path {
+        let much = x.much(along)
+        up += much * x.high
+        paint.glow += much * x.glow
+        paint.tint = paint.tint.lerp(x.tint, much)
+    } }
+    (up, paint)
+}
+
 /// Dust that is blown away from a place along the ground, with a ripple.
 pub fn Bits.gust(mut b: Bits, at: math.Vec3, count: u64, most: f32, color: math.Vec3) {
     b.ripples.push(Ripple { at, most, pace: most * 2.0 })
@@ -126,17 +151,23 @@ pub fn Bits.gust(mut b: Bits, at: math.Vec3, count: u64, most: f32, color: math.
 /// Steam from a place.
 pub fn Bits.steam(mut b: Bits, at: math.Vec3, count: u64, wild: f32, color: math.Vec3 = math.Vec3.ONE) { b.spray(count, at, math.Vec3.new(0.0, 2.5, 0.0), wild, Bit { color, size: 0.34, left: 0.8, weight: -0.08, drag: 4.0 }) }
 
-/// Draws a line behind something, through all the places it is told of. `half` is half of how wide it is, and `life` how long it stays.
-pub fn Bits.trace(mut b: Bits, at: math.Vec3, half: f32, life: f32, color: math.Vec3) {
-    // Every other step is enough.
-    if b.traces.len() > 0 && b.traces[b.traces.len() - 1].left > life - b.dt * 1.5 { return }
-    b.traces.push(Trace { at, half, color, left: life, life })
+/// Draws a line behind something, through all the places it is told of. `half` is half of how wide it is, and `life` how long it stays. There can be
+/// several at once, such as one behind each end of a stick, which `line` tells apart.
+pub fn Bits.trace(mut b: Bits, at: math.Vec3, half: f32, life: f32, color: math.Vec3, glow: f32 = 0.0, line: u64 = 0) {
+    let from = at
+    for x in b.traces {
+        // What was let go of and taken up again is not one line.
+        if x.line == line { from = if x.at.distance_sq(at) > 9.0 { at } else { x.at } }
+    }
+    b.traces.push(Trace { from, at, half, paint: bve.render.Paint { tint: color.extend(1.0), glow }, left: life, life, line })
 }
 
 pub fn Bits.step(mut b: Bits, t: bve.terrain.Terrain, dt: f32) {
     b.dt = dt
     for r in mut b.ripples { r.step(dt) }
     b.ripples = b.ripples.filter { r => !r.is_over() }
+    for x in mut b.shivers { x.step(dt) }
+    b.shivers = b.shivers.filter { x => !x.is_over() }
     for x in mut b.traces { x.left -= dt }
     b.traces = b.traces.filter { x => x.left > 0.0 }
     for x in mut b.all {
@@ -178,12 +209,7 @@ priv fn is_filled(t: bve.terrain.Terrain, at: math.Vec3) -> bool { t.palette.is_
 
 pub fn Bits.draw(b: Bits, mut s: bve.render.Scene, t: bve.terrain.Terrain, between: f32) {
     for r in b.ripples { r.draw(mut s, t) }
-    for i in 1..b.traces.len() {
-        let (from, to) = (b.traces[i - 1], b.traces[i])
-        // What was let go of and taken up again is not one line.
-        if from.at.distance_sq(to.at) > 9.0 { continue }
-        s.line(from.at, to.at, to.half * to.left / to.life, bve.render.Paint { tint: to.color.extend(1.0) })
-    }
+    for x in b.traces { s.line(x.from, x.at, x.half * x.left / x.life, x.paint) }
     for x in b.all {
         let u = x.left / x.life
         let at = x.at.sub(x.speed.scale((1.0 - between) * b.dt))
@@ -233,5 +259,31 @@ test "what falls turns without a jump, and lies flat on the ground" {
     for x in b.all {
         assert (x.at.y - x.half()).abs() < 0.01
         assert (x.angle - x.flat()).abs() < 0.03
+    }
+}
+
+test "two lines at once stay apart, and one that was let go of begins anew" {
+    let (t, b) = (bve.terrain.Terrain.new(), Bits {})
+    for i in 0..4u64 {
+        for line in 0..2u64 { b.trace(math.Vec3.new(i.to_f32() * 0.5, line.to_f32(), 0.0), 0.02, 1.0, math.Vec3.ONE, 0.0, line) }
+        for _ in 0..2 { b.step(t, 0.01) }
+    }
+    assert b.traces.len() == 8 && b.traces.all { x => x.from.y == x.at.y && x.at.x - x.from.x <= 0.5 }
+    b.trace(math.Vec3.new(9.0, 0.0, 0.0), 0.02, 1.0, math.Vec3.ONE)
+    assert b.traces[8].from == b.traces[8].at
+}
+
+test "shivers add up on their own path, and leave the others alone" {
+    let b = Bits {}
+    for _ in 0..2 { b.shivers.push(Shiver { path: 1, at: 5.0, most: 40.0, pace: 50.0, high: 0.25, glow: 0.5 }) }
+    let (up, paint) = b.shiver_at(1, 5.0)
+    assert up == 0.5 && paint.glow == 1.0 && b.shiver_at(0, 5.0).0 == 0.0 && b.shiver_at(1, 9.0).0 == 0.0
+}
+
+test "a burst goes to all sides of a way, also of one that goes nowhere" {
+    for along in [math.Vec3.new(0.0, 3.0, -9.0), math.Vec3.ZERO] {
+        let b = Bits {}
+        b.burst(math.Vec3.ZERO, along, 8, 4.0)
+        assert b.all.len() == 8 && b.all.any { x => x.at.x > 0.3 } && b.all.any { x => x.at.x < -0.3 } && b.all.all { x => x.at.z.abs() < 0.001 }
     }
 }
