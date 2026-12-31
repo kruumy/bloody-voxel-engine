@@ -14,8 +14,65 @@ pub struct Figure {
     pub rate: f32 = bve.voxel.RATE
     pub snaps: bool = false
 }
-/// Something that moves on it.
-priv struct Rider { keys: Vec<bve.voxel.Key>, figure: Figure }
+/// Something that moves on it, or hangs on it.
+priv struct Rider { keys: Vec<bve.voxel.Key>, tie: Option<Tie> = .None, figure: Figure }
+/// How a part hangs: which one it is, where its joint is, how many pieces its cord has and of what color, how far below the end of that its
+/// middle is, and how wide it is, all in voxels.
+@derive(Copy) priv struct Tie { part: u64, joint: math.Vec3, long: u32, color: math.Vec3, low: f32, half: f32 }
+priv fn Tie.of(s: bve.voxel.Sculpture, p: bve.voxel.Palette, part: u64) -> Option<Tie> {
+    let x = s.parts[part]
+    let .Some(h) = x.hang else { return .None }
+    let (sum, count): (f32, f32) = (0.0, 0.0)
+    x.grid.each() { at, _ =>
+        sum += at[1].to_f32() + 0.5
+        count += 1.0
+    }
+    // What is flat can lie flat.
+    let half = if x.grid.bounds() is .Some((a, b)) { std.num.min(b[0] - a[0], b[2] - a[2]).to_f32() * 0.5 + 0.5 } else { 0.5 }
+    .Some(Tie { part, joint: x.joint, long: h.long, color: hex(p.material(h.voxel).color), low: (-sum / count.max(1.0)).max(0.5), half })
+}
+/// How thick a cord is, in parts of a voxel to each side.
+pub const CORD: f32 = 0.3
+
+/// Where something hangs on a model, in the world, for whoever has it swing: see `bve.motion.Sway`.
+@derive(Copy) pub struct Hook {
+    /// Which part it is that hangs, and where it is tied.
+    pub part: u64
+    pub at: math.Vec3
+    /// Where z goes for the model, but for how far that goes up. The shorter it is, the less can be told by it.
+    pub way: math.Vec3
+    /// How many pieces its cord has, how long each of them is, how far below its end the middle of the part is, and how wide the part is.
+    pub pieces: u32
+    pub piece: f32
+    pub low: f32
+    pub half: f32
+}
+/// How something hangs: its cord, from where it is tied to its end, as seen from the first of these, and how the part is turned there.
+pub struct Hung { pub part: u64, pub cord: Vec<math.Vec3>, pub turn: math.Quat }
+/// The same for a place that has a down of its own, such as [[Camera.before]]: how it hangs in there is how it hangs in the world.
+pub fn Hung.within(x: Hung, on: math.Transform) -> Hung {
+    let (up, ahead) = (on.y_axis.normalize_or_zero(), on.z_axis)
+    let upright = math.Quat.from_rotation_arc(math.Vec3.Y, up)
+    let own = upright.mul_vec3(math.Vec3.Z)
+    let turn = math.Quat.from_axis_angle(up, std.f32.atan2(own.cross(ahead).dot(up), own.dot(ahead))).mul(upright)
+    Hung { part: x.part, cord: [on.transform_vector3(p) for p in x.cord], turn: turn.mul(x.turn) }
+}
+
+priv fn Tie.hook(t: Tie, on: math.Transform) -> Hook {
+    // What it hangs on can be stretched, but not what hangs.
+    let size = on.x_axis.length()
+    Hook { part: t.part, at: on.transform_point3(t.joint), way: math.Vec3 { y: 0.0, ..on.z_axis.normalize_or_zero() }, pieces: t.long, piece: size, low: t.low * size, half: t.half * size }
+}
+/// How it hangs straight down.
+pub fn Hook.still(h: Hook) -> Hung {
+    Hung { part: h.part, cord: [math.Vec3.new(0.0, i.to_f32() * -h.piece, 0.0) for i in 0..h.pieces + 1], turn: math.Quat.from_rotation_y(std.f32.atan2(h.way.x, h.way.z)) }
+}
+priv fn Hook.hung(h: Hook, all: [Hung]) -> Hung {
+    for x in all { if x.part == h.part { return Hung { part: x.part, cord: x.cord.clone(), turn: x.turn } } }
+    h.still()
+}
+/// Where the part is then, whose voxels are as large as they are on the model.
+priv fn Hook.place(h: Hook, x: Hung) -> math.Transform { math.Transform.from_scale_rotation_translation(math.Vec3.splat(h.piece), x.turn, h.at.add(x.cord[x.cord.len() - 1])) }
 
 /// One of nothing.
 pub fn Figure.empty() -> Figure { Figure {} }
@@ -32,7 +89,7 @@ pub fn Figure.new(s: bve.voxel.Sculpture, p: bve.voxel.Palette, mut meshes: Stor
     out.casts = casts
     for c in cels { out.cels.push((c.at, meshes.add_all(c.grid.pieces(p)))) }
     for i in 0..s.parts.len() {
-        if s.parts[i].parent == on && s.goes_along(i) { out.riders.push(Rider { keys: s.parts[i].path(), figure: Figure.new(s, p, mut meshes, .Some(i)) }) }
+        if s.parts[i].parent == on && s.goes_along(i) { out.riders.push(Rider { keys: s.parts[i].path(), tie: Tie.of(s, p, i), figure: Figure.new(s, p, mut meshes, .Some(i)) }) }
     }
     out
 }
@@ -50,21 +107,55 @@ priv fn Figure.wrapped(f: Figure, frame: f32) -> f32 {
     if n <= 1.0 { 0.0 } else { frame - (frame / n).floor() * n }
 }
 
-/// Draws it with its origin at a place. It goes by the time of the scene, unless there is a `frame` that it is to show.
-pub fn Figure.draw(f: Figure, mut s: Scene, at: math.Transform, paint: Paint = Paint {}, frame: Option<f32> = .None) { f.draw_all(mut s, [(at, paint)], frame) }
+/// Draws it with its origin at a place. It goes by the time of the scene, unless there is a `frame` that it is to show. What hangs on it does
+/// so as `hung` says, and what is not in there hangs straight down.
+pub fn Figure.draw(f: Figure, mut s: Scene, at: math.Transform, paint: Paint = Paint {}, frame: Option<f32> = .None, hung: [Hung] = []) { f.draw_all(mut s, [(at, paint)], frame, hung) }
 /// The same at many places, each mesh of it in a row.
-pub fn Figure.draw_all(f: Figure, mut s: Scene, places: [(math.Transform, Paint)], frame: Option<f32> = .None) {
-    f.draw_frame(mut s, places, if frame is .Some(x) { f.wrapped(x) } else { f.frame_at(s.time) }, f.snaps)
+pub fn Figure.draw_all(f: Figure, mut s: Scene, places: [(math.Transform, Paint)], frame: Option<f32> = .None, hung: [Hung] = []) {
+    f.draw_frame(mut s, places, if frame is .Some(x) { f.wrapped(x) } else { f.frame_at(s.time) }, f.snaps, hung)
 }
-priv fn Figure.draw_frame(f: Figure, mut s: Scene, places: [(math.Transform, Paint)], frame: f32, snaps: bool) {
+/// All that hangs on it, with its origin at a place, after so many seconds. `hung` is how these hang now, as one can hang on another.
+pub fn Figure.hooks(f: Figure, at: math.Transform, seconds: f32, hung: [Hung] = []) -> Vec<Hook> {
+    let out: Vec<Hook> = []
+    if f.has_ties() { f.find_hooks(at, f.frame_at(seconds), f.snaps, hung, mut out) }
+    out
+}
+/// Whether anything hangs on it.
+pub fn Figure.has_ties(f: Figure) -> bool { f.riders.any({ r => r.tie is .Some(_) || r.figure.has_ties() }) }
+priv fn Figure.find_hooks(f: Figure, at: math.Transform, frame: f32, snaps: bool, hung: [Hung], mut out: Vec<Hook>) {
+    for r in f.riders {
+        let place = if r.tie is .Some(t) {
+            let h = t.hook(at)
+            out.push(h)
+            h.place(h.hung(hung))
+        } else { math.Transform.mul(at, r.place(frame, snaps)) }
+        r.figure.find_hooks(place, frame, snaps, hung, mut out)
+    }
+}
+priv fn Rider.place(r: Rider, frame: f32, snaps: bool) -> math.Transform {
+    let (to, turn) = bve.voxel.place_at(r.keys, frame, snaps)
+    math.Transform.from_scale_rotation_translation(math.Vec3.ONE, turn, to)
+}
+priv fn Figure.draw_frame(f: Figure, mut s: Scene, places: [(math.Transform, Paint)], frame: f32, snaps: bool, hung: [Hung]) {
     let now: u64 = 0
     while now < f.cels.len() && f.cels[now].0.to_f32() <= frame { now += 1 }
     for m in if now == 0 { f.meshes.view_of() } else { f.cels[now - 1].1.view_of() } { for (at, paint) in places { s.draw(m, at, bve.render.Paint { casts: paint.casts && f.casts, ..paint }) } }
     for l in f.lamps { for (at, _) in places { s.shine(l, at) } }
     for r in f.riders {
-        let (to, turn) = bve.voxel.place_at(r.keys, frame, snaps)
-        let own = math.Transform.from_scale_rotation_translation(math.Vec3.ONE, turn, to)
-        r.figure.draw_frame(mut s, [(math.Transform.mul(at, own), paint) for (at, paint) in places], frame, snaps)
+        let .Some(t) = r.tie else {
+            let own = r.place(frame, snaps)
+            r.figure.draw_frame(mut s, [(math.Transform.mul(at, own), paint) for (at, paint) in places], frame, snaps, hung)
+            continue
+        }
+        let ends: Vec<(math.Transform, Paint)> = []
+        for (at, paint) in places {
+            let h = t.hook(at)
+            let x = h.hung(hung)
+            let string = Paint { tint: t.color.lerp(paint.tint.truncate(), paint.tint.w).extend(1.0), ..paint }
+            for i in 1..x.cord.len() { s.line(h.at.add(x.cord[i - 1]), h.at.add(x.cord[i]), CORD * h.piece, string) }
+            ends.push((h.place(x), paint))
+        }
+        r.figure.draw_frame(mut s, ends, frame, snaps, hung)
     }
 }
 
@@ -106,4 +197,19 @@ test "a light shines where its part is, as far as the model is large" {
     scene.time = 1.0
     Figure.new(s, p, mut store).draw(mut scene, math.Transform.from_scale_rotation_translation(math.Vec3.splat(0.5), math.Quat.IDENTITY, math.Vec3.new(3.0, 0.0, 0.0)))
     assert scene.lights.len() == 1 && scene.lights[0].at.distance(math.Vec3.new(3.0, 2.5, 0.0)) < 0.001 && scene.lights[0].reach == 10.0 && scene.lights[0].color.x == 2.0
+}
+
+test "what hangs has the color of who it is on, and a down of its own where there is one" {
+    let p = bve.voxel.Palette.new()
+    let s = bve.voxel.sculpt("color a FF0000\npart _bob - 0 5 0\nhang 2 a\nbox 0 -1 0 1 1 1 a", mut p)?
+    let (store, scene) = (Store.new(), Scene.new())
+    let f = Figure.new(s, p, mut store)
+    let hook = f.hooks(math.Transform.IDENTITY, 0.0)[0]
+    let on = math.Transform.from_scale_rotation_translation(math.Vec3.splat(2.0), math.Quat.from_rotation_z(1.2).mul(math.Quat.from_rotation_x(0.7)), math.Vec3.X)
+    let x = hook.still().within(on)
+    // All of it is as if it had been moved with that place.
+    assert x.cord[2].distance(on.transform_vector3(math.Vec3.new(0.0, -2.0, 0.0))) < 0.001
+    for way in [math.Vec3.X, math.Vec3.Y, math.Vec3.Z] { assert x.turn.mul_vec3(way).scale(2.0).distance(on.transform_vector3(way)) < 0.001 }
+    f.draw(mut scene, math.Transform.IDENTITY, Paint { tint: math.Vec4 { x: 0.0, y: 0.0, z: 1.0, w: 0.5 } })
+    assert scene.count() == 3
 }

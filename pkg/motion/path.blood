@@ -24,6 +24,12 @@ pub fn nearest_between(from: math.Vec3, to: math.Vec3, p: math.Vec3) -> math.Vec
     let d = to.sub(from)
     from.add(d.scale((p.sub(from).dot(d) / d.length_sq().max(1.0e-9)).clamp(0.0, 1.0)))
 }
+/// Where to go from a place, by the shortest way, to be at least so `far` from all of that way: beside a pole, or whoever stands there.
+pub fn beside(from: math.Vec3, to: math.Vec3, far: f32, p: math.Vec3) -> math.Vec3 {
+    let near = nearest_between(from, to, p)
+    let now = p.distance(near)
+    if now < far && now > 0.0001 { near.add(p.sub(near).scale(far / now)) } else { p }
+}
 
 /// Where it is after so far, and which way it goes there. Before its start and after its end it stays where these are.
 pub fn Path.at(r: Path, far: f32) -> (math.Vec3, math.Vec3) {
