@@ -18,13 +18,41 @@ pub fn bubble(mut ui: bve.render.Ui, x: f32, y: f32, k: f32, text: str, much: f3
     ui.text(middle - bve.render.text_width(k, text) * 0.5, top + 4.0 * k, k, ink, text)
 }
 
+/// Something that somebody says by the way, in a [[bubble]] that comes and goes.
+@derive(bve.inspect.Inspect) pub struct Remark {
+    pub text: str = ""
+    /// How long it still stays, and how much of the bubble is there.
+    pub left: f32 = 0.0
+    pub much: f32 = 0.0
+}
+pub fn Remark.say(mut r: Remark, text: str, seconds: f32) {
+    r.text = text.clone()
+    r.left = seconds
+}
+/// Lets the bubble go, whatever was still to be read.
+pub fn Remark.hush(mut r: Remark) { r.left = 0.0 }
+/// Whether there is still something to be read.
+pub fn Remark.is_said(r: Remark) -> bool { r.left > 0.0 }
+pub fn Remark.step(mut r: Remark, dt: f32) {
+    r.left = (r.left - dt).max(0.0)
+    r.much = bve.motion.ease(r.much, if r.is_said() { 1.0 } else { 0.0 }, 12.0, dt)
+}
+/// Shows it over a place in the picture, or the button for whoever says it, with what that does, once the bubble has gone.
+pub fn Remark.draw(r: Remark, mut ui: bve.render.Ui, x: f32, y: f32, k: f32, w: f32, key: Option<(str, str)> = .None) {
+    bubble(mut ui, x, y, k, r.text, r.much, w)
+    if key is .Some((button, what)) && r.much < 0.3 { keycap(mut ui, x, y - 10.0 * k, k, button, what) }
+}
+
+/// How large a [[keycap]] is, with what it does beside it.
+pub fn keycap_size(k: f32, button: str, what: str = "") -> math.Vec2 {
+    math.Vec2 { x: bve.render.text_width(k, button) + 9.0 * k + if what.is_empty() { 0.0 } else { bve.render.text_width(k, what) + 6.0 * k }, y: 14.0 * k }
+}
 /// The button for something, with its middle there, and what it does if that is told.
 pub fn keycap(mut ui: bve.render.Ui, x: f32, y: f32, k: f32, button: str, what: str = "", much: f32 = 1.0, style: Style = Style {}) {
-    let (wide, high) = (bve.render.text_width(k, button) + 9.0 * k, 14.0 * k)
-    let more = if what.is_empty() { 0.0 } else { bve.render.text_width(k, what) + 6.0 * k }
-    let left = x - (wide + more) * 0.5
+    let (all, cap) = (keycap_size(k, button, what), keycap_size(k, button))
+    let (wide, high, left) = (cap.x, cap.y, x - all.x * 0.5)
     ui.rect(left, y - high * 0.5, wide, high, bve.render.fainter(style.panel, much), 4.0 * k)
     ui.rim(left, y - high * 0.5, wide, high, bve.render.fainter(style.text, much), 4.0 * k, k)
     ui.centered(left + wide * 0.5, y - 3.5 * k, k, bve.render.fainter(style.text, much), button)
-    if more > 0.0 { ui.label(left + wide + 6.0 * k, y - 3.5 * k, k, bve.render.fainter(style.text, much), what) }
+    if !what.is_empty() { ui.label(left + wide + 6.0 * k, y - 3.5 * k, k, bve.render.fainter(style.text, much), what) }
 }

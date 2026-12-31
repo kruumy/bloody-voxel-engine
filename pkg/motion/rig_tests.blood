@@ -60,4 +60,10 @@ test "what is worn goes along with the parts that it is called after" {
     hat.draw_worn(mut scene, on, panda.pose(math.Transform.IDENTITY, bends))
     assert scene.count() == 2 && scene.cast(math.Vec3.new(10.5, 50.0, 0.5), math.Vec3.NEG_Y, 99.0) is .Some(m) && m.at.translation.distance(math.Vec3.new(10.5, 6.5, 0.5)) < 0.001
     assert (try hat.worn_on(["body"])) is .Err(e) && e.message == "whoever has it on has no part `head`"
+    let loose = Rig.new(bve.voxel.sculpt("
+        color a FFFFFF
+        box 0 0 0  1 1 1  a
+        part head - 0 4 0
+        box 0 1 0  1 1 1  a", mut p)?, p, mut store)
+    assert (try loose.worn_on(["body", "head"])) is .Err(e) && e.message == "it has something that is in none of its parts"
 }

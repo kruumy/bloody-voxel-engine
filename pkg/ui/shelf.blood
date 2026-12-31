@@ -89,7 +89,7 @@ pub fn Shelf.step(mut s: Shelf, count: u64, rows: u64, a: bve.input.Actions, dt:
     let (x, y) = (a.value(ACROSS), a.value(UP))
     let (across, up) = (s.across.step(if x.abs() > y.abs() { x } else { 0.0 }, dt), s.up.step(if y.abs() >= x.abs() { y } else { 0.0 }, dt))
     if a.is_pressed(CHOOSE) || hand is .Some(.Choose) { return .Chosen }
-    let row = if hand is .Some(.Row(i)) { i } else if up != 0 { (s.row + if up > 0 { rows - 1 } else { 1 }) % rows } else { s.row }
+    let row = if hand is .Some(.Row(i)) { i } else if up != 0 && rows > 1 { (s.row + if up > 0 { rows - 1 } else { 1 }) % rows } else { s.row }
     if row != s.row && row < rows {
         s.row = row
         s.since = 0.0
