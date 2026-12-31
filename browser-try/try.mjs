@@ -10,21 +10,22 @@ createServer(async (q, r) => {
   const name = path === '/' ? 'index.html' : path.slice(1)
   try { r.setHeader('content-type', types[name.split('.').pop()] ?? 'application/octet-stream'); r.end(await readFile(`${root}/${name}`)) } catch { r.statusCode = 404; r.end() }
 }).listen(4478)
-setTimeout(() => { console.log('it hangs'); process.exit(4) }, 330000).unref()
+setTimeout(() => { console.log('it hangs'); process.exit(4) }, 800000).unref()
 const sleep = ms => new Promise(f => setTimeout(f, ms))
 const recipes = [
   ['--use-angle=vulkan', '--enable-features=Vulkan', '--disable-vulkan-surface'],
   ['--use-angle=vulkan', '--enable-features=Vulkan', '--use-vulkan=native', '--disable-vulkan-surface', '--disable-gpu-sandbox'],
   ['--use-gl=angle', '--use-angle=swiftshader-webgl', '--enable-features=Vulkan', '--disable-vulkan-surface', '--use-webgpu-adapter=swiftshader', '--force-high-performance-gpu'],
 ]
-const recipe = recipes[process.argv[4] ?? 0]
-console.log('RECIPE', ...recipe)
+const mode = process.argv[4], recipe = recipes[0]
+console.log('RECIPE', mode)
 const chrome = spawn('google-chrome', ['--headless=new', '--no-sandbox', '--remote-debugging-port=9333', `--user-data-dir=/tmp/chrome-try-${process.argv[4]}`, '--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required', '--window-size=1280,720', ...recipe, 'about:blank'], { stdio: 'ignore' })
 let tabs
 for (let i = 0; i < 60 && !tabs; i++) { await sleep(500); tabs = await fetch('http://127.0.0.1:9333/json').then(r => r.json()).catch(() => null) }
 const ws = new WebSocket(tabs.find(t => t.type === 'page').webSocketDebuggerUrl)
 await new Promise(f => ws.onopen = f)
 let thrown = 0
+const began = Date.now()
 let n = 0
 const waits = new Map()
 ws.onmessage = e => {
@@ -38,6 +39,16 @@ const js = async s => { const r = await say('Runtime.evaluate', { expression: s,
 const shot = async name => { console.log(`PICTURE ${name} ${(await say('Page.captureScreenshot', { format: 'webp', quality: 45 })).data}`) }
 const kept = async () => js(`JSON.stringify(Object.keys(localStorage).sort()) + '\\n  ' + (localStorage['file walk.pulse'] ?? '').split('\\n').find(l => l.includes('play pluck'))`)
 await say('Page.enable'); await say('Runtime.enable')
+// Takes all that is drawn and draws nothing.
+if (mode === 'fake') await say('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+  const real = navigator.gpu.requestAdapter.bind(navigator.gpu)
+  const thing = (own = {}) => new Proxy(own, { get: (o, k) => k in o ? o[k] : k === 'then' ? undefined : typeof k === 'string' && k.startsWith('create') && k !== 'createBuffer' || ['getBindGroupLayout', 'beginRenderPass', 'beginComputePass', 'finish', 'getCurrentTexture'].includes(k) ? () => thing() : () => undefined })
+  const queue = thing({ onSubmittedWorkDone: async () => {} })
+  const device = thing({ queue, addEventListener() {}, createBuffer: x => { const all = new ArrayBuffer(x.mappedAtCreation || x.usage & 1 ? x.size : 0); return thing({ size: x.size, mapState: 'unmapped', mapAsync: async () => {}, getMappedRange: (a = 0, n) => all.slice(a, n === undefined ? undefined : a + n) }) } })
+  navigator.gpu.requestAdapter = async o => { const a = await real(o); return a && { limits: a.limits, features: a.features, info: a.info, requestDevice: async () => device } }
+  const context = HTMLCanvasElement.prototype.getContext
+  HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return kind === 'webgpu' ? thing() : context.call(this, kind, ...rest) }
+})()` })
 await say('Page.addScriptToEvaluateOnNewDocument', { source: `
   const connect = AudioNode.prototype.connect
   window.ears = []
@@ -51,13 +62,14 @@ const touch = (type, ...p) => say('Input.dispatchTouchEvent', { type, touchPoint
 const pull = async (x, y, x2, y2) => { await touch('touchStart', [x, y]); await sleep(120); for (let k = 1; k <= 8; k++) { await touch('touchMove', [x + (x2 - x) * k / 8, y + (y2 - y) * k / 8]); await sleep(120) } await touch('touchEnd'); await sleep(1200) }
 const tap = async (x, y) => { await touch('touchStart', [x, y]); await sleep(80); await touch('touchEnd'); await sleep(900) }
 // Until there is more to see than one color: the picture gets large.
-const drawn = async (name = '') => { const t = Date.now(); let size = 0; while (Date.now() - t < 150000) { size = (await say('Page.captureScreenshot', { format: 'webp', quality: 45 })).data.length; if (size > 9000) break; await sleep(1500) } console.log('drawn after', Date.now() - t, 'ms, size', size) }
+const drawn = async (name = '') => { if (mode === 'fake') { console.log(await pace(), await js(`document.querySelector('canvas')?.width + ' ' + document.title`)); return } const t = Date.now(); let size = 0; while (Date.now() - t < 500000) { size = (await say('Page.captureScreenshot', { format: 'webp', quality: 45 })).data.length; if (size > 9000) break; await sleep(1500) } console.log('drawn after', Date.now() - t, 'ms, size', size) }
 const pace = () => js(`new Promise(f => { let n = 0, t = performance.now(); const g = () => { n++; performance.now() - t > 4000 ? f(n / 4 + ' pictures a second') : requestAnimationFrame(g) }; g() })`)
 const go = async (path, wait = 3000) => { await say('Page.navigate', { url: 'http://localhost:4478/' + path }); await sleep(wait); await drawn(); console.log(path, 'says:', await js(`[...document.querySelectorAll('[role=status], output, p')].map(x => x.textContent).join(' | ')`)) }
 
 await say('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false })
 await say('Page.navigate', { url: 'http://localhost:4478/walk.pulse' }); await sleep(1000)
 console.log('adapter', await js(`navigator.gpu?.requestAdapter().then(a => a ? JSON.stringify([a.info.vendor, a.info.architecture, a.info.description]) : 'none')`))
+if (mode === 'real') setInterval(async () => console.log(Date.now() - began, await pace(), await js(`performance.now() + ' ' + document.querySelector('canvas')?.width`)), 40000).unref()
 console.log('gpu', await (async () => { await go('', 5000); return thrown })())
 await shot('start')
 if (thrown || (await js(`navigator.gpu.requestAdapter().then(a => !!a)`)) !== true) { chrome.kill(); process.exit(3) }
