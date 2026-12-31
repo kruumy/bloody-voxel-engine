@@ -29,6 +29,8 @@ pub struct Part {
     /// What it looks like later, and where it goes by itself, in order.
     pub cels: Vec<Cel> = []
     pub keys: Vec<Key> = []
+    /// How it hangs on its joint, if it does that by its own weight.
+    pub hang: Option<Hang> = .None
     pub lamps: Vec<Lamp> = []
 }
 
@@ -321,11 +323,11 @@ pub fn sculpt(text: str, mut palette: Palette, models: [Model] = []) -> Sculptur
 }
 
 /// Commands that make no voxels, but say what those after them do. They count even if they are hidden.
-priv const SETTINGS: [str; 10] = ["color", "seed", "mirror", "part", "frame", "morph", "move", "loop", "snap", "model"]
+priv const SETTINGS: [str; 11] = ["color", "seed", "mirror", "part", "frame", "morph", "move", "hang", "loop", "snap", "model"]
 /// Those that begin other voxels.
 priv const BLOCKS: [str; 3] = ["part", "frame", "morph"]
 /// Those that say nothing about the voxels of a frame.
-priv const ASIDES: [str; 7] = ["color", "move", "loop", "snap", "model", "mark", "light"]
+priv const ASIDES: [str; 8] = ["color", "move", "hang", "loop", "snap", "model", "mark", "light"]
 
 /// Where the words of a line are, and where its comment begins, or its end if it has none.
 pub struct Spans { pub words: Vec<(u64, u64)> = [], pub end: u64, pub has_open_quote: bool = false }
@@ -493,9 +495,21 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             let .Some(i) = s.out.open else { fail w.fault("only a part can move") }
             let (at, to) = (w.whole("a frame")?, w.point()?)
             let turn = if w.has_more() { w.point()?.normalize_or_zero().scale(w.number("degrees")? * 0.017453292) } else { math.Vec3.ZERO }
+            if s.out.parts[i].hang is .Some(_) { fail w.fault(EITHER) }
             let n = s.out.parts[i].keys.len()
             if n > 0 && at < s.out.parts[i].keys[n - 1].at { fail w.fault("frame $at is before the last one") }
             s.out.parts[i].keys.push(Key { at, to, turn })
+        }
+        "hang" => {
+            let .Some(i) = s.out.open else { fail w.fault("only a part can hang") }
+            let hang = Hang {}
+            if w.has_more() {
+                hang.long = std.num.max(w.whole("how long its cord is")?, 0).to_u32()
+                hang.voxel = w.materials(palette)?[0]
+            }
+            if !s.out.parts[i].name.starts_with("_") { fail w.fault("only a part that is not for the game can hang by itself: call it `_${s.out.parts[i].name}`") }
+            if !s.out.parts[i].keys.is_empty() { fail w.fault(EITHER) }
+            s.out.parts[i].hang = .Some(hang)
         }
         "loop" => {
             let n = w.whole("a number of frames")?
@@ -840,6 +854,7 @@ priv fn Sculptor.mark(mut s: Sculptor, m: Model, frame: Frame, origin: math.Vec3
         s.out.marks.push(Mark { at: frame.point(origin.add(x.at.scale(scale))), turns: f.turns, flip: f.flip, part: s.out.open, ..x.clone() })
     }
 }
+priv const EITHER: str = "a part goes where a `move` says, or it hangs, but not both"
 priv fn too_fine(name: str) -> str { "`$name` is finer than the ground, so it cannot be flipped or be in a part" }
 /// Whether there is nothing in it to stamp.
 priv fn Model.is_all_parts(m: Model) -> bool {
@@ -869,7 +884,8 @@ priv fn Sculptor.become(mut s: Sculptor, name: str, w: Words, models: [Model], m
     for l in m.shape.lamps { s.shine(l) }
     for x in m.shape.parts {
         let parent = if x.parent is .Some(p) { on + 1 + p } else { on }
-        s.begin_part(Part { name: name_within(s.out.parts[on].name, x.name), parent: .Some(parent), joint: x.joint, keys: x.keys.clone(), lamps: x.lamps.clone(), grid: Grid.new() })
+        let hang: Option<Hang> = if x.hang is .Some(h) { .Some(Hang { voxel: palette.adopt_from(m.palette, h.voxel, mut Map.new()), ..h }) } else { .None }
+        s.begin_part(Part { name: name_within(s.out.parts[on].name, x.name), parent: .Some(parent), joint: x.joint, keys: x.keys.clone(), hang, lamps: x.lamps.clone(), grid: Grid.new() })
         s.take(x.grid, x.cels, m.palette, mut palette)
     }
     s.go_on(.Some(on))

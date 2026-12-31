@@ -41,8 +41,9 @@ examples/lanterns/run             # or `play examples/lanterns/check.track`, or 
   rooms that `Room.all` finds in the marks of a sculpture, that camera stands in the corner of the one that somebody is in. It goes there
   through a `Passage`: the world stands still while the picture gets dark and is another one. `Visit` is a camera that flies to a place and
   finds where it can be seen from. What a rig wears is a model of its own, with parts named as those of the rig that they go with
-  (`Rig.worn_on`). A `Cord` hangs between two places, slack or tight, and may lie on water. A `Swimmer` goes where it wants to and never leaves
-  its liquid. A `Bow` is the way of what is thrown. An `Egg` is the body of somebody large, and tells who is hidden behind it.
+  (`Rig.worn_on`). A `Cord` hangs between two places, slack or tight, and may lie on water, or from one with something heavy at its end. A
+  `Sway` has the parts of a model that `hang` in its `.sculpt` swing with all that it does. A `Swimmer` goes where it wants to and never
+  leaves its liquid. A `Bow` is the way of what is thrown. An `Egg` is the body of somebody large, and tells who is hidden behind it.
 - `bve.sound`: plays songs and effects that are written as text and follow the game, or WAV files, also in stereo. It mixes them, on buses and
   from places in the world, and keeps the beat of music.
 - `bve.ui`: menus for pads, keys and the mouse: pages, sliders, switches, and rows to bind buttons with. Also what somebody says, with

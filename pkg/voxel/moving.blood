@@ -15,8 +15,18 @@ pub struct Cel { pub at: i32, pub grid: Grid }
 /// `turn`, by as many radians as that is long. So it can go around more than once. From one key to the next it goes evenly. Of two
 /// at the same frame the first is where it comes to, and the other where it jumps to.
 @derive(Copy) pub struct Key { pub at: i32, pub to: math.Vec3, pub turn: math.Vec3 = math.Vec3.ZERO }
-/// The keys of a part, or one at its joint if it stays there.
-pub fn Part.path(p: Part) -> Vec<Key> { if p.keys.is_empty() { [Key { at: 0, to: p.joint }] } else { p.keys.clone() } }
+/// How a part hangs on its joint: on a cord so many voxels long, of such voxels, or right there if that is 0. As it was sculpted it hangs still.
+@derive(Copy) pub struct Hang { pub long: u32 = 0, pub voxel: u16 = AIR }
+/// Where its origin is while all is still and upright, in the voxels of the parent: at its joint, or at the end of its cord.
+pub fn Part.rests(p: Part) -> math.Vec3 { if p.hang is .Some(h) { p.joint.sub(math.Vec3.new(0.0, h.long.to_f32(), 0.0)) } else { p.joint } }
+/// Its cord while it is straight, as voxels above its origin.
+fn Part.cord(p: Part) -> Grid {
+    let out = Grid.new()
+    if p.hang is .Some(h) { for y in 0..h.long.to_i32() { out.set(0, y, 0, h.voxel) } }
+    out
+}
+/// The keys of a part, or one where it rests if it has none.
+pub fn Part.path(p: Part) -> Vec<Key> { if p.keys.is_empty() { [Key { at: 0, to: p.rests() }] } else { p.keys.clone() } }
 priv fn turned_by(turn: math.Vec3) -> math.Quat { math.Quat.from_axis_angle(turn.normalize_or_zero(), turn.length()).normalize_or_identity() }
 
 /// Where a part with these keys is, and how it is turned. One that snaps goes by whole voxels, and turns only at its keys, as it does
@@ -56,9 +66,11 @@ fn Sculpture.each_at_rest(s: Sculpture, f: ([i32; 3], u16) -> ()) {
             on = s.parts[k].parent
         }
         if on is .Some(_) { continue }
-        s.parts[i].grid.each() { p, voxel =>
-            let at = turn.mul_vec3(middle(p[0], p[1], p[2])).add(by)
-            f([floor_of(at.x), floor_of(at.y), floor_of(at.z)], voxel)
+        for g in [s.parts[i].grid.clone(), s.parts[i].cord()] {
+            g.each() { p, voxel =>
+                let at = turn.mul_vec3(middle(p[0], p[1], p[2])).add(by)
+                f([floor_of(at.x), floor_of(at.y), floor_of(at.z)], voxel)
+            }
         }
     }
 }
