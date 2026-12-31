@@ -5,6 +5,7 @@
 /// let text = g.film.text()                   // A number that goes on as it did takes one letter, and those that stay nearly none.
 /// let film = Film.read(text, EXACT)?         // `EXACT` says how exact each is kept.
 /// film.at(i, k)                              // The number `k` of picture `i`.
+/// film.between(i, u, 0, 5.0)                 // Where somebody is, whose place is in the numbers 0, 1 and 2.
 /// ```
 ///
 /// It keeps what was seen, and not what was pressed. So it stays true when the game changes, for which a [[bve.input.Track]] would do something else.
@@ -36,6 +37,20 @@ pub fn Film.take(mut f: Film, numbers: [f32]) {
     for k in 0..numbers.len() { f.all.push((numbers[k] / f.exact[k]).round().clamp(-1.0e8, 1.0e8).to_i32()) }
 }
 pub fn Film.at(f: Film, picture: u64, number: u64) -> f32 { f.all[picture * f.exact.len() + number].to_f32() * f.exact[number] }
+/// A place that is kept as three numbers, from `first` on.
+pub fn Film.place(f: Film, picture: u64, first: u64) -> math.Vec3 { math.Vec3.new(f.at(picture, first), f.at(picture, first + 1), f.at(picture, first + 2)) }
+/// Such a place at a `part` of the way from one picture to the next, without a corner at any of them. Farther apart than `cut` two pictures are of two
+/// places, with no way between them.
+pub fn Film.between(f: Film, picture: u64, part: f32, first: u64, cut: f32) -> math.Vec3 {
+    let last = f.len() - 1
+    let (from, to) = (f.place(std.num.min(picture, last), first), f.place(std.num.min(picture + 1, last), first))
+    if from.distance(to) > cut { return if part < 0.5 { from } else { to } }
+    let (was, comes) = (f.place(std.num.min(picture.saturating_sub(1), last), first), f.place(std.num.min(picture + 2, last), first))
+    let leaves = to.sub(if was.distance(from) > cut { from } else { was }).scale(0.5)
+    let arrives = (if comes.distance(to) > cut { to } else { comes }).sub(from).scale(0.5)
+    let (u, u2, u3) = (part, part * part, part * part * part)
+    from.scale(2.0 * u3 - 3.0 * u2 + 1.0).add(leaves.scale(u3 - 2.0 * u2 + u)).add(to.scale(3.0 * u2 - 2.0 * u3)).add(arrives.scale(u3 - u2))
+}
 
 /// What is left of a number once it is told by those before it: by none, by the last, or by how the last two went on.
 priv fn told(order: u64, last: i32, before: i32) -> i32 { match order { 0 => 0, 1 => last, _ => last * 2 - before } }
@@ -116,7 +131,7 @@ pub fn Film.read(text: str, exact: [f32]) -> Film fails { FilmError } {
     let words = text.split(" ")
     if words.len() != exact.len() + 1 { fail FilmError { message: "it has ${words.len() - 1} numbers in each picture, and not ${exact.len()}" } }
     let n = std.num.parse_u64(words[0]) ?? fail FilmError { message: "it does not say how many pictures there are" }
-    if n * exact.len() > LONGEST { fail FilmError { message: "it is too long" } }
+    if n > LONGEST / std.num.max(exact.len(), 1) { fail FilmError { message: "it is too long" } }
     let all: Vec<i32> = Vec.filled(n * exact.len(), 0i32)
     for k in 0..exact.len() {
         let r = Reel { text: words[k + 1].clone(), next: 1 }
@@ -163,6 +178,15 @@ test "a film comes back as it was, in few letters" {
     assert text.len() < 1300 && !text.contains("\"") && !text.contains("\\")
 }
 
+test "a place between two pictures is on a round way, and never between two places that are far apart" {
+    let f = Film.new([1.0, 0.125, 0.125, 0.125])
+    // Straight on, and then somewhere else all at once.
+    for x in [0.0f32, 1.0, 2.0, 3.0, 50.0, 51.0] { f.take([7.0, x, 2.0, -x]) }
+    for (picture, part, x) in [(0u64, 0.0f32, 0.0f32), (1, 0.5, 1.5), (2, 0.0, 2.0), (2, 1.0, 3.0), (3, 0.4, 3.0), (3, 0.6, 50.0), (4, 0.5, 50.5), (5, 0.5, 51.0)] {
+        assert f.between(picture, part, 1, 5.0).distance(math.Vec3.new(x, 2.0, -x)) < 0.2
+    }
+}
+
 test "large steps, small ones and none at all come back" {
     let f = Film.new([1.0])
     let all = [0.0f32, 1.0e8, -1.0e8, 3.0, 3.0, 3.0, 3.0, 3.0, -2.0, 0.0, 0.0]
@@ -177,5 +201,5 @@ test "a film that is cut off, of another time or no film at all is told, and not
     for i in 0..50 { f.take([i.to_f32() * i.to_f32() * i.to_f32(), 4.0]) }
     let text = f.text()
     assert (try Film.read(text, [1.0, 1.0])) is .Ok(_) && (try Film.read(text, [1.0])) is .Err(_)
-    for wrong in ["", "x", "3 0### 9###", "3 0### 0##", "99999999 0# 0#", "3 0~# 0###", "2 0zzzzzzzzzzzzzz 0##", text[..text.len() - 1].clone(), "$text#"] { assert (try Film.read(wrong, [1.0, 1.0])) is .Err(_) }
+    for wrong in ["", "x", "3 0### 9###", "3 0### 0##", "99999999 0# 0#", "18446744073709551615 0# 0#", "3 0~# 0###", "2 0zzzzzzzzzzzzzz 0##", text[..text.len() - 1].clone(), "$text#"] { assert (try Film.read(wrong, [1.0, 1.0])) is .Err(_) }
 }
