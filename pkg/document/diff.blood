@@ -1,14 +1,14 @@
 /// What is different between texts, by lines, and how two changes of one text come together.
-namespace bve.editor
+namespace bve.document
 
 /// Lines of one text, from the first to before the last, that are others in another text.
-@derive(Copy, Eq) struct Change { from: u64, to: u64, there: u64, until: u64 }
+@derive(Copy, Eq) pub struct Change { pub from: u64, pub to: u64, pub there: u64, pub until: u64 }
 
 /// More than so many pairs of lines are not compared: then all between the first and the last difference has changed.
 priv const MOST_PAIRS: u64 = 16_000_000
 
 /// All changes that make `b` of `a`, in order, with something that stays between any two of them.
-fn changes_of(a: [str], b: [str]) -> Vec<Change> {
+pub fn changes_of(a: [str], b: [str]) -> Vec<Change> {
     let start: u64 = 0
     while start < a.len() && start < b.len() && a[start] == b[start] { start += 1 }
     let (n, m) = (a.len() - start, b.len() - start)
@@ -46,7 +46,7 @@ fn changes_of(a: [str], b: [str]) -> Vec<Change> {
 }
 
 /// Which line of `a` is which of `b`, both counted from 1: those that stay, and those that were changed to others at the same place.
-fn moved_lines(a: [str], b: [str]) -> Vec<(u64, u64)> {
+pub fn moved_lines(a: [str], b: [str]) -> Vec<(u64, u64)> {
     let (out, i, j): (Vec<(u64, u64)>, u64, u64) = ([], 0, 0)
     for c in changes_of(a, b) {
         while i < c.from {
@@ -66,41 +66,72 @@ fn moved_lines(a: [str], b: [str]) -> Vec<(u64, u64)> {
     out
 }
 /// The lines of `b` that are not in `a`, counted from 1.
-fn new_lines(a: [str], b: [str]) -> Vec<u64> {
+pub fn new_lines(a: [str], b: [str]) -> Vec<u64> {
     let out: Vec<u64> = []
     for c in changes_of(a, b) { for n in c.there..c.until { out.push(n + 1) } }
     out
 }
 
 /// What came of putting two changes together: the lines, or those of `ours` where both changed the same.
-enum Merged { Lines(Vec<str>), Clash(Vec<u64>) }
-fn merge(base: [str], ours: [str], theirs: [str]) -> Merged {
+pub enum Merged { Lines(Vec<str>), Clash(Vec<u64>) }
+/// Puts together what two have made of the same text. Where both changed lines that touch each other and neither added or took any, each
+/// line goes by itself; `by_words` the words of a line do as well.
+pub fn merge(base: [str], ours: [str], theirs: [str], by_words: bool = false) -> Merged {
     let (mine, other) = (changes_of(base, ours), changes_of(base, theirs))
-    let (out, clash, at, i, j): (Vec<str>, Vec<u64>, u64, u64, u64) = ([], [], 0, 0, 0)
+    let (out, clash, i, j): (Vec<str>, Vec<u64>, u64, u64) = ([], [], 0, 0)
+    // How far each of the three is copied.
+    let (at, a, b): (u64, u64, u64) = (0, 0, 0)
     while i < mine.len() || j < other.len() {
-        let is_mine = j == other.len() || i < mine.len() && mine[i].from <= other[j].from
-        if i < mine.len() && j < other.len() && mine[i].from <= other[j].to && other[j].from <= mine[i].to {
-            let (a, b) = (mine[i], other[j])
-            if a.from != b.from || a.to != b.to || ours[a.there..a.until] != theirs[b.there..b.until] { for n in a.there..std.num.max(a.until, a.there + 1) { clash.push(n + 1) } }
-            // The one that ends first has met all that it can.
-            if a.to <= b.to { i += 1 } else { j += 1 }
-            if a.from == b.from && a.to == b.to {
-                for k in at..a.from { out.push(base[k].clone()) }
-                for k in a.there..a.until { out.push(ours[k].clone()) }
-                at = a.to
-                if a.to <= b.to { j += 1 } else { i += 1 }
-            }
-            continue
+        let from = std.num.min(if i < mine.len() { mine[i].from } else { base.len() }, if j < other.len() { other[j].from } else { base.len() })
+        for k in at..from { out.push(base[k].clone()) }
+        a += from - at
+        b += from - at
+        // All changes that touch, up to where neither has one.
+        let (to, a_end, b_end, is_mine, is_other) = (from, a, b, false, false)
+        loop {
+            if i < mine.len() && mine[i].from <= to {
+                to = std.num.max(to, mine[i].to)
+                a_end = mine[i].until
+                is_mine = true
+                i += 1
+            } else if j < other.len() && other[j].from <= to {
+                to = std.num.max(to, other[j].to)
+                b_end = other[j].until
+                is_other = true
+                j += 1
+            } else { break }
         }
-        let c = if is_mine { mine[i] } else { other[j] }
-        for k in at..std.num.max(c.from, at) { out.push(base[k].clone()) }
-        for k in c.there..c.until { out.push(if is_mine { ours[k].clone() } else { theirs[k].clone() }) }
-        at = std.num.max(at, c.to)
-        if is_mine { i += 1 } else { j += 1 }
+        // What stays behind the last change of one belongs to it, if the other goes farther.
+        let (last_mine, last_other) = (if is_mine { mine[i - 1].to } else { from }, if is_other { other[j - 1].to } else { from })
+        a_end += to - last_mine
+        b_end += to - last_other
+        let (x, y) = (ours[a..a_end], theirs[b..b_end])
+        let was = base[from..to]
+        if !is_other || x == y { for l in x { out.push(l.clone()) } } else if !is_mine { for l in y { out.push(l.clone()) } } else if x.len() == was.len() && y.len() == was.len() {
+            for k in 0..was.len() {
+                if x[k] == was[k] || x[k] == y[k] { out.push(y[k].clone()) } else if y[k] == was[k] { out.push(x[k].clone()) } else {
+                    let one: Option<str> = if !by_words { .None } else { match merge(words_of(was[k]), words_of(x[k]), words_of(y[k])) { .Lines(all) => .Some(std.text.join(all, "")), .Clash(_) => .None } }
+                    if one is .Some(line) { out.push(line) } else { clash.push(a + k + 1) }
+                }
+            }
+        } else { for n in a..std.num.max(a_end, a + 1) { clash.push(n + 1) } }
+        at = to
+        a = a_end
+        b = b_end
     }
     if !clash.is_empty() { return .Clash(clash) }
     for k in at..base.len() { out.push(base[k].clone()) }
     .Lines(out)
+}
+/// The words of a line, each with the blanks behind it, and those before the first alone.
+priv fn words_of(line: str) -> Vec<str> {
+    let (out, from): (Vec<str>, u64) = ([], 0)
+    for i in 1..line.len() { if line.byte(i - 1) <= ' ' && line.byte(i) > ' ' {
+        out.push(line[from..i].clone())
+        from = i
+    } }
+    out.push(line[from..].clone())
+    out
 }
 
 test "changes are found, and lines keep their numbers through them" {
@@ -116,4 +147,14 @@ test "two changes come together unless they touch" {
     assert merge(base, ["1", "a", "3", "4", "5"], ["1", "b", "3", "4", "5"]) is .Clash(n) && n == [2]
     // Next to each other nobody knows which comes first.
     assert merge(base, ["1", "2", "x", "3", "4", "5"], ["1", "2", "y", "3", "4", "5"]) is .Clash(n) && n == [3]
+    // But if neither has more or fewer lines there, all are where they were.
+    assert merge(base, ["1", "a", "3", "4", "5"], ["1", "2", "b", "c", "5"]) is .Lines(x) && x == ["1", "a", "b", "c", "5"]
+    assert merge(base, ["1", "a", "3", "4", "5", "6"], ["0", "1", "2", "b", "5"]) is .Clash(n) && n == [2, 3, 4]
+}
+
+test "two changes of one line come together by its words" {
+    let base = ["  play hat: x x . x // soft", "  play bass: C2"]
+    assert merge(base, ["  play hat: x!0.4 x . x // soft", "  play bass: C2"], ["  play hat: x x . [x x] // soft", "  play bass: D2"], true) is .Lines(x) && x == ["  play hat: x!0.4 x . [x x] // soft", "  play bass: D2"]
+    assert merge(base, ["  play hat: x!0.4 x . x // soft", "  play bass: C2"], ["  play hat: x!0.9 x . x // soft", "  play bass: C2"], true) is .Clash(n) && n == [1]
+    assert merge(base, ["  play hat: x!0.4 x . x // soft", "  play bass: C2"], ["  play hat: x x . x // loud", "  play bass: C2"]) is .Clash(n) && n == [1]
 }

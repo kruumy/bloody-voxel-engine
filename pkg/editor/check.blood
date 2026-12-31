@@ -155,7 +155,7 @@ priv fn check_one(s: Survey, path: str, edge: Option<bve.voxel.Region>, past: Op
     let (before, changed): (str, Set<u64>) = ("", Set.new())
     if past is .Some(commit) {
         before = std.text.from_utf8_lossy(was(path, commit) ?? [])
-        for n in new_lines(before.lines(), s.lines) { let _ = changed.insert(n) }
+        for n in bve.document.new_lines(before.lines(), s.lines) { let _ = changed.insert(n) }
     }
     let all = s.misfits(changed)
     if edge is .Some(r) { all.retain({ m => is_in(r, m) }) }

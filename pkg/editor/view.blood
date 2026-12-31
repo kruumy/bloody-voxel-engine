@@ -50,7 +50,7 @@ fn Editor.space_of(e: Editor, n: u64) -> Option<math.Transform> {
     if s.define != e.focus { return .None }
     if s.part.is_empty() || !e.focus.is_empty() { return .Some(math.Transform.IDENTITY) }
     let .Some(i) = e.stage.shape.part(s.part) else { return .None }
-    let name = e.doc.line(n).name()
+    let name = e.line(n).name()
     if name == "part" || name == "move" { return .Some(e.stage.place(e.stage.shape.parts[i].parent, e.frame)) }
     // Marks are where the model is.
     .Some(if name == "mark" { math.Transform.IDENTITY } else { e.stage.place(.Some(i), e.frame) })
@@ -272,8 +272,8 @@ priv fn Editor.show_grips(mut e: Editor, view: bve.gui.Area, is_over: bool) {
 fn Editor.moved_together(e: Editor) -> Vec<u64> {
     let out = e.doc.chosen.clone()
     for n in e.doc.chosen {
-        if e.doc.line(n).name() != "part" { continue }
-        for x in e.plan.entries { if x.line.name() == "move" && x.spot.part == e.doc.line(n).word(1) && !out.contains(x.n) { out.push(x.n) } }
+        if e.line(n).name() != "part" { continue }
+        for x in e.plan.entries { if x.line.name() == "move" && x.spot.part == e.line(n).word(1) && !out.contains(x.n) { out.push(x.n) } }
     }
     out
 }
@@ -380,7 +380,7 @@ priv fn Editor.go_on_drafting(mut e: Editor) {
     if e.gui.pulled() != (0.0, 0.0) {
         if on_plane(d.space.transform_point3(d.at), d.space.transform_vector3(d.normal), from, way) is .Some(p) {
             let now = d.space.inverse().transform_point3(p)
-            let old = e.doc.line(d.line)
+            let old = e.line(d.line)
             let text = e.drafted(d, now)
             let indent = old.text[..old.text.len() - old.text.trim_start().len()].clone()
             let new = "$indent$text${e.doc.end_of_line(d.line)}"
@@ -425,7 +425,7 @@ priv fn Editor.drafted(e: Editor, d: Draft, to: math.Vec3) -> str {
         .Island => "island $foot  $r $r $r  $m $m $m",
         .Stream => {
             let water = m.clone()
-            for (n, name) in e.plan.colors() { if e.doc.line(n).word(3) == "water" { water = name.clone() } }
+            for (n, name) in e.plan.colors() { if e.line(n).word(3) == "water" { water = name.clone() } }
             let there = if span.length() < 0.5 { on } else { b.add(half) }
             "stream ${bve.gui.short(on.x)} ${bve.gui.short(on.z)}  ${bve.gui.short(there.x)} ${bve.gui.short(there.z)}  2 2  $water $m"
         }
@@ -436,7 +436,7 @@ priv fn Editor.drafted(e: Editor, d: Draft, to: math.Vec3) -> str {
 
 /// Opens what a line stamps, alone. Answers whether there was something.
 fn Editor.open_piece(mut e: Editor, n: u64) -> bool {
-    let l = e.doc.line(n)
+    let l = e.line(n)
     if !(l.name() == "stamp" || l.name() == "strew" || l.name() == "fringe" || l.name() == "define") { return false }
     let name = l.word(1)
     if !e.plan.entries.any({ x => x.line.name() == "define" && x.line.word(1) == name }) {

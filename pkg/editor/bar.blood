@@ -63,7 +63,7 @@ fn Editor.keys(mut e: Editor) {
     for (key, by) in [(bve.input.Key.Left, math.Vec3.NEG_X), (.Right, math.Vec3.X), (.Up, math.Vec3.NEG_Z), (.Down, math.Vec3.Z), (.PageUp, math.Vec3.Y), (.PageDown, math.Vec3.NEG_Y)] {
         if !e.gui.tap(key) { continue }
         for n in e.moved_together() {
-            let l = e.doc.line(n).moved(by)
+            let l = e.line(n).moved(by)
             if l.text != e.doc.lines[n - 1] { e.change("a step", n, l, "step") }
         }
     }
@@ -117,7 +117,7 @@ fn Editor.show_top(mut e: Editor) {
     if e.gui.button(row.cut_right(28.0, 2.0), "?", look: .Bare, hint: "All keys  F1") { e.asking = .Help }
 }
 
-fn Editor.answer(mut e: Editor, a: Answer) {
+fn Editor.answer(mut e: Editor, a: bve.document.Answer) {
     e.learn(match a { .Reload => "the file is as it was written by others: Ctrl+Z brings yours back", .Keep => "kept yours: saving writes over the other", .Merge => "both are in it now, and not saved yet" }, { x => {
         x.doc.settle(a)
         true
