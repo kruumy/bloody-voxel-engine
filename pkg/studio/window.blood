@@ -457,7 +457,7 @@ impl bve.app.Game for Window {
         if !w.doc.path.is_empty() {
             // The text can take all of a phone.
             let has_room = w.left() < w.gui.width
-            if w.has_manual { w.show_manual() } else if has_room { w.show_sheet(mut g) }
+            if !has_room { w.has_manual = false } else if w.has_manual { w.show_manual() } else { w.show_sheet(mut g) }
             if w.has_text { w.show_text(mut g) } else if w.left() > 0.0 { w.show_voices(mut g) }
             if w.side() > 0.0 { w.show_side(mut g) }
             if w.has_mixer { w.show_mixer(mut g) }
