@@ -1,0 +1,112 @@
+/// Edges to hang from by the hands, and ways along them.
+namespace bve.voxel
+
+/// Where the top of a wall ends.
+@derive(Copy, bve.inspect.Inspect) pub struct Ledge {
+    /// On the edge, before the middle of whoever hangs there.
+    pub at: math.Vec3
+    /// The way out of the wall below it.
+    pub normal: math.Vec3
+    pub voxel: u16
+}
+/// To the right for whoever hangs there and looks at the wall.
+pub fn Ledge.right(l: Ledge) -> math.Vec3 { math.Vec3.new(l.normal.z, 0.0, -l.normal.x) }
+/// Where the feet of whoever hangs there are.
+pub fn Ledge.feet(l: Ledge, b: Body, a: Arms) -> math.Vec3 { l.at.add(l.normal.scale(b.radius + 0.01)).sub(math.Vec3.new(0.0, a.hang, 0.0)) }
+
+/// How somebody takes hold of an edge.
+@derive(Copy, bve.inspect.Inspect) pub struct Arms {
+    /// How high above the feet an edge can be, and how far in front of the body.
+    pub low: f32
+    pub high: f32
+    pub reach: f32
+    /// How far below it the feet hang then.
+    pub hang: f32
+}
+
+@derive(Copy, Eq) priv struct Pillar { x: i32, z: i32 }
+priv fn pillar_at(p: math.Vec3) -> Pillar { Pillar { x: floor_of(p.x), z: floor_of(p.z) } }
+
+/// Whether nothing is in there from one height up to another.
+priv fn is_free(g: Grid, p: Palette, c: Pillar, low: i32, high: i32) -> bool {
+    for y in low..high { if is_solid(g, p, c.x, y, c.z) { return false } }
+    true
+}
+/// Whether the top of a pillar is an edge to whoever is in the one before it: with room for them on it, and below it to hang.
+priv fn is_edge(g: Grid, p: Palette, b: Body, a: Arms, c: Pillar, before: Pillar, top: i32) -> bool {
+    is_solid(g, p, c.x, top - 1, c.z) && is_free(g, p, c, top, top + b.height.ceil().to_i32()) && is_free(g, p, before, floor_of(top.to_f32() - a.hang), top + 1)
+}
+priv fn ledge_on(g: Grid, c: Pillar, at: math.Vec3, normal: math.Vec3) -> Ledge { Ledge { at, normal, voxel: g.at(c.x, floor_of(at.y - 0.5), c.z) } }
+
+/// The edge that a body at `feet` can take hold of toward `way`, which has length 1: the highest of the nearest wall.
+pub fn Grid.ledge(g: Grid, p: Palette, b: Body, a: Arms, feet: math.Vec3, way: math.Vec3) -> Option<Ledge> {
+    let (best, found): (f32, Option<Ledge>) = (SQUARE, .None)
+    for n in [math.Vec3.X, math.Vec3.NEG_X, math.Vec3.Z, math.Vec3.NEG_Z] {
+        let toward = -n.dot(way)
+        if toward <= best { continue }
+        // Whoever only has a shoulder at it can hold on, too.
+        for off in [0.0f32, 0.8, -0.8] {
+            let from = feet.add(math.Vec3.new(n.z, 0.0, n.x).scale(off * b.radius))
+            if g.edge_before(p, b, a, from, n) is .Some(l) {
+                best = toward
+                found = .Some(l)
+                break
+            }
+        }
+    }
+    found
+}
+/// How straight at a wall one has to go, as a cosine.
+priv const SQUARE: f32 = 0.35
+
+priv fn Grid.edge_before(g: Grid, p: Palette, b: Body, a: Arms, feet: math.Vec3, n: math.Vec3) -> Option<Ledge> {
+    let before = pillar_at(feet)
+    loop {
+        let c = Pillar { x: before.x - n.x.to_i32(), z: before.z - n.z.to_i32() }
+        // The side of it that is nearer.
+        let (x, z) = (if n.x > 0.0 { before.x } else { before.x + 1 }, if n.z > 0.0 { before.z } else { before.z + 1 })
+        let at = if n.x != 0.0 { math.Vec3.new(x.to_f32(), 0.0, feet.z) } else { math.Vec3.new(feet.x, 0.0, z.to_f32()) }
+        if feet.sub(at).dot(n) > b.radius + a.reach { return .None }
+        let (low, top) = ((feet.y + a.low).ceil().to_i32(), floor_of(feet.y + a.high))
+        while top >= low {
+            if is_edge(g, p, b, a, c, before, top) { return .Some(ledge_on(g, c, math.Vec3.new(at.x, top.to_f32(), at.z), n)) }
+            top -= 1
+        }
+        if !is_free(g, p, c, floor_of(feet.y + b.step), floor_of(feet.y + b.height)) { return .None }
+        before = c
+    }
+}
+
+/// Whether it is still there, for whoever hangs there while the ground may change.
+pub fn Grid.has_ledge(g: Grid, p: Palette, b: Body, a: Arms, l: Ledge) -> bool {
+    is_edge(g, p, b, a, pillar_at(l.at.sub(l.normal.scale(0.5))), pillar_at(l.at.add(l.normal.scale(0.5))), floor_of(l.at.y + 0.5))
+}
+
+/// Goes along an edge by so much, to the right or below 0 to the left, never more than half a voxel at once: also where it is a step
+/// higher or lower, and around its corners, be they inner or outer ones. `.None` where there is nothing more to hold on to.
+pub fn Grid.along(g: Grid, p: Palette, b: Body, a: Arms, l: Ledge, by: f32) -> Option<Ledge> {
+    let way = if by < 0.0 { l.right().neg() } else { l.right() }
+    let (n, top) = (l.normal, floor_of(l.at.y + 0.5))
+    let to = l.at.add(way.scale(by.abs()))
+    let (here, was, next) = (pillar_at(l.at.add(n.scale(0.5))), pillar_at(l.at.sub(n.scale(0.5))), pillar_at(to.sub(n.scale(0.5))))
+    // What is beside the body.
+    let side = pillar_at(to.add(way.scale(b.radius)).add(n.scale(0.5)))
+    if side != here && !is_free(g, p, side, floor_of(l.at.y - a.hang), top + 1) {
+        for y in [top, top + 1, top - 1] {
+            if !is_edge(g, p, b, a, side, here, y) { continue }
+            let at = l.at.add(n.scale(b.radius))
+            // On the face of it, which looks back.
+            let edge = Pillar { x: std.num.max(side.x, here.x), z: std.num.max(side.z, here.z) }
+            return .Some(ledge_on(g, side, if way.x != 0.0 { math.Vec3.new(edge.x.to_f32(), y.to_f32(), at.z) } else { math.Vec3.new(at.x, y.to_f32(), edge.z.to_f32()) }, way.neg()))
+        }
+        return .None
+    }
+    let before = pillar_at(to.add(n.scale(0.5)))
+    for y in [top, top + 1, top - 1] { if is_edge(g, p, b, a, next, before, y) { return .Some(ledge_on(g, next, math.Vec3.new(to.x, y.to_f32(), to.z), n)) } }
+    if next == was || !is_edge(g, p, b, a, was, next, top) { return .None }
+    let at = l.at.sub(n.scale(CLOSE))
+    let edge = Pillar { x: std.num.max(next.x, was.x), z: std.num.max(next.z, was.z) }
+    .Some(ledge_on(g, was, if way.x != 0.0 { math.Vec3.new(edge.x.to_f32(), l.at.y, at.z) } else { math.Vec3.new(at.x, l.at.y, edge.z.to_f32()) }, way))
+}
+/// How far past a corner the hands are at once.
+priv const CLOSE: f32 = 0.02

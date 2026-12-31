@@ -180,6 +180,13 @@ pub fn Terrain.slope(t: Terrain, feet: math.Vec3, reach: i32) -> math.Vec2 { t.g
 /// See [[bve.voxel.Grid.move_body]].
 pub fn Terrain.move_body(t: Terrain, b: bve.voxel.Body, mut at: math.Vec3, by: math.Vec3) -> bve.voxel.Touch { t.grid.move_body(t.palette, b, mut at, by) }
 
+/// See [[bve.voxel.Grid.ledge]].
+pub fn Terrain.ledge(t: Terrain, b: bve.voxel.Body, a: bve.voxel.Arms, feet: math.Vec3, way: math.Vec3) -> Option<bve.voxel.Ledge> { t.grid.ledge(t.palette, b, a, feet, way) }
+/// See [[bve.voxel.Grid.has_ledge]].
+pub fn Terrain.has_ledge(t: Terrain, b: bve.voxel.Body, a: bve.voxel.Arms, l: bve.voxel.Ledge) -> bool { t.grid.has_ledge(t.palette, b, a, l) }
+/// See [[bve.voxel.Grid.along]].
+pub fn Terrain.along(t: Terrain, b: bve.voxel.Body, a: bve.voxel.Arms, l: bve.voxel.Ledge, by: f32) -> Option<bve.voxel.Ledge> { t.grid.along(t.palette, b, a, l, by) }
+
 /// Where whoever is about here would stand: the nearest floor above or below with room for a body of two voxels.
 pub fn Terrain.stand(t: Terrain, at: math.Vec3, reach: i32 = 16) -> math.Vec3 {
     let (x, y, z) = (at.x.floor().to_i32(), at.y.floor().to_i32(), at.z.floor().to_i32())
