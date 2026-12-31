@@ -10,7 +10,7 @@ namespace bve.sound
 /// What is wrong with an expression.
 struct Unclear { message: str }
 
-/// A formula with a name of its own, to be used like those that there are.
+/// A formula with a name of its own, to be used like those that there are. One that `is_usual` can be written anew.
 struct Formula { name: str, takes: Vec<(str, Vec<Token>)>, is: Vec<Token>, is_usual: bool = false }
 
 /// All that an expression can name, but for what the engine has.

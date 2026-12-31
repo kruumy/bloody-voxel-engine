@@ -147,13 +147,11 @@ priv fn misfit(words: [str], known: [str]) -> str {
 fn facts_of<G: Game>(g: Running<G>) -> Facts {
     let f = Facts {}
     g.game.facts(g.engine, mut f)
-    if !g.setup.sounds.is_empty() {
-        f.word("song", if g.engine.sound.song_path().is_empty() { "none" } else { g.engine.sound.song_path() })
-        if g.engine.sound.heard() is .Some(p) {
-            f.word("song.section", p.place().0)
-            f.number("song.beat", p.beat().to_f32())
-            f.number("song.tempo", p.tempo)
-        }
+    f.word("song", if g.engine.sound.song_path().is_empty() { "none" } else { g.engine.sound.song_path() })
+    if g.engine.sound.heard() is .Some(p) {
+        f.word("song.section", p.place().0)
+        f.number("song.beat", p.beat().to_f32())
+        f.number("song.tempo", p.tempo)
     }
     f
 }

@@ -12,7 +12,7 @@ struct Window {
     ui: bve.render.Ui
     path: str = ""
     lines: Vec<str> = []
-    /// What the text was before each change that was made here.
+    /// What the text was before each change, also of those that others made.
     past: Vec<Vec<str>> = []
     pulse: bve.sound.Pulse = bve.sound.Pulse {}
     fault: Option<Fault> = .None
@@ -73,12 +73,13 @@ priv fn Window.read(mut w: Window, mut g: bve.app.Engine) {
     if seen == w.seen { return }
     w.seen = seen
     w.reads += 1
-    let lines = std.text.from_utf8_lossy(bytes).replace("\r\n", "\n").split("\n")
+    let lines = lines_of(bytes)
     w.fresh = Set.new()
     if w.reads > 1 {
         for i in 0..lines.len() { if !w.lines.contains(lines[i]) { let _ = w.fresh.insert(i + 1) } }
         w.glow = 1.0
     }
+    if w.reads > 1 && w.lines != lines { w.past.push(w.lines.clone()) }
     w.lines = lines
     if !r.missing.is_empty() {
         w.fault = .Some(Fault { message: "it uses ${r.missing[0]}, which is neither beside it nor in a folder around it" })
@@ -96,15 +97,30 @@ priv fn Window.read(mut w: Window, mut g: bve.app.Engine) {
             w.fault = .None
             w.pulse = p.clone()
             for x in r.files { let _ = g.sound.take(x.0, x.1) }
-            if p.is_song() { g.sound.song(w.path) }
+            g.sound.song(if p.is_song() { w.path } else { "" })
         }
     }
 }
-/// Writes the text as it is now, and what it was can be had back.
+priv fn lines_of(bytes: [u8]) -> Vec<str> { std.text.from_utf8_lossy(bytes).replace("\r\n", "\n").split("\n") }
+/// Changes a line, wherever it is by now if others wrote into the file meanwhile, and what the text was can be had back.
 priv fn Window.change(mut w: Window, mut d: bve.app.Desk, line: u64, text: str) {
     if line == 0 || line > w.lines.len() || w.lines[line - 1] == text { return }
+    let (n, now) = (line, if d.file(w.path) is .Some(f) && f.is_there { lines_of(f.bytes) } else { w.lines.clone() })
+    if now != w.lines && (n > now.len() || now[n - 1] != w.lines[n - 1]) {
+        let was = w.lines[n - 1].clone()
+        // The nearest, if there are several that say the same.
+        let best: Option<u64> = .None
+        for k in 1..now.len() + 1 { if now[k - 1] == was && (best is .None || std.num.max(k, line) - std.num.min(k, line) < std.num.max(best ?? 0, line) - std.num.min(best ?? 0, line)) { best = .Some(k) } }
+        n = best ?? 0
+        if n == 0 {
+            w.say("somebody else has changed this line meanwhile")
+            return
+        }
+    }
+    w.lines = now
+    w.chosen = n
     w.past.push(w.lines.clone())
-    w.lines[line - 1] = text.clone()
+    w.lines[n - 1] = text.clone()
     w.write(mut d)
 }
 priv fn Window.write(w: Window, mut d: bve.app.Desk) { d.write(w.path, std.bytes.of_str(std.text.join(w.lines, "\n"))) }
@@ -118,7 +134,7 @@ priv fn Window.undo(mut w: Window, mut d: bve.app.Desk) {
 }
 
 priv fn Window.look(mut w: Window, m: bve.sound.Mixer) {
-    if m.heard() is .Some(p) {
+    if !w.pulse.is_song() { w.now = Now { inputs: [m.told(x.name) ?? x.usual for x in w.pulse.inputs] } } else if m.heard() is .Some(p) {
         let (section, beat) = p.place()
         w.now = Now { section, beat, tempo: p.tempo, voices: p.notes(), inputs: [p.told(x.name) for x in w.pulse.inputs] }
     }
@@ -494,3 +510,22 @@ impl bve.app.Game for Window {
 
 /// What the program is to `bve.app`. It has no files of its own.
 fn setup() -> bve.app.Setup { bve.app.Setup { title: "pulse", actions: [] } }
+
+test "a line is changed where it is by now, and not at all if others changed it" {
+    let (w, d) = (Window.new("a.pulse"), bve.app.Desk.new())
+    w.lines = ["one", "two", ""]
+    d.watch("a.pulse")
+    let _ = d.fetch({ _ => .Some(std.bytes.of_str("new\none\ntwo\n")) })
+    w.change(mut d, 2, "three")
+    assert w.lines == ["new", "one", "three", ""] && w.chosen == 3
+    w.lines = ["one", "four", ""]
+    w.change(mut d, 2, "five")
+    assert w.lines == ["one", "four", ""] && !w.said.is_empty()
+}
+test "without a song the inputs are what they were told" {
+    let (w, m) = (Window.new("a.pulse"), bve.sound.Mixer.new())
+    w.pulse = bve.sound.pulse("input danger 0\nsound roar 1 loop = noise * danger")?
+    m.tell("danger", 0.5)
+    w.look(m)
+    assert w.now.inputs == [0.5]
+}
