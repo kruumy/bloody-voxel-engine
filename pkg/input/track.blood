@@ -84,7 +84,10 @@ priv fn place_of(a: Actions, name: str) -> Option<u64> {
 pub fn Track.play(mut t: Track, step: u64, line: u64) -> [f32] from { t } {
     while t.next < t.changes.len() && t.changes[t.next].step <= step && t.changes[t.next].line < line {
         let c = t.changes[t.next]
-        if c.action < t.last.len() { t.last[c.action] = c.value } else if c.action == t.last.len() { t.aspect = .Some(c.value) } else if c.action == t.last.len() + 1 { t.is_pad = .Some(c.value > 0.5) } else { t.high = .Some(c.value) }
+        if c.action < t.last.len() { t.last[c.action] = c.value } else {
+            // As in [[BESIDE]].
+            match c.action - t.last.len() { 0 => t.aspect = .Some(c.value), 1 => t.is_pad = .Some(c.value > 0.5), _ => t.high = .Some(c.value) }
+        }
         t.next += 1
     }
     t.last

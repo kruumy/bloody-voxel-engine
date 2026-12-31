@@ -46,8 +46,8 @@ examples/lanterns/run             # or `play examples/lanterns/check.track`, or 
 - `bve.sound`: plays songs and effects that are written as text and follow the game, or WAV files, also in stereo. It mixes them, on buses and
   from places in the world, and keeps the beat of music.
 - `bve.ui`: menus for pads, keys and the mouse: pages, sliders, switches, and rows to bind buttons with. Also what somebody says, with
-  answers to choose from, in a box that the game draws (`Talk`), what points to a place in the world (`Pointer`), and
-  things in a row in the world to choose from (`Shelf`).
+  answers to choose from, in a box that the game draws (`Talk`), or by the way in a bubble (`Remark`), what points to a place
+  in the world (`Pointer`), and things in a row in the world to choose from (`Shelf`).
 - `bve.platform`: what the system has to give: the window, the whole screen, the mouse, pads, and speakers.
 - `bve.sdl`: the part of [SDL3](https://github.com/libsdl-org/SDL) that `bve.platform` stands on. It needs nothing else of the engine.
 - `bve.page`: a page in a browser, which does there what SDL3 and a disk do elsewhere.

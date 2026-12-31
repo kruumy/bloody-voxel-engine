@@ -25,6 +25,7 @@ test "a shelf goes from one to the next, and stops where it ends" {
     assert s.at == 1
     // One row has no other, and nothing has none at all.
     assert press(mut s, mut a, 2, 1, "menu.y", 1.0) is .Nothing && press(mut s, mut a, 0, 1, "menu.x", 1.0) is .Stopped && s.at == 0
+    assert press(mut s, mut a, 0, 0, "menu.y", 1.0) is .Nothing && press(mut s, mut a, 0, 0, "menu.y", -1.0) is .Nothing
 }
 
 test "a shelf with rows goes round between them, and is chosen from and left" {
