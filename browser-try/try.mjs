@@ -10,12 +10,12 @@ createServer(async (q, r) => {
   const name = path === '/' ? 'index.html' : path.slice(1)
   try { r.setHeader('content-type', types[name.split('.').pop()] ?? 'application/octet-stream'); r.end(await readFile(`${root}/${name}`)) } catch { r.statusCode = 404; r.end() }
 }).listen(4478)
-setTimeout(() => { console.log('it hangs'); process.exit(4) }, 200000).unref()
+setTimeout(() => { console.log('it hangs'); process.exit(4) }, 330000).unref()
 const sleep = ms => new Promise(f => setTimeout(f, ms))
 const recipes = [
+  ['--use-angle=gl', '--enable-features=Vulkan', '--use-vulkan=native', '--disable-vulkan-surface', '--use-webgpu-adapter=default'],
+  ['--use-angle=vulkan', '--enable-features=Vulkan', '--use-vulkan=native', '--disable-vulkan-surface'],
   ['--use-angle=vulkan', '--enable-features=Vulkan', '--disable-vulkan-surface'],
-  ['--use-angle=vulkan', '--enable-features=Vulkan', '--use-vulkan=native', '--disable-vulkan-surface', '--use-webgpu-adapter=default'],
-  ['--use-angle=swiftshader', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--disable-vulkan-surface', '--use-webgpu-adapter=swiftshader'],
 ]
 const recipe = recipes[process.argv[4] ?? 0]
 console.log('RECIPE', ...recipe)
@@ -50,7 +50,10 @@ const drag = async (x, y, x2, y2) => { await mouse('mouseMoved', x, y); await sl
 const touch = (type, ...p) => say('Input.dispatchTouchEvent', { type, touchPoints: p.map(([x, y]) => ({ x, y })) })
 const pull = async (x, y, x2, y2) => { await touch('touchStart', [x, y]); await sleep(120); for (let k = 1; k <= 8; k++) { await touch('touchMove', [x + (x2 - x) * k / 8, y + (y2 - y) * k / 8]); await sleep(120) } await touch('touchEnd'); await sleep(1200) }
 const tap = async (x, y) => { await touch('touchStart', [x, y]); await sleep(80); await touch('touchEnd'); await sleep(900) }
-const go = async (path, wait = 8000) => { await say('Page.navigate', { url: 'http://localhost:4478/' + path }); await sleep(wait); console.log(path, 'says:', await js(`[...document.querySelectorAll('[role=status], output, p')].map(x => x.textContent).join(' | ')`)) }
+// Until there is more to see than one color: the picture gets large.
+const drawn = async (name = '') => { const t = Date.now(); let size = 0; while (Date.now() - t < 150000) { size = (await say('Page.captureScreenshot', { format: 'webp', quality: 45 })).data.length; if (size > 9000) break; await sleep(1500) } console.log('drawn after', Date.now() - t, 'ms, size', size) }
+const pace = () => js(`new Promise(f => { let n = 0, t = performance.now(); const g = () => { n++; performance.now() - t > 4000 ? f(n / 4 + ' pictures a second') : requestAnimationFrame(g) }; g() })`)
+const go = async (path, wait = 3000) => { await say('Page.navigate', { url: 'http://localhost:4478/' + path }); await sleep(wait); await drawn(); console.log(path, 'says:', await js(`[...document.querySelectorAll('[role=status], output, p')].map(x => x.textContent).join(' | ')`)) }
 
 await say('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false })
 await say('Page.navigate', { url: 'http://localhost:4478/walk.pulse' }); await sleep(1000)
@@ -60,7 +63,7 @@ await shot('start')
 if (thrown) { chrome.kill(); process.exit(3) }
 await go('?open=walk.pulse')
 await click(1100, 700)
-console.log('loud', await loud())
+console.log('loud', await loud(), await pace())
 await shot('walk')
 await click(214, 20)
 await shot('paused')
