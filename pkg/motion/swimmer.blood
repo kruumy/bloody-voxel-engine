@@ -1,0 +1,89 @@
+/// Somebody who lives in a liquid and never leaves it: a fish in a pond, say. It goes where it wants to, and around what is in its way.
+namespace bve.motion
+
+@derive(Copy, bve.inspect.Inspect) pub struct Swimmer {
+    pub at: math.Vec3
+    pub yaw: f32 = 0.0
+    /// As it was in the step before.
+    pub before: math.Vec3 = math.Vec3.ZERO
+    pub yaw_before: f32 = 0.0
+    /// How fast it is, and how far its tail has swung, in radians, which goes on faster the faster it is.
+    pub pace: f32 = 0.0
+    pub stroke: f32 = 0.0
+    /// From its middle to its nose.
+    pub half: f32 = 0.5
+}
+/// How far to the side it looks for another way, in radians, and how much faster it turns there than it would by itself.
+priv const ASIDE: f32 = 0.9
+priv const DODGES: f32 = 2.5
+/// How far it stays below the surface at least.
+priv const COVER: f32 = 0.12
+/// How far it stays above the ground, in parts of its half.
+priv const BELLY: f32 = 0.35
+
+pub fn Swimmer.new(at: math.Vec3, yaw: f32 = 0.0, half: f32 = 0.5) -> Swimmer { Swimmer { at, yaw, before: at, yaw_before: yaw, half } }
+
+priv fn can_swim(t: bve.terrain.Terrain, at: math.Vec3) -> bool { if t.pool(at) is .Some(q) { !q.is_fall } else { false } }
+/// How far it could go some way, up to `most`.
+priv fn Swimmer.room(x: Swimmer, t: bve.terrain.Terrain, yaw: f32, most: f32) -> f32 {
+    let far: f32 = 0.0
+    while far < most {
+        far += 0.4
+        if !can_swim(t, x.at.add(way_of(yaw).scale(far))) { return far - 0.4 }
+    }
+    most
+}
+/// Goes a step toward a place, as fast as `pace` once it is under way, and turns by `agile` radians in a second.
+pub fn Swimmer.step(mut x: Swimmer, t: bve.terrain.Terrain, to: math.Vec3, pace: f32, agile: f32, dt: f32) {
+    x.before = x.at
+    x.yaw_before = x.yaw
+    let most = x.half + 0.5 + x.pace * 0.25
+    let ahead = x.room(t, x.yaw, most)
+    if ahead < most {
+        let (left, right) = (x.room(t, x.yaw + ASIDE, most), x.room(t, x.yaw - ASIDE, most))
+        // Where both are the same it is the one that it wants to go to anyway.
+        let side = if (left - right).abs() > 0.1 { left - right } else { wrapped(yaw_of(to.sub(x.at)) - x.yaw) }
+        x.yaw += (if side >= 0.0 { 1.0 } else { -1.0 }) * agile * DODGES * dt
+    } else if flat_length(to.sub(x.at)) > 0.05 { x.yaw = turn_toward(x.yaw, yaw_of(to.sub(x.at)), agile * dt) }
+    x.pace = ease(x.pace, pace * (ahead / most).max(0.25), 5.0, dt)
+    let next = x.at.add(way_of(x.yaw).scale(x.pace * dt))
+    if can_swim(t, next.add(way_of(x.yaw).scale(x.half * 0.6))) || !can_swim(t, x.at) { x.at = next }
+    if t.pool(x.at) is .Some(q) {
+        let top = x.at.y + q.deep - COVER
+        let low = if t.ground(x.at, 0.0, 12.0) is .Some(g) { g.y + x.half * BELLY } else { x.at.y - 1.0 }
+        x.at.y = ease(x.at.y, to.y.max(low).min(top), 3.0, dt)
+    }
+    x.stroke += (3.0 + x.pace * 3.4 / x.half.max(0.2).sqrt()) * dt
+}
+/// Has it stand still where it is, for whoever has put it there or steps it no more.
+pub fn Swimmer.rest(mut x: Swimmer) {
+    x.before = x.at
+    x.yaw_before = x.yaw
+}
+/// Where it is and looks between the last two steps.
+pub fn Swimmer.body(x: Swimmer, between: f32) -> (math.Vec3, f32) { (x.before.lerp(x.at, between), x.yaw_before + wrapped(x.yaw - x.yaw_before) * between) }
+
+test "a fish goes where it wants to, and stays in its pond when that is outside" {
+    let t = bve.terrain.Terrain.new()
+    let s = bve.voxel.sculpt("
+        color stone 808080
+        color water 3E9FDB water
+        box -9 -6 -9  18 6 18  stone
+        box -6 -4 -6  12 4 12  water
+        box 0 -4 -1  1 4 4  stone", mut t.palette)?
+    t.set_ground(s.grid.clone(), t.palette.clone())
+    let x = Swimmer.new(math.Vec3.new(-3.0, -1.0, 0.0))
+    for _ in 0..900 { x.step(t, math.Vec3.new(-3.0, -2.0, -4.0), 2.0, 3.0, 1.0 / 60.0) }
+    assert flat_length(x.at.sub(math.Vec3.new(-3.0, 0.0, -4.0))) < 1.5 && (x.at.y + 2.0).abs() < 0.2
+    let far: f32 = 0.0
+    for _ in 0..1800 {
+        x.step(t, math.Vec3.new(20.0, 5.0, 2.0), 5.0, 3.0, 1.0 / 60.0)
+        assert can_swim(t, x.at) && x.at.y < 0.0
+        far = far.max(x.at.x)
+    }
+    // It found its way around the wall in the middle.
+    assert far > 3.0
+    assert x.body(0.0) != x.body(1.0)
+    x.rest()
+    assert x.body(0.0) == x.body(1.0)
+}

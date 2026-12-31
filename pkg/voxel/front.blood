@@ -1,5 +1,5 @@
-/// A model as a little picture: seen straight from the front, with a dot for each of its voxels. For icons, and for whoever is drawn flat but wears
-/// what is a model.
+/// A model as a little picture: seen straight from the front or from its side, with a dot for each of its voxels. For icons, for the pages of a book,
+/// and for whoever is drawn flat but wears what is a model.
 namespace bve.voxel
 
 pub struct Front {
@@ -21,8 +21,8 @@ priv fn see(mut all: Vec<Seen>, grid: Grid, by: math.Vec3, p: Palette) {
     let (x, y, z) = (by.x.round().to_i32(), by.y.round().to_i32(), by.z.round().to_i32())
     grid.each() { at, voxel => if p.is_shown(voxel) { all.push(Seen { x: at[0] + x, y: at[1] + y, z: at[2] + z, color: p.material(voxel).color }) } }
 }
-/// Sees it from where z is less, as it is at the start, with every part of it in its place.
-pub fn Sculpture.front(s: Sculpture, p: Palette) -> Front {
+/// All of it as it is at the start, with every part in its place, or only what is in none and in these.
+priv fn Sculpture.seen(s: Sculpture, p: Palette, only: Option<[str]>) -> Vec<Seen> {
     let all: Vec<Seen> = []
     see(mut all, s.grid, math.Vec3.ZERO, p)
     // Parents come first.
@@ -30,8 +30,27 @@ pub fn Sculpture.front(s: Sculpture, p: Palette) -> Front {
     for x in s.parts {
         let at = if x.parent is .Some(k) { places[k].add(x.joint) } else { x.joint }
         places.push(at)
+        if only is .Some(names) && !names.any({ n => n == x.name }) { continue }
         see(mut all, x.grid, at, p)
     }
+    all
+}
+/// Sees it from where z is less, with a little light from above.
+pub fn Sculpture.front(s: Sculpture, p: Palette) -> Front {
+    let out = flat(s.seen(p, .None))
+    let dots: Vec<Option<u32>> = []
+    for j in 0..out.tall { for i in 0..out.wide {
+        // Beyond the upper and the left edge there is nothing, either.
+        let (is_lit, is_shaded) = (i == 0 || j == 0 || out.at(i - 1, j) is .None || out.at(i, j - 1) is .None, out.at(i + 1, j) is .None || out.at(i, j + 1) is .None)
+        dots.push(if out.at(i, j) is .Some(c) { .Some(if is_lit { shade(c, LIT) } else if is_shaded { shade(c, SHADED) } else { c }) } else { .None })
+    } }
+    Front { dots, ..out }
+}
+/// Sees it from where x is more, so that whoever looks to where z is less looks to the left. Of its parts only these are in it.
+pub fn Sculpture.side(s: Sculpture, p: Palette, parts: [str]) -> Front { flat([Seen { x: -1 - v.z, z: -v.x, ..v } for v in s.seen(p, .Some(parts))]) }
+
+/// What is nearest of all that is seen along z.
+priv fn flat(all: [Seen]) -> Front {
     if all.is_empty() { return Front {} }
     let (low, high) = ([all[0].x, all[0].y], [all[0].x, all[0].y])
     for v in all {
@@ -47,13 +66,7 @@ pub fn Sculpture.front(s: Sculpture, p: Palette) -> Front {
         depths[i] = v.z
         dots[i] = .Some(v.color)
     }
-    let out = Front { from: [-high[0] - 1, low[1]], wide, tall }
-    for j in 0..tall { for i in 0..wide {
-        let color = dots[j * wide + i]
-        let (is_lit, is_shaded) = (i == 0 || j == 0 || dots[j * wide + i - 1] is .None || dots[(j - 1) * wide + i] is .None, i + 1 == wide || j + 1 == tall || dots[j * wide + i + 1] is .None || dots[(j + 1) * wide + i] is .None)
-        out.dots.push(if color is .Some(c) { .Some(if is_lit { shade(c, LIT) } else if is_shaded { shade(c, SHADED) } else { c }) } else { .None })
-    } }
-    out
+    Front { from: [-high[0] - 1, low[1]], wide, tall, dots }
 }
 priv fn shade(color: u32, much: f32) -> u32 {
     let out: u32 = 0
@@ -79,4 +92,21 @@ test "a model is seen from the front with its parts in place, and what is nearer
     assert f.at(0, 0) is .Some(_) && f.at(1, 0) is .None && f.at(9, 0) is .None
     assert f.at(3, 2) == .Some(0x0000C8) && f.at(2, 1) == .Some(shade(0xC80000, LIT)) && f.at(4, 3) == .Some(shade(0xC80000, SHADED))
     assert Sculpture.empty().front(p).dots.is_empty()
+}
+
+test "from the side a model looks to the left, with only those of its parts that are asked for" {
+    let p = Palette.new()
+    let s = sculpt("
+        color a FF0000
+        color b 00FF00
+        box 0 0 0  2 2 3  a
+        box 1 0 0  1 1 1  b
+        part tail - 0 1 3
+        box 0 0 0  1 1 2  b
+        part hat - 0 9 0
+        box 0 0 0  1 1 1  b", mut p)?
+    let f = s.side(p, ["tail"])
+    assert f.wide == 5 && f.tall == 2 && f.from == [0, 0]
+    assert f.at(0, 1) == .Some(0x00FF00) && f.at(1, 1) == .Some(0xFF0000) && f.at(3, 1) is .None && f.at(4, 0) == .Some(0x00FF00)
+    assert s.side(p, ["hat"]).tall == 10 && Sculpture.empty().side(p, []).wide == 0
 }
