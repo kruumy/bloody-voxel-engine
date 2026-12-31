@@ -3,6 +3,7 @@ Package {
     name: "bve.studio"
     deps: [
         Dep { name: "bve.app", allow_ffi: true, caps: [.Stdio, .Env, .Fs, .Process, .Clock, .Scheduler] }
+        Dep { name: "bve.document", allow_ffi: true, caps: [.Stdio, .Env, .Fs, .Process, .Clock, .Scheduler] }
         Dep { name: "bve.gui", allow_ffi: true, caps: [.Env] }
         Dep { name: "bve.input" }
         Dep { name: "bve.inspect" }
