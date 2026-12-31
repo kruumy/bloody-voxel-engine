@@ -1,0 +1,30 @@
+// Ambient: no beat at all. A few long notes in a scale, a very large room, and luck.
+input light 0.5 6
+tempo 50
+// A scale is a chord of all its notes: `$5` is the fifth of them.
+chord lydian F2 / F3 G3 A3 B3 C4 D4 E4
+chord dorian D2 / D3 E3 F3 G3 A3 B3 C4
+
+voice glass most=10 loose=0.3 = (sine(hz) * fade(0.7) + sine(hz * 3.01) * fade(2) * 0.15 + ring(noise * fade(300), hz * 2, 1.5) * 0.02) * adsr(20ms, 1, 1, 3) * vel
+voice pad most=12 loose=0.2 = low(supersaw(hz, 0.12) + noise * 0.05, 300 + 700 * swell(max(long, 1))) * adsr(4, 1, 1, 5) * vel
+voice deep most=2 = (sine(hz) + sine(hz * 2) * 0.15) * adsr(3, 1, 1, 4) * vel
+voice breath most=2 = band(noise, 500 + 400 * sine(0.09, luck), 0.8) * adsr(5, 1, 1, 6) * vel
+
+mix
+  dry = pad * 0.16 + pan(glass, 0.6 * sine(0.05)) * 0.3
+  shine = low(dry, 700 + 6k * light)
+  far = reverb(echo(shine, 1.7, 0.6), 12, 3, 0.25)
+  out = limit(shine * 0.5 + far * 0.75 + deep * 0.3 + stereo(breath, delay(breath, 21ms)) * 0.1, -3db)
+
+section day 8
+  chords lydian:32
+  play deep hold=1.1: $0:16
+  play pad vel=0.6 hold=1.1: ($1 $3 $5):16 ($2 $5 $7):16
+  play glass vel=0.5: $12:3 .:2 $14?0.6:4 $9:3 $16?0.5:2 .:3 $10?0.7:3 .:2 $13?0.6:3
+  play breath: x:12 .:4
+section dusk 8
+  chords dorian:32
+  play deep hold=1.1: $0:16
+  play pad vel=0.6 hold=1.1: ($1 $4 $7):16 ($2 $5 $8):16
+  play glass vel=0.5: $11?0.7:5 $8:2 .:3 $15?0.5:4 $12:3 .:4 $10?0.7:3
+  play breath: .:6 x:10

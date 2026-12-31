@@ -12,41 +12,72 @@ const BLOCK: u64 = 64
     Fade, Adsr, Smooth, Follow, Hold,
     Low, High, Band, Notch, Peak, Bass, Treble, Pole, Ladder, Ring,
     Delay, Allpass, String, Reverb,
-    Read, Past, Keep,
+    Read, Past, Keep, Blend,
 }
 fn Do.remembers(d: Do) -> bool { !(d is .Add | .Sub | .Mul | .Div | .Mod | .Pow | .Min | .Max | .Less | .Most | .Same | .Pick | .Abs | .Floor | .Root | .Exp | .Log | .Sin | .Cos | .Bend | .Db | .Half | .Hash) }
 
 /// One machine: `of` are the registers that it reads, and `at` is where in the memory of whoever runs it its own begins.
-@derive(Copy) struct Op { what: Do, of: [u64; 6], out: u64, at: u64 = 0, room: u64 = 0, extra: u64 = 0, is_flat: bool = false }
+@derive(Copy) struct Op { what: Do, of: [u64; 6], out: u64, at: u64 = 0, rest: u64 = 0, room: u64 = 0, extra: u64 = 0, is_flat: bool = false }
 
 /// What is told to a program from outside, before each block.
 @derive(Copy, Eq) enum Told {
-    Time, Hz, Note, Velocity, Gate, Long, Luck, Beat, Bar, Tempo,
+    Time, Hz, Note, Velocity, Gate, Long, Luck, Beat, Bar, Through, Tempo,
     Input { n: u64 }, Param { n: u64 }, Signal { n: u64, side: u64 },
+}
+
+/// What goes from one machine to the next: a block of samples. `is_quiet` if all of them are 0, so that what has nothing to do does nothing, and
+/// `is_even` if all are the same.
+/// It is held by a list of one, which can be handed on without a copy.
+struct Wire { of: Vec<[f32; 64]>, is_quiet: bool = false, is_even: bool = false }
+fn Wire.new(x: f32) -> Wire { Wire { of: [[x; 64]], is_quiet: x == 0.0, is_even: true } }
+@inline fn Wire.view(w: Wire) -> view [f32; 64] from { w } { w.of[0] }
+/// Answers whether it was something else.
+fn Wire.fill(mut w: Wire, x: f32) -> bool {
+    if w.is_even && w.of[0][0] == x { return false }
+    w.of[0] = [x; 64]
+    w.is_quiet = x == 0.0
+    w.is_even = true
+    true
 }
 
 /// An expression, or several of them, made into a row of machines.
 struct Program {
     ops: Vec<Op> = []
-    regs: Vec<[f32; 64]> = []
+    /// Those that work out single numbers, which are only asked again once they were told something else.
+    flats: Vec<Op> = []
+    is_told: bool = true
+    /// What each `Blend` adds up, and how much of it: registers.
+    terms: Vec<(u64, u64)> = []
+    regs: Vec<Wire> = []
     told: Vec<(Told, u64)> = []
     /// How much memory it takes to run it: for each note its own.
     memory: u64 = 0
     /// Where what comes out is, left and right.
     left: u64 = 0, right: u64 = 0
     samples: Vec<Wave> = []
+    /// What a machine writes into before it is changed for what was there.
+    spare: Wire = Wire.new(0.0)
 }
 
-fn Program.tell(mut p: Program, what: Told, x: f32) { for (t, r) in p.told { if t == what { p.regs[r] = [x; 64] } } }
-/// What each voice sounds like, both sides, for a mix.
-fn Program.tell_voices(mut p: Program, sums: [([f32; 64], [f32; 64])]) {
-    for (t, r) in p.told { if t is .Signal { n, side } { p.regs[r] = if side == 0 { sums[n].0 } else { sums[n].1 } } }
-}
+fn Program.tell(mut p: Program, what: Told, x: f32) { for (t, r) in p.told { if t == what && p.regs[r].fill(x) { p.is_told = true } } }
 /// The time goes on within a block.
 fn Program.tell_time(mut p: Program, age: u64) {
-    for (t, r) in p.told { if t is .Time { for i in 0..BLOCK { p.regs[r][i] = (age + i).to_f32() / RATE.to_f32() } } }
+    for (t, r) in p.told { if t is .Time {
+        let all: [f32; 64] = [0.0; 64]
+        for i in 0..BLOCK { all[i] = (age + i).to_f32() / RATE.to_f32() }
+        p.regs[r].of[0] = all
+        p.regs[r].is_quiet = false
+        p.regs[r].is_even = false
+    } }
 }
 fn Program.asks(p: Program, what: Told) -> bool { p.told.any({ x => x.0 == what }) }
+/// Whether it is the same number at all times.
+fn Program.stays(p: Program) -> bool { p.ops.is_empty() && p.told.is_empty() }
+/// Whether it is the same for the same note, whatever the game tells and wherever in the song it is.
+fn Program.is_own(p: Program) -> bool { !p.told.any({ x => x.0 is .Input { .. } | .Beat | .Bar | .Tempo | .Through | .Signal { .. } }) }
+
+/// Whether each note is a little another one, by luck or by its noise.
+fn Program.is_varied(p: Program) -> bool { p.asks(.Luck) || p.ops.any({ o => o.what is .Noise }) }
 
 /// A sine of so many turns.
 @inline fn turn(x: f32) -> f32 {
@@ -70,11 +101,14 @@ fn Program.asks(p: Program, what: Told) -> bool { p.told.any({ x => x.0 == what 
 /// 2 to the power of x, which the engine works out a hundred thousand times a second: to a millionth of it.
 @inline fn doubled(x: f32) -> f32 {
     let a = x.max(-120.0).min(120.0)
-    let whole = a.floor()
-    let u = (a - whole) * 0.6931472
+    // Added to so large a number, only the whole part has room, and lies in the lowest bits, from where it goes to those of the exponent.
+    let big = a - 0.5 + 12583039.0
+    let u = (a - (big - 12583039.0)) * 0.6931472
     let part = 1.0 + u * (1.0 + u * (0.5 + u * (0.16666667 + u * (0.041666667 + u * (0.008333333 + u * 0.0014)))))
-    part * f32.from_bits((whole.to_i32() + 127).to_u32() << 23)
+    part * f32.from_bits(big.to_bits() << 23)
 }
+/// How much is left of something after one sample, exactly: `x` is next to 0 and below it.
+@inline fn left_of(x: f32) -> f32 { if x < -0.1 { x.exp() } else { 1.0 + x * (1.0 + x * (0.5 + x * (0.16666667 + x * 0.041666667))) } }
 /// How often 1 has to be doubled to get x, which is more than 0.
 @inline fn doublings(x: f32) -> f32 {
     let bits = x.max(0.00000000000001).to_bits()
@@ -119,51 +153,132 @@ fn plain(what: Do, a: f32, b: f32, c: f32) -> f32 {
     }
 }
 
-/// Works out the next `n` samples, up to [[BLOCK]]. `s` is the memory, which is new the first time. The same `seed` makes the same noise.
-fn Program.run(mut p: Program, mut s: Vec<f32>, n: u64, is_new: bool, seed: u32) {
+/// Works out the next [[BLOCK]]. `s` is the memory, which is new the first time. The same `seed` makes the same noise.
+fn Program.run(mut p: Program, mut s: Vec<f32>, is_new: bool, seed: u32) {
     // Out of the program for as long as it works, so that nothing is copied to be read.
-    let regs = std.mem.replace(mut p.regs, [])
-    for k in 0..p.ops.len() {
-        let o = p.ops[k]
-        if o.is_flat {
-            regs[o.out] = [plain(o.what, regs[o.of[0]][0], regs[o.of[1]][0], regs[o.of[2]][0]); 64]
+    let (regs, spare) = (std.mem.replace(mut p.regs, []), std.mem.replace(mut p.spare, Wire.nothing()))
+    if p.is_told { for o in p.flats { let _ = regs[o.out].fill(plain(o.what, regs[o.of[0]].of[0][0], regs[o.of[1]].of[0][0], regs[o.of[2]].of[0][0])) } }
+    p.is_told = false
+    for o in p.ops {
+        if o.what is .Blend {
+            spare.is_quiet = !blend(p.terms.view_of()[o.at..o.at + o.extra], regs, mut spare.of[0])
+            spare.is_even = false
+            if spare.is_quiet { let _ = regs[o.out].fill(0.0) } else { spare = std.mem.replace(mut regs[o.out], move spare) }
             continue
         }
-        let y: [f32; 64] = [0.0; 64]
+        if o.is_idle(regs, s) {
+            let _ = regs[o.out].fill(0.0)
+            if o.what is .Reverb { let _ = regs[o.out + 1].fill(0.0) }
+            continue
+        }
         if o.what is .Reverb {
             let right: [f32; 64] = [0.0; 64]
-            rung(o, mut y, mut right, regs[o.of[0]], regs[o.of[1]], [regs[o.of[2]][0], regs[o.of[3]][0].clamp(0.0, 0.95), regs[o.of[4]][0]], mut s, n)
-            regs[o.out + 1] = right
-        } else { worked(o, mut y, regs[o.of[0]], regs[o.of[1]], regs[o.of[2]], regs[o.of[3]][0], regs[o.of[4]][0], p.samples, mut s, n, is_new, seed) }
-        regs[o.out] = y
+            rung(o, mut spare.of[0], mut right, regs[o.of[0]].view(), regs[o.of[1]].view(), [regs[o.of[2]].view()[0], regs[o.of[3]].view()[0].clamp(0.0, 0.95), regs[o.of[4]].view()[0]], mut s)
+            regs[o.out + 1].of[0] = right
+            regs[o.out + 1].is_quiet = false
+            regs[o.out + 1].is_even = false
+        } else {
+            worked(o, mut spare.of[0], regs[o.of[0]].view(), regs[o.of[1]].view(), regs[o.of[2]].view(), regs[o.of[3]].view()[0], regs[o.of[4]].view()[0], p.samples, mut s, is_new, seed)
+        }
+        // It only writes into its memory.
+        if o.what is .Keep { continue }
+        spare.is_even = false
+        spare.is_quiet = match o.what { .Fade | .Adsr | .Smooth | .Follow | .Past => is_nothing(spare.view()), _ => false }
+        spare = std.mem.replace(mut regs[o.out], move spare)
+        // How long nothing went in and nothing came out.
+        if o.rest > 0 { s[o.rest] = if regs[o.of[0]].is_quiet && is_faint(regs[o.out].view()) { s[o.rest] + 64.0 } else { 0.0 } }
     }
     p.regs = move regs
+    p.spare = move spare
 }
-priv fn worked(o: Op, mut y: [f32; 64], a: [f32; 64], b: [f32; 64], c: [f32; 64], d: f32, e: f32, samples: [Wave], mut s: Vec<f32>, n: u64, is_new: bool, seed: u32) {
+fn Wire.nothing() -> Wire { Wire.new(0.0) }
+/// Adds up what is not quiet, four at a time. Answers whether there was anything.
+priv fn blend(terms: [(u64, u64)], regs: [Wire], mut y: [f32; 64]) -> bool {
+    let (four, much, n, is_first): ([u64; 4], [f32; 4], u64, bool) = ([0; 4], [0.0; 4], 0, true)
+    for i in 0..terms.len() {
+        let (r, g) = terms[i]
+        if !regs[r].is_quiet && regs[g].of[0][0] != 0.0 {
+            four[n] = r
+            much[n] = regs[g].of[0][0]
+            n += 1
+        }
+        if n < 4 && i + 1 < terms.len() { continue }
+        if n == 0 { break }
+        let (a, b, c, d) = (regs[four[0]].view(), regs[four[1]].view(), regs[four[2]].view(), regs[four[3]].view())
+        let (e, f, g, h) = (much[0], much[1], much[2], much[3])
+        if is_first {
+            match n {
+                1 => for k in 0..64u64 { y[k] = a[k] * e },
+                2 => for k in 0..64u64 { y[k] = a[k] * e + b[k] * f },
+                3 => for k in 0..64u64 { y[k] = a[k] * e + b[k] * f + c[k] * g },
+                _ => for k in 0..64u64 { y[k] = a[k] * e + b[k] * f + c[k] * g + d[k] * h },
+            }
+        } else {
+            match n {
+                1 => for k in 0..64u64 { y[k] += a[k] * e },
+                2 => for k in 0..64u64 { y[k] += a[k] * e + b[k] * f },
+                3 => for k in 0..64u64 { y[k] += a[k] * e + b[k] * f + c[k] * g },
+                _ => for k in 0..64u64 { y[k] += a[k] * e + b[k] * f + c[k] * g + d[k] * h },
+            }
+        }
+        is_first = false
+        n = 0
+    }
+    !is_first
+}
+priv fn is_nothing(x: [f32; 64]) -> bool {
+    let all: f32 = 0.0
+    for i in 0..64u64 { all = all.max(x[i].abs()) }
+    all == 0.0
+}
+priv fn is_faint(x: [f32; 64]) -> bool {
+    let all: f32 = 0.0
+    for i in 0..64u64 { all += x[i] * x[i] }
+    all < 0.0000000001
+}
+/// Whether only silence would come of it, as only silence goes in and none of what went in before is left.
+@inline priv fn Op.is_idle(o: Op, regs: [Wire], s: [f32]) -> bool {
+    let quiet = regs[o.of[0]].is_quiet
+    match o.what {
+        .Mul => quiet || regs[o.of[1]].is_quiet,
+        .Add | .Sub | .Min | .Max => quiet && regs[o.of[1]].is_quiet,
+        .Bend | .Abs | .Root => quiet,
+        .Low | .High | .Band | .Notch | .Peak | .Bass | .Treble | .Ring => quiet && s[o.at] == 0.0 && s[o.at + 1] == 0.0,
+        .Pole | .Follow | .Ladder => quiet && s[o.at] == 0.0,
+        .Reverb => quiet && regs[o.of[1]].is_quiet && s[o.rest] > 4.0 * o.extra.to_f32(),
+        .Delay | .Allpass | .String => quiet && s[o.rest] > o.room.to_f32(),
+        _ => false,
+    }
+}
+priv fn worked(o: Op, mut y: [f32; 64], a: [f32; 64], b: [f32; 64], c: [f32; 64], d: f32, e: f32, samples: [Wave], mut s: Vec<f32>, is_new: bool, seed: u32) {
+    let n: u64 = 64
     match o.what {
         .Add => for i in 0..64u64 { y[i] = a[i] + b[i] },
         .Sub => for i in 0..64u64 { y[i] = a[i] - b[i] },
         .Mul => for i in 0..64u64 { y[i] = a[i] * b[i] },
         .Min => for i in 0..64u64 { y[i] = a[i].min(b[i]) },
         .Max => for i in 0..64u64 { y[i] = a[i].max(b[i]) },
+        .Div => for i in 0..64u64 { y[i] = if b[i] == 0.0 { 0.0 } else { a[i] / b[i] } },
+        .Abs => for i in 0..64u64 { y[i] = a[i].abs() },
+        .Sin => for i in 0..64u64 { y[i] = turn(a[i] * 0.15915494) },
         .Bend => for i in 0..64u64 { y[i] = bend(a[i]) },
         .Pow => for i in 0..64u64 { y[i] = powered(a[i], b[i]) },
         .Half => for i in 0..64u64 { y[i] = doubled(a[i] / 12.0) },
-        .Phasor => phase(mut y, a, mut s, o.at, n),
+        .Phasor => phase(mut y, a, mut s, o.at),
         .Sine => {
-            phase(mut y, a, mut s, o.at, n)
+            phase(mut y, a, mut s, o.at)
             for i in 0..64u64 { y[i] = turn(y[i] + b[i]) }
         }
         .Tri => {
-            phase(mut y, a, mut s, o.at, n)
+            phase_at(mut y, a, b, mut s, o.at)
             for i in 0..64u64 { y[i] = (y[i] - 0.5).abs() * 4.0 - 1.0 }
         }
         .Saw => {
-            phase(mut y, a, mut s, o.at, n)
+            phase_at(mut y, a, b, mut s, o.at)
             for i in 0..64u64 { y[i] = 2.0 * y[i] - 1.0 - corner(y[i], (a[i].abs() / RATE.to_f32()).min(0.5).max(0.000001)) }
         }
         .Square => {
-            phase(mut y, a, mut s, o.at, n)
+            phase_at(mut y, a, c, mut s, o.at)
             for i in 0..n {
                 let (by, wide) = ((a[i].abs() / RATE.to_f32()).min(0.5), b[i].clamp(0.02, 0.98))
                 let other = y[i] + 1.0 - wide
@@ -178,26 +293,21 @@ priv fn worked(o: Op, mut y: [f32; 64], a: [f32; 64], b: [f32; 64], c: [f32; 64]
             // A float counts whole numbers up to here.
             s[o.at] = ((from.to_u64() + n) % 8388608).to_f32()
         }
-        .Fade => faded(mut y, a[0], b[0], mut s, o.at, n, is_new),
-        .Adsr => swelled(mut y, [a[0], b[0], c[0], d, e], mut s, o.at, n),
+        .Fade => faded(mut y, a[0], b[0], mut s, o.at, is_new),
+        .Adsr => swelled(mut y, [a[0], b[0], c[0], d, e], mut s, o.at),
         .Smooth => {
-            let by = 1.0 - (-3.0 / (b[0].max(0.0001) * RATE.to_f32())).exp()
-            let x = if is_new { a[0] } else { s[o.at] }
-            for i in 0..n {
-                x += (a[i] - x) * by
-                y[i] = x
-            }
-            s[o.at] = x
+            let by = 1.0 - left_of(-3.0 / (b[0].max(0.0001) * RATE.to_f32()))
+            s[o.at] = eased(mut y, a, by, if is_new { a[0] } else { s[o.at] })
         }
         .Follow => {
-            let (up, down) = (1.0 - (-1.0 / (b[0].max(0.0001) * RATE.to_f32())).exp(), 1.0 - (-1.0 / (c[0].max(0.0001) * RATE.to_f32())).exp())
+            let (up, down) = (1.0 - left_of(-1.0 / (b[0].max(0.0001) * RATE.to_f32())), 1.0 - left_of(-1.0 / (c[0].max(0.0001) * RATE.to_f32())))
             let x = s[o.at]
             for i in 0..n {
                 let to = a[i].abs()
                 x += (to - x) * if to > x { up } else { down }
                 y[i] = x
             }
-            s[o.at] = x
+            s[o.at] = tidy(x)
         }
         .Hold => {
             let (at, x) = (s[o.at], s[o.at + 1])
@@ -212,16 +322,18 @@ priv fn worked(o: Op, mut y: [f32; 64], a: [f32; 64], b: [f32; 64], c: [f32; 64]
             s[o.at] = at
             s[o.at + 1] = x
         }
-        .Low | .High | .Band | .Notch | .Peak | .Bass | .Treble => filtered(o, mut y, a, b, c, d, mut s, n),
+        .Low | .High | .Band | .Notch | .Peak | .Bass | .Treble => filtered(o, mut y, a, b, c, d, mut s),
         .Pole => {
             let x = s[o.at]
-            for i in 0..n {
-                x += (a[i] - x) * b[i]
-                y[i] = x
+            if b[0] == b[31] && b[0] == b[63] { x = eased(mut y, a, b[0], x) } else {
+                for i in 0..n {
+                    x += (a[i] - x) * b[i]
+                    y[i] = x
+                }
             }
-            s[o.at] = x
+            s[o.at] = tidy(x)
         }
-        .Ladder => laddered(mut y, a, b, c[0], mut s, o.at, n),
+        .Ladder => laddered(mut y, a, b, c[0], mut s, o.at),
         .Ring => {
             let r = (-6.9 / (c[0].max(0.001) * RATE.to_f32())).exp()
             let at = b[0].clamp(1.0, RATE.to_f32() * 0.49) / RATE.to_f32()
@@ -232,10 +344,10 @@ priv fn worked(o: Op, mut y: [f32; 64], a: [f32; 64], b: [f32; 64], c: [f32; 64]
                 was = x
                 y[i] = x
             }
-            s[o.at] = was
-            s[o.at + 1] = before
+            s[o.at] = tidy(was)
+            s[o.at + 1] = tidy(before)
         }
-        .Delay => delayed(o, mut y, a, b, c[0].clamp(-0.999, 0.999), d.clamp(0.0, 0.99), mut s, n),
+        .Delay => delayed(o, mut y, a, b, c[0].clamp(-0.999, 0.999), d.clamp(0.0, 0.99), mut s),
         .Allpass => {
             let (mask, at) = (o.room - 2, s[o.at].to_u64())
             let far = std.num.clamp((b[0] * RATE.to_f32()).to_u64(), 1, mask)
@@ -248,13 +360,14 @@ priv fn worked(o: Op, mut y: [f32; 64], a: [f32; 64], b: [f32; 64], c: [f32; 64]
             }
             s[o.at] = at.to_f32()
         }
-        .String => strung(o, mut y, a, b, c[0], d.clamp(0.0, 0.95), mut s, n),
+        .String => strung(o, mut y, a, b, c[0], d.clamp(0.0, 0.95), mut s),
         .Read => {
             let w = samples[o.extra / 2]
             let (wide, side): (u64, u64) = if w.is_stereo { (2, o.extra % 2) } else { (1, 0) }
             let long = w.samples.len() / wide
             for i in 0..n {
                 let at = a[i] * RATE.to_f32()
+                y[i] = 0.0
                 if !(at >= 0.0) || at + 1.0 >= long.to_f32() { continue }
                 let j = at.to_u64()
                 if j + 1 >= long { continue }
@@ -269,7 +382,8 @@ priv fn worked(o: Op, mut y: [f32; 64], a: [f32; 64], b: [f32; 64], c: [f32; 64]
 }
 
 /// Where a wave is, from 0 to 1. What each sample needs of the one before is as little as can be, as the machine then does many at once.
-priv fn phase(mut y: [f32; 64], hz: [f32; 64], mut s: Vec<f32>, at: u64, n: u64) {
+priv fn phase(mut y: [f32; 64], hz: [f32; 64], mut s: Vec<f32>, at: u64) {
+    let n: u64 = 64
     let (x, by) = (s[at], hz[0] / RATE.to_f32())
     if hz[0] == hz[31] && hz[0] == hz[63] {
         for i in 0..64u64 { y[i] = x + i.to_f32() * by }
@@ -283,11 +397,21 @@ priv fn phase(mut y: [f32; 64], hz: [f32; 64], mut s: Vec<f32>, at: u64, n: u64)
     for i in 0..64u64 { y[i] = y[i] - y[i].floor() }
     s[at] = x - x.floor()
 }
+/// The same, so many turns ahead.
+priv fn phase_at(mut y: [f32; 64], hz: [f32; 64], ahead: [f32; 64], mut s: Vec<f32>, at: u64) {
+    phase(mut y, hz, mut s, at)
+    if ahead[0] == 0.0 && ahead[63] == 0.0 { return }
+    for i in 0..64u64 {
+        let x = y[i] + ahead[i]
+        y[i] = x - x.floor()
+    }
+}
 @overflow(wrap) priv fn hiss_of(from: u32, i: u32, own: u32) -> f32 { hiss((from + i) ^ own) }
 
 /// From 1 down to nothing, once it is `after`. Its first number is how long it has gone on, and its second how loud it is.
-priv fn faded(mut y: [f32; 64], rate: f32, after: f32, mut s: Vec<f32>, at: u64, n: u64, is_new: bool) {
-    let (long, x, by) = (s[at], if is_new { 1.0f32 } else { s[at + 1] }, (-rate / RATE.to_f32()).exp())
+priv fn faded(mut y: [f32; 64], rate: f32, after: f32, mut s: Vec<f32>, at: u64, is_new: bool) {
+    let n: u64 = 64
+    let (long, x, by) = (s[at], if is_new { 1.0f32 } else { s[at + 1] }, left_of(-rate / RATE.to_f32()))
     let first = (after * RATE.to_f32()).ceil()
     // One that begins between two samples is a little on by the first of them.
     if is_new { x = (-rate * (first / RATE.to_f32() - after.max(0.0))).exp() }
@@ -305,18 +429,22 @@ priv fn faded(mut y: [f32; 64], rate: f32, after: f32, mut s: Vec<f32>, at: u64,
             if long >= first {
                 y[i] = x
                 x *= by
-            } else { long += 1.0 }
+            } else {
+                y[i] = 0.0
+                long += 1.0
+            }
         }
     }
     s[at] = long
     s[at + 1] = if x < 0.00000001 { 0.0 } else { x }
 }
 /// Up, down to where it is held, and to nothing once it is let go. `h` is how long each of these takes, and whether it is held.
-priv fn swelled(mut y: [f32; 64], h: [f32; 5], mut s: Vec<f32>, at: u64, n: u64) {
+priv fn swelled(mut y: [f32; 64], h: [f32; 5], mut s: Vec<f32>, at: u64) {
+    let n: u64 = 64
     let (x, is_up) = (s[at], s[at + 1] > 0.5)
     let up = 1.0 / (h[0].max(0.0005) * RATE.to_f32())
-    let down = 1.0 - (-5.0 / (h[1].max(0.0005) * RATE.to_f32())).exp()
-    let out = 1.0 - (-5.0 / (h[3].max(0.0005) * RATE.to_f32())).exp()
+    let down = 1.0 - left_of(-5.0 / (h[1].max(0.0005) * RATE.to_f32()))
+    let out = 1.0 - left_of(-5.0 / (h[3].max(0.0005) * RATE.to_f32()))
     let is_held = h[4] > 0.5
     for i in 0..n {
         if !is_held { x -= x * out } else if !is_up {
@@ -332,54 +460,135 @@ priv fn swelled(mut y: [f32; 64], h: [f32; 5], mut s: Vec<f32>, at: u64, n: u64)
     s[at + 1] = if is_up { 1.0 } else { 0.0 }
 }
 
+/// Goes on from `from` by so much of the way to each sample, and answers where it is then. What each owes to the one before is worked out for eight
+/// of them at once: each is a sum of those before it, which fades.
+priv fn eased(mut y: [f32; 64], a: [f32; 64], by: f32, from: f32) -> f32 {
+    let (x, left) = (from, 1.0 - by)
+    let (fades, goes): ([f32; 16], [f32; 8]) = ([0.0; 16], [0.0; 8])
+    let part: f32 = 1.0
+    for i in 0..8u64 {
+        fades[8 + i] = part * by
+        part *= left
+        goes[i] = part
+    }
+    let rest = std.simd.f32x8.from_array(goes)
+    let (f0, f1, f2, f3) = (std.simd.f32x8.load_slice(fades, 8), std.simd.f32x8.load_slice(fades, 7), std.simd.f32x8.load_slice(fades, 6), std.simd.f32x8.load_slice(fades, 5))
+    let (f4, f5, f6, f7) = (std.simd.f32x8.load_slice(fades, 4), std.simd.f32x8.load_slice(fades, 3), std.simd.f32x8.load_slice(fades, 2), std.simd.f32x8.load_slice(fades, 1))
+    for k in 0..8u64 {
+        let i = k * 8
+        let one = std.simd.f32x8.splat(a[i]).mul(f0).add(std.simd.f32x8.splat(a[i + 1]).mul(f1)).add(std.simd.f32x8.splat(a[i + 2]).mul(f2).add(std.simd.f32x8.splat(a[i + 3]).mul(f3)))
+        let two = std.simd.f32x8.splat(a[i + 4]).mul(f4).add(std.simd.f32x8.splat(a[i + 5]).mul(f5)).add(std.simd.f32x8.splat(a[i + 6]).mul(f6).add(std.simd.f32x8.splat(a[i + 7]).mul(f7)))
+        let all = std.simd.f32x8.splat(x).mul(rest).add(one.add(two))
+        all.store_slice(mut y, i)
+        x = y[i + 7]
+    }
+    x
+}
+
 /// Filters of two poles that stay calm however fast they are moved.
-priv fn filtered(o: Op, mut y: [f32; 64], x: [f32; 64], hz: [f32; 64], c: [f32; 64], last: f32, mut s: Vec<f32>, n: u64) {
+priv fn filtered(o: Op, mut y: [f32; 64], x: [f32; 64], hz: [f32; 64], c: [f32; 64], last: f32, mut s: Vec<f32>) {
+    if o.extra == 1 { return filtered_evenly(o, mut y, x, hz[0], c[0], last, mut s) }
     let (one, two) = (s[o.at], s[o.at + 1])
-    // One that stands still is worked out once.
-    let each: u64 = if o.extra == 1 { 64 } else { 8 }
-    let i: u64 = 0
-    while i < n {
-        let g = (std.f32.PI * hz[i].clamp(5.0, 21000.0) / RATE.to_f32()).tan()
-        // How narrow it is comes third, but for those that also take how much.
-        let (k, m0, m1, m2): (f32, f32, f32, f32) = (1.0 / c[i].max(0.05), 0.0, 0.0, 0.0)
-        let much = (c[i] * 0.05756463).exp()
-        match o.what {
-            .Low => m2 = 1.0,
-            .High => { m0 = 1.0; m1 = -k; m2 = -1.0 }
-            .Band => m1 = k,
-            .Notch => { m0 = 1.0; m1 = -k }
-            .Peak => {
-                k = 1.0 / (last.max(0.05) * much)
-                m0 = 1.0
-                m1 = k * (much * much - 1.0)
-            }
-            .Bass => {
-                k = 1.0 / last.max(0.05)
-                g /= much.sqrt()
-                m0 = 1.0
-                m1 = k * (much - 1.0)
-                m2 = much * much - 1.0
-            }
-            _ => {
-                k = 1.0 / last.max(0.05)
-                g *= much.sqrt()
-                m0 = much * much
-                m1 = k * (1.0 - much) * much
-                m2 = 1.0 - much * much
-            }
-        }
-        let a1 = 1.0 / (1.0 + g * (g + k))
-        let (a2, a3) = (g * a1, g * g * a1)
-        let end = std.num.min(i + each, n)
-        while i < end {
+    for k in 0..8u64 {
+        let f = Shape.new(o.what, hz[k * 8], c[k * 8], last)
+        for i in k * 8..k * 8 + 8 {
             let v3 = x[i] - two
-            let v1 = a1 * one + a2 * v3
-            let v2 = two + a2 * one + a3 * v3
+            let v1 = f.a1 * one + f.a2 * v3
+            let v2 = two + f.a2 * one + f.a3 * v3
             one = 2.0 * v1 - one
             two = 2.0 * v2 - two
-            y[i] = m0 * x[i] + m1 * v1 + m2 * v2
-            i += 1
+            y[i] = f.m0 * x[i] + f.m1 * v1 + f.m2 * v2
         }
+    }
+    s[o.at] = tidy(one)
+    s[o.at + 1] = tidy(two)
+}
+/// What a filter does to each sample, and to the two numbers that it remembers.
+@derive(Copy) priv struct Shape { a1: f32, a2: f32, a3: f32, m0: f32, m1: f32, m2: f32 }
+priv fn Shape.new(what: Do, hz: f32, c: f32, last: f32) -> Shape {
+    let at = hz.max(5.0).min(21000.0) / (2.0 * RATE.to_f32())
+    let g = turn(at) / turn(at + 0.25)
+    // How narrow it is comes third, but for those that also take how much.
+    let (k, m0, m1, m2): (f32, f32, f32, f32) = (1.0 / c.max(0.05), 0.0, 0.0, 0.0)
+    match what {
+        .Low => m2 = 1.0,
+        .High => { m0 = 1.0; m1 = -k; m2 = -1.0 }
+        .Band => m1 = k,
+        .Notch => { m0 = 1.0; m1 = -k }
+        _ => {
+            let much = doubled(c * 0.083048202)
+            m0 = 1.0
+            k = 1.0 / last.max(0.05)
+            match what {
+                .Peak => {
+                    k /= much
+                    m1 = k * (much * much - 1.0)
+                }
+                .Bass => {
+                    g /= much.sqrt()
+                    m1 = k * (much - 1.0)
+                    m2 = much * much - 1.0
+                }
+                _ => {
+                    g *= much.sqrt()
+                    m0 = much * much
+                    m1 = k * (1.0 - much) * much
+                    m2 = 1.0 - much * much
+                }
+            }
+        }
+    }
+    let a1 = 1.0 / (1.0 + g * (g + k))
+    Shape { a1, a2: g * a1, a3: g * g * a1, m0, m1, m2 }
+}
+/// How much a filter that stands still remembers beside its two numbers: what it is, and what it makes of eight samples at once.
+const EVENLY: u64 = 60
+/// What eight samples become is a sum: of what each number it remembers makes of them, and each sample. All that is worked out once.
+priv fn filtered_evenly(o: Op, mut y: [f32; 64], x: [f32; 64], hz: f32, c: f32, last: f32, mut s: Vec<f32>) {
+    let t = o.at + 4
+    if s[t] != hz || s[t + 1] != c || s[t + 2] != last {
+        s[t] = hz
+        s[t + 1] = c
+        s[t + 2] = last
+        let f = Shape.new(o.what, hz, c, last)
+        // At first there is only one of these: the first number, the second, a sample.
+        for which in 0..3u64 {
+            let (one, two): (f32, f32) = (if which == 0 { 1.0 } else { 0.0 }, if which == 1 { 1.0 } else { 0.0 })
+            for i in 0..8u64 {
+                let into: f32 = if which == 2 && i == 0 { 1.0 } else { 0.0 }
+                let v3 = into - two
+                let v1 = f.a1 * one + f.a2 * v3
+                let v2 = two + f.a2 * one + f.a3 * v3
+                one = 2.0 * v1 - one
+                two = 2.0 * v2 - two
+                s[t + 4 + which * 8 + if which == 2 { 8 } else { 0 } + i] = f.m0 * into + f.m1 * v1 + f.m2 * v2
+                // The last of eight samples has had one step to be remembered, and the first eight.
+                if which == 2 {
+                    s[t + 36 + 7 - i] = one
+                    s[t + 44 + 7 - i] = two
+                }
+            }
+            if which < 2 {
+                s[t + 52 + which * 2] = one
+                s[t + 53 + which * 2] = two
+            }
+        }
+    }
+    let (one, two) = (s[o.at], s[o.at + 1])
+    let (of_one, of_two) = (std.simd.f32x8.load_slice(s, t + 4), std.simd.f32x8.load_slice(s, t + 12))
+    let (f0, f1, f2, f3) = (std.simd.f32x8.load_slice(s, t + 28), std.simd.f32x8.load_slice(s, t + 27), std.simd.f32x8.load_slice(s, t + 26), std.simd.f32x8.load_slice(s, t + 25))
+    let (f4, f5, f6, f7) = (std.simd.f32x8.load_slice(s, t + 24), std.simd.f32x8.load_slice(s, t + 23), std.simd.f32x8.load_slice(s, t + 22), std.simd.f32x8.load_slice(s, t + 21))
+    let (to_one, to_two) = (std.simd.f32x8.load_slice(s, t + 36), std.simd.f32x8.load_slice(s, t + 44))
+    let (a, b, c, d) = (s[t + 52], s[t + 53], s[t + 54], s[t + 55])
+    for k in 0..8u64 {
+        let i = k * 8
+        let first = std.simd.f32x8.splat(x[i]).mul(f0).add(std.simd.f32x8.splat(x[i + 1]).mul(f1)).add(std.simd.f32x8.splat(x[i + 2]).mul(f2).add(std.simd.f32x8.splat(x[i + 3]).mul(f3)))
+        let then = std.simd.f32x8.splat(x[i + 4]).mul(f4).add(std.simd.f32x8.splat(x[i + 5]).mul(f5)).add(std.simd.f32x8.splat(x[i + 6]).mul(f6).add(std.simd.f32x8.splat(x[i + 7]).mul(f7)))
+        std.simd.f32x8.splat(one).mul(of_one).add(std.simd.f32x8.splat(two).mul(of_two)).add(first.add(then)).store_slice(mut y, i)
+        let into = std.simd.f32x8.load_slice(x, i)
+        let (next, after) = (one * a + two * c + into.mul(to_one).reduce_add(), one * b + two * d + into.mul(to_two).reduce_add())
+        one = next
+        two = after
     }
     s[o.at] = tidy(one)
     s[o.at + 1] = tidy(two)
@@ -388,11 +597,12 @@ priv fn filtered(o: Op, mut y: [f32; 64], x: [f32; 64], hz: [f32; 64], c: [f32; 
 @inline priv fn tidy(x: f32) -> f32 { if x.abs() < 0.0000000001 { 0.0 } else { x } }
 
 /// Four poles in a row, bent as those of old synthesizers are.
-priv fn laddered(mut y: [f32; 64], x: [f32; 64], hz: [f32; 64], again: f32, mut s: Vec<f32>, at: u64, n: u64) {
+priv fn laddered(mut y: [f32; 64], x: [f32; 64], hz: [f32; 64], again: f32, mut s: Vec<f32>, at: u64) {
+    let n: u64 = 64
     let (p0, p1, p2, p3) = (s[at], s[at + 1], s[at + 2], s[at + 3])
     let by: f32 = 0.0
     for i in 0..n {
-        if i % 8 == 0 { by = 1.0 - (-6.2831855 * hz[i].clamp(5.0, 21000.0) / RATE.to_f32()).exp() }
+        if i % 8 == 0 { by = 1.0 - doubled(-9.0647203 * hz[i].max(5.0).min(21000.0) / RATE.to_f32()) }
         let into = bend(x[i] - again.clamp(0.0, 1.2) * 4.0 * (p3 - x[i] * 0.3))
         p0 += (into - p0) * by
         p1 += (p0 - p1) * by
@@ -406,9 +616,37 @@ priv fn laddered(mut y: [f32; 64], x: [f32; 64], hz: [f32; 64], again: f32, mut 
     s[at + 3] = tidy(p3)
 }
 
+/// A block out of a ring, which is as long as a power of two.
+@inline priv fn fetch(s: [f32], ring: u64, size: u64, from: u64, mut y: [f32; 64]) {
+    let at = from & (size - 1)
+    if at + 64 <= size {
+        let of = s[ring + at..ring + at + 64]
+        for i in 0..64u64 { y[i] = of[i] }
+    } else { for i in 0..64u64 { y[i] = s[ring + ((at + i) & (size - 1))] } }
+}
+/// Puts a block where there is room for all of it.
+@inline priv fn put(mut s: Vec<f32>, at: u64, x: [f32; 64]) { for k in 0..8u64 { std.simd.f32x8.load_slice(x, k * 8).store_slice(mut s, at + k * 8) } }
+/// What went into a ring so many samples ago, for a whole block: `far` is more than one block, and `x` what goes in after what came out was dulled.
+priv fn round(o: Op, mut y: [f32; 64], x: [f32; 64], far: f32, dull: f32, again: f32, is_in: bool, mut s: Vec<f32>) {
+    let (ring, size, at, whole) = (o.at + 2, o.room - 2, s[o.at].to_u64(), far.to_u64())
+    let part = far - whole.to_f32()
+    let (near, late): ([f32; 64], [f32; 64]) = ([0.0; 64], [0.0; 64])
+    fetch(s, ring, size, at + size - whole, mut near)
+    fetch(s, ring, size, at + size - whole - 1, mut late)
+    for i in 0..64u64 { near[i] = near[i] * (1.0 - part) + late[i] * part }
+    if dull > 0.0 { s[o.at + 1] = tidy(eased(mut y, near, 1.0 - dull, s[o.at + 1])) } else { y = near }
+    // All blocks are as long, so one never goes over the end of the ring.
+    for i in 0..64u64 { near[i] = x[i] + y[i] * again }
+    put(mut s, ring + at, near)
+    if is_in { y = near }
+    s[o.at] = ((at + 64) & (size - 1)).to_f32()
+}
 /// Its memory is where it is in its ring, what was dulled, and the ring, which is as long as a power of two.
-priv fn delayed(o: Op, mut y: [f32; 64], x: [f32; 64], long: [f32; 64], again: f32, dull: f32, mut s: Vec<f32>, n: u64) {
+priv fn delayed(o: Op, mut y: [f32; 64], x: [f32; 64], long: [f32; 64], again: f32, dull: f32, mut s: Vec<f32>) {
+    let n: u64 = 64
     let (ring, mask) = (o.at + 2, o.room - 3)
+    let even = long[0] * RATE.to_f32()
+    if long[0] == long[31] && long[0] == long[63] && even >= 66.0 { return round(o, mut y, x, even.min((mask - 1).to_f32()), dull, again, false, mut s) }
     let (at, low) = (s[o.at].to_u64(), s[o.at + 1])
     for i in 0..n {
         let far = (long[i] * RATE.to_f32()).clamp(1.0, (mask - 1).to_f32())
@@ -424,10 +662,13 @@ priv fn delayed(o: Op, mut y: [f32; 64], x: [f32; 64], long: [f32; 64], again: f
     s[o.at + 1] = tidy(low)
 }
 /// A string or a pipe: what goes into it runs around, once for each wave, and gets duller.
-priv fn strung(o: Op, mut y: [f32; 64], x: [f32; 64], hz: [f32; 64], long: f32, dull: f32, mut s: Vec<f32>, n: u64) {
+priv fn strung(o: Op, mut y: [f32; 64], x: [f32; 64], hz: [f32; 64], long: f32, dull: f32, mut s: Vec<f32>) {
+    let n: u64 = 64
     let (ring, mask) = (o.at + 2, o.room - 3)
     let (at, low) = (s[o.at].to_u64(), s[o.at + 1])
     let again = (-6.9 / (hz[0].max(1.0) * long.max(0.001))).exp()
+    let even = RATE.to_f32() / hz[0].max(12.0) - dull / (1.0 - dull)
+    if hz[0] == hz[31] && hz[0] == hz[63] && even >= 66.0 { return round(o, mut y, x, even.min((mask - 1).to_f32()), dull, again, true, mut s) }
     for i in 0..n {
         // To dull takes a moment too.
         let far = (RATE.to_f32() / hz[i].max(12.0) - dull / (1.0 - dull)).clamp(1.0, (mask - 1).to_f32())
@@ -452,56 +693,60 @@ priv const BLUR_RING: u64 = 1024
 /// How large the ring of each way is, for a room of this size.
 fn way_ring(size: f32) -> u64 {
     let n: u64 = 1024
-    while n.to_f32() < WAYS[7].to_f32() * size + 40.0 { n *= 2 }
+    while n.to_f32() < WAYS[7].to_f32() * size + 100.0 { n *= 2 }
     n
 }
 fn reverb_room(size: f32) -> u64 { 12 + BLUR_RING * 4 + way_ring(size) * 8 }
 
-/// A room: eight ways that all lead into each other. `o.extra` is the ring of each. `h` is how many seconds it takes to be
-/// quiet, how dull it is, and its size.
-priv fn rung(o: Op, mut left: [f32; 64], mut right: [f32; 64], a: [f32; 64], b: [f32; 64], h: [f32; 3], mut s: Vec<f32>, n: u64) {
+/// A room: eight ways that all lead into each other. `o.extra` is the ring of each. `h` is how many seconds it takes to be quiet, how dull it is, and its size.
+priv fn rung(o: Op, mut left: [f32; 64], mut right: [f32; 64], a: [f32; 64], b: [f32; 64], h: [f32; 3], mut s: Vec<f32>) {
     let (ring, long, dull, size) = (o.extra, h[0], h[1], h[2])
-    let (blurs, ways) = (o.at + 12, o.at + 12 + BLUR_RING * 4)
-    let far: [u64; 8] = [0; 8]
-    let again: [f32; 8] = [0.0; 8]
+    let (blurs, ways, at) = (o.at + 12, o.at + 12 + BLUR_RING * 4, s[o.at + 8].to_u64())
+    // First it is smeared, on each side by two that come one after the other.
+    let into: [[f32; 64]; 2] = [a, b]
+    let was: [f32; 64] = [0.0; 64]
+    for k in 0..4u64 {
+        let r = blurs + k * BLUR_RING
+        fetch(s, r, BLUR_RING, at + BLUR_RING - BLURS[k], mut was)
+        let x = into[k % 2]
+        for i in 0..64u64 { x[i] += was[i] * 0.6 }
+        for i in 0..64u64 { into[k % 2][i] = was[i] - x[i] * 0.6 }
+        let to = r + (at & (BLUR_RING - 1))
+        put(mut s, to, x)
+    }
+    // Then what comes out of each way, which is longer than a block. Some become a little longer and shorter all the time, or it would
+    // ring like metal.
+    let came: [[f32; 64]; 8] = [[0.0; 64]; 8]
+    let all: [f32; 64] = [0.0; 64]
+    let (sway, on) = (s[o.at + 9], 0.7 * 64.0 / RATE.to_f32())
     for k in 0..8u64 {
-        far[k] = std.num.clamp((WAYS[k].to_f32() * size).to_u64(), 8, ring - 20)
-        again[k] = (-6.9 * far[k].to_f32() / (long.max(0.05) * RATE.to_f32())).exp()
-    }
-    let at = s[o.at + 8].to_u64()
-    // Some of the ways become a little longer and shorter all the time, or it would ring like metal.
-    let sway = s[o.at + 9]
-    for i in 0..n {
-        let into: [f32; 2] = [a[i], b[i]]
-        for k in 0..4u64 {
-            let r = blurs + k * BLUR_RING
-            let was = s[r + ((at + BLUR_RING * 64 - BLURS[k]) & (BLUR_RING - 1))]
-            let x = into[k % 2] + was * 0.6
-            s[r + (at & (BLUR_RING - 1))] = x
-            into[k % 2] = was - x * 0.6
+        let far = std.num.clamp((WAYS[k].to_f32() * size).to_u64(), 65, ring - 80)
+        let again = (-6.9 * far.to_f32() / (long.max(0.05) * RATE.to_f32())).exp()
+        let moved = turn(sway + k.to_f32() * 0.125) * 5.0 + 6.0
+        let by = (turn(sway + on + k.to_f32() * 0.125) * 5.0 + 6.0 - moved) / 64.0
+        let whole = moved.to_u64()
+        let part = moved - whole.to_f32()
+        let late: [f32; 64] = [0.0; 64]
+        fetch(s, ways + k * ring, ring, at + ring * 2 - far - whole, mut was)
+        fetch(s, ways + k * ring, ring, at + ring * 2 - far - whole - 1, mut late)
+        for i in 0..64u64 {
+            let u = part + by * i.to_f32()
+            was[i] = (was[i] * (1.0 - u) + late[i] * u) * again
         }
-        let came: [f32; 8] = [0.0; 8]
-        let all: f32 = 0.0
-        for k in 0..8u64 {
-            let moved = (turn(sway + k.to_f32() * 0.125) * 5.0 + 6.0)
-            let whole = moved.to_u64()
-            let part = moved - whole.to_f32()
-            let r = ways + k * ring
-            let to = at + ring * 4 - far[k] - whole
-            let was = s[r + (to & (ring - 1))] * (1.0 - part) + s[r + ((to - 1) & (ring - 1))] * part
-            let low = s[o.at + k]
-            low += (was - low) * (1.0 - dull)
-            s[o.at + k] = low
-            came[k] = low * again[k]
-            all += came[k]
-        }
-        for k in 0..8u64 { s[ways + k * ring + (at & (ring - 1))] = into[k % 2] * 0.5 + came[k] - all * 0.25 }
-        left[i] = (came[0] - came[2] + came[4] - came[6]) * 0.7
-        right[i] = (came[1] - came[3] + came[5] - came[7]) * 0.7
-        at = (at + 1) % (ring * BLUR_RING)
-        sway += 0.7 / RATE.to_f32()
+        s[o.at + k] = tidy(eased(mut late, was, 1.0 - dull, s[o.at + k] * again) / again)
+        for i in 0..64u64 { all[i] += late[i] }
+        came[k] = late
     }
-    for k in 0..8u64 { s[o.at + k] = tidy(s[o.at + k]) }
-    s[o.at + 8] = at.to_f32()
-    s[o.at + 9] = sway - sway.floor()
+    for k in 0..8u64 {
+        let (of, own) = (into[k % 2], came[k])
+        for i in 0..64u64 { own[i] = of[i] * 0.5 + own[i] - all[i] * 0.25 }
+        let to = ways + k * ring + (at & (ring - 1))
+        put(mut s, to, own)
+    }
+    for i in 0..64u64 {
+        left[i] = (came[0][i] - came[2][i] + came[4][i] - came[6][i]) * 0.7
+        right[i] = (came[1][i] - came[3][i] + came[5][i] - came[7][i]) * 0.7
+    }
+    s[o.at + 8] = ((at + 64) % (ring * BLUR_RING)).to_f32()
+    s[o.at + 9] = sway + on - (sway + on).floor()
 }

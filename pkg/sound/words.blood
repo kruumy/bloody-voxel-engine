@@ -8,21 +8,22 @@ pub fn Word.is(w: Word, name: str) -> bool { w.form.split(" ")[0].split("(")[0] 
 /// What is true of all lines.
 pub const LINES: str = "A `.pulse` is sound as text: instruments, songs that follow the game, and effects. Each line begins with a word of these, and all after `//` is a comment. `voice`, `sound`, `mix` and `section` are blocks: the lines after them are theirs, up to the next word that begins something. In `voice`, `sound` and `mix` a line is NAME = EXPRESSION, where all lines of the block can use NAME, and `out` is what is heard. Expressions are numbers, names, `+ - * / % ^`, `< <= > >= == !=`, `and or not`, and what is listed below; numbers can have a unit: `80ms 2s 440hz 2.5k -6db`. True is 1 and false is 0. Every sound has one side, or two: what gets something with two sides works on each. The game changes a song through its inputs, which any expression can use: for how loud, how fast, how bright, how high, and which part comes next."
 
-pub const WORDS: [Word; 22] = [
+pub const WORDS: [Word; 23] = [
     Word { kind: "Files and numbers", form: "use FILE", what: "has all that another `.pulse` has: instruments, formulas, chords, samples, inputs, and its mix, of which each line can be written anew: in that its own name is what it was before, so `drums = drums * -3db` is only quieter. The game has to read that file before this one", example: "use data/songs/band.pulse" },
     Word { kind: "Files and numbers", form: "input NAME USUAL [SECONDS] [to=MOST]", what: "a number that the game tells, and what it is until then. It goes where it is told to go within so many seconds, or 0.1. `to` is how far it goes, if that is not 1: the window has a slider for each", example: "input danger 0 1.5\nsound hum 1 = sine(110 + danger * 50) * danger" },
     Word { kind: "Files and numbers", form: "sample NAME FILE.wav", what: "a recording, to `read` in an expression. The game has to read that file before this one", example: "" },
     Word { kind: "Files and numbers", form: "def NAME(A, B=1) = EXPRESSION", what: "a formula of your own, to be used like those below. What has a value after `=` can be left out", example: "def warm(x, much=2) = tanh(x * much) / much\nsound hum 1 = warm(saw(110), 3)" },
-    Word { kind: "Instruments and effects", form: "voice NAME [most=N] [slide=SECONDS] [KEY=NUMBER ...]", what: "an instrument. Its lines are worked out for each note anew, which has `hz`, `note` (60 is C4), `vel` (0 to 1), `gate` (1 until it is let go), `long` (how many seconds that takes), `luck` (from 0 to 1, for each note another) and `t`. A note ends once it was let go and is quiet. `most` is how many sound at once, 16 if it does not say, and `slide` how long a `~` note takes to get there. `vel`, `hold`, `up`, `strum`, `loose` and `swing` are what a `play` has that does not say it itself. Any other KEY is a number that a `play` can change", example: "voice pluck bright=0.5\n  hit = noise * fade(90) * vel\n  out = string(hit, hz, 1.5, 0.6 - bright * 0.5) * adsr(1ms, 1, 1, 80ms)" },
+    Word { kind: "Instruments and effects", form: "voice NAME [most=N] [slide=SECONDS] [KEY=NUMBER ...]", what: "an instrument. Its lines are worked out for each note anew, which has `hz`, `note` (60 is C4), `vel` (0 to 1), `gate` (1 until it is let go), `long` (how many seconds that takes), `luck` (from 0 to 1, for each note another) and `t`. A note ends once it was let go and is quiet. `most` is how many sound at once, 16 if it does not say, and `slide` how long a `~` note takes to get there. `vel`, `hold`, `up`, `strum`, `loose`, `vary` and `swing` are what a `play` has that does not say it itself. Any other KEY is a number that a `play` can change", example: "voice pluck bright=0.5\n  hit = noise * fade(90) * vel\n  out = string(hit, hz, 1.5, 0.6 - bright * 0.5) * adsr(1ms, 1, 1, 80ms)" },
     Word { kind: "Instruments and effects", form: "sound NAME SECONDS [loop]", what: "an effect, for the game to play by its name. It is worked out once, when it is read, and begins and ends without a click; with `loop` its end runs into its beginning. One that uses an input is worked out while it is heard, and so follows the game", example: "sound jump 0.17 = (slide(300, 720, 0.17) * fade(13) * 0.55 + noise * fade(60) * 0.12)" },
     Word { kind: "Instruments and effects", form: "mix", what: "how all voices come together. Each is there under its name, as the sum of its notes. A line can be a group, a room that several are sent to, a layer that only comes in when an input says so; `out` is what is heard. Without a mix all voices are added up", example: "voice drum = sine(60) * fade(9)\nvoice hum = saw(hz) * adsr(0.1, 1, 1, 0.2)\ninput danger 0 1\nmix\n  room = reverb(hum * 0.3 + drum * 0.1, 2)\n  out = hum * -6db + drum * ramp(danger, 0.2, 0.6) + room" },
     Word { kind: "Songs", form: "tempo EXPRESSION", what: "how many beats there are in a minute, which an input can change at any time. In a section it is for that one only", example: "input night 0 2\ntempo 96 * (1 - night * 0.2)" },
     Word { kind: "Songs", form: "meter BEATS", what: "how many beats there are in a bar: 4 if it does not say. In a section it is for that one only", example: "meter 3" },
     Word { kind: "Songs", form: "tune EXPRESSION", what: "so many half tones are added to every note, also while it sounds", example: "input wrong 0 1\ntune sine(0.3) * wrong * 0.5" },
-    Word { kind: "Songs", form: "chord NAME [BASS /] NOTES ...", what: "notes that can be played by one name. BASS is `$0`, or else it is an octave below the first", example: "chord CM9 C2 / C3 G3 B3 D4 E4" },
-    Word { kind: "Songs", form: "section NAME BARS", what: "a part of a song. Its lines are `play`, `chords`, `then`, `cut`, `like`, `tempo` and `meter`", example: "voice hum = sine(hz) * adsr(9ms, 1, 1, 0.1)\nsection verse 2\n  play hum: C4 E4 G4 E4 | F4 A4 C5:2" },
+    Word { kind: "Songs", form: "chord NAME [BASS /] NOTES ...", what: "notes that can be played by one name. BASS is `$0`, or else it is an octave below the first. One that is named `G7` is meant wherever that is written, and not the note. A scale is a chord too: with `chord dorian D3 E3 F3 G3 A3 B3 C4` as the chord of a section, `$$1 $$3 $$5` go up it", example: "chord CM9 C2 / C3 G3 B3 D4 E4" },
+    Word { kind: "Songs", form: "section NAME BARS", what: "a part of a song. Its lines are `play`, `chords`, `then`, `cut`, `like`, `tempo`, `key` and `meter`", example: "voice hum = sine(hz) * adsr(9ms, 1, 1, 0.1)\nsection verse 2\n  play hum: C4 E4 G4 E4 | F4 A4 C5:2" },
+    Word { kind: "Songs", form: "key HALFTONES", what: "all of a section is so many half tones higher, but for its `x`: the last chorus goes up", example: "voice hum = sine(hz) * adsr(9ms, 1, 1, 0.1)\nsection a 1\n  play hum: C4 E4\nsection b 1\n  like a\n  key 2" },
     Word { kind: "Songs", form: "chords NAMES ...", what: "which chord it is, from the beginning of a section: one for each bar, or `NAME:BEATS`. Again and again if there are more bars than chords. What is played with `$$` goes by it, and a game can ask for its notes, to have its own sounds in tune: `tone` and `above`", example: "voice hum = sine(hz) * adsr(9ms, 1, 1, 0.1)\nchord Am A2 / A3 C4 E4\nchord F F2 / A3 C4 F4\nsection verse 4\n  chords Am F:2 Am:2\n  play hum: $$0:2 $$" },
-    Word { kind: "Songs", form: "play VOICE [KEY=VALUE ...]: NOTES", what: "what a voice plays: again and again until the section ends, so a pattern of one bar is enough, unless a key says `once`. A line that begins with `|` goes on with the one before. KEYS: `step` how many beats a note is that does not say, or 1; `vel` how loud, or 0.7; `hold` how much of its length a note is held, or 0.95; `up` half tones; `strum` as `^` for all chords; `pedal` holds all until so many beats are over, again and again, as that of a piano; `bars` in which bars it plays, counted from 1, such as `5..8` or `4`; `loose` seconds that it can be late by; `swing` where the middle of a beat is, or 0.5; `if` a condition without blanks, asked for each note; and those of the voice", example: "voice hat = noise * fade(60) * vel\ninput flow 0\nsection verse 2\n  play hat step=1/2 vel=0.4 if=flow>0.3: x . x x*5 | [x x x] x!0.9 x?0.5\nvoice keys = sine(hz) * fade(3) * adsr(1ms, 1, 1, 0.1)\nsection rest 1\n  play keys pedal=4: (C4 E4 G4)^0.04 . C5!0.5" },
+    Word { kind: "Songs", form: "play VOICE [KEY=VALUE ...]: NOTES", what: "what a voice plays: again and again until the section ends, so a pattern of one bar is enough, unless a key says `once`. A line that begins with `|` goes on with the one before. KEYS: `step` how many beats a note is that does not say, or 1; `vel` how loud, or 0.7; `hold` how much of its length a note is held, or 0.95; `up` half tones; `strum` as `^` for all chords; `pedal` holds all until so many beats are over, again and again, as that of a piano; `bars` in which bars it plays, counted from 1, such as `5..8` or `4`; `loose` seconds that it can be late by; `vary` how much louder and quieter its notes are than they say, each time the same, as nobody hits as hard twice; `swing` where the middle of a beat is, or 0.5, and `0.58@1/2` that of each half beat; `arp` plays the notes of each chord one by one, a `step` each: `up`, `down`, `both` or `luck`; `if` a condition without blanks, asked for each note; and those of the voice", example: "voice hat = noise * fade(60) * vel\ninput flow 0\nsection verse 2\n  play hat step=1/2 vel=0.4 if=flow>0.3: x . x x*5 | [x x x] x!0.9 x?0.5\nvoice keys = sine(hz) * fade(3) * adsr(1ms, 1, 1, 0.1)\nsection rest 1\n  play keys pedal=4: (C4 E4 G4)^0.04 . C5!0.5\n  play keys step=1/4 arp=both vary=0.2 swing=0.58@1/2: (C4 E4 G4):4" },
     Word { kind: "Songs", form: "like SECTION", what: "has all that another section plays. A `play` after it is added, and `without VOICE` takes one away", example: "voice hum = sine(hz) * adsr(9ms, 1, 1, 0.1)\nsection a 1\n  play hum: C4 E4\nsection b 1\n  like a\n  play hum: G4:4" },
     Word { kind: "Songs", form: "without VOICE", what: "takes away what `like` brought", example: "voice hum = sine(hz) * adsr(9ms, 1, 1, 0.1)\nsection a 1\n  play hum: C4 E4\nsection b 1\n  like a\n  without hum\n  play hum: G4" },
     Word { kind: "Songs", form: "then SECTION [if CONDITION]", what: "where a section goes on when it is over: the first whose condition is so. Else it goes by the form", example: "input danger 0\nvoice hum = sine(hz) * adsr(9ms, 1, 1, 0.1)\nsection calm 2\n  play hum: C4 E4\n  then storm if danger > 0.5\nsection storm 1\n  play hum: C4 C4\n  then calm if danger < 0.5\n  then storm" },
@@ -34,7 +35,7 @@ pub const WORDS: [Word; 22] = [
 ]
 
 /// How notes are written: each is what is given here, and all that can follow it.
-pub const NOTES: [(str, str); 17] = [
+pub const NOTES: [(str, str); 18] = [
     ("C4 F#3 Bb5", "notes"),
     ("x", "a hit, for voices that do not care for `hz`: it is C4"),
     ("440hz", "any pitch"),
@@ -51,15 +52,16 @@ pub const NOTES: [(str, str); 17] = [
     ("C4!0.9", "how loud, from 0 to 1"),
     ("C4+12 CM9-1.5", "so many half tones higher or lower"),
     ("C4?0.3", "is played three times of ten"),
+    ("x(3,8) C4(5,16,2)", "three times in eight steps, as evenly as can be: the rhythms of clubs, of West Africa and of Latin America. A third number is from which step on"),
     ("C4*4 ~C4", "four times the same; and one that the note before slides to, without a new beginning"),
 ]
 
 /// What an expression can use. What has a value after `=` can be left out.
 pub const UNITS: [Word; 42] = [
     Word { kind: "Waves", form: "sine(hz, phase=0)", what: "a sine. Its phase counts turns: another wave there gives bells and brass" },
-    Word { kind: "Waves", form: "saw(hz)", what: "all overtones" },
-    Word { kind: "Waves", form: "square(hz, wide=0.5)", what: "every other overtone; less wide is thinner" },
-    Word { kind: "Waves", form: "tri(hz)", what: "few overtones" },
+    Word { kind: "Waves", form: "saw(hz, phase=0)", what: "all overtones. Several with other phases do not begin as one" },
+    Word { kind: "Waves", form: "square(hz, wide=0.5, phase=0)", what: "every other overtone; less wide is thinner" },
+    Word { kind: "Waves", form: "tri(hz, phase=0)", what: "few overtones" },
     Word { kind: "Waves", form: "phasor(hz)", what: "from 0 to 1 again and again" },
     Word { kind: "Waves", form: "noise(which=0)", what: "noise, which is `noise` as well; another number is another noise" },
     Word { kind: "Over time", form: "fade(rate, after=0)", what: "1 and then ever less: after 1/rate seconds a third is left. Before `after` seconds it is 0" },
@@ -106,7 +108,7 @@ pub const RULES: [Word; 3] = [
     Word { kind: "More", form: "prev(NAME)", what: "what another line was one block before, about a thousandth of a second: to feed something back into itself", example: "sound howl 1\n  back = low(prev(out), 900) * 0.7\n  out = tanh(noise * fade(30) + back)" },
 ]
 /// What is there without brackets.
-pub const NAMES: [(str, str); 12] = [
+pub const NAMES: [(str, str); 13] = [
     ("t", "seconds since the note, the effect or the song began"),
     ("hz", "how high the note is; only in a voice, as are the next four"),
     ("note", "the same as a number of half tones: 60 is C4, 69 is A4"),
@@ -117,6 +119,7 @@ pub const NAMES: [(str, str); 12] = [
     ("noise", "as `noise(0)`"),
     ("beat", "beats since the song began"),
     ("bar", "bars since the section began, from 0"),
+    ("through", "how much of its section is over, from 0 to 1: `low(pads, 200 + 6k * through)` opens up to its end"),
     ("tempo", "beats a minute, as it is now"),
     ("pi", "half a turn"),
 ]
@@ -139,7 +142,21 @@ def crush(x, bits) = floor(x * 2 ^ (bits - 1) + 0.5) / 2 ^ (bits - 1)
 def chorus(x, rate=0.5, depth=3ms, much=0.4) = x * (1 - much * 0.4) + stereo(delay(x, 9ms + depth * sine(rate)), delay(x, 11ms + depth * sine(rate, 0.3))) * much
 def squash(x, above=-18db, ratio=3, up=10ms, down=120ms) = x * min((max(follow(max(abs(left(x)), abs(right(x))), up, down), 0.00001) / above) ^ (1 / ratio - 1), 1)
 def duck(x, by, much=0.6) = x * (1 - min(follow(left(by) + right(by), 3ms, 180ms) * 2, 1) * much)
-def echo(x, seconds, again=0.35, dull=0.3) = stereo(delay(left(x), seconds, again, dull), delay(delay(right(x), seconds / 2), seconds, again, dull))"
+def echo(x, seconds, again=0.35, dull=0.3) = stereo(delay(left(x), seconds, again, dull), delay(delay(right(x), seconds / 2), seconds, again, dull))
+def wave(turns) = sin(turns * 2 * pi)
+def pump(beats=1, much=0.7) = 1 - much * (1 - beat / beats % 1) ^ 2
+def supersaw(hz, spread=0.15) = stereo(sum(n, 1, 4, saw(hz * half((n - 2.4) / 1.6 * spread), hash(n))), sum(n, 1, 4, saw(hz * half((2.6 - n) / 1.6 * spread), hash(n + 9)))) * 0.4
+def fold(x, much) = sin(x * much)
+def limit(x, most=-1db) = clamp(x * min(most / max(follow(max(abs(left(x)), abs(right(x))), 0.5ms, 90ms), 0.00001), 1), -most, most)
+def flanger(x, rate=0.2, depth=2ms, again=0.5) = (x + delay(x, 1ms + depth * (1 + sine(rate)) / 2, again)) * 0.7
+def turned(x, much) = pole(x, much) * 2 - x
+def phased(x, much) = turned(turned(turned(turned(x, much), much), much), much)
+def phaser(x, rate=0.3, depth=1) = (x + phased(x, 0.16 + 0.13 * depth * sine(rate))) * 0.6
+def wow(x, depth=1ms, rate=0.6) = delay(x, 1ms + depth * (1 + sine(rate)))
+def dust(rate=10) = noise(7) > 1 - rate / 24k
+def amp(x, much=12) = low(peak(low(tanh(high(x, 140) * much), 5k), 2.2k, 4), 5.5k) * 0.7
+def among(x, a, b, c, d, e) = a * max(1 - abs(x), 0) + b * max(1 - abs(x - 1), 0) + c * max(1 - abs(x - 2), 0) + d * max(1 - abs(x - 3), 0) + e * max(1 - abs(x - 4), 0)
+def vowel(x, which) = band(x, among(which, 730, 530, 270, 570, 300), 7) * 3 + band(x, among(which, 1090, 1840, 2290, 840, 870), 9) * 2 + band(x, among(which, 2440, 2480, 3010, 2410, 2240), 10)"
 
 /// What an unit takes, by its form: names, and what they are if they are left out.
 fn Word.takes(w: Word) -> Vec<(str, Option<f32>)> {

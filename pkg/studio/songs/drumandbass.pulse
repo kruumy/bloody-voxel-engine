@@ -1,0 +1,40 @@
+// Drum and bass: drums at 174, a bass that growls between vowels, and pads at half the speed.
+input danger 0.5 1
+tempo 174
+chord Fm F3 Ab3 C4 Eb4 G4
+chord Db Db3 F3 Ab3 C4 Eb4
+
+voice kick most=1 = tanh(sine(50 + 150 * fade(50)) * fade(13) * 2) * vel
+voice snare most=2 = tanh((band(noise, 2.4k, 0.5) * fade(19) + sine(200 + 50 * fade(60)) * fade(24) * 0.9) * 1.8) * vel
+voice hat most=2 = high(noise, 7.5k) * fade(60) * vel
+voice ride most=2 = high(noise * 0.6 + square(940) * 0.3, 6k) * fade(12) * vel
+voice sub most=1 slide=0.05 = sine(hz) * adsr(6ms, 1, 1, 40ms) * vel
+voice growl most=1 slide=0.08 rate=3
+  move = 2 + 1.9 * sine(tempo / 60 * rate / 2)
+  out = tanh(vowel(fold(saw(hz) + saw(hz * 1.007), 1.6), move) * 1.8) * adsr(5ms, 1, 1, 40ms) * vel
+voice pad most=10 = low(supersaw(hz, 0.2), 900) * adsr(0.7, 1, 1, 1.2) * vel
+voice pluck most=8 = fm(hz, 2, 0.2 * fade(9)) * fade(6) * adsr(1ms, 1, 1, 0.1) * vel
+
+mix
+  drums = kick * 0.8 + snare * 0.62 + pan(hat, -0.2) * 0.26 + pan(ride, 0.25) * 0.18
+  low_end = sub * 0.5 + high(growl, 120) * 0.5 * (0.3 + 0.7 * danger)
+  air = high(phaser(pad, 0.15), 180) * 0.2 + echo(pluck, 60 / tempo * 1.5, 0.45) * 0.2
+  hall = reverb(air + snare * 0.12, 3, 1.4) * 0.45
+  out = limit((drums + duck(low_end, kick + snare, 0.6) + duck(air + hall, kick, 0.4)) * 0.85, -2db)
+
+section intro 8
+  chords Fm Fm Db Db
+  play pad vel=0.7: $:8
+  play pluck arp=up step=1/2 vel=0.6 vary=0.4: $+12:4
+  play hat bars=5..8 step=1/4 vary=0.5 vel=0.5: x
+section drop 8
+  like intro
+  without hat
+  play kick step=1/2: x . . . . x . .
+  play snare step=1/4: .:1 x!0.9 . . x!0.25 . x!0.2 . . x!0.9 . . x?0.4!0.3
+  play hat step=1/2 vary=0.4 vel=0.6: x
+  play ride step=1/2 vel=0.5: . x
+  play sub hold=1 vel=0.9: F1:3 ~Ab1:1 F1:4 | Db1:3 ~C1:1 Db1:4
+  play growl step=1/2 vel=0.8: F2:1 . F2 . ~Ab2 F2 . | . F2:1 . Eb2 . F2 .
+  play growl bars=5..8 step=1/2 rate=6 vel=0.6: .:3 C3:1
+form intro loop drop drop intro

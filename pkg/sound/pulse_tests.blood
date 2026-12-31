@@ -32,6 +32,26 @@ test "all examples are right, and all that is listed is there" {
         assert wrong("voice a\n  out = $name(${std.text.join(given, ", ")}) * adsr(1, 1, 1, 1)\nsection b 1\n  play a: x") == ""
     }
     for (name, _) in NAMES { assert wrong("voice a = $name\nsection b 1\n  play a: x") == "" }
+    for line in USUAL.lines() {
+        let w = Word { kind: "", form: line[4..line.find(" = ")?].clone(), what: "" }
+        let given = ["0.5" for _ in w.takes()]
+        assert wrong("voice a = saw(hz) * ${w.form.split("(")[0]}(${std.text.join(given, ", ")})\nsection b 1\n  play a: x") == ""
+    }
+}
+
+test "rhythms, arpeggios and keys are what they say" {
+    let text = "voice a = sine(hz)\nsection b 1\n  play a step=1/2 once: x(3,8)\nsection c 1\n  play a arp=both step=1/2: (C4 E4 G4):4\nsection d 1\n  like c\n  play a step=1/4 swing=0.6@1/2 once: x x x\n  key 2"
+    let p = pulse(text)?
+    assert [n.at for n in p.sections[0].notes] == [0.0f64, 1.5, 3.0]
+    assert [n.note for n in p.sections[1].notes] == [60.0f32, 64.0, 67.0, 64.0, 60.0, 64.0, 67.0, 64.0]
+    let up = p.sections[2].notes.view_of()
+    assert up.any({ n => n.note == 69.0 }) && up.any({ n => n.note == 60.0 && (n.at - 0.3).abs() < 0.0001 })
+    assert wrong("voice a = sine(hz)\nsection b 1\n  play a: x(9,8)") != ""
+}
+
+test "a sound can grow through a section" {
+    let s = heard("tempo 60\nvoice a = sine(hz) * gate\nsection b 1\n  play a: A4:4\nmix\n  out = a * through", 4.0)?
+    assert loudest(s[0..20000]) < 0.1 && loudest(s[340000..380000]) > 0.9
 }
 
 test "a voice plays its notes, as high and as long as they are" {
@@ -167,4 +187,15 @@ test "no filter and no room ever runs away" {
         let s = pulse("sound a 4 = $x * 0.0001")?.sound("a") ?? Wave { samples: [9.0] }
         assert loudest(s.samples) < 0.2
     }
+}
+
+test "a note that comes again is the same, and is forgotten while the song rests" {
+    let p = Performance.new(pulse("tempo 60\nvoice a = saw(hz) * fade(9) * adsr(1ms, 1, 1, 10ms)\nsection b 1\n  play a: A4")?)
+    let one = p.render(1.0)
+    let two = p.render(1.0)
+    for i in 0..20000u64 { assert (one[i] - two[i]).abs() < 0.001 }
+    assert p.kept_samples > 0
+    let _ = p.render(0.9)
+    p.rest()
+    assert p.kept_samples <= 48000
 }

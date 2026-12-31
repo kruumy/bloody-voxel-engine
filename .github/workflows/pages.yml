@@ -43,6 +43,12 @@ jobs:
           blood build bve.editor.main -o sculpt --dev
           ./sculpt pack editor.wasm site/play/editor
           cp examples/flood/data/island.sculpt examples/lanterns/data/cathedral.sculpt pkg/editor/check/lantern.sculpt site/play/editor
+      - name: Put the studio for sound into it, with songs of many kinds
+        run: |
+          blood build bve.studio.main -o studio.wasm --target wasm32-unknown-unknown
+          blood build bve.studio.main -o pulse --dev
+          ./pulse pack studio.wasm site/play/studio
+          cp pkg/studio/songs/*.pulse site/play/studio
       - name: Put the licenses of all that is in them beside them
         run: |
           blood=$(dirname "$(command -v blood)") bgpu=vendor/bgpu

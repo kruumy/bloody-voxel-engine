@@ -2,7 +2,7 @@
 namespace bve.sound
 
 /// What sounds at once.
-@derive(Copy) enum Pitch { Fixed { note: f32 }, OfChord { from: i32, to: i32 }, WholeChord }
+@derive(Copy) enum Pitch { Hit, Fixed { note: f32 }, OfChord { from: i32, to: i32 }, WholeChord }
 /// What is written as one: its notes, and how much higher each is, where it begins and how long it is held, in beats.
 struct Stroke { at: f64, long: f64, held: Option<f64> = .None, what: Vec<(Pitch, f32)>, up: f32 = 0.0, vel: Option<f32> = .None, chance: f32 = 1.0, strum: Option<f32> = .None, is_slur: bool = false }
 
@@ -14,6 +14,9 @@ fn Chord.note(c: Chord, n: i32) -> f32 {
     let (i, many) = (n - 1, c.notes.len().to_i32())
     c.notes[(i % many).to_u64()] + (i / many * 12).to_f32()
 }
+
+/// The same, so many half tones higher.
+fn Chord.higher(c: Chord, much: f32) -> Chord { Chord { name: c.name.clone(), bass: c.bass + much, notes: [x + much for x in c.notes] } }
 
 /// The number of a note such as `F#3`: 60 is C4.
 fn note_of(text: str) -> Option<f32> {
@@ -202,12 +205,34 @@ priv fn Pen.one(mut p: Pen, mut out: Vec<Stroke>, now: f64) -> f64 fails { Uncle
                 p.at += 1
                 s.chance = p.number("how likely it is, from 0 to 1,")?
             }
+            '(' => return p.spread(mut out, s)?,
             _ => break,
         }
     }
     let long = s.long
     out.push(move s)
     long
+}
+/// `(3,8)`: three of a stroke in eight steps, as evenly as can be, which is how many rhythms of the world go. A third number is from which
+/// step on.
+priv fn Pen.spread(mut p: Pen, mut out: Vec<Stroke>, s: Stroke) -> f64 fails { Unclear } {
+    p.at += 1
+    let all: Vec<u64> = []
+    loop {
+        p.skip()
+        all.push(p.number("a number, as in `x(3,8)`,")?.to_u64())
+        p.skip()
+        let c = p.byte()
+        p.at += 1
+        if c == ')' { break }
+        if c != ',' || all.len() == 3 { fail Unclear { message: "it is written `x(3,8)` or `x(3,8,2)`" } }
+    }
+    if all.len() < 2 || all[1] < 1 || all[1] > 64 || all[0] > all[1] { fail Unclear { message: "it is written `x(3,8)`: 3 of 8 steps, which can be 64 at most" } }
+    let (many, steps, from) = (all[0], all[1], if all.len() == 3 { all[2] } else { 0 })
+    for i in 0..steps {
+        if (i + from) % steps * many % steps < many { out.push(Stroke { at: s.at + s.long * i.to_f64(), ..s.clone() }) }
+    }
+    s.long * steps.to_f64()
 }
 /// So many half tones up or down.
 priv fn Pen.ups(mut p: Pen) -> f32 fails { Unclear } {
@@ -230,7 +255,7 @@ priv fn Pen.pitches(mut p: Pen) -> Vec<Pitch> fails { Unclear } {
     }
     let was = p.at
     let word = p.run({ c => is_wordy(c) })
-    if word == "x" { return [.Fixed { note: 60.0 }] }
+    if word == "x" { return [.Hit] }
     if word.ends_with("hz") || (!word.is_empty() && is_number(word.byte(0))) {
         // It may have a point.
         p.at = was
@@ -238,8 +263,9 @@ priv fn Pen.pitches(mut p: Pen) -> Vec<Pitch> fails { Unclear } {
         if p.run({ c => is_wordy(c) }) != "hz" || hz <= 0.0 { fail Unclear { message: "`${p.near()}` is no note: a pitch is written `440hz`" } }
         return [.Fixed { note: 69.0 + 12.0 * (hz / 440.0).ln() / 0.6931472 }]
     }
-    if note_of(word) is .Some(note) { return [.Fixed { note }] }
+    // First, as `G7` is a chord to whoever names one so.
     for c in p.chords { if c.name == word { return [.Fixed { note: x } for x in c.notes] } }
+    if note_of(word) is .Some(note) { return [.Fixed { note }] }
     fail Unclear { message: "`${if word.is_empty() { p.near() } else { word }}` is no note, and no `chord`" }
 }
 /// A number as it is said.

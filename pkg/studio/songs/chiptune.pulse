@@ -1,0 +1,34 @@
+// Chiptune: two squares, a triangle and noise, as an old console had them, and chords that are played so fast that they blur.
+tempo 150
+chord C C4 E4 G4
+chord G G3 B3 D4
+chord Am A3 C4 E4
+chord F F3 A3 C4
+
+voice lead most=1 slide=0.04 wide=0.25 = square(hz * half(sine(6) * 0.2 * soft(t * 5 - 1)), wide) * adsr(1ms, 0.3, 0.6, 20ms) * vel
+voice blur most=1 = square(hz, 0.125) * adsr(1ms, 1, 1, 1ms) * vel
+voice bass most=1 = floor(tri(hz) * 8 + 0.5) / 8 * adsr(1ms, 1, 1, 5ms) * vel
+voice drum most=1 slow=20 pitch=12k = hold(noise, pitch) * fade(slow) * vel
+voice thump most=1 = floor(tri(60 + 200 * fade(40)) * 8 + 0.5) / 8 * fade(18) * vel
+
+mix
+  out = low(pan(lead, -0.15) * 0.22 + pan(blur, 0.25) * 0.12 + bass * 0.3 + drum * 0.16 + thump * 0.4, 14k) * 0.95
+
+section tune 4
+  chords C G Am F
+  play lead step=1/2 once: E5 G5 C6:1 B5 G5 E5 G5 | D5 G5 B5:1 A5 G5 D5:1 | C5 E5 A5:1 G5 E5 C5 E5 | F5 A5 C6 A5 G5:1.5 .
+  play blur arp=up step=1/16 vel=0.8: $:4
+  play bass step=1/2 hold=0.8: $1-12 $1 $1-12 $3-12
+  play thump: x . x .
+  play drum step=1/2: . . x x!0.4 . x!0.4 x .
+section bridge 4
+  chords Am F C G
+  play lead step=1/4 wide=0.5: A4 C5 E5 A5 E5 C5 A4 C5 E5 A5 C6 A5 E5 C5 A4 . | F4 A4 C5 F5 C5 A4 F4 A4 C5 F5 A5 F5 C5 A4 F4 .
+  play blur arp=down step=1/16 vel=0.8: $+12:4
+  play bass step=1/2 hold=0.8: $1-12
+  play thump: x
+  play drum step=1/4 slow=50: x!0.4 x!0.2 x x!0.2
+section higher 4
+  like tune
+  key 2
+form tune tune bridge higher

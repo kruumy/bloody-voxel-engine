@@ -35,7 +35,7 @@ const PARAMS: u64 = 8
 struct VoiceText { line: u64, name: str, most: u64 = 16, slide: f32 = 0.05, params: Vec<(str, f32)> = [], usual: Vec<(str, str)> = [], lines: Vec<Line> = [], is_used: bool = false }
 struct SoundText { line: u64, name: str, long: f32, is_loop: bool, lines: Vec<Line> = [], is_used: bool = false }
 struct Play { line: u64, voice: str, keys: Vec<(str, str)>, notes: str }
-struct SectionText { line: u64, name: str, bars: f64, meter: Option<f64> = .None, tempo: Option<Line> = .None, chords: Option<(u64, str)> = .None, plays: Vec<Play> = [], thens: Vec<ThenText> = [] }
+struct SectionText { line: u64, name: str, bars: f64, meter: Option<f64> = .None, tempo: Option<Line> = .None, key: f32 = 0.0, chords: Option<(u64, str)> = .None, plays: Vec<Play> = [], thens: Vec<ThenText> = [] }
 /// Where a section goes on, if it is so: at its end, or at the next bar for a `cut`.
 struct ThenText { line: u64, to: str, condition: Vec<Token> = [], is_cut: bool }
 struct Then { to: u64, when: Option<Program>, is_cut: bool }
@@ -192,7 +192,7 @@ priv fn Reader.read(mut r: Reader, text: str, shelf: Shelf, is_used: bool, depth
             r.expression(line, is_used)?
             continue
         }
-        let is_song = ["tempo", "meter", "tune", "section", "chords", "play", "like", "without", "then", "cut", "form", "enter", "leave", "live"].to_vec().contains(words[0])
+        let is_song = ["tempo", "meter", "tune", "key", "section", "chords", "play", "like", "without", "then", "cut", "form", "enter", "leave", "live"].to_vec().contains(words[0])
         if is_used && is_song {
             if words[0] == "section" { r.block = .Section }
             continue
@@ -298,7 +298,7 @@ priv fn Reader.command(mut r: Reader, words: [str], rest: str, shelf: Shelf, is_
             }
             if notes.is_empty() { fail r.miswritten(word) }
             let name = words[1].clone()
-            if note_of(name) is .Some(_) || name == "x" || !is_name(name) { fail r.wrong("`$name` cannot be the name of a chord") }
+            if name == "x" || !is_name(name) { fail r.wrong("`$name` cannot be the name of a chord") }
             r.out.chords.retain({ c => c.name != name })
             r.out.chords.push(Chord { name, bass: bass ?? notes[0] - 12.0, notes })
         }
@@ -311,7 +311,7 @@ priv fn Reader.command(mut r: Reader, words: [str], rest: str, shelf: Shelf, is_
                 let at = equals_in(w[i]) ?? fail r.miswritten(word)
                 let (name, value) = (w[i][..at].clone(), w[i][at + 1..].clone())
                 // What each `play` of it has, if that does not say.
-                if ["vel", "hold", "up", "strum", "loose", "swing"].any({ x => x == name }) {
+                if ["vel", "hold", "up", "strum", "loose", "vary", "swing"].any({ x => x == name }) {
                     v.usual.push((name, value))
                     continue
                 }
@@ -368,6 +368,11 @@ priv fn Reader.command(mut r: Reader, words: [str], rest: str, shelf: Shelf, is_
                 let at = r.out.sections.len() - 1
                 r.out.sections[at].meter = .Some(x)
             } else { r.out.meter = x }
+        }
+        "key" => {
+            let at = r.section(word)?
+            if words.len() != 2 { fail r.miswritten(word) }
+            r.out.sections[at].key = r.number(words[1], "how many half tones it is higher")?
         }
         "section" => {
             if words.len() != 3 { fail r.miswritten(word) }
@@ -579,19 +584,20 @@ priv fn Pulse.section(mut p: Pulse, t: Text, s: SectionText) -> Section fails { 
             whole += if parts.len() == 1 { meter } else { beats_of(parts[1]) ?? fail PulseError { line, message: "`$w` should be NAME:BEATS" } }
         }
         if !(whole > 0.0) { fail PulseError { line, message: "there are no chords" } }
-        out.chords = [(x.0, t.chords[x.1].clone()) for x in chords]
+        out.chords = [(x.0, t.chords[x.1].higher(s.key)) for x in chords]
         out.round = whole
     }
-    for play in s.plays { p.play(t, play, s.line, chords, whole, beats, meter, mut out.notes)? }
+    for play in s.plays { p.play(t, play, s.key, chords, whole, beats, meter, mut out.notes)? }
     out.notes.sort_by({ (a: Note, b: Note) -> std.Ordering => if a.at < b.at { .Less } else if a.at > b.at { .Greater } else { .Equal } })
     out
 }
-priv fn Pulse.play(mut p: Pulse, t: Text, play: Play, at_line: u64, chords: [(f64, u64)], whole: f64, beats: f64, meter: f64, mut out: Vec<Note>) fails { PulseError } {
+priv fn Pulse.play(mut p: Pulse, t: Text, play: Play, tone: f32, chords: [(f64, u64)], whole: f64, beats: f64, meter: f64, mut out: Vec<Note>) fails { PulseError } {
     let line = play.line
     let voice = p.voices.find_index({ v => v.name == play.voice }) ?? fail PulseError { line, message: "there is no voice `${play.voice}`" }
     let n = Note { at: 0.0, held: 0.0, voice, note: 60.0, vel: 0.7, line, chance: 1.0, late: 0.0, loose: 0.0, is_slur: false, only: .None, params: p.voices[voice].params }
     let (step, hold, up, strum, swing, pedal, is_once): (f64, f64, f32, f32, f64, f64, bool) = (1.0, 0.95, 0.0, 0.0, 0.5, 0.0, false)
     let (first, beats) = (0.0f64, beats)
+    let (part, vary, arp): (f64, f32, Option<Arp>) = (1.0, 0.0, .None)
     let r = Reader { line }
     let keys = t.voices[voice].usual.clone()
     for k in play.keys { keys.push(k.clone()) }
@@ -611,7 +617,14 @@ priv fn Pulse.play(mut p: Pulse, t: Text, play: Play, at_line: u64, chords: [(f6
             }
             "pedal" => pedal = beats_of(value) ?? fail PulseError { line, message: "`pedal` should be a number of beats" },
             "loose" => n.loose = r.number(value, "`loose`")?,
-            "swing" => swing = r.number(value, "`swing`")?.to_f64(),
+            "vary" => vary = r.number(value, "`vary`")?,
+            "arp" => arp = .Some(match value { "up" => .Up, "down" => .Down, "both" => .Both, "luck" => .Luck, _ => fail PulseError { line, message: "`arp` is up, down, both or luck" } }),
+            "swing" => {
+                let ends = value.split("@")
+                swing = r.number(ends[0], "`swing`")?.to_f64()
+                if ends.len() > 1 { part = beats_of(ends[1]) ?? 0.0 }
+                if !(part > 0.0) { fail PulseError { line, message: "`swing` is where the middle of a beat is, or of so many beats: 0.6 or 0.58@1/2" } }
+            }
             "once" => is_once = true,
             "if" => {
                 p.conditions.push(number_of(Line { line, name: "out", is: r.tokens(value)? }, t.known)?)
@@ -630,12 +643,17 @@ priv fn Pulse.play(mut p: Pulse, t: Text, play: Play, at_line: u64, chords: [(f6
     if long > beats - first + 0.001 { fail PulseError { line, message: "it takes ${plain_number(long.to_f32())} beats, but there are only ${plain_number((beats - first).to_f32())}" } }
     let from = first
     while from < beats - 0.001 {
-        for s in strokes {
+        for i in 0..strokes.len() {
+            let s = strokes[i]
             let at = from + s.at
             if at >= beats - 0.0001 { continue }
             let notes: Vec<f32> = []
             for (what, own) in s.what {
-                let more = up + s.up + own
+                if what is .Hit {
+                    notes.push(60.0 + up + s.up + own)
+                    continue
+                }
+                let more = up + s.up + own + tone
                 if what is .Fixed(note) {
                     notes.push(note + more)
                     continue
@@ -649,7 +667,16 @@ priv fn Pulse.play(mut p: Pulse, t: Text, play: Play, at_line: u64, chords: [(f6
             let held = s.held ?? s.long * hold
             // Up to a little before it is pressed again.
             if pedal > 0.0 { held = held.max(((at / pedal + 0.0001).floor() + 1.0) * pedal - at - 0.1) }
-            let one = Note { at: swung(at, swing), held, vel: (s.vel ?? n.vel).clamp(0.0, 1.5), chance: s.chance, is_slur: s.is_slur, ..n }
+            let one = Note { at: swung(at / part, swing) * part, held, vel: ((s.vel ?? n.vel) * (1.0 + vary * hiss(i.to_u32() * 7 + line.to_u32()))).clamp(0.0, 1.5), chance: s.chance, is_slur: s.is_slur, ..n }
+            if arp is .Some(way) {
+                notes.sort_by({ (a: f32, b: f32) -> std.Ordering => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+                let many = (s.long / step - 0.001).ceil().max(1.0).to_u64()
+                for k in 0..many {
+                    let when = at + step * k.to_f64()
+                    if when < beats - 0.0001 { out.push(Note { note: notes[way.nth(k, notes.len())], at: swung(when / part, swing) * part, held: step.min(s.long) * hold, ..one }) }
+                }
+                continue
+            }
             let strum = s.strum ?? strum
             for i in 0..notes.len() {
                 let order = if strum < 0.0 { notes.len() - 1 - i } else { i }
@@ -658,6 +685,19 @@ priv fn Pulse.play(mut p: Pulse, t: Text, play: Play, at_line: u64, chords: [(f6
         }
         if is_once || long <= 0.0 { break }
         from += long
+    }
+}
+/// The order in which the notes of a chord come one by one.
+@derive(Copy) enum Arp { Up, Down, Both, Luck }
+fn Arp.nth(a: Arp, k: u64, many: u64) -> u64 {
+    match a {
+        .Up => k % many,
+        .Down => many - 1 - k % many,
+        .Both => {
+            let round = std.num.max(many * 2 - 2, 1)
+            if k % round < many { k % round } else { round - k % round }
+        }
+        .Luck => std.num.min((hashed((k * 7 + 3).to_f32()) * many.to_f32()).to_u64(), many - 1),
     }
 }
 /// Moves the middle of each beat to where `swing` is.

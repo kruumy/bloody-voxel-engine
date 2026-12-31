@@ -23,7 +23,7 @@ fn Value.right(v: Value) -> u64 { match v { .One(r) => r, .Two { r, .. } => r } 
 
 /// Puts a program together.
 struct Builder {
-    p: Program = Program { regs: [[0.0; 64]] }
+    p: Program = Program { regs: [Wire.new(0.0)] }
     /// What is known of each register: that it is the same for a whole block, or always.
     flat: Vec<bool> = [true]
     fixed: Vec<Option<f32>> = [.Some(0.0)]
@@ -108,7 +108,7 @@ fn Builder.constant(mut b: Builder, x: f32) -> u64 {
     b.register(true, .Some(x))
 }
 priv fn Builder.register(mut b: Builder, is_flat: bool, fixed: Option<f32>) -> u64 {
-    b.p.regs.push([fixed ?? 0.0; 64])
+    b.p.regs.push(Wire.new(fixed ?? 0.0))
     b.flat.push(is_flat)
     b.fixed.push(fixed)
     b.p.regs.len() - 1
@@ -157,7 +157,10 @@ priv fn Builder.machine(mut b: Builder, what: Do, of: [u64]) -> u64 fails { Uncl
     }
     let (room, extra): (u64, u64) = (4, 0)
     match what {
-        .Low | .High | .Band | .Notch | .Peak | .Bass | .Treble => if of[1..].all({ r => b.flat[r] }) { extra = 1 },
+        .Low | .High | .Band | .Notch | .Peak | .Bass | .Treble => if of[1..].all({ r => b.flat[r] }) {
+            extra = 1
+            room = 4 + EVENLY
+        },
         .Delay => {
             // If it is not known how long it can be, there is room for two seconds.
             let most = b.fixed[of[1]] ?? 2.0
@@ -175,9 +178,11 @@ priv fn Builder.machine(mut b: Builder, what: Do, of: [u64]) -> u64 fails { Uncl
         _ => {}
     }
     let at = b.memory(room)
+    // Those with a ring count how long it has been quiet.
+    let rest = if what is .Delay | .Allpass | .String | .Reverb { b.memory(1) } else { 0 }
     let out = b.register(false, .None)
     if what is .Reverb { let _ = b.register(false, .None) }
-    b.p.ops.push(Op { what, of: six, out, at, room, extra })
+    b.p.ops.push(Op { what, of: six, out, at, rest, room, extra })
     out
 }
 /// The same, for both sides if any of what goes into it has two.
@@ -303,7 +308,7 @@ priv fn Builder.named(mut b: Builder, name: str, k: Known) -> Value fails { Uncl
     }
     for i in 0..k.inputs.len() { if k.inputs[i] == name { return .One { r: b.told(.Input { n: i }) } } }
     let what: Option<Told> = match name {
-        "t" => .Some(.Time), "beat" => .Some(.Beat), "bar" => .Some(.Bar), "tempo" => .Some(.Tempo), "luck" => .Some(.Luck),
+        "t" => .Some(.Time), "beat" => .Some(.Beat), "bar" => .Some(.Bar), "through" => .Some(.Through), "tempo" => .Some(.Tempo), "luck" => .Some(.Luck),
         "hz" => .Some(.Hz), "note" => .Some(.Note), "vel" => .Some(.Velocity), "gate" => .Some(.Gate), "long" => .Some(.Long),
         "pi" => return b.number(std.f32.PI),
         "noise" => return b.emit(.Noise, [b.number(0.0)])?,
@@ -474,7 +479,7 @@ fn Builder.settle(mut b: Builder, k: Known) fails { Unclear } {
 }
 /// The program, of which only that is left which is heard.
 fn Builder.done(move b: Builder, out: Value) -> Program {
-    let p = b.p.clone()
+    let p = std.mem.replace(mut b.p, Program {})
     p.left = out.left()
     p.right = out.right()
     let used: Vec<bool> = Vec.filled(p.regs.len(), false)
@@ -488,7 +493,65 @@ fn Builder.done(move b: Builder, out: Value) -> Program {
         for r in o.of { used[r] = true }
         kept.push(o)
     }
-    p.ops = [kept[kept.len() - 1 - i] for i in 0..kept.len()]
+    p.ops = [kept[kept.len() - 1 - i] for i in 0..kept.len() if !kept[kept.len() - 1 - i].is_flat]
+    p.flats = [kept[kept.len() - 1 - i] for i in 0..kept.len() if kept[kept.len() - 1 - i].is_flat]
+    b.p = move p
+    b.gather()
+    let p = move b.p
     p.told = [x for x in p.told if used[x.1]]
     p
+}
+
+/// Has one machine add up what a row of `+`, `-` and `*` with single numbers does. A mix is mostly made of these.
+priv fn Builder.gather(mut b: Builder) {
+    let uses: Vec<u64> = Vec.filled(b.p.regs.len(), 0)
+    uses[b.p.left] += 1
+    uses[b.p.right] += 1
+    for o in b.p.ops { for r in o.of { uses[r] += 1 } }
+    // What each register is a sum of, if it is one, and which of these another sum took in.
+    let sums: Vec<Vec<(u64, u64)>> = Vec.filled(b.p.regs.len(), [])
+    let is_gone: Vec<bool> = Vec.filled(b.p.regs.len(), false)
+    let (one, less, ops) = (b.constant(1.0), b.constant(-1.0), std.mem.replace(mut b.p.ops, []))
+    while sums.len() < b.p.regs.len() {
+        sums.push([])
+        uses.push(2)
+        is_gone.push(false)
+    }
+    for o in ops {
+        let (x, y) = (o.of[0], o.of[1])
+        let parts: Vec<(u64, u64)> = match o.what {
+            .Add => [(x, one), (y, one)],
+            .Sub => [(x, one), (y, less)],
+            .Mul => if b.flat[y] { [(x, y)] } else if b.flat[x] { [(y, x)] } else { continue },
+            _ => continue,
+        }
+        let all: Vec<(u64, u64)> = []
+        for (r, g) in parts {
+            if sums[r].is_empty() || uses[r] != 1 || all.len() + sums[r].len() > 64 {
+                all.push((r, g))
+                continue
+            }
+            for (inner, much) in sums[r].clone() { all.push((inner, b.times(much, g, one))) }
+            is_gone[r] = true
+        }
+        sums[o.out] = move all
+    }
+    for o in ops {
+        if o.out < is_gone.len() && is_gone[o.out] { continue }
+        if o.what is .Keep || o.out >= sums.len() || sums[o.out].is_empty() {
+            b.p.ops.push(o)
+            continue
+        }
+        b.p.ops.push(Op { what: .Blend, at: b.p.terms.len(), extra: sums[o.out].len(), ..o })
+        for t in sums[o.out] { b.p.terms.push(t) }
+    }
+}
+/// Two single numbers, multiplied.
+priv fn Builder.times(mut b: Builder, x: u64, y: u64, one: u64) -> u64 {
+    if x == one { return y }
+    if y == one { return x }
+    if b.fixed[x] is .Some(p) && b.fixed[y] is .Some(q) { return b.constant(p * q) }
+    let out = b.register(true, .None)
+    b.p.flats.push(Op { what: .Mul, of: [x, y, 0, 0, 0, 0], out, is_flat: true })
+    out
 }

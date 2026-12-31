@@ -26,6 +26,10 @@ struct Window {
     /// What there is to be opened, and what of it is looked for.
     is_opening: bool = false
     wanted: str = ""
+    /// Whether all that a `.pulse` can say is shown, and what is looked for in it.
+    is_asking: bool = false
+    asked: str = ""
+    manual_high: f32 = 0.0
     is_paused: bool = false
     repeats: bool = false
     alone: Vec<str> = []
@@ -144,6 +148,7 @@ priv fn Window.show_top(mut w: Window, mut m: bve.sound.Mixer) {
     w.gui.fill(bve.gui.Area { y: TOP - 1.0, h: 1.0, ..a }, bve.gui.EDGE)
     let row = a.within(8.0, 7.0)
     if w.gui.pick(row.cut_left(28.0, 4.0), bve.render.Icon.FOLDER, "Open  Ctrl+O") { w.is_opening = true }
+    if w.gui.button(row.cut_left(26.0, 6.0), "?", look: .Bare, is_on: w.is_asking, hint: "All that can be said  F1") { w.is_asking = !w.is_asking }
     let name = std.path.file_name(w.path) ?? w.path
     let title = row.cut_left(w.gui.wide(name, 14.0, .Bold), 14.0)
     w.gui.label(title, name, face: .Bold, size: 14.0)
@@ -154,6 +159,14 @@ priv fn Window.show_top(mut w: Window, mut m: bve.sound.Mixer) {
     w.gui.label(row.cut_right(70.0), "${w.now.tempo.round().to_i32()} bpm", color: bve.gui.FAINT, side: .Right)
     w.gui.label(row.cut_right(70.0), "beat ${w.now.beat.floor().to_u64() + 1}", color: bve.gui.FAINT, side: .Right)
     w.gui.label(row.cut_right(80.0, 8.0), "${w.now.voices} notes", color: bve.gui.DIM, side: .Right)
+    let meter = row.cut_right(84.0, 10.0).middle(84.0, 11.0)
+    for side in 0..2u64 {
+        let one = bve.gui.Area { y: meter.y + side.to_f32() * 6.0, h: 5.0, ..meter }
+        w.gui.fill(one, bve.gui.SUNK, 2.0)
+        // From 48 decibels below the most up to it.
+        let much = (1.0 + m.peaks[side].max(0.00001).ln() / 5.526).clamp(0.0, 1.0)
+        w.gui.fill(bve.gui.Area { w: one.w * much, ..one }, if m.peaks[side] >= 0.98 { bve.gui.RED } else if much > 0.88 { bve.gui.GOLD } else { bve.gui.GREEN }, 2.0)
+    }
     for (name, _) in w.pulse.sections() {
         let wide = w.gui.room(name) - 6.0
         if wide > row.w { break }
@@ -278,6 +291,77 @@ priv fn Window.show_side(mut w: Window, mut m: bve.sound.Mixer, notes: [bve.soun
     w.gui.look_through(.None)
 }
 
+/// All that can be said, as in `pulse help`, instead of the notes.
+priv fn Window.show_manual(mut w: Window) {
+    let a = bve.gui.Area { x: w.text, y: TOP, w: w.gui.width - w.text - SIDE, h: w.gui.height - TOP }
+    w.gui.fill(a, bve.gui.PANEL)
+    let body = a.within(14.0, 10.0)
+    w.gui.sought(body.cut_top(28.0, 8.0), "manual", mut w.asked, "All that can be said: find a word")
+    let what = w.asked.trim().lower()
+    let all = [x.clone() for x in entries() if x.0.lower().contains(what) || x.1.lower().contains(what)]
+    let key = "manual ${what}"
+    let y = body.y - w.gui.scroll(key, body, w.manual_high)
+    let from = y
+    w.gui.look_through(.Some(body))
+    for (form, about) in all {
+        let line = bve.gui.Area { y, h: 18.0, w: body.w - 10.0, ..body }
+        // What is far out of sight is as high as it was, about.
+        if y > body.bottom() + 40.0 {
+            y += 30.0 + (about.len().to_f32() * 6.4 / line.w).ceil() * 16.0
+            continue
+        }
+        w.gui.label(line, form, face: .Bold, size: 12.5)
+        y += 19.0
+        y += w.gui.paragraph(bve.gui.Area { y, ..line }, about, bve.gui.FAINT, 11.5) + 10.0
+    }
+    w.manual_high = y - from + 12.0
+    w.gui.look_through(.None)
+    if w.gui.field.is_empty() && w.gui.tap(.Escape) { w.is_asking = false }
+}
+/// Every word, and what it does.
+priv fn entries() -> Vec<(str, str)> {
+    let out = [(x.form.clone(), x.what.clone()) for x in words()]
+    for (name, what) in bve.sound.NOTES { out.push((name.clone(), "in the notes of a `play`: $what")) }
+    for (name, what) in bve.sound.NAMES { out.push((name.clone(), what.clone())) }
+    for line in bve.sound.USUAL.lines() { let at = line.find(" = ") ?? continue
+        out.push((line[4..at].clone(), "is made of others: ${line[at + 3..]}"))
+    }
+    out
+}
+
+/// What a new song begins with: a beat, a bass and chords, to be changed.
+priv const FIRST: str = "// A new song. Press F1 for all that can be said, and click a line twice to write it.
+tempo 110
+chord Am A3 C4 E4 G4
+chord F F3 A3 C4 E4
+
+voice kick = tanh(sine(48 + 110 * fade(40)) * fade(12) * 1.6) * vel
+voice hat = high(noise, 7k) * fade(60) * vel
+voice bass = low(saw(hz), 300 + 900 * fade(8)) * adsr(3ms, 1, 1, 50ms) * vel
+voice keys = fm(hz, 1, 0.2 * fade(3)) * fade(1.2) * adsr(3ms, 1, 1, 0.3) * vel
+
+mix
+  far = reverb(keys * 0.4, 2)
+  out = limit(kick * 0.7 + pan(hat, 0.2) * 0.2 + duck(bass * 0.4 + keys * 0.2 + far * 0.3, kick))
+
+section verse 4
+  chords Am F
+  play kick: x
+  play hat step=1/2 vary=0.4: . x
+  play bass step=1/2: $$0(5,8)
+  play keys strum=0.02: $$:2 $$!0.5:2
+"
+/// Makes a file that is not there yet, and opens it.
+priv fn Window.begin(mut w: Window, mut g: bve.app.Engine) {
+    let (name, n) = ("song.pulse", 2u64)
+    while g.desk.found.any({ p => p == name || p.ends_with("/$name") }) {
+        name = "song$n.pulse"
+        n += 1
+    }
+    g.desk.write(name, std.bytes.of_str(FIRST))
+    w.open(mut g, name)
+}
+
 priv fn Window.show_opening(mut w: Window, mut g: bve.app.Engine) {
     g.desk.find(".pulse")
     w.gui.veil()
@@ -285,6 +369,13 @@ priv fn Window.show_opening(mut w: Window, mut g: bve.app.Engine) {
     w.gui.panel(a, 12.0)
     let body = a.within(20.0, 18.0)
     w.gui.label(body.cut_top(26.0, 8.0), "What do you want to hear?", face: .Bold, size: 16.0)
+    let low = body.cut_bottom(28.0, 8.0)
+    if w.gui.button(low.cut_left(110.0, 8.0), "A new one", icon: .Some(bve.render.Icon.PLUS)) {
+        w.gui.below()
+        w.begin(mut g)
+        return
+    }
+    if bve.app.can_pick() && w.gui.button(low.cut_left(140.0), "From the disk", icon: .Some(bve.render.Icon.FOLDER)) { g.desk.pick(".pulse") }
     let _ = w.gui.sought(body.cut_top(28.0, 8.0), "find", mut w.wanted, "Find")
     let what = w.wanted.trim().lower()
     let all = [p.clone() for p in g.desk.found if p.lower().contains(what)]
@@ -311,6 +402,7 @@ priv fn Window.show_opening(mut w: Window, mut g: bve.app.Engine) {
 priv fn Window.keys(mut w: Window, mut g: bve.app.Engine) {
     if w.gui.tap_anywhere(.Char('O')) { w.is_opening = true }
     if w.is_opening { return }
+    if w.gui.tap(.F(1)) { w.is_asking = !w.is_asking }
     if w.gui.tap(.Char('Z'), true) { w.undo(mut g.desk) }
     if w.gui.tap(.Space) { w.is_paused = !w.is_paused }
     if w.gui.tap(.Char('R')) { w.repeats = !w.repeats }
@@ -347,7 +439,7 @@ impl bve.app.Game for Window {
         w.keys(mut g)
         let notes = w.pulse.notes(w.now.section)
         w.show_text(mut g.desk, notes)
-        w.show_roll(mut g.sound, notes)
+        if w.is_asking { w.show_manual() } else { w.show_roll(mut g.sound, notes) }
         w.show_side(mut g.sound, notes)
         w.show_top(mut g.sound)
         let by = w.gui.splitter("text wide", bve.gui.Area { x: w.text - 3.0, y: TOP, w: 6.0, h: w.gui.height - TOP })

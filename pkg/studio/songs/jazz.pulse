@@ -1,0 +1,35 @@
+// Jazz: a trio in a small room. The bass walks, the cymbal swings, and the piano leaves room.
+tempo 168
+chord Dm7 D3 F3 A3 C4 E4
+chord G7 F3 A3 B3 E4
+chord CM7 E3 G3 B3 D4
+chord A7 G3 C#4 E4 F4
+
+voice piano most=16 loose=0.012
+  bright = clamp(1.2 - (note - 48) / 45, 0.15, 1) * (0.4 + vel)
+  out = sum(n, 1, 6, sine(hz * n * (1 + n * n * 0.0004), n / 5) * fade(1.2 + n * 0.9) * bright ^ (n - 1) / n) * adsr(1ms, 1, 1, 0.12) * vel
+voice bass most=2 loose=0.01 = (string(low(noise, 1k) * fade(150), hz, 1.4, 0.6) + sine(hz) * fade(2.5) * 0.5) * adsr(4ms, 1, 1, 50ms) * vel
+voice ride most=4 loose=0.005 = high(noise * 0.35 + square(623) * 0.25 + square(1010) * 0.2 + square(1487) * 0.2, 4.5k) * (fade(40) * 0.6 + fade(3) * 0.4) * vel
+voice hat most=1 = high(noise, 6k) * fade(90) * vel
+voice brush most=2 loose=0.01 = band(noise, 2.8k, 0.5) * (fade(18) + swell(0.12) * 0.3) * vel
+voice kick most=1 = sine(62 + 30 * fade(40)) * fade(16) * vel
+voice horn most=1 slide=0.05 = low(saw(hz * half(sine(5) * 0.2 * soft(t * 3 - 0.8))) + noise * 0.05, 500 + 2.6k * vel * soft(t / 60ms), 0.9) * adsr(35ms, 0.3, 0.8, 90ms) * vel
+
+mix
+  trio = pan(piano, -0.3) * 0.17 + bass * 0.45 + pan(ride, 0.35) * 0.3 + pan(hat, -0.2) * 0.16 + pan(brush, 0.1) * 0.3 + kick * 0.35 + pan(horn, 0.1) * 0.2
+  out = limit(squash(trio + reverb(trio, 0.9, 0.6, 0.5) * 0.22, -16db, 2) * 1.4, -2db)
+
+section head 8
+  chords Dm7 G7 CM7 A7
+  play bass vel=0.8 vary=0.15: D2 F2 A2 Ab2 | G2 B2 D3 Db3 | C3 B2 G2 E2 | A2 G2 E2 Eb2
+  play ride step=1/2 swing=0.64 vary=0.25 vel=0.7: x:1 x x!0.5 x:1 x x!0.5
+  play hat vel=0.6: . x . x
+  play piano swing=0.64 hold=0.5 vel=0.5: @1.5 $:0.5 @3 $!0.35:0.5 @4 | @5 $:1 @7.5 $!0.6:1.5 @8
+  play kick vel=0.35: x
+  play horn step=1/2 swing=0.64 vel=0.8 once: A4:1 C5 E5 D5:1 . C5 | B4:1.5 D5 ~F5:1 E5 D5 | E5:2.5 D5 B4 G4 | C#5 E5 G5 Bb5 A5:2 | F5 E5 D5 C5 A4:1 F4 A4 | B4 D5 [F5 E5 D5]:1 Ab4:1 B4 A4 | G4:3 . E4 | G4 A4 C#5 E5 G5:1.5 .
+section solo 8
+  like head
+  without horn
+  play brush step=1/2 swing=0.64 vary=0.5 vel=0.5: x?0.7 x?0.4 x x?0.5
+  play piano arp=luck step=1/2 swing=0.64 vel=0.75 vary=0.4: $+12:3.5 .:0.5
+form head solo

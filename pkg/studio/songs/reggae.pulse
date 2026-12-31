@@ -1,0 +1,38 @@
+// Dub reggae: the first beat is left out, the chords come behind it, and the desk is an instrument.
+input echoes 0.5 0.5
+tempo 74
+chord Gm G3 Bb3 D4
+chord Cm C4 Eb4 G4
+
+voice kick most=1 = tanh(sine(50 + 60 * fade(40)) * fade(12) * 1.6) * vel
+voice rim most=2 = (ring(noise * fade(700), 1.7k, 50ms) * 0.4 + band(noise, 2.4k, 1) * fade(50)) * vel
+voice hat most=2 = high(noise, 7k) * fade(60) * vel
+voice bass most=1 slide=0.04 = low(sine(hz) + square(hz) * 0.3, 260) * adsr(8ms, 1, 1, 40ms) * vel
+voice skank most=8 = low(high(saw(hz) + square(hz * 1.004, 0.3), 350), 2.6k) * fade(12) * adsr(2ms, 1, 1, 30ms) * vel
+voice bubble most=6 = (sine(hz) + sine(hz * 2) * 0.6 + sine(hz * 3) * 0.3) * adsr(4ms, 1, 1, 20ms) * vel
+voice melodica most=1 slide=0.05 = low(square(hz * half(sine(5) * 0.1), 0.35) + saw(hz) * 0.4, 2.2k) * adsr(40ms, 1, 1, 0.1) * vel
+
+mix
+  sent = skank * 0.4 + rim * 0.35 + melodica * 0.6
+  back = high(low(echo(sent, 60 / tempo * 0.75, 0.55 + 0.25 * echoes, 0.4), 2.4k), 250)
+  spring = reverb(back * 0.6 + rim * 0.3, 1.8, 0.5, 0.2)
+  out = limit(kick * 0.7 + rim * 0.5 + pan(hat, 0.2) * 0.2 + bass * 0.42 + pan(skank, -0.3) * 0.34 + pan(bubble, 0.35) * 0.12 + melodica * 0.2 + back * (0.15 + 0.35 * echoes) + spring * 0.25, -2db)
+
+section one 4
+  chords Gm Gm Cm Gm
+  play kick vel=0.9: . . x .
+  play rim vel=0.8: . . x .
+  play hat step=1/2 swing=0.6 vary=0.5 vel=0.6: x
+  play skank vel=0.8 hold=0.3: . $ . $
+  play bubble step=1/2 swing=0.6 vel=0.6 hold=0.4: . $ $!0.4 $
+  play bass step=1/2 swing=0.6 vel=0.9 once: . G1 Bb1 D2 G2:1 . F2 | D2:1 . Bb1 G1:1.5 . | . C2 Eb2 G2 C3:1 Bb2:1 | G2:1 D2 . G1:1 .:1
+section two 4
+  like one
+  play melodica step=1/2 swing=0.6 vel=0.7 once: .:2 D5 F5 G5:1 | ~F5:1 D5 C5 Bb4:2 | .:1 C5 Eb5 G5:1.5 F5 | D5:2.5 .:1.5
+section dub 4
+  chords Gm Gm Cm Gm
+  like two
+  without skank
+  without bubble
+  play skank bars=1: @1 $ @4
+form one two one dub

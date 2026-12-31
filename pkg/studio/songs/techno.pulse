@@ -1,0 +1,41 @@
+// Techno: one bar that hardly changes, a filter that opens, and rhythms spread evenly over their steps.
+input energy 0.6 2
+tempo 132
+chord stab G2 / G3 Bb3 D4 F4
+chord lift Eb2 / G3 Bb3 Eb4 F4
+
+voice kick most=1 = tanh(sine(46 + 190 * fade(42)) * fade(7) * 2.4 + high(noise, 3k) * fade(300) * 0.4) * vel
+voice rumble most=1 = low(tanh(sine(hz) * 2 + noise * 0.05), 110) * swell(long) * vel
+voice hat most=2 = high(noise, 8.5k) * fade(55) * vel
+voice open most=1 = high(noise + square(410) * 0.2, 7k) * fade(9) * adsr(1ms, 1, 1, 30ms) * vel
+voice clap most=1 = band(noise, 1.4k, 1) * (fade(140) + fade(140, 11ms) + fade(16, 22ms)) * vel
+voice acid most=1 slide=0.06 open=0.4 = tanh(ladder(saw(hz), 160 + open * 2600 * fade(9) + open * 500, 0.85) * 2.5) * adsr(2ms, 1, 1, 30ms) * vel
+voice stabs most=8 = low(supersaw(hz, 0.1), 500 + 2800 * fade(14), 1.4) * adsr(2ms, 0.2, 0.2, 0.1) * vel
+voice tick most=2 = ring(noise * fade(900), hz * 4, 40ms) * vel
+
+mix
+  bed = (rumble * 0.9 + low(stabs, 700 + 5k * energy) * 0.35) * pump(1, 0.8)
+  far = reverb(stabs * 0.3 + clap * 0.25 + tick * 0.3, 3.5, 1.3) * pump(1, 0.6)
+  line = echo(low(acid, 900 + 5k * energy), 60 / tempo * 0.75, 0.4) * 0.22
+  tops = (hat * 0.3 + open * 0.28 + clap * 0.5 + pan(tick, 0.4) * 0.4) * (0.6 + 0.4 * energy)
+  out = limit((kick * 0.75 + bed + far * 0.5 + line + tops) * 0.72, -2db)
+
+section start 4
+  play kick vel=1: x
+  play rumble step=1/4 hold=1 vel=0.8: . G1 G1 G1
+  play hat step=1/4 vary=0.4 vel=0.5: x*16
+section groove 8
+  like start
+  play open step=1/2 vel=0.7: . x
+  play tick step=1/4 vel=0.7: G4(5,16) D5(3,16,4)
+  play stabs step=1/4 vel=0.7: stab(3,16,6)
+  play clap vel=0.8: . x . x
+section drop 8
+  like groove
+  play acid step=1/4 vel=0.8 vary=0.3: G2 G2 ~G3 G2 Bb2 G2 ~F3 G2 G2 ~Bb3 G2 G2 D3 ~F2 G2 G3
+  play acid bars=5..8 open=0.9 step=1/2 vel=0.5: . G3
+section fall 4
+  play stabs step=1/4 vel=0.7: lift(5,16)
+  play rumble step=1/4 hold=1: . Eb1 Eb1 Eb1
+  play hat step=1/4 vary=0.5 vel=0.4: x(11,16)
+form start loop groove drop fall drop

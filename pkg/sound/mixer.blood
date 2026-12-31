@@ -76,6 +76,8 @@ pub struct Mixer {
     priv ring: Vec<f32> = []
     priv ring_at: u64 = 0
     priv low_left: f32 = 0.0
+    /// How loud the left and the right side were at the most of late, which falls slowly: for a meter. From 1 on it is bent.
+    pub peaks: [f32; 2] = [0.0; 2]
     priv low_right: f32 = 0.0
 }
 priv const RING: u64 = 19200
@@ -187,7 +189,10 @@ priv fn Mixer.sing(mut m: Mixer) {
     while k < m.songs.len() {
         if m.songs[k].by < 0.0 && m.songs[k].gain <= 0.0 {
             let Song { path, of, .. } = m.songs.remove(k) ?? break
-            if of.pulse.manners.stays { m.resting.insert(path, move of) }
+            if of.pulse.manners.stays {
+                of.rest()
+                m.resting.insert(path, move of)
+            }
         } else { k += 1 }
     }
     let now = if !m.songs.is_empty() && m.songs[m.songs.len() - 1].by >= 0.0 { m.songs[m.songs.len() - 1].path.clone() } else { "" }
@@ -292,6 +297,8 @@ pub fn Mixer.mix(mut m: Mixer, frames: u64) -> Vec<f32> {
     }
     while m.music.len() < frames * 2 { m.sing() }
     let much = m.buses[MUSIC]
+    let falls = (-4.0 * frames.to_f32() / RATE.to_f32()).exp()
+    let (left, right) = (m.peaks[0] * falls, m.peaks[1] * falls)
     let soft = 1.0 - m.dull.clamp(0.0, 0.97)
     for i in 0..frames {
         // The echo crosses over.
@@ -305,9 +312,12 @@ pub fn Mixer.mix(mut m: Mixer, frames: u64) -> Vec<f32> {
         r += m.music[i * 2 + 1] * much
         m.low_left += (l - m.low_left) * soft
         m.low_right += (r - m.low_right) * soft
+        left = left.max(m.low_left.abs() * m.gain)
+        right = right.max(m.low_right.abs() * m.gain)
         out[i * 2] = bent(m.low_left * m.gain)
         out[i * 2 + 1] = bent(m.low_right * m.gain)
     }
+    m.peaks = [left, right]
     m.music = m.music[frames * 2..].to_vec()
     out
 }
