@@ -1,0 +1,72 @@
+/// A cord between two ends: it hangs down, swings, lies on what is under it, and is straight once there is no more of it than it takes.
+namespace bve.motion
+
+/// Its points, from one end to the other, and where they were in the step before.
+@derive(bve.inspect.Inspect) pub struct Cord { pub points: Vec<math.Vec3> = [], pub before: Vec<math.Vec3> = [] }
+
+/// How much of its speed is left after a step, how hard it falls, and how often its pieces are pulled back to their length in one.
+priv const KEEPS: f32 = 0.985
+priv const FALLS: f32 = 14.0
+priv const PULLS: u64 = 10
+/// How much straighter each step makes it that is pulled.
+priv const TIGHT: f32 = 0.3
+/// An end that goes farther than this in a step was not moved there, but put.
+priv const PUT: f32 = 3.0
+
+/// A straight one of so many pieces.
+pub fn Cord.between(from: math.Vec3, to: math.Vec3, pieces: u64 = 14) -> Cord {
+    let points = [from.lerp(to, i.to_f32() / pieces.to_f32()) for i in 0..pieces + 1]
+    Cord { before: points.clone(), points: move points }
+}
+/// Goes a step on, with its ends in these places. `long` is how much of it there is between them, and it never comes below `floor`.
+pub fn Cord.step(mut c: Cord, from: math.Vec3, to: math.Vec3, long: f32, dt: f32, floor: f32 = std.f32.NEG_INFINITY) {
+    if c.points.len() < 3 { c = Cord.between(from, to) }
+    let last = c.points.len() - 1
+    if c.points[0].distance(from) > PUT || c.points[last].distance(to) > PUT { c = Cord.between(from, to, last) }
+    let piece = long / last.to_f32()
+    let were = c.points.clone()
+    for i in 1..last { c.points[i] = c.points[i].add(c.points[i].sub(c.before[i]).scale(KEEPS)).sub(math.Vec3.new(0.0, FALLS * dt * dt, 0.0)) }
+    c.before = move were
+    c.points[0] = from
+    c.points[last] = to
+    if long <= from.distance(to) {
+        // Nothing is left to hang.
+        for i in 1..last {
+            c.points[i] = c.points[i].lerp(from.lerp(to, i.to_f32() / last.to_f32()), TIGHT)
+            c.points[i].y = c.points[i].y.max(floor)
+        }
+        return
+    }
+    for _ in 0..PULLS {
+        for i in 0..last {
+            let off = c.points[i + 1].sub(c.points[i])
+            // The ends are held.
+            let (a, b): (f32, f32) = if i == 0 { (0.0, 1.0) } else if i + 1 == last { (1.0, 0.0) } else { (0.5, 0.5) }
+            let by = off.scale(1.0 - piece / off.length().max(0.0001))
+            c.points[i] = c.points[i].add(by.scale(a))
+            c.points[i + 1] = c.points[i + 1].sub(by.scale(b))
+        }
+        for i in 1..last { c.points[i].y = c.points[i].y.max(floor) }
+    }
+}
+pub fn Cord.draw(c: Cord, mut s: bve.render.Scene, half: f32, paint: bve.render.Paint, between: f32) {
+    for i in 1..c.points.len() { s.line(c.before[i - 1].lerp(c.points[i - 1], between), c.before[i].lerp(c.points[i], between), half, paint) }
+}
+
+test "a cord hangs, lies on the water, and is straight when it is pulled" {
+    let (a, b) = (math.Vec3.new(0.0, 4.0, 0.0), math.Vec3.new(6.0, 4.0, 0.0))
+    let c = Cord {}
+    for _ in 0..600 { c.step(a, b, 8.0, 1.0 / 120.0) }
+    let low = c.points[7].y
+    assert low < 2.5 && low > 0.5 && c.points[0] == a && c.points[14] == b
+    for _ in 0..600 { c.step(a, b, 8.0, 1.0 / 120.0, 3.0) }
+    assert c.points.all({ p => p.y >= 3.0 })
+    for _ in 0..600 { c.step(a, b, 1.0, 1.0 / 120.0) }
+    assert c.points.all({ p => (p.y - 4.0).abs() < 0.05 })
+    // Nor does it go through the floor while it is pulled straight.
+    c.step(a, b, 1.0, 1.0 / 120.0, 3.99)
+    assert c.points.all({ p => p.y >= 3.99 })
+    // Far away at once it is a new one.
+    c.step(a.add(math.Vec3.X.scale(90.0)), b.add(math.Vec3.X.scale(90.0)), 1.0, 1.0 / 120.0)
+    assert c.points[7].x == 93.0
+}
