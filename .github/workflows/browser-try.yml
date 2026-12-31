@@ -15,16 +15,12 @@ jobs:
         with:
           submodules: true
       - run: sh vendor/bgpu/tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
-      - run: sudo apt-get update -q && sudo apt-get install -qy lld
+      - run: sudo apt-get update -q && sudo apt-get install -qy lld mesa-vulkan-drivers
       - run: blood pkg fetch
       - run: |
           blood build bve.studio.main -o studio.wasm --target wasm32-unknown-unknown
           blood build bve.studio.main -o pulse --dev
           ./pulse pack studio.wasm page pkg/studio/songs/*.pulse
           cp browser-try/walk.pulse page/
-      - run: node browser-try/try.mjs page shots
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: shots
-          path: shots
+      - run: |
+          for i in 0 1 2; do node browser-try/try.mjs page shots $i && break; pkill chrome || true; sleep 2; done

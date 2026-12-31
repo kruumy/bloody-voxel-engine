@@ -10,23 +10,32 @@ createServer(async (q, r) => {
   const name = path === '/' ? 'index.html' : path.slice(1)
   try { r.setHeader('content-type', types[name.split('.').pop()] ?? 'application/octet-stream'); r.end(await readFile(`${root}/${name}`)) } catch { r.statusCode = 404; r.end() }
 }).listen(4478)
+setTimeout(() => { console.log('it hangs'); process.exit(4) }, 200000).unref()
 const sleep = ms => new Promise(f => setTimeout(f, ms))
-const chrome = spawn('google-chrome', ['--headless=new', '--no-sandbox', '--remote-debugging-port=9333', '--user-data-dir=/tmp/chrome-try', '--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--enable-features=Vulkan,WebGPU', '--use-vulkan=swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required', '--window-size=1280,720', 'about:blank'], { stdio: 'inherit' })
+const recipes = [
+  ['--use-angle=vulkan', '--enable-features=Vulkan', '--disable-vulkan-surface'],
+  ['--use-angle=vulkan', '--enable-features=Vulkan', '--use-vulkan=native', '--disable-vulkan-surface', '--use-webgpu-adapter=default'],
+  ['--use-angle=swiftshader', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--disable-vulkan-surface', '--use-webgpu-adapter=swiftshader'],
+]
+const recipe = recipes[process.argv[4] ?? 0]
+console.log('RECIPE', ...recipe)
+const chrome = spawn('google-chrome', ['--headless=new', '--no-sandbox', '--remote-debugging-port=9333', `--user-data-dir=/tmp/chrome-try-${process.argv[4]}`, '--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required', '--window-size=1280,720', ...recipe, 'about:blank'], { stdio: 'ignore' })
 let tabs
 for (let i = 0; i < 60 && !tabs; i++) { await sleep(500); tabs = await fetch('http://127.0.0.1:9333/json').then(r => r.json()).catch(() => null) }
 const ws = new WebSocket(tabs.find(t => t.type === 'page').webSocketDebuggerUrl)
 await new Promise(f => ws.onopen = f)
+let thrown = 0
 let n = 0
 const waits = new Map()
 ws.onmessage = e => {
   const m = JSON.parse(e.data)
   if (m.id) { waits.get(m.id)(m.result ?? m.error); waits.delete(m.id) } else if (m.method === 'Runtime.consoleAPICalled') console.log('console', m.params.type, ...m.params.args.map(a => a.value ?? a.description))
-  else if (m.method === 'Runtime.exceptionThrown') console.log('THROWN', m.params.exceptionDetails.text, m.params.exceptionDetails.exception?.description)
+  else if (m.method === 'Runtime.exceptionThrown') { if (thrown++ < 3) console.log('THROWN', m.params.exceptionDetails.text, m.params.exceptionDetails.exception?.description?.split('\n')[0]) }
   else if (m.method === 'Page.javascriptDialogOpening') { console.log('dialog', m.params.type, m.params.message); say('Page.handleJavaScriptDialog', { accept: true }) }
 }
 const say = (method, params = {}) => new Promise(f => { waits.set(++n, f); ws.send(JSON.stringify({ id: n, method, params })) })
 const js = async s => { const r = await say('Runtime.evaluate', { expression: s, awaitPromise: true, returnByValue: true }); return r.result?.value ?? r.exceptionDetails?.exception?.description }
-const shot = async name => { await writeFile(`${out}/${name}.png`, Buffer.from((await say('Page.captureScreenshot', { format: 'png' })).data, 'base64')); console.log('shot', name) }
+const shot = async name => { console.log(`PICTURE ${name} ${(await say('Page.captureScreenshot', { format: 'webp', quality: 45 })).data}`) }
 const kept = async () => js(`JSON.stringify(Object.keys(localStorage).sort()) + '\\n  ' + (localStorage['file walk.pulse'] ?? '').split('\\n').find(l => l.includes('play pluck'))`)
 await say('Page.enable'); await say('Runtime.enable')
 await say('Page.addScriptToEvaluateOnNewDocument', { source: `
@@ -44,9 +53,11 @@ const tap = async (x, y) => { await touch('touchStart', [x, y]); await sleep(80)
 const go = async (path, wait = 8000) => { await say('Page.navigate', { url: 'http://localhost:4478/' + path }); await sleep(wait); console.log(path, 'says:', await js(`[...document.querySelectorAll('[role=status], output, p')].map(x => x.textContent).join(' | ')`)) }
 
 await say('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false })
+await say('Page.navigate', { url: 'http://localhost:4478/walk.pulse' }); await sleep(1000)
 console.log('adapter', await js(`navigator.gpu?.requestAdapter().then(a => a ? JSON.stringify([a.info.vendor, a.info.architecture, a.info.description]) : 'none')`))
-await go('')
+console.log('gpu', await (async () => { await go('', 5000); return thrown })())
 await shot('start')
+if (thrown) { chrome.kill(); process.exit(3) }
 await go('?open=walk.pulse')
 await click(1100, 700)
 console.log('loud', await loud())
