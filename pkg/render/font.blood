@@ -131,8 +131,10 @@ pub fn Ui.picture(mut u: Ui, e: Easel, columns: u64, rows: u64, rim: f32, ink: m
     u.push(e.x, e.y, e.wide, e.tall, ink, [first, 0, PICTURE, rim.to_bits()])
 }
 
+/// What is left when a picture is all covered.
+priv const NIGHT: math.Vec4 = math.Vec4 { x: 0.02, y: 0.01, z: 0.03, w: 1.0 }
 /// The picture closes in a circle around its middle, from 0, which is not at all, to 1.
-pub fn Ui.iris(mut u: Ui, w: f32, h: f32, much: f32, c: math.Vec4 = math.Vec4 { x: 0.02, y: 0.01, z: 0.03, w: 1.0 }) {
+pub fn Ui.iris(mut u: Ui, w: f32, h: f32, much: f32, c: math.Vec4 = NIGHT) {
     if much <= 0.0 { return }
     let rows: u64 = 45
     let tall = h / rows.to_f32()
@@ -144,6 +146,46 @@ pub fn Ui.iris(mut u: Ui, w: f32, h: f32, much: f32, c: math.Vec4 = math.Vec4 { 
         if half <= 0.0 { u.rect(0.0, i.to_f32() * tall, w, tall + 1.0, c) } else {
             u.rect(0.0, i.to_f32() * tall, w * 0.5 - half, tall + 1.0, c)
             u.rect(w * 0.5 + half, i.to_f32() * tall, w * 0.5 - half, tall + 1.0, c)
+        }
+    }
+}
+
+/// What a curtain is made of: stripes of two colors, which may be the same, so many on each side, and a hem.
+@derive(Copy, Eq, bve.inspect.Inspect) pub struct Cloth {
+    pub color: math.Vec3 = math.Vec3.new(0.55, 0.08, 0.10)
+    pub other: math.Vec3 = math.Vec3.new(0.55, 0.08, 0.10)
+    pub hem: math.Vec3 = math.Vec3.new(0.90, 0.70, 0.28)
+    pub stripes: f32 = 7.0
+}
+/// Two curtains fall shut over the picture, from 0, which is not at all, to 1, and meet at `at`, so many pixels from the left. They hang in
+/// folds, and are dark by the time that they meet.
+pub fn Ui.curtains(mut u: Ui, w: f32, h: f32, at: f32, much: f32, c: Cloth = Cloth {}) {
+    if much <= 0.0 { return }
+    if much >= 1.0 {
+        u.rect(0.0, 0.0, w, h, NIGHT)
+        return
+    }
+    let rows: u64 = 72
+    let dot = h / rows.to_f32()
+    let columns = (w / dot).ceil().to_u64()
+    let (middle, wave) = (at / dot, (much * std.f32.PI).sin())
+    let far = middle.max(columns.to_f32() - middle) + 3.0
+    let light = 1.0 - much * much * much
+    // Half of how wide it is open at each height: they hang from the top, so that it is a door before it is shut.
+    let halves = [0.0f32; 72]
+    for j in 0..rows {
+        let v = (j.to_f32() + 0.5) / rows.to_f32()
+        halves[j] = far * (1.0 - much) * (1.0f32).lerp(0.25 + 0.75 * v, (much * 2.5).min(1.0)) + (v * 7.0 - much * 8.0).sin() * wave * 2.2 * v
+    }
+    u.picture(Easel.square(0.0, 0.0, dot), columns, rows, 0.0, math.Vec4.ZERO) { i, j =>
+        let off = (i.to_f32() + 0.5 - middle).abs() - halves[j]
+        if off < 0.0 && halves[j] > 0.0 { math.Vec4.ZERO } else {
+            let across = off.max(0.0) / (far - halves[j]).max(1.0)
+            let stripe = across * c.stripes
+            // The more it is drawn aside, the deeper its folds.
+            let fold = 1.0 - (0.16 + 0.24 * (1.0 - much)) * (0.5 - 0.5 * (stripe * std.f32.TAU * 1.5).cos())
+            let color = if off < 2.0 { c.hem } else { (if stripe.to_u64() % 2 == 0 { c.color } else { c.other }).scale(fold) }
+            NIGHT.lerp(color.extend(1.0), light * (1.0 - 0.55 * across))
         }
     }
 }
@@ -252,6 +294,20 @@ test "an iris leaves its middle free until it is shut" {
     u.clear()
     u.iris(640.0, 360.0, 1.0)
     assert u.count() == 45
+}
+
+priv fn Ui.free_dots(u: Ui, j: u64) -> u64 { [i for i in 0..128u64 if u.dots[(5 + j * 128 + i) * 4 + 3] == 0].len() }
+test "curtains leave a door free where they meet, narrower at the top, until they are shut" {
+    let u = Ui.new()
+    u.curtains(640.0, 360.0, 400.0, 0.0)
+    assert u.count() == 0
+    u.curtains(640.0, 360.0, 400.0, 0.6)
+    assert u.count() == 1
+    // Dots of 5 pixels, 128 in a row, after the 5 numbers of the picture.
+    assert u.free_dots(2) > 0 && u.free_dots(68) > u.free_dots(2) * 2 && u.dots[(5 + 40 * 128 + 80) * 4 + 3] == 0 && u.dots[(5 + 40 * 128) * 4 + 3] == 255
+    u.clear()
+    u.curtains(640.0, 360.0, 400.0, 1.0)
+    assert u.count() == 1 && u.dots.is_empty()
 }
 
 test "every side belongs to an outline" {

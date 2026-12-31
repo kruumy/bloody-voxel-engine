@@ -1,0 +1,98 @@
+/// A way from one picture to another, through the dark: the world stands still, the camera leans in, something covers the picture, and
+/// behind that it is another one.
+///
+/// ```text
+/// if g.dark.step(DT) { g.go_home() }       // nobody sees it jump
+/// if g.dark.holds() { return }             // what is below waits
+/// s.ui.iris(s.width, s.height, g.dark.drawn(between, DT).cover())
+/// ```
+///
+/// [[Follow]] has one of its own, for the way into a room and out of it.
+namespace bve.motion
+
+@derive(Copy, bve.inspect.Inspect) pub struct Passage {
+    /// How long ago it began. It is over from the start.
+    pub time: f32 = 1.0e3
+    /// How long it takes to get dark, stays so, and takes to get light again.
+    pub shuts: f32 = 0.42
+    pub dark: f32 = 0.16
+    pub opens: f32 = 0.55
+    /// The world goes on when it is so much on its way to light, for nobody likes to wait.
+    pub wakes: f32 = 0.4
+}
+/// How near the camera comes to what it looks at while it gets dark, and from how near it goes back to its place.
+priv const LEANS: f32 = 0.34
+priv const LEAVES: f32 = 0.16
+
+pub fn Passage.begin(mut p: Passage) { p.time = 0.0 }
+/// It is over at once.
+pub fn Passage.end(mut p: Passage) { p.time = Passage {}.time }
+pub fn Passage.is_on(p: Passage) -> bool { p.time < p.shuts + p.dark + p.opens }
+pub fn Passage.is_dark(p: Passage) -> bool { p.time >= p.shuts && p.time < p.shuts + p.dark }
+/// Whether the world stands still for it.
+pub fn Passage.holds(p: Passage) -> bool { p.time < p.shuts + p.dark + p.opens * p.wakes }
+/// Whether the picture is the other one. It changes in the middle of the dark, where no drawing between two steps shows it.
+pub fn Passage.is_turned(p: Passage) -> bool { p.time >= p.shuts + p.dark * 0.5 }
+/// Goes on. Answers whether now is when to change the picture.
+pub fn Passage.step(mut p: Passage, dt: f32) -> bool {
+    if !p.is_on() { return false }
+    let was_turned = p.is_turned()
+    p.time += dt
+    !was_turned && p.is_turned()
+}
+/// As it is so long after it began.
+pub fn Passage.at(p: Passage, time: f32) -> Passage { Passage { time, ..p } }
+/// As it is to be drawn between the last two steps.
+pub fn Passage.drawn(p: Passage, between: f32, dt: f32) -> Passage { p.at((p.time + (between - 1.0) * dt).max(0.0)) }
+
+/// How much of the picture is covered, from 0 to 1 and back. It falls shut, and is thrown open.
+pub fn Passage.cover(p: Passage) -> f32 {
+    if p.time < p.shuts {
+        let u = p.time / p.shuts
+        return u * u * (1.6 - 0.6 * u)
+    }
+    let left = 1.0 - ((p.time - p.shuts - p.dark) / p.opens).clamp(0.0, 1.0)
+    left * left * left
+}
+/// Where the camera is for it that would be at `c`, and shows `whom`.
+pub fn Passage.camera(p: Passage, c: bve.render.Camera, whom: math.Vec3) -> bve.render.Camera {
+    let near = if p.is_turned() { p.cover() * LEAVES } else { smooth((p.time / p.shuts).min(1.0)) * LEANS }
+    bve.render.Camera { eye: c.eye.lerp(whom, near), ..c }
+}
+
+/// The color goes, and it gets dark from the edges.
+pub fn Passage.look(p: Passage, mut l: bve.render.Look) {
+    let much = p.cover()
+    l.vignette = l.vignette.lerp(1.0, much)
+    l.saturation *= 1.0 - much * 0.6
+    l.exposure *= 1.0 - much * 0.45
+}
+
+test "a passage is dark when the picture changes, and lets the world go on before it is over" {
+    let p = Passage {}
+    let c = bve.render.Camera { eye: math.Vec3.ZERO, way: math.Vec3.NEG_Z }
+    assert !p.is_on() && !p.holds() && p.cover() == 0.0 && p.camera(c, math.Vec3.X).eye == c.eye && !p.step(0.01)
+    p.begin()
+    let (changes, was, woke) = (0u64, 0.0f32, false)
+    assert p.holds() && p.cover() == 0.0
+    while p.is_on() {
+        if p.step(0.01) {
+            changes += 1
+            // Nor is it seen between this step and the one before.
+            assert p.is_dark() && p.drawn(0.0, 0.01).cover() == 1.0
+        }
+        // It never jumps.
+        assert (p.cover() - was).abs() < 0.12
+        was = p.cover()
+        woke = woke || !p.holds() && p.cover() > 0.05
+    }
+    assert changes == 1 && woke && p.cover() == 0.0
+    let (usual, l) = (bve.render.Look {}, bve.render.Look {})
+    p.look(mut l)
+    assert l == usual
+    p.begin()
+    p.at(p.shuts).look(mut l)
+    assert l.vignette == 1.0 && l.exposure < usual.exposure && l.saturation < usual.saturation
+    p.end()
+    assert !p.is_on() && !p.holds()
+}

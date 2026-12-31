@@ -5,7 +5,7 @@ namespace bve.motion
 /// and then calls [[Follow.step]]. [[Follow.camera]] is what to draw with.
 @derive(bve.inspect.Inspect) pub struct Follow {
     pub yaw: f32 = 0.0
-    pub pitch: f32 = -0.32
+    pub pitch: f32 = DOWN
     /// How much farther down it looks for now, whatever the player asks: see [[Follow.lean_to]].
     pub lean: f32 = 0.0
     /// How far away it stands if there is room, and how much it sees, in radians.
@@ -27,6 +27,14 @@ namespace bve.motion
     pub since_look: f32 = 9.0
     /// Stands here instead, for whoever looks at the world itself.
     pub fixed: Option<bve.render.Camera> = .None
+    /// Stands in the corner of this instead: see [[Follow.visit]].
+    pub room: Option<Room> = .None
+    /// The way into a room and out of it, and what hangs there.
+    pub passage: Passage = Passage {}
+    pub cloth: bve.render.Cloth = bve.render.Cloth {}
+    /// Where that leads: to a room or out of it, and then behind whoever goes that way.
+    priv next: Option<Room> = .None
+    priv next_yaw: f32 = 0.0
     /// As it is after the last step, and after the one before.
     pub now: bve.render.Camera = bve.render.Camera { eye: math.Vec3.ZERO, way: math.Vec3.NEG_Z }
     pub before: bve.render.Camera = bve.render.Camera { eye: math.Vec3.ZERO, way: math.Vec3.NEG_Z }
@@ -34,6 +42,9 @@ namespace bve.motion
     pub focus: math.Vec3 = math.Vec3.ZERO
     /// How much of the way to its place is free.
     priv clear: f32 = 1.0
+    /// How the stick was held last, and what stays ahead for it since the picture jumped.
+    priv stick: math.Vec2 = math.Vec2.ZERO
+    priv held: Option<(math.Vec2, f32)> = .None
     priv shake: f32 = 0.0
     priv kick: Spring = Spring {}
     priv clock: f32 = 0.0
@@ -47,11 +58,71 @@ pub fn Follow.jolt(mut e: Follow, much: f32) { e.shake = (e.shake + much).min(1.
 /// Pushes it nearer for a moment.
 pub fn Follow.punch(mut e: Follow, much: f32) { e.kick.speed += much }
 /// Is there at once with the next step, instead of going there.
-pub fn Follow.jump_to(mut e: Follow, yaw: f32, pitch: f32 = -0.32) {
+pub fn Follow.jump_to(mut e: Follow, yaw: f32, pitch: f32 = DOWN) {
+    e.aim(yaw, pitch)
+    e.room = .None
+    e.held = .None
+    e.passage.end()
+    e.is_new = true
+}
+/// As it looks where it was not before.
+priv const DOWN: f32 = -0.32
+priv fn Follow.aim(mut e: Follow, yaw: f32, pitch: f32) {
     e.yaw = yaw
     e.pitch = pitch
     e.lean = 0.0
+}
+/// Sees to it that it is in the room that somebody is in, who looks along `yaw`: see [[Room.around]]. It goes there through its passage, and
+/// answers whether it begins to. It cuts there if it is somewhere new anyway, or if its picture is not the one that `is_seen`.
+pub fn Follow.visit(mut e: Follow, all: [Room], feet: math.Vec3, is_down: bool, yaw: f32, is_seen: bool = true) -> bool {
+    let to = Room.around(all, feet, is_down, e.room)
+    if to == e.room { return false }
+    // The same one, which was read again.
+    if e.room is .Some(a) && to is .Some(b) && a.at == b.at {
+        e.room = to
+        return false
+    }
+    if e.is_new || !is_seen || e.fixed is .Some(_) {
+        e.passage.end()
+        e.be_in(to, yaw)
+        return false
+    }
+    if e.passage.is_on() { return false }
+    if to is .Some(r) { e.cloth = r.cloth } else if e.room is .Some(r) { e.cloth = r.cloth }
+    e.next = to
+    e.next_yaw = yaw
+    e.passage.begin()
+    true
+}
+/// Goes on through its passage. Answers whether it just came out on the other side, where it wants a [[Follow.step]] although the world waits.
+pub fn Follow.pass(mut e: Follow, dt: f32) -> bool {
+    if !e.passage.step(dt) { return false }
+    e.be_in(e.next, e.next_yaw)
+    true
+}
+/// Cuts to the corner of a room, or out of it to behind whoever looks along `yaw`.
+priv fn Follow.be_in(mut e: Follow, room: Option<Room>, yaw: f32) {
+    // The way somebody goes is not to change with the picture.
+    if e.held is .None && e.stick.length() > LOOSE { e.held = .Some((e.stick, e.ahead())) }
+    // What the player asked of it in there was not seen.
+    if room is .None { e.aim(yaw, DOWN) }
+    e.room = room
     e.is_new = true
+}
+/// Up to here a stick is let go, and by this cosine it is held another way.
+priv const LOOSE: f32 = 0.25
+priv const SAME: f32 = 0.8
+priv fn Follow.ahead(e: Follow) -> f32 { if e.room is .Some(r) { r.yaw() } else { e.yaw } }
+/// What is ahead for whoever goes by the picture, to be asked with each step. After a cut it stays as it was until they let the stick go or
+/// hold it another way.
+pub fn Follow.heading(mut e: Follow, stick: math.Vec2) -> f32 {
+    e.stick = stick
+    if e.held is .Some((was, yaw)) {
+        let much = stick.length()
+        if much > LOOSE && stick.dot(was) > SAME * much * was.length() { return yaw }
+        e.held = .None
+    }
+    e.ahead()
 }
 /// Has it stand still where it is.
 pub fn Follow.rest(mut e: Follow) { e.before = e.now }
@@ -83,25 +154,25 @@ priv fn Follow.open_focus(e: Follow, whom: math.Vec3, t: bve.terrain.Terrain) ->
 }
 
 /// How much of the way between these it can go.
-priv fn Follow.room(e: Follow, from: math.Vec3, place: math.Vec3, t: bve.terrain.Terrain) -> f32 {
+priv fn Follow.free_part(e: Follow, from: math.Vec3, place: math.Vec3, t: bve.terrain.Terrain) -> f32 {
     let far = place.distance(from).max(0.01)
     let way = place.sub(from).scale(1.0 / far)
-    let room = far
+    let free = far
     for (dx, dy) in [(0.0f32, 0.0f32), (e.margin, 0.0), (-e.margin, 0.0), (0.0, e.margin)] {
         let side = way_of(e.yaw + std.f32.HALF_PI).scale(dx).add(math.Vec3.new(0.0, dy, 0.0))
-        if t.cast(from.add(side), way, far + e.margin + 0.05) is .Some(h) { room = room.min((h.far - e.margin).max(e.nearest)) }
+        if t.cast(from.add(side), way, far + e.margin + 0.05) is .Some(h) { free = free.min((h.far - e.margin).max(e.nearest)) }
     }
-    (if e.minds_mist { e.mist_room(from, way, room, t) } else { room }) / far
+    (if e.minds_mist { e.mist_part(from, way, free, t) } else { free }) / far
 }
 /// How far it can go until it would look out of mist, or into it.
-priv fn Follow.mist_room(e: Follow, from: math.Vec3, way: math.Vec3, room: f32, t: bve.terrain.Terrain) -> f32 {
+priv fn Follow.mist_part(e: Follow, from: math.Vec3, way: math.Vec3, free: f32, t: bve.terrain.Terrain) -> f32 {
     let is_in = t.palette.is_mist(t.voxel_at(from))
     let far: f32 = 0.5
-    while far < room + e.margin {
-        if t.palette.is_mist(t.voxel_at(from.add(way.scale(far)))) != is_in { return room.min((far - e.margin).max(e.nearest * 2.5)) }
+    while far < free + e.margin {
+        if t.palette.is_mist(t.voxel_at(from.add(way.scale(far)))) != is_in { return free.min((far - e.margin).max(e.nearest * 2.5)) }
         far += 0.5
     }
-    room
+    free
 }
 
 /// Goes after `to`, by these rates along each axis: see [[ease]]. `whom` is what it keeps in sight, and has to be in the open.
@@ -111,18 +182,23 @@ pub fn Follow.step(mut e: Follow, whom: math.Vec3, to: math.Vec3, rates: math.Ve
     if e.is_new { e.focus = to }
     e.focus = math.Vec3.new(ease(e.focus.x, to.x, rates.x, dt), ease(e.focus.y, to.y, rates.y, dt), ease(e.focus.z, to.z, rates.z, dt))
     e.kick.step(0.0, 3.0, 0.5, dt)
+    e.shake = (e.shake - dt * 2.2).max(0.0)
+    let jitter = math.Vec3.new((e.clock * 71.0).sin(), (e.clock * 83.0).sin(), (e.clock * 67.0).sin()).scale(e.shake * e.shake * 0.35 * e.shakiness)
+    e.before = e.now
+    e.now = if e.room is .Some(r) { r.camera(e.focus) } else { e.behind(whom, t, dt) }
+    e.now.eye = e.now.eye.add(jitter)
+    if e.is_new { e.before = e.now }
+    e.is_new = false
+}
+/// Where it stands behind whom it follows, as far as there is room.
+priv fn Follow.behind(mut e: Follow, whom: math.Vec3, t: bve.terrain.Terrain, dt: f32) -> bve.render.Camera {
     let way = look_of(e.yaw, (e.pitch - e.lean).max(e.lowest))
     let place = e.focus.sub(way.scale(e.far - e.kick.at))
     // What is in between pushes it nearer at once, and lets it out again slowly.
     let from = e.open_focus(whom, t)
-    let room = e.room(from, place, t)
-    e.clear = if e.is_new { room } else { ease(e.clear, room, if room < e.clear { 26.0 } else { 3.0 }, dt) }
-    e.shake = (e.shake - dt * 2.2).max(0.0)
-    let jitter = math.Vec3.new((e.clock * 71.0).sin(), (e.clock * 83.0).sin(), (e.clock * 67.0).sin()).scale(e.shake * e.shake * 0.35 * e.shakiness)
-    e.before = e.now
-    e.now = bve.render.Camera { eye: from.lerp(place, e.clear).add(jitter), way, angle: e.angle }
-    if e.is_new { e.before = e.now }
-    e.is_new = false
+    let free = e.free_part(from, place, t)
+    e.clear = if e.is_new { free } else { ease(e.clear, free, if free < e.clear { 26.0 } else { 3.0 }, dt) }
+    bve.render.Camera { eye: from.lerp(place, e.clear), way, angle: e.angle }
 }
 
 pub fn Follow.camera(e: Follow, between: f32) -> bve.render.Camera {
@@ -211,4 +287,49 @@ test "a camera that leans has what is below in the picture, just above its edge"
         let under = ((p.y / 500.0 - 1.0) * (e.angle * 0.5).tan()).atan()
         assert (under - e.angle * 0.5 + 0.1).abs() < 0.001 && (p.x - 500.0).abs() < 0.1
     }
+}
+
+priv fn Follow.see(mut e: Follow, at: math.Vec3, t: bve.terrain.Terrain) { e.step(at, at, math.Vec3.splat(9.0), t, 0.01) }
+test "a camera in a room stays in its corner, and what is ahead stays as it was until the stick is let go" {
+    let (t, e, r) = (bve.terrain.Terrain.new(), Follow {}, Room { at: math.Vec3.ZERO, eye: math.Vec3.new(-2.0, 3.0, 0.0) })
+    let (up, off) = (math.Vec2 { x: 0.0, y: 1.0 }, math.Vec2.ZERO)
+    e.jump_to(0.5)
+    e.see(math.Vec3.ZERO, t)
+    assert e.heading(up) == 0.5
+    e.be_in(.Some(r), 0.0)
+    // It is a cut, with nothing in between.
+    e.see(math.Vec3.X, t)
+    assert e.now.eye == r.eye && e.before.eye == e.now.eye && e.now.sees(math.Vec3.X, 1.0)
+    for z in [-1.5f32, 1.5] {
+        for _ in 0..200 { e.see(math.Vec3.new(1.0, 0.0, z), t) }
+        assert e.now.eye == r.eye && e.now.way.z * z > 0.0
+    }
+    assert e.heading(up) == 0.5 && e.heading(off) == r.yaw() && e.heading(up) == r.yaw()
+    // Nobody saw it tilt in there.
+    e.turn(0.0, -1.0, 0.5)
+    e.be_in(.None, 2.0)
+    e.see(math.Vec3.X, t)
+    assert e.now.eye != r.eye && e.before.eye == e.now.eye && e.yaw == 2.0 && e.pitch == DOWN
+    // Held another way, it is another way.
+    assert e.heading(up) == r.yaw() && e.heading(math.Vec2.X) == 2.0
+}
+
+test "a camera goes into a room through its passage, but cuts there if nobody sees it, and a jump ends that" {
+    let t = bve.terrain.Terrain.new()
+    let all = [Room { at: math.Vec3.ZERO, eye: math.Vec3.new(-2.0, 3.0, 0.0), cloth: bve.render.Cloth { hem: math.Vec3.X } }]
+    let (out, e) = (math.Vec3.new(9.0, 0.0, 0.0), Follow {})
+    e.see(out, t)
+    assert !e.visit(all, out, true, 0.0) && e.visit(all, math.Vec3.ZERO, true, 0.0) && e.cloth == all[0].cloth
+    while !e.pass(0.01) { assert e.room is .None && e.passage.holds() }
+    assert e.room == .Some(all[0]) && e.passage.is_dark()
+    e.see(math.Vec3.ZERO, t)
+    // Read again, it is the same one.
+    all[0].eye.y = 4.0
+    assert !e.visit(all, math.Vec3.ZERO, true, 0.0) && e.room == .Some(all[0])
+    e.jump_to(0.0)
+    assert !e.passage.is_on() && e.room is .None && !e.pass(0.01)
+    // It is somewhere new anyway.
+    assert !e.visit(all, math.Vec3.ZERO, true, 0.0) && e.room is .Some(_) && !e.passage.is_on()
+    e.see(math.Vec3.ZERO, t)
+    assert !e.visit(all, out, true, 1.0, false) && e.room is .None && e.yaw == 1.0
 }

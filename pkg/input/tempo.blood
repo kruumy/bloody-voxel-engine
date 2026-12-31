@@ -14,6 +14,10 @@ namespace bve.input
     pub slow: f32 = 0.0
     /// Slow is one step out of so many.
     pub times: u64 = 3
+    /// Whether all has to wait, wind and water as well, for as long as this is set.
+    pub is_held: bool = false
+    /// For how long it was held in all.
+    priv waited: f32 = 0.0
     priv passed: u64 = 0
     priv is_still: bool = false
     /// The names of actions that went down.
@@ -26,7 +30,11 @@ pub fn Tempo.new() -> Tempo { Tempo {} }
 /// Whether what waits goes one step on. After standing still it goes on at once.
 pub fn Tempo.step(mut t: Tempo, a: Actions, dt: f32) -> bool {
     for name in a.fresh() { t.held.push(name.clone()) }
-    t.is_still = t.stop > 0.0
+    t.is_still = t.is_held || t.stop > 0.0
+    if t.is_held {
+        t.waited += dt
+        return false
+    }
     if t.is_still {
         t.stop -= dt
         t.passed = t.times - 1
@@ -41,6 +49,9 @@ pub fn Tempo.step(mut t: Tempo, a: Actions, dt: f32) -> bool {
     t.pressed = std.mem.replace(mut t.held, [])
     true
 }
+
+/// What time it is for wind and water if it is `time` for the picture. They go on through a `stop`, and wait only while all is held.
+pub fn Tempo.clock(t: Tempo, time: f32, between: f32, dt: f32) -> f32 { time - t.waited + (t.between(between) - between) * if t.is_held { dt } else { 0.0 } }
 
 /// Whether an action went down since the last whole step.
 pub fn Tempo.is_pressed(t: Tempo, x: Action) -> bool { t.pressed.contains(x.name) }
@@ -62,6 +73,18 @@ test "time stands still, goes slowly, and forgets no button" {
     }
     assert steps == [false, false, true, false, false, true, true, true, true]
     assert t.between(0.5) == 0.5
+}
+
+test "what is held forgets no button either, and wind and water wait with it" {
+    let (a, t) = (Actions.new([JUMP])?, Tempo { is_held: true })
+    a.step_to([1.0])
+    assert !t.step(a, 0.125)
+    a.step_to([0.0])
+    assert !t.step(a, 0.125) && !t.is_pressed(JUMP) && t.between(0.5) == 1.0
+    // Two steps in, and seen on the way to the next one.
+    for between in [0.0f32, 0.5, 1.0] { assert t.clock(5.0 + between * 0.125, between, 0.125) == 4.875 }
+    t.is_held = false
+    assert t.step(a, 0.125) && t.is_pressed(JUMP) && t.between(0.5) == 0.5 && t.clock(5.125, 0.0, 0.125) == 4.875
 }
 
 test "a slow step is seen all the way, and nothing goes back while it stands still" {

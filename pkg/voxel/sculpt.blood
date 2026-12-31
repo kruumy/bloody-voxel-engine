@@ -35,14 +35,25 @@ pub struct Part {
 /// A light of a model, in the voxels of the part that it is in.
 @derive(Copy) pub struct Lamp { pub at: math.Vec3, pub color: u32, pub reach: f32 = 80.0, pub power: f32 = 1.0, pub flicker: f32 = 0.0, pub shadows: bool = true }
 
-/// A note at a place, in the voxels of the part that it is in, if any.
-pub struct Mark { pub name: str, pub at: math.Vec3, pub turns: i32, pub values: Map<str, str>, pub part: Option<u64> = .None }
+/// A note at a place, in the voxels of the part that it is in, if any. What it is stamped in was flipped first, and then turned.
+pub struct Mark { pub name: str, pub at: math.Vec3, pub turns: i32, pub flip: bool = false, pub values: Map<str, str>, pub part: Option<u64> = .None }
 /// A number of the note.
 pub fn Mark.number(m: Mark, key: str, fallback: f32) -> f32 {
     let .Some(t) = m.values.get_view_str(key) else { return fallback }
     (std.num.parse_f64(t) ?? fallback.to_f64()).to_f32()
 }
 pub fn Mark.word(m: Mark, key: str, fallback: str) -> str { m.values.lookup_str(key) ?? fallback.clone() }
+/// A color of the note, such as 5DBB3F.
+pub fn Mark.color(m: Mark, key: str) -> Option<u32> {
+    let .Some(t) = m.values.get_view_str(key) else { return .None }
+    .Some((std.num.parse_u64_radix(t, 16) ?? return .None).to_u32())
+}
+/// How far away `dx`, `dy` and `dz` are, flipped and turned as what the mark is stamped in.
+pub fn Mark.offset(m: Mark) -> math.Vec3 {
+    let dx = m.number("dx", 0.0)
+    let (x, z) = turned(m.turns, if m.flip { -dx } else { dx }, m.number("dz", 0.0))
+    math.Vec3.new(x, m.number("dy", 0.0), z)
+}
 
 /// Where a model stands that is finer than the ground. In the grid there are clear voxels in its place, unless bodies go
 /// through it.
@@ -493,7 +504,7 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             let what = w.word("a name")?
             let at = frame.point(w.point()?)
             let values = w.values()?
-            s.out.marks.push(Mark { name: what, at, turns: frame.turns, values, part: s.out.open })
+            s.out.marks.push(Mark { name: what, at, turns: frame.turns, flip: frame.flip, values, part: s.out.open })
         }
         "light" => {
             let at = frame.point(w.point()?)
@@ -820,7 +831,8 @@ priv fn Sculptor.lamps(s: Sculptor) -> u64 { if s.out.open is .Some(i) { s.out.p
 priv fn Sculptor.mark(mut s: Sculptor, m: Model, frame: Frame, origin: math.Vec3, scale: f32) {
     for x in m.shape.marks {
         if x.part is .Some(_) { continue }
-        s.out.marks.push(Mark { at: frame.point(origin.add(x.at.scale(scale))), turns: frame.within(Frame { turns: x.turns }).turns, part: s.out.open, ..x.clone() })
+        let f = frame.within(Frame { turns: x.turns, flip: x.flip })
+        s.out.marks.push(Mark { at: frame.point(origin.add(x.at.scale(scale))), turns: f.turns, flip: f.flip, part: s.out.open, ..x.clone() })
     }
 }
 priv fn too_fine(name: str) -> str { "`$name` is finer than the ground, so it cannot be flipped or be in a part" }

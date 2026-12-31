@@ -1,0 +1,78 @@
+/// A room that is seen from its corner: a camera stands there and only turns after whoever is in it.
+namespace bve.motion
+
+/// The middle of its floor, how far it goes from there and up, for the feet of who is in it, and where the camera stands.
+@derive(Copy, Eq, bve.inspect.Inspect) pub struct Room {
+    pub at: math.Vec3
+    pub wide: f32 = 3.0
+    pub high: f32 = 3.0
+    pub eye: math.Vec3
+    pub angle: f32 = 1.25
+    /// How far out of it somebody has to be until it is left, so that nobody stands in the door while the picture jumps to and fro.
+    pub doorstep: f32 = 0.5
+    /// How far above it a jump may go, which comes down in it again.
+    pub hop: f32 = 2.0
+    /// How much the camera looks at whom it follows, and not at the middle: somebody right below it does not spin it.
+    pub heed: f32 = 0.6
+    /// What hangs in its door.
+    pub cloth: bve.render.Cloth = bve.render.Cloth {}
+}
+
+/// What a mark says, all in blocks: `mark room 0 1 0 wide=2.4 high=1.9 dx=-1.3 dy=2 dz=-1.3`. The camera is `dx`, `dy` and `dz` away from the
+/// mark, and turns with what that is stamped in. `angle`, `doorstep`, `hop` and `heed` are as above, and `cloth`, `cloth2` and `hem` are
+/// colors such as 5DBB3F.
+pub fn Room.of(m: bve.voxel.Mark) -> Room {
+    let r = Room { at: m.at, eye: m.at.add(m.offset()) }
+    Room {
+        wide: m.number("wide", r.wide), high: m.number("high", r.high), angle: m.number("angle", r.angle),
+        doorstep: m.number("doorstep", r.doorstep), hop: m.number("hop", r.hop), heed: m.number("heed", r.heed),
+        cloth: bve.render.Cloth { color: dyed(m, "cloth", r.cloth.color), other: dyed(m, "cloth2", r.cloth.other), hem: dyed(m, "hem", r.cloth.hem), ..r.cloth }, ..r
+    }
+}
+priv fn dyed(m: bve.voxel.Mark, key: str, usual: math.Vec3) -> math.Vec3 { if m.color(key) is .Some(c) { bve.render.hex(c) } else { usual } }
+/// All that the marks of a sculpture tell of.
+pub fn Room.all(marks: [bve.voxel.Mark]) -> Vec<Room> { [Room.of(m) for m in marks if m.name == "room"] }
+
+/// Whether feet are in it, or no farther out than `slack`, and `above` upward.
+pub fn Room.holds(r: Room, feet: math.Vec3, slack: f32 = 0.0, above: f32 = 0.0) -> bool {
+    let d = feet.sub(r.at)
+    flat_length(d) < r.wide + slack && d.y > -0.5 - slack && d.y < r.high + above
+}
+/// The one of these that somebody is in who was in `now` before, and stands on something or is in the air.
+pub fn Room.around(all: [Room], feet: math.Vec3, is_down: bool, now: Option<Room>) -> Option<Room> {
+    if now is .Some(was) { for r in all { if r.at == was.at && r.holds(feet, r.doorstep, if is_down { 0.0 } else { r.hop }) { return .Some(r) } } }
+    for r in all { if r.holds(feet) { return .Some(r) } }
+    .None
+}
+
+/// Where the camera looks into it, whoever is there.
+pub fn Room.yaw(r: Room) -> f32 { yaw_of(r.at.sub(r.eye)) }
+/// What it sees of somebody.
+pub fn Room.camera(r: Room, whom: math.Vec3) -> bve.render.Camera {
+    let way = math.Vec3.new(r.at.x, whom.y, r.at.z).lerp(whom, r.heed).sub(r.eye)
+    bve.render.Camera { eye: r.eye, way: look_of(yaw_of(way), std.f32.atan2(way.y, flat_length(way)).clamp(-1.3, 1.3)), angle: r.angle }
+}
+
+priv const HUT: Room = Room { at: math.Vec3.new(0.0, 0.0, 0.0), wide: 2.0, high: 2.0, eye: math.Vec3.new(-2.0, 3.0, 2.0) }
+
+test "a mark says where the camera of a room is, however it is turned" {
+    let values: Map<str, str> = Map.new()
+    for (k, x) in [("wide", "2.5"), ("dx", "-1"), ("dy", "2"), ("dz", "-3"), ("hem", "FF0000")] { values.insert(k.clone(), x.clone()) }
+    for (turns, flip, eye) in [(0i32, false, math.Vec3.new(9.0, 3.0, -3.0)), (1, false, math.Vec3.new(13.0, 3.0, -1.0)), (3, false, math.Vec3.new(7.0, 3.0, 1.0)), (0, true, math.Vec3.new(11.0, 3.0, -3.0))] {
+        let marks = [bve.voxel.Mark { name: name.clone(), at: math.Vec3.new(10.0, 1.0, 0.0), turns, flip, values: values.clone() } for name in ["post", "room"]]
+        let all = Room.all(marks)
+        assert all.len() == 1 && all[0].eye == eye && all[0].wide == 2.5 && all[0].high == 3.0
+        assert all[0].cloth.hem == math.Vec3.X && all[0].cloth.color == bve.render.Cloth {}.color
+    }
+}
+
+test "a room is left farther out than it is entered, and not by a jump" {
+    let (door, roof) = (math.Vec3.new(2.2, 0.0, 0.0), math.Vec3.new(0.0, 3.0, 0.0))
+    assert Room.around([HUT], door, true, .None) is .None && Room.around([HUT], door, true, .Some(HUT)) == .Some(HUT)
+    assert Room.around([HUT], math.Vec3.ZERO, true, .None) == .Some(HUT) && Room.around([HUT], math.Vec3.new(2.6, 0.0, 0.0), true, .Some(HUT)) is .None
+    // One that was read again is told as it is now.
+    assert Room.around([Room { heed: 0.1, ..HUT }], door, true, .Some(HUT)) == .Some(Room { heed: 0.1, ..HUT }) && Room.around([], math.Vec3.ZERO, true, .Some(HUT)) is .None
+    // Whoever stands on its roof, comes down on it or flies away is not in it.
+    assert Room.around([HUT], roof, false, .Some(HUT)) == .Some(HUT) && Room.around([HUT], roof, true, .Some(HUT)) is .None
+    assert Room.around([HUT], roof, false, .None) is .None && Room.around([HUT], roof.scale(2.0), false, .Some(HUT)) is .None
+}
