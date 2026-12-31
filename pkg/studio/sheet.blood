@@ -13,6 +13,8 @@ struct Sheet {
 fn Span.x_of(s: Span, at: f64) -> f32 { s.x + ((at - s.from) * s.wide.to_f64()).to_f32() }
 fn Span.beat(s: Span, x: f32) -> f64 { s.from + ((x - s.x) / s.wide).to_f64() }
 
+/// What a click on the sheet does: with a finger there is neither a right button nor a key to be held.
+@derive(Copy, Eq) enum Tool { Draw, Choose, Wipe }
 /// What is done with the mouse.
 @derive(Copy, Eq) enum Deed { Move, Stretch, Draw, Loud, Lift, Paint, Wipe, Frame, Seek }
 /// What is held with the mouse, how the section was when that began, and which notes it is about.
@@ -266,7 +268,7 @@ priv fn Window.show_hits(mut w: Window, mut g: bve.app.Engine, s: Span, a: bve.g
             if is_on || w.gui.takes_click(line, 1) {
                 w.choose_voice(name)
                 if is_on && w.gui.ctrl { if near is .Some(k) { w.toggle_key(w.keys[k], w.base.at(k)) } } else {
-                    let h = Hold { what: .Paint, base: Base {}, gesture: w.gesture(), voice: v, is_on: is_on && near is .None, beat: at }
+                    let h = Hold { what: .Paint, base: Base {}, gesture: w.gesture(), voice: v, is_on: is_on && near is .None && !(w.tool is .Wipe), beat: at }
                     w.paint(mut g, h, at)
                     w.begin(move h)
                 }
@@ -444,6 +446,7 @@ priv fn Window.show_head(mut w: Window, mut g: bve.app.Engine, a: bve.gui.Area) 
     let snaps = row.cut_left(168.0, 8.0)
     if w.gui.choice(snaps, ["Chord", "Scale", "Any"], match w.snap { .Chord => 0, .Scale => 1, .Any => 2 }) is .Some(i) { w.snap = [Snap.Chord, .Scale, .Any][i] }
     w.gui.hint(snaps, if w.snap is .Any { "Notes go to any pitch, and with Alt along the chord" } else { "What notes keep to, unless you hold Alt" })
+    for (tool, icon, hint) in [(Tool.Draw, bve.render.Icon.BRUSH, "Draw notes  B"), (.Choose, bve.render.Icon.SELECT, "Choose notes  V"), (.Wipe, bve.render.Icon.MINUS, "Take notes away  E")] { if w.gui.pick(row.cut_left(28.0, 2.0), icon, hint, w.tool == tool) { w.tool = tool } }
     if w.gui.pick(row.cut_right(28.0, 2.0), bve.render.Icon.TRASH, "Take the notes away  Del", false, w.picked.is_empty()) { w.remove(mut g) }
     if w.gui.pick(row.cut_right(28.0, 8.0), bve.render.Icon.COPY, "The same again behind them  Ctrl+D", false, w.picked.is_empty()) { w.double(mut g) }
     // A pattern comes again and again, and a section can be like another one: both can be written out.
@@ -505,15 +508,15 @@ priv fn Window.take_mouse(mut w: Window, mut g: bve.app.Engine, s: Span, roll: b
     if !w.gui.is_over(sheet) || w.tune.is_empty() { return }
     let beat = s.beat(w.gui.x)
     let is_own = if under is .Some((i, _)) { w.base.voices[w.base.notes[i].voice] == w.tune } else { false }
-    w.gui.cursor = if w.gui.ctrl { .Cross } else if under is .Some((_, is_end)) && is_own { if is_end { .Sideways } else { .Move } } else if under is .Some(_) { .Hand } else { .Arrow }
-    if w.gui.takes_click(sheet, 1) {
+    w.gui.cursor = if w.gui.ctrl || w.tool is .Wipe { .Cross } else if under is .Some((_, is_end)) && is_own { if is_end { .Sideways } else { .Move } } else if under is .Some(_) { .Hand } else { .Arrow }
+    if w.gui.takes_click(sheet, 1) || w.tool is .Wipe && w.gui.takes_click(sheet) {
         w.begin(Hold { what: .Wipe, base: Base {}, gesture: w.gesture() })
         return
     }
     if !w.gui.takes_click(sheet) { return }
     if w.voice != w.tune { w.choose_voice(w.tune.clone()) }
     let .Some((i, is_end)) = under else {
-        if w.gui.ctrl {
+        if w.gui.ctrl || w.tool is .Choose {
             w.begin(Hold { what: .Frame, base: Base {}, keys: if w.gui.shift { w.picked.clone() } else { [] }, gesture: "", beat, x: w.gui.x, y: w.gui.y })
             return
         }

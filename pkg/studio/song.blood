@@ -345,7 +345,7 @@ test "sections are made longer, doubled and added to" {
     assert more[8] == "  play a: .\n" && more[9] == "  then two\n"
     let (two, name) = doubled(song, "one", "2")
     assert name == "one2" && two[9] == "\n" && two[10] == "section one2 2\n" && two[13] == "    | x:4\n" && two[14] == "  then two\n" && two[16] == "section two 1\n"
-    assert renamed(song, "two", "end")[11] == "section end 1\n" && renamed(song, "one", "a")[13] == "form a two // in order" && without_section(song, "one")[5] == "section two 1\n"
+    assert renamed(song, "two", "end")[10] == "section end 1\n" && renamed(song, "one", "a")[12] == "form a two // in order" && without_section(song, "one")[4] == "section two 1\n"
     assert key_in("  play a vel=1 once: vel=2", "vel") == "1" && key_in("  play a: x", "vel") == "" && with_flag("  play a: x", "once") == "  play a once: x" && without_word("  play a once: x", "once") == "  play a: x"
     assert with_key("  play a step=1/2 once: C4:2", "step", "1/4") == "  play a step=1/4 once: C4:2" && with_key("  play a once: C4", "vel", "0.5") == "  play a once vel=0.5: C4" && with_key("  play a vel=1 once: C4", "vel", "") == "  play a once: C4"
 }

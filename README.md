@@ -51,6 +51,8 @@ examples/lanterns/run             # or `play examples/lanterns/check.track`, or 
 - `bve.sdl`: the part of [SDL3](https://github.com/libsdl-org/SDL) that `bve.platform` stands on. It needs nothing else of the engine.
 - `bve.page`: a page in a browser, which does there what SDL3 and a disk do elsewhere.
 - `bve.gui`: panels, buttons, fields and lists for tools, which are asked as they are drawn.
+- `bve.document`: a text that several edit at once: how two changes of it come together, down to the words of a line, what can be undone, and what
+  an editor asks. Both editors below stand on it.
 - `bve.app`: runs a game, in a window or from a script, keeps what is saved, and has the inspector.
 - `bve.inspect`: goes through all that a game is, by name: what the inspector and scripts see it with.
 - `bve.editor`: a program of its own, to edit a `.sculpt` in: see below.
@@ -238,18 +240,32 @@ sound jump 0.2 = slide(300, 700, 0.2) * fade(12) * 0.5
 - **A game** names its files in `Setup.sounds`. Then `sound.song("data/walk.pulse")` plays a song, and goes over from the one before,
   `sound.play_named("jump", How { … })` plays an effect, and `sound.tell` tells an input. `Performance.above` gives notes of the chord that is
   heard, so that what the player does can be in tune with it.
+- **Music in its own words**: `scale D dorian`, chords by their signs such as `Dm9` that move as little as they can from one to the next, phrases with
+  a name (`hook`, `hook>2` two steps higher), a note that is another one each time (`<C4 E4>`), what gets louder on its way (`vel=0.3..0.8`), and how
+  loud each voice is (`level lead -3db`).
 - **An effect** says in its line how it is to be played, so that the game does not have to: `sound step 0.2 takes=4 tuned=C4..C5 loud=-26db` has four
   that are a little unlike each other, is heard at notes of the song, and as loud as that. One with `rest` does not nag, and of those `by` the same
   one there is one at a time. `read(step, 0.2 - t)` in another plays it backwards: what is broken can be made of what is whole.
 - **The ground** says what it is made of, for steps on it: `color plank A9743F made=wood` in a `.sculpt`, and `palette.made_of(voxel)` in the game.
 
-`bve.studio` is the program for them. What is changed in its window is in the file at once, and what an agent writes there is heard at once,
-while the song goes on:
+`bve.studio` is the program for them, to be played with the mouse as other music programs are:
+
+- **A roll of notes** for the voice that is chosen, with the others faint behind it. A click is a note, and dragged it goes along the chord, along
+  the scale or anywhere, whichever is chosen, and Alt does the other. Its end makes it longer, Shift has there be two of it, the right button takes
+  it away, and the bars below say how loud each note is.
+- **Steps** for each drum, **the order** of the sections above, to be carried elsewhere, and **a mixer** with `M`.
+- **Only what was touched is written anew**, as it would be by hand: a note of the chord stays `$2`, a rhythm stays `x(5,16)`, and comments stay.
+  Whatever is done is in the file at once, and what an agent writes there is heard at once, while the song goes on. If both change the same line at
+  the same time, both changes are in it, and only if it is the same note somebody is asked.
+- `U` shows the text beside the notes, `F1` lists the mouse and the keys, and `F2` all that a `.pulse` can say. `C` copies where a line is, as
+  `walk.pulse:16`, to tell an agent about it. There is a slider for each input that the game tells.
 
 ```sh
 blood build bve.studio.main -o pulse --release
 ./pulse data/walk.pulse                       # plays and edits it; without a file it lists all that are here
 ./pulse check data/walk.pulse                 # what is wrong with it, and how loud and how bright each part is, for an agent
+./pulse judge data/walk.pulse                 # what a musician would say: its key, notes that rub, who covers whom, what never changes
+./pulse read data/walk.pulse run              # which notes there are in each bar, whatever way they are written
 ./pulse picture data/walk.pulse out.png       # its notes, or how it sounds
 ./pulse render data/walk.pulse out.wav        # a recording of it
 ./pulse help                                  # all that a `.pulse` can say: tell your agent to begin here
@@ -263,8 +279,6 @@ browser it runs too, on the [website](https://kruumy.github.io/bloody-voxel-engi
 
 A note that comes again as it was is not worked out again but kept, so a song costs the least once it has been round. `pulse check` tells how much
 of a core one takes the first time.
-
-`F1` shows all that a `.pulse` can say, to be searched. A slider stands for each input, a click on a note chooses its line, and `C` copies where a line is, as `walk.pulse:16`, to tell an agent about it.
 
 ### Asking about a world
 

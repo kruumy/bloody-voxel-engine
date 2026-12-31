@@ -53,6 +53,7 @@ struct Window {
     /// What is held with the mouse.
     hold: Option<Hold> = .None
     gestures: u64 = 0
+    tool: Tool = .Draw
     /// Into how many beats time is divided, or 0 for what fits the voice, and what notes keep to when they are pulled.
     grid: f64 = 0.0
     snap: Snap = .Chord
@@ -110,6 +111,7 @@ priv fn Window.open(mut w: Window, mut g: bve.app.Engine) {
     w.has_text = old.has_text
     w.has_mixer = old.has_mixer
     w.snap = old.snap
+    w.tool = old.tool
     w.doc = bve.document.Document.open(path, if is_there { text } else { FIRST })
     w.doc.by_words = true
     w.changes = changes
@@ -353,7 +355,7 @@ fn metered(x: f32) -> f32 { (1.0 + x.max(0.00001).ln() / 5.526).clamp(0.0, 1.0) 
 
 /// All that the mouse and the keys do, for the help.
 priv const KEYS: [(str, str); 32] = [
-    ("Click", "a new note, as long as the last one"), ("Drag a note", "elsewhere, along the chord or the scale"), ("Alt+drag", "to any pitch"), ("Shift+drag", "another one of it"),
+    ("B V E", "draw, choose, or take away with a click"), ("Drag a note", "elsewhere, along the chord or the scale"), ("Alt+drag", "to any pitch"), ("Shift+drag", "another one of it"),
     ("Drag its end", "longer or shorter"), ("Right button", "take away, also by drawing"), ("Ctrl+click", "choose one more"), ("Ctrl+drag", "choose all in a frame"),
     ("Drag below", "how loud notes are"), ("Click a step", "a hit, or none; go on for more"), ("Click the bars", "go there"), ("Middle button", "move the sheet"),
     ("Wheel", "up and down"), ("Shift+wheel", "earlier and later"), ("Ctrl+wheel", "nearer in time"), ("Alt+wheel", "higher rows"),
@@ -376,6 +378,7 @@ priv fn Window.answer_keys(mut w: Window, mut g: bve.app.Engine) {
     if w.gui.tap(.Char('M')) { w.has_mixer = !w.has_mixer }
     if w.gui.tap(.Char('S')) { w.toggle(true, w.voice.clone()) }
     if w.gui.tap(.Char('Q')) { w.toggle(false, w.voice.clone()) }
+    for (key, tool) in [(bve.input.Key.Char('B'), Tool.Draw), (.Char('V'), .Choose), (.Char('E'), .Wipe)] { if w.gui.tap(key) { w.tool = tool } }
     if w.gui.tap(.Tab) && !w.base.voices.is_empty() { w.choose_voice(w.base.voices[((w.voice_index(w.voice) ?? 0) + 1) % w.base.voices.len()].clone()) }
     for i in 0..GRIDS.len() { if w.gui.tap(.Char('0' + i.to_u8())) { w.grid = GRIDS[i].1 } }
     let line = w.line()
