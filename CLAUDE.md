@@ -8,6 +8,7 @@
 - What a thing is to the game is a `mark` in its own `.sculpt`. A world adds only what is different there.
 - Make songs and effects as `.pulse`, with how a song follows the game in the file: the game only tells what goes on.
 - Read `sculpt help` before you write a `.sculpt`, and `pulse help` before a `.pulse`.
+- `pkg/gui` is for tools, such as the inspector and the editors. A game makes its own UI with `pkg/ui`.
 - The F9 inspector changes memory only: never have it save edits to files, and never have a game watch files. The editors do both.
 
 ## Checking work
