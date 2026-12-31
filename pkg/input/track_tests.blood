@@ -10,7 +10,7 @@ test "what is on a tape plays the same" {
         a.step_to(steps[i])
         a.is_pad = seen[i].1
         let from = t.kept()
-        t.take(a, seen[i].0)
+        t.take(a, seen[i].0, 720.0 + (i / 3).to_f32())
         file = "${file[..from]}${t.text(from)}"
         assert file == t.text()
     }
@@ -18,7 +18,7 @@ test "what is on a tape plays the same" {
     assert track.end == 4 && t.steps == 5
     for i in 0..5 {
         assert track.play(i, std.u64.MAX).to_vec() == steps[i].to_vec()
-        assert track.aspect == .Some(seen[i].0) && (track.is_pad ?? false) == seen[i].1
+        assert track.aspect == .Some(seen[i].0) && (track.is_pad ?? false) == seen[i].1 && track.high == .Some(720.0 + (i / 3).to_f32())
     }
 }
 

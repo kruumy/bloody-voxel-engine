@@ -1,0 +1,13 @@
+/// Where the mouse can press what is written over the picture. Whoever draws something there says with a [[Spot]] where that is, and a step
+/// asks the same one: so what is pressed is always what is seen.
+namespace bve.ui
+
+/// A place over a picture, in its pixels, from the upper left.
+@derive(Copy, Eq) pub struct Spot { pub x: f32 = 0.0, pub y: f32 = 0.0, pub wide: f32 = 0.0, pub high: f32 = 0.0 }
+
+/// So much larger on each side, since nobody points at the very middle of a small thing.
+pub fn Spot.grown(s: Spot, by: f32) -> Spot { Spot { x: s.x - by, y: s.y - by, wide: s.wide + by * 2.0, high: s.high + by * 2.0 } }
+pub fn Spot.has(s: Spot, p: math.Vec2) -> bool { p.x >= s.x && p.x < s.x + s.wide && p.y >= s.y && p.y < s.y + s.high }
+
+/// Where the mouse points in a picture of this size. The game has to have the [[ACTIONS]] of a [[Menu]].
+pub fn pointed_at(a: bve.input.Actions, w: f32, h: f32) -> math.Vec2 { math.Vec2 { x: w * 0.5 + a.value(AT_X) * h, y: h * 0.5 + a.value(AT_Y) * h } }

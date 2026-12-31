@@ -7,8 +7,8 @@
 /// +0 !shot air    // a cue: not for the actions, but for who plays the track
 /// ```
 ///
-/// Two more things that a step can see are written like actions, so that what was recorded plays the same: `picture.aspect` is how
-/// much wider the picture is than high, and `pad.last` whether a pad was touched last.
+/// Three more things that a step can see are written like actions, so that what was recorded plays the same: `picture.aspect` is how
+/// much wider the picture is than high, `picture.high` how many pixels high it is, and `pad.last` whether a pad was touched last.
 namespace bve.input
 
 /// Which line is wrong, and why.
@@ -23,7 +23,7 @@ fn words_of(line: str) -> Vec<str> {
 }
 
 /// What a track holds beside the actions. In a [[Change]] these have the numbers after those of the actions.
-priv const BESIDE: [str; 2] = ["picture.aspect", "pad.last"]
+priv const BESIDE: [str; 3] = ["picture.aspect", "pad.last", "picture.high"]
 
 @derive(Copy) priv struct Change { step: u64, line: u64, action: u64, value: f32 }
 
@@ -39,6 +39,7 @@ pub struct Track {
     /// What it has said so far of the picture and the pad, if anything.
     pub aspect: Option<f32> = .None
     pub is_pad: Option<bool> = .None
+    pub high: Option<f32> = .None
     priv last: Vec<f32> = []
     priv next: u64 = 0
 }
@@ -83,21 +84,25 @@ priv fn place_of(a: Actions, name: str) -> Option<u64> {
 pub fn Track.play(mut t: Track, step: u64, line: u64) -> [f32] from { t } {
     while t.next < t.changes.len() && t.changes[t.next].step <= step && t.changes[t.next].line < line {
         let c = t.changes[t.next]
-        if c.action < t.last.len() { t.last[c.action] = c.value } else if c.action == t.last.len() { t.aspect = .Some(c.value) } else { t.is_pad = .Some(c.value > 0.5) }
+        if c.action < t.last.len() { t.last[c.action] = c.value } else if c.action == t.last.len() { t.aspect = .Some(c.value) } else if c.action == t.last.len() + 1 { t.is_pad = .Some(c.value > 0.5) } else { t.high = .Some(c.value) }
         t.next += 1
     }
     t.last
 }
 
 /// Writes down what an actions are at each step, as a [[Track]] that does the same.
-pub struct Tape { priv names: Vec<str>, priv last: Vec<f32>, priv aspect: f32 = 0.0, priv is_pad: bool = false, priv lines: str, pub steps: u64 = 0 }
+pub struct Tape { priv names: Vec<str>, priv last: Vec<f32>, priv aspect: f32 = 0.0, priv high: f32 = 0.0, priv is_pad: bool = false, priv lines: str, pub steps: u64 = 0 }
 
 pub fn Tape.new(names: [str], steps_in_a_second: u32) -> Tape { Tape { names: names.to_vec(), last: Vec.filled(names.len(), 0.0), lines: "// There are $steps_in_a_second steps in a second.\n" } }
-/// To be called for each step, once the actions are what they are in it. `aspect` is that of the picture.
-pub fn Tape.take(mut t: Tape, a: Actions, aspect: f32) {
+/// To be called for each step, once the actions are what they are in it. `aspect` and `high` are those of the picture.
+pub fn Tape.take(mut t: Tape, a: Actions, aspect: f32, high: f32) {
     if aspect != t.aspect {
         t.aspect = aspect
         t.lines.push("${t.steps} ${BESIDE[0]} $aspect\n")
+    }
+    if high != t.high {
+        t.high = high
+        t.lines.push("${t.steps} ${BESIDE[2]} $high\n")
     }
     if a.is_pad != t.is_pad {
         t.is_pad = a.is_pad
