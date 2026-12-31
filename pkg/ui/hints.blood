@@ -18,6 +18,9 @@ pub fn bubble(mut ui: bve.render.Ui, x: f32, y: f32, k: f32, text: str, much: f3
     ui.text(middle - bve.render.text_width(k, text) * 0.5, top + 4.0 * k, k, ink, text)
 }
 
+/// How long a [[Remark.call]] is still there when nobody calls any more.
+priv const LINGERS: f32 = 0.3
+
 /// Something that somebody says by the way, in a [[bubble]] that comes and goes.
 @derive(bve.inspect.Inspect) pub struct Remark {
     pub text: str = ""
@@ -29,6 +32,8 @@ pub fn Remark.say(mut r: Remark, text: str, seconds: f32) {
     r.text = text.clone()
     r.left = seconds
 }
+/// Goes on calling whoever is near, on each step that they are, without a flicker. What is said just then is not cut short by it.
+pub fn Remark.call(mut r: Remark, text: str) { if r.text == text { r.left = r.left.max(LINGERS) } else if !r.is_said() { r.say(text, LINGERS) } }
 /// Lets the bubble go, whatever was still to be read.
 pub fn Remark.hush(mut r: Remark) { r.left = 0.0 }
 /// Whether there is still something to be read.

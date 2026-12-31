@@ -12,6 +12,28 @@ test "a remark comes, stays as long as it is meant to, and goes" {
     assert !r.is_said()
 }
 
+test "a call stays while it goes on, and cuts nothing short" {
+    let r = Remark {}
+    for i in 0..200 {
+        r.step(0.01)
+        r.call("Psst!")
+        assert i < 100 || r.much > 0.99
+    }
+    for _ in 0..90 { r.step(0.01) }
+    assert !r.is_said() && r.much < 0.01
+    r.say("Ouch!", 1.0)
+    r.step(0.01)
+    r.call("Psst!")
+    assert r.text == "Ouch!"
+    r.call("Ouch!")
+    assert r.left > 0.9
+    for _ in 0..110 {
+        r.step(0.01)
+        r.call("Psst!")
+    }
+    assert r.is_said() && r.text == "Psst!"
+}
+
 test "the button for whoever says something waits until the bubble is gone" {
     let (r, ui) = (Remark { text: "Psst!", left: 1.0, much: 1.0 }, bve.render.Ui.new())
     r.draw(mut ui, 100.0, 100.0, 1.0, 200.0)
