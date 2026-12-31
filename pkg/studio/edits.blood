@@ -1,0 +1,275 @@
+/// What is done to notes with the mouse and the keys, as texts: each takes a section as it is and gives the lines of the file as they are then.
+namespace bve.studio
+
+/// A pitch that is written somewhere: the line of its `play`, which stroke of that it is of, and which of its pitches. However often it is
+/// heard, there is one.
+@derive(Copy, Eq) struct Key { line: u64, stroke: u64, slot: u64 }
+/// Where a note is that was changed: the line of its `play`, when it begins there, and how high it is.
+@derive(Copy) struct Came { line: u64, at: f64, note: f32 }
+/// What came of a change: the lines, and where the notes are that it was about.
+struct Edit { lines: Vec<str>, came: Vec<Came> = [] }
+
+/// A section as it is while something is done to it.
+struct Base {
+    lines: Vec<str> = []
+    section: str = "", beats: f64 = 0.0, meter: f64 = 4.0
+    notes: Vec<bve.sound.Note> = []
+    patterns: Vec<bve.sound.Pattern> = []
+    chords: Vec<(f64, f64, str, Vec<f32>)> = []
+    scale: Option<bve.sound.Scale> = .None
+    book: bve.sound.Book = bve.sound.Book {}
+    voices: Vec<str> = []
+}
+fn Base.of(lines: [str], p: bve.sound.Pulse, section: str) -> Base {
+    let beats: f64 = 0.0
+    for (name, long) in p.sections() { if name == section { beats = long } }
+    Base { lines: lines.to_vec(), section: section.clone(), beats, meter: p.meter(section), notes: p.notes(section), patterns: p.patterns(section), chords: p.chords(section), scale: p.scale(section), book: p.book.clone(), voices: p.voices() }
+}
+/// Which of the pitches of its stroke a note is.
+fn slot_of(p: bve.sound.Pattern, n: bve.sound.Note) -> u64 {
+    let (what, out) = (p.written.strokes[n.stroke].what.view_of(), 0u64)
+    for k in 1..n.tone + 1 { if what[k].from != what[k - 1].from { out += 1 } }
+    out
+}
+fn Base.key(b: Base, n: bve.sound.Note) -> Key { Key { line: b.patterns[n.pattern].line, stroke: n.stroke, slot: slot_of(b.patterns[n.pattern], n) } }
+fn Base.pattern(b: Base, line: u64) -> Option<u64> { b.patterns.find_index({ p => p.line == line }) }
+/// Of all the times that a pitch is heard the one that is nearest to a beat, and of its notes the lowest.
+fn Base.note(b: Base, k: Key, near: f64) -> Option<bve.sound.Note> {
+    let out: Option<bve.sound.Note> = .None
+    for n in b.notes {
+        if n.stroke != k.stroke || b.patterns[n.pattern].line != k.line || slot_of(b.patterns[n.pattern], n) != k.slot { continue }
+        let is_better = match out { .None => true, .Some(x) => (n.at - near).abs() < (x.at - near).abs() - SAME || (n.at - near).abs() < (x.at - near).abs() + SAME && n.note < x.note }
+        if is_better { out = .Some(n) }
+    }
+    out
+}
+/// What a note at a beat of the section can go by.
+fn Base.ground(b: Base, p: bve.sound.Pattern, at: f64) -> Ground {
+    let chord: Vec<f32> = []
+    for (from, to, _, notes) in b.chords { if at >= from - SAME && at < to - SAME { chord = notes.clone() } }
+    Ground { key: p.key, up: p.up, chord, scale: b.scale.clone() }
+}
+priv fn Base.score(b: Base, i: u64) -> Score { Score.of(b.patterns[i], b.book, b.meter) }
+/// Does something to each line that has some of these notes. The last goes first, for one that ends on another line than before moves those below it.
+priv fn Base.each(b: Base, keys: [Key], f: (mut Score, u64, [Spot], mut Vec<Came>) -> ()) -> Edit {
+    let (lines, out): (Vec<u64>, Edit) = ([], Edit { lines: b.lines.clone() })
+    for k in keys { if !lines.contains(k.line) { lines.push(k.line) } }
+    lines.sort()
+    for n in 0..lines.len() {
+        let line = lines[lines.len() - 1 - n]
+        let i = b.pattern(line) ?? continue
+        let s = b.score(i)
+        f(mut s, i, gathered([(k.stroke, k.slot) for k in keys if k.line == line]), mut out.came)
+        out.lines = placed(out.lines, b.patterns[i].places, b.patterns[i].text, s.write())
+    }
+    out
+}
+
+/// How somebody drags notes: by so many beats, and up or down from one pitch to another. `twice` leaves them where they are and has others there.
+@derive(Copy) struct Pull { by: f64 = 0.0, from: f32 = 0.0, to: f32 = 0.0, at: f64 = 0.0, snap: Snap = .Any, twice: bool = false }
+/// Moves notes. All go up by as many places as the one that is held, each by the chord that it is played over.
+fn Base.pull(b: Base, keys: [Key], main: Key, p: Pull) -> Edit {
+    let own = b.pattern(main.line) ?? return Edit { lines: b.lines.clone() }
+    let places = b.ground(b.patterns[own], p.at).places(p.snap, p.from, p.to)
+    b.each(keys) { s, i, spots, came => {
+        let (x, plain) = (b.patterns[i].clone(), s.clone())
+        // Where each of them goes to.
+        let to: Vec<(u64, u64, f32, f32, f64)> = []
+        for y in spots { for slot in y.slots { if b.note(Key { line: x.line, stroke: y.stroke, slot }, p.at) is .Some(n) { to.push((y.stroke, slot, n.note, b.ground(x, n.at).climbed(p.snap, n.note, places), n.at)) } } }
+        if places != 0 && !p.twice {
+            for y in spots { if x.written.strokes[y.stroke].phrase is .Some(_) { for z in to { if z.0 == y.stroke && z.1 == y.slots[0] { s.raise(y.stroke, z.3 - z.2, if p.snap is .Scale { places } else { 0 }) } } } }
+            s.change([Spot { stroke: y.stroke, own: y.own, slots: y.slots.clone() } for y in spots if x.written.strokes[y.stroke].phrase is .None]) { w, y => risen(plain, w, y, b, x, to) }
+        }
+        for y in spots { for z in to { if z.0 == y.stroke { came.push(Came { line: x.line, at: x.written.strokes[y.stroke].at, note: z.3 }) } } }
+        if !p.twice && p.by == 0.0 { return }
+        let ids: Vec<u64> = []
+        for y in spots {
+            let .Some(id) = s.loosen(y.stroke) else { continue }
+            let own = s.part(id, y.slots)
+            if p.twice {
+                let at = s.item(own)
+                let text = s.items[at].text.clone()
+                if places != 0 && plain.word(text) is .Some(w) { text = risen(plain, w, Spot { stroke: 0, own: y.own, slots: [k for k in 0..y.slots.len()] }, b, x, [(z.0, y.slots.find_index({ k => k == z.1 }) ?? 0, z.2, z.3, z.4) for z in to if z.0 == y.stroke]) }
+                let (when, long) = (s.items[at].at + p.by, s.items[at].long)
+                if when >= 0.0 && when < x.to - x.from - SAME { ids.push(s.insert(when, long, text)) }
+            } else if !ids.contains(own) { ids.push(own) }
+        }
+        if p.twice {
+            // The notes that are there already stay as they are written.
+            let fresh = b.score(i)
+            for id in ids { let y = s.items[s.item(id)].clone(); let _ = fresh.insert(y.at, y.long, y.text) }
+            s = move fresh
+        } else { s.shift(ids, p.by) }
+        // How far they really went.
+        let gone = if p.twice { p.by } else { s.went }
+        for k in 0..came.len() { if came[k].line == x.line { came[k].at += gone } }
+    } }
+}
+/// A stroke with some of its pitches where they are to go: each is the stroke, which pitch, what it is and what it should be, and when.
+priv fn risen(s: Score, w: Word, y: Spot, b: Base, x: bve.sound.Pattern, to: [(u64, u64, f32, f32, f64)]) -> str {
+    let (text, whole) = (w.text.clone(), x.written.strokes[y.own].up)
+    for (stroke, slot, now, note, at) in to {
+        if stroke != y.own || !y.slots.contains(slot) { continue }
+        let one = s.word(text) ?? return text
+        // What is around it makes it higher by what it does not say itself.
+        let group = bve.sound.Up { tones: whole.tones - w.is.up.tones, steps: whole.steps - w.is.up.steps }
+        text = one.pitched(slot, b.ground(x, at), group, now, note)
+    }
+    text
+}
+
+/// Makes notes longer or shorter, but none shorter than `least`.
+fn Base.stretch(b: Base, keys: [Key], by: f64, least: f64) -> Edit {
+    b.each(keys) { s, i, spots, came => for y in spots {
+        let id = s.loosen(y.stroke) ?? continue
+        let own = s.part(id, y.slots)
+        let x = s.items[s.item(own)].clone()
+        let long = x.long
+        if s.word(x.text) is .Some(w) { if w.is.held is .Some(h) { long = h / b.patterns[i].hold.max(0.01) } }
+        s.stretch(own, (long + by).max(least.min(long)))
+        for k in y.slots { if b.note(Key { line: b.patterns[i].line, stroke: y.stroke, slot: k }, 0.0) is .Some(n) { came.push(Came { line: b.patterns[i].line, at: x.at, note: n.note }) } }
+    } }
+}
+fn Base.without(b: Base, keys: [Key]) -> Edit {
+    b.each(keys) { s, i, spots, came => {
+        for y in spots { if b.patterns[i].written.strokes[y.stroke].phrase is .Some(_) { if s.loosen(y.stroke) is .Some(id) { s.drop(id) } } }
+        s.change([Spot { stroke: y.stroke, own: y.own, slots: y.slots.clone() } for y in spots if b.patterns[i].written.strokes[y.stroke].phrase is .None]) { w, y => {
+            let all = w.slots()
+            let rest = [w.text[all[k].0..all[k].1].clone() for k in 0..all.len() if !y.slots.contains(k)]
+            if rest.is_empty() { "" } else { w.with_pitches(rest) }
+        } }
+    } }
+}
+/// Sets how loud notes are.
+fn Base.louder(b: Base, all: [(Key, f32)]) -> Edit {
+    b.each([x.0 for x in all]) { s, i, spots, came => {
+        let p = b.patterns[i].clone()
+        let plain = s.clone()
+        for y in spots { for k in y.slots { if b.note(Key { line: p.line, stroke: y.stroke, slot: k }, 0.0) is .Some(n) { came.push(Came { line: p.line, at: p.written.strokes[y.stroke].at, note: n.note }) } } }
+        let to = [(k.stroke, k.slot, much) for (k, much) in all if k.line == p.line]
+        for y in spots { if p.written.strokes[y.stroke].phrase is .Some(_) { for (stroke, _, much) in to { if stroke == y.stroke { s.swell(stroke, much / (p.written.strokes[stroke].vel ?? p.vel).max(0.01)) } } } }
+        s.change([Spot { stroke: y.stroke, own: y.own, slots: y.slots.clone() } for y in spots if p.written.strokes[y.stroke].phrase is .None]) { w, y => {
+            let text = w.text.clone()
+            // By how much what is around it changes that.
+            let around = p.written.strokes[y.own].much.max(0.01)
+            let much = [(slot, x / around) for (stroke, slot, x) in to if stroke == y.own]
+            let slots = w.slots()
+            if much.len() >= slots.len() && much.all({ x => (x.1 - much[0].1).abs() < 0.005 }) {
+                let bare = without_volumes(plain, w)
+                let is_usual = !p.is_swelling && (much[0].1 - p.vel).abs() < 0.005
+                return if plain.word(bare) is .Some(one) { one.with('!', if is_usual { "" } else { "!${loudness(much[0].1)}" }) } else { text }
+            }
+            for (slot, x) in much {
+                let one = plain.word(text) ?? return text
+                let (from, to) = one.slots()[slot]
+                let was = text[from..to].clone()
+                text = put_in(text, from, to, "${was.split("!")[0]}!${loudness(x)}")
+            }
+            text
+        } }
+    } }
+}
+/// A stroke whose pitches do not say how loud they are themselves.
+priv fn without_volumes(s: Score, w: Word) -> str {
+    let all = w.slots()
+    if all.len() < 2 { return w.text.clone() }
+    let bare: Vec<str> = []
+    for (a, b) in all {
+        let one: str = w.text[a..b].clone()
+        bare.push(one.split("!")[0].clone())
+    }
+    w.with_pitches(bare)
+}
+/// Sets what a stroke says with a sign: `?0.5`, `~`, or nothing.
+fn Base.say(b: Base, keys: [Key], sign: u8, text: str) -> Edit {
+    b.each(keys) { s, i, spots, came => {
+        for y in spots { for k in y.slots { if b.note(Key { line: b.patterns[i].line, stroke: y.stroke, slot: k }, 0.0) is .Some(n) { came.push(Came { line: b.patterns[i].line, at: b.patterns[i].written.strokes[y.stroke].at, note: n.note }) } } }
+        s.change(spots, { w, _ => w.with(sign, text) })
+    } }
+}
+
+/// Something new to be played.
+struct Drawn { voice: str, at: f64, long: f64, note: f32, vel: f32, is_hit: bool, step: f64, snap: Snap = .Any }
+/// Adds a note: to the line that somebody works on, if that plays then, or else to the first of the voice that does, or to a new one.
+fn Base.draw(b: Base, d: Drawn, line: u64) -> Edit {
+    let fits = [i for i in 0..b.patterns.len() if b.voices[b.patterns[i].voice] == d.voice && !b.patterns[i].has_arp && d.at >= b.patterns[i].from - SAME && d.at < b.patterns[i].to - SAME]
+    // One in whose steps it is goes before others, for it is easier to read there.
+    let best = fits.find_index({ i => b.patterns[i].line == line }) ?? fits.find_index({ i => is_same((d.at / b.patterns[i].step).round(), d.at / b.patterns[i].step) }) ?? 0
+    if fits.is_empty() {
+        let step = beats_text(d.step)
+        let word = if d.is_hit { "x!${loudness(d.vel)}" } else { "${b.note_word(d, Ground { chord: b.ground_at(d.at), scale: b.scale.clone() })}:${beats_text(d.long)}!${loudness(d.vel)}" }
+        // Drums come again in each bar, and a melody goes on to the end.
+        let at = if d.is_hit { d.at - (d.at / b.meter + 0.0001).floor() * b.meter } else { d.at }
+        let rests = if at < SAME { "" } else { "@${beats_text(at)} " }
+        let end = if d.is_hit { if b.meter - at - d.step > SAME { " @${beats_text(b.meter)}" } else { "" } } else { "" }
+        let text = "play ${d.voice} step=${if step == "0.5" { "1/2" } else if step == "0.25" { "1/4" } else if step == "0.125" { "1/8" } else { step }}${if d.is_hit { "" } else { " once" }}: $rests$word$end"
+        let lines = with_line(b.lines, b.section, text)
+        let n: u64 = 0
+        for i in 0..lines.len() { if lines[i].trim() == text { n = i + 1 } }
+        return Edit { lines, came: [Came { line: n, at, note: d.note }] }
+    }
+    let p = b.patterns[fits[best]].clone()
+    let s = b.score(fits[best])
+    let long = p.written.long
+    let at = d.at - p.from
+    if !p.is_once && long > 0.0 { at -= (at / long + 0.0001).floor() * long }
+    let text = if d.is_hit { "x" } else { b.note_word(d, b.ground(p, d.at)) }
+    if (d.vel - p.vel).abs() > 0.005 || p.is_swelling { text.push("!${loudness(d.vel)}") }
+    let _ = s.insert(at, d.long, text)
+    Edit { lines: placed(b.lines, p.places, p.text, s.write()), came: [Came { line: p.line, at, note: d.note }] }
+}
+priv fn Base.ground_at(b: Base, at: f64) -> Vec<f32> {
+    for (from, to, _, notes) in b.chords { if at >= from - SAME && at < to - SAME { return notes.clone() } }
+    []
+}
+/// How a new note is written: as one of the chord, if notes keep to that and it is one.
+priv fn Base.note_word(b: Base, d: Drawn, g: Ground) -> str {
+    let bare = d.note - g.up
+    if d.snap is .Chord && degree_text(g.chord, bare) is .Some(text) { return text }
+    note_text(bare - g.key)
+}
+
+/// A pattern that comes again and again, as many times as it does, for each of them to be changed alone. Answers its lines, or nothing if
+/// it is heard only once.
+fn Base.written_out(b: Base, line: u64) -> Option<Vec<str>> {
+    let p = b.patterns[b.pattern(line) ?? return .None].clone()
+    let (long, room) = (p.written.long, p.to - p.from)
+    if p.is_once || long <= 0.0 || room <= long + SAME { return .None }
+    let is_even = (long / b.meter - (long / b.meter).round()).abs() < 0.001
+    let (out, now, round): (Vec<str>, f64, u64) = ([], 0.0, 0)
+    while now < room - SAME {
+        let words: Vec<str> = []
+        for c in p.written.cells {
+            if now + c.until > room + SAME && !(c.kind is .Bar) { break }
+            words.push(match c.kind {
+                .At => "@${beats_text(now + c.until)}",
+                .Turns => { let one = turn_of(b.score(b.pattern(line) ?? 0), p, c, round); if c.times > 1 { "$one*${c.times}" } else { one } }
+                _ => p.text[c.from..c.to].clone(),
+            })
+        }
+        while is_even && !words.is_empty() && words[words.len() - 1] == "|" { let _ = try words.pop() }
+        out.push(std.text.join(words, " "))
+        now += long
+        round += 1
+    }
+    let all = b.lines.clone()
+    // What it was on several lines is on one for each round now.
+    for k in 1..p.places.len() { all[p.places[k].line - 1] = "" }
+    let first = p.places[0]
+    let (was, to) = (all[first.line - 1].clone(), if p.places.len() > 1 { p.places[1].from - 1 } else { p.text.len() })
+    let head = was[..first.column].clone()
+    let indent = was[..was.len() - was.trim_start().len()].clone()
+    all[first.line - 1] = if is_even { "$head ${std.text.join(out, "\n$indent  | ")}${was[first.column + to..]}" } else { "$head ${std.text.join(out, " ")}${was[first.column + to..]}" }
+    let text: str = ""
+    for i in 0..all.len() { if !all[i].is_empty() || i >= b.lines.len() || b.lines[i].is_empty() { text.push(all[i]) } }
+    .Some(bve.document.split(text))
+}
+/// What `<A B C>` is in one round.
+priv fn turn_of(s: Score, p: bve.sound.Pattern, c: bve.sound.Cell, round: u64) -> str {
+    let (text, body) = (p.text[c.from..c.one].clone(), c.body - c.from)
+    let inside = text[1..body - 1].clone()
+    let w = s.read(inside) ?? return text
+    let one = w.cells[round % w.cells.len()]
+    let (word, rest) = (inside[one.from..one.to].clone(), text[body..].clone())
+    if rest.is_empty() { word } else { "[$word]$rest" }
+}

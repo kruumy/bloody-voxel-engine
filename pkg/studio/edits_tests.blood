@@ -1,0 +1,60 @@
+/// What the mouse does to a song, without a mouse.
+namespace bve.studio
+
+priv const PLAYED: str = "chord Am A2 / A3 C4 E4\nchord F F2 / F3 A3 C4\nscale A minor\nphrase hook step=1/2: A4 C5\nvoice v = hz\nvoice d = noise\nsection s 2\n  chords Am F\n"
+priv fn base_of(text: str) -> Base fails { bve.sound.PulseError } { Base.of(bve.document.split("$PLAYED$text"), bve.sound.pulse("$PLAYED$text")?, "s") }
+/// What an edit makes of the lines after the head, which can be read again, and the notes where it says that they are.
+priv fn told(e: Edit) -> str {
+    let all = std.text.join(e.lines, "")
+    let p = bve.sound.pulse(all) catch { bve.sound.PulseError { message, .. } => return "$message: ${all[PLAYED.len()..]}" }
+    let b = Base.of(e.lines, p, "s")
+    for c in e.came { if !b.notes.any({ n => b.patterns[n.pattern].line == c.line && (b.patterns[n.pattern].written.strokes[n.stroke].at - c.at).abs() < 0.002 && (n.note - c.note).abs() < 0.02 }) { return "no ${c.note} at ${c.at} in ${c.line}: ${all[PLAYED.len()..]}" } }
+    all[PLAYED.len()..].trim_end()
+}
+/// The keys of the notes at a beat.
+priv fn keys_at(b: Base, at: f64) -> Vec<Key> {
+    let out: Vec<Key> = []
+    for n in b.notes { if (n.at - at).abs() < SAME && !out.contains(b.key(n)) { out.push(b.key(n)) } }
+    out
+}
+priv fn pulled(text: str, at: f64, by: f64, from: f32, to: f32, snap: Snap, twice: bool = false) -> str fails { bve.sound.PulseError } {
+    let b = base_of(text)?
+    let keys = keys_at(b, at)
+    told(b.pull(keys, keys[0], Pull { by, from, to, at, snap, twice }))
+}
+
+test "a note is pulled along the chord that is played there" {
+    assert pulled("  play v: $$1 $$2 . .", 1.0, 0.0, 60.0, 64.0, .Chord)? == "  play v: $$1 $$3 . ."
+    // In the second bar it is another chord, and the same line.
+    assert pulled("  play v: $$1 $$2 . .", 5.0, 0.0, 57.0, 60.4, .Chord)? == "  play v: $$1 $$3 . ."
+    assert pulled("  play v: $$1 $$2 . .", 1.0, 1.0, 60.0, 62.0, .Any)? == "  play v: $$1 . D4 ."
+    assert pulled("  play v: C4 E4 . .", 0.0, 0.0, 60.0, 62.2, .Scale)? == "  play v: D4 E4 . ." && pulled("  play v: C4 E4 . .", 0.0, 2.0, 60.0, 60.0, .Scale)? == "  play v: . E4 C4 ."
+    assert pulled("  play v: hook . . .", 0.5, 0.0, 72.0, 74.0, .Scale)? == "  play v: hook>1 . . ." && pulled("  play v: . hook+12 .:2", 1.0, -1.0, 81.0, 82.0, .Any)? == "  play v: hook+13 . .:2"
+    assert pulled("  play v: [$$1 $$2]:2 .:2", 1.0, 0.0, 60.0, 64.0, .Chord)? == "  play v: [$$1 $$3]:2 .:2"
+}
+test "with Shift there are two of it, and the first stays as it is" {
+    assert pulled("  play v: C4!0.4 . . . // so", 0.0, 2.0, 60.0, 64.0, .Any, true)? == "  play v: C4!0.4 . E4!0.4 . // so"
+    assert pulled("  play d step=1/4: x*4 .*12", 0.25, 2.0, 60.0, 60.0, .Any, true)? == "  play d step=1/4: x*4 .*5 x .*6"
+}
+test "notes are longer, gone, louder and drawn" {
+    let b = base_of("  play v: (C4 E4) $$ hook .\n  play d: x*4")?
+    assert told(b.stretch(keys_at(b, 0.0).filter { k => k.line == 9 && k.slot == 1 }, 1.0, 0.25)) == "  play v: C4:0=0.95 E4=1.9 $$ hook .\n  play d: x*4"
+    assert told(b.without(keys_at(b, 0.0).filter { k => k.line == 9 && k.slot == 1 })) == "  play v: C4 $$ hook .\n  play d: x*4"
+    assert told(b.without(keys_at(b, 2.0))) == "  play v: (C4 E4) $$ . .\n  play d: x*2 . x"
+    assert told(b.louder([(k, 0.4f32) for k in keys_at(b, 0.0)])) == "  play v: (C4 E4)!0.4 $$ hook .\n  play d: x!0.4 x*3"
+    assert told(b.louder([(k, 0.4f32) for k in keys_at(b, 0.0) if k.line == 9 && k.slot == 0])) == "  play v: (C4!0.4 E4) $$ hook .\n  play d: x*4"
+    assert told(b.louder([(k, 0.35f32) for k in keys_at(b, 2.0)])) == "  play v: (C4 E4) $$ hook!0.5 .\n  play d: x*2 x!0.35 x"
+    assert told(b.say(keys_at(b, 1.0), '?', "?0.5")) == "  play v: (C4 E4) $$?0.5 hook .\n  play d: x x?0.5 x*2"
+    let d = Drawn { voice: "v", at: 7.0, long: 1.0, note: 60.0, vel: 0.7, is_hit: false, step: 1.0, snap: .Chord }
+    assert told(b.draw(d, 0)) == "  play v: (C4 E4) $$ hook $$3\n  play d: x*4"
+    let e = base_of("  play d bars=2: x . . .")?
+    assert told(e.draw(Drawn { snap: .Any, ..d }, 0)) == "  play d bars=2: x . . .\n  play v step=1 once: @7 C4:1!0.7"
+    assert told(e.draw(Drawn { voice: "d", at: 5.0, is_hit: true, vel: 0.9, ..d }, 0)) == "  play d bars=2: x x!0.9 . ."
+    assert told(e.draw(Drawn { voice: "d", at: 2.5, is_hit: true, step: 0.5, vel: 0.9, ..d }, 0)) == "  play d bars=2: x . . .\n  play d step=1/2: @2.5 x!0.9 @4"
+}
+test "a pattern is written out, and then each round can be changed alone" {
+    let c = base_of("  play d step=1/2: x . <x [x x]!0.5> @2 x:2 // so\n  play v: C4")?
+    let all = c.written_out(9) ?? []
+    assert std.text.join(all, "")[PLAYED.len()..] == "  play d step=1/2: x . x @2 x:2\n    | x . [x x]!0.5 @6 x:2 // so\n  play v: C4"
+    assert (try bve.sound.pulse(std.text.join(all, ""))) is .Ok(_)
+}

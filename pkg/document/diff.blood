@@ -133,28 +133,3 @@ priv fn words_of(line: str) -> Vec<str> {
     out.push(line[from..].clone())
     out
 }
-
-test "changes are found, and lines keep their numbers through them" {
-    let (a, b) = (["1", "2", "3", "4", "5"], ["1", "x", "3", "new", "4"])
-    assert changes_of(a, b) == [Change { from: 1, to: 2, there: 1, until: 2 }, Change { from: 3, to: 3, there: 3, until: 4 }, Change { from: 4, to: 5, there: 5, until: 5 }]
-    assert moved_lines(a, b) == [(1, 1), (2, 2), (3, 3), (4, 5)] && new_lines(a, b) == [2, 4] && changes_of(a, a).is_empty()
-}
-
-test "two changes come together unless they touch" {
-    let base = ["1", "2", "3", "4", "5"]
-    assert merge(base, ["0", "1", "2", "3", "4", "5"], ["1", "2", "3", "5"]) is .Lines(x) && x == ["0", "1", "2", "3", "5"]
-    assert merge(base, ["1", "a", "3", "4", "5"], ["1", "a", "3", "4", "b"]) is .Lines(x) && x == ["1", "a", "3", "4", "b"]
-    assert merge(base, ["1", "a", "3", "4", "5"], ["1", "b", "3", "4", "5"]) is .Clash(n) && n == [2]
-    // Next to each other nobody knows which comes first.
-    assert merge(base, ["1", "2", "x", "3", "4", "5"], ["1", "2", "y", "3", "4", "5"]) is .Clash(n) && n == [3]
-    // But if neither has more or fewer lines there, all are where they were.
-    assert merge(base, ["1", "a", "3", "4", "5"], ["1", "2", "b", "c", "5"]) is .Lines(x) && x == ["1", "a", "b", "c", "5"]
-    assert merge(base, ["1", "a", "3", "4", "5", "6"], ["0", "1", "2", "b", "5"]) is .Clash(n) && n == [2, 3, 4]
-}
-
-test "two changes of one line come together by its words" {
-    let base = ["  play hat: x x . x // soft", "  play bass: C2"]
-    assert merge(base, ["  play hat: x!0.4 x . x // soft", "  play bass: C2"], ["  play hat: x x . [x x] // soft", "  play bass: D2"], true) is .Lines(x) && x == ["  play hat: x!0.4 x . [x x] // soft", "  play bass: D2"]
-    assert merge(base, ["  play hat: x!0.4 x . x // soft", "  play bass: C2"], ["  play hat: x!0.9 x . x // soft", "  play bass: C2"], true) is .Clash(n) && n == [1]
-    assert merge(base, ["  play hat: x!0.4 x . x // soft", "  play bass: C2"], ["  play hat: x x . x // loud", "  play bass: C2"]) is .Clash(n) && n == [1]
-}

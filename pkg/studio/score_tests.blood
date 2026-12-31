@@ -29,19 +29,19 @@ test "a line that nobody touches stays as it is" {
 }
 
 test "one of several is made louder, and the others stay together" {
-    assert made("step=1/4: x*16", { s => s.change([Spot { stroke: 4, slots: [0] }], { w, y => louder(w, y) }) })? == "step=1/4: x*4 x!0.9 x*11"
-    assert made(": x x!0.3 [x x]*2", { s => s.change([Spot { stroke: 1, slots: [0] }, Spot { stroke: 5, slots: [0] }], { w, y => louder(w, y) }) })? == ": x x!0.9 [x x] [x x!0.9]"
-    assert made("step=1/2: x(3,8)", { s => s.change([Spot { stroke: 1, slots: [0] }], { w, y => louder(w, y) }) })? == "step=1/2: x . . x!0.9 . . x ."
+    assert made("step=1/4: x*16", { s => s.change([Spot { stroke: 4, own: 4, slots: [0] }], { w, y => louder(w, y) }) })? == "step=1/4: x*4 x!0.9 x*11"
+    assert made(": x x!0.3 [x x]*2", { s => s.change([Spot { stroke: 1, own: 1, slots: [0] }, Spot { stroke: 5, own: 5, slots: [0] }], { w, y => louder(w, y) }) })? == ": x x!0.9 [x x] [x x!0.9]"
+    assert made("step=1/2: x(3,8)", { s => s.change([Spot { stroke: 1, own: 1, slots: [0] }], { w, y => louder(w, y) }) })? == "step=1/2: x . . x!0.9 . . x ."
     // All of them are changed where they are written.
-    assert made("step=1/4: x*3 .", { s => s.change([Spot { stroke: k, slots: [0] } for k in 0..3u64], { w, y => louder(w, y) }) })? == "step=1/4: x!0.9*3 ."
-    assert made("step=1/2: x(3,8)", { s => s.change([Spot { stroke: k, slots: [0] } for k in 0..3u64], { w, y => louder(w, y) }) })? == "step=1/2: x!0.9(3,8)"
+    assert made("step=1/4: x*3 .", { s => s.change([Spot { stroke: k, own: k, slots: [0] } for k in 0..3u64], { w, y => louder(w, y) }) })? == "step=1/4: x!0.9*3 ."
+    assert made("step=1/2: x(3,8)", { s => s.change([Spot { stroke: k, own: k, slots: [0] } for k in 0..3u64], { w, y => louder(w, y) }) })? == "step=1/2: x!0.9(3,8)"
 }
 
 test "what is taken away leaves a rest" {
-    assert made(": C4 D4 E4 F4", { s => s.change([Spot { stroke: 1, slots: [0] }], { w, y => gone(w, y) }) })? == ": C4 . E4 F4"
-    assert made(": [C4 D4 E4:2] F4 . .", { s => s.change([Spot { stroke: 2, slots: [0] }], { w, y => gone(w, y) }) })? == ": [C4 D4 .:2] F4 . ."
-    assert made(": C4 - - D4 | E4:4", { s => s.change([Spot { stroke: 0, slots: [0] }], { w, y => gone(w, y) }) })? == ": . . . D4 | E4:4"
-    assert made("step=1/4: x*16", { s => s.change([Spot { stroke: 0, slots: [0] }, Spot { stroke: 8, slots: [0] }], { w, y => gone(w, y) }) })? == "step=1/4: . x*7 . x*7"
+    assert made(": C4 D4 E4 F4", { s => s.change([Spot { stroke: 1, own: 1, slots: [0] }], { w, y => gone(w, y) }) })? == ": C4 . E4 F4"
+    assert made(": [C4 D4 E4:2] F4 . .", { s => s.change([Spot { stroke: 2, own: 2, slots: [0] }], { w, y => gone(w, y) }) })? == ": [C4 D4 .:2] F4 . ."
+    assert made(": C4 - - D4 | E4:4", { s => s.change([Spot { stroke: 0, own: 0, slots: [0] }], { w, y => gone(w, y) }) })? == ": . . . D4 | E4:4"
+    assert made("step=1/4: x*16", { s => s.change([Spot { stroke: 0, own: 0, slots: [0] }, Spot { stroke: 8, own: 8, slots: [0] }], { w, y => gone(w, y) }) })? == "step=1/4: . x*7 . x*7"
 }
 
 test "a note goes to another beat, and only what is between changes" {

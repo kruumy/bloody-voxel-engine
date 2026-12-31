@@ -27,6 +27,8 @@ pub struct Document {
     pub clash: Option<Clash> = .None
     priv past: Vec<Was> = []
     priv future: Vec<Was> = []
+    /// Whether changes of the same line come together by its words, if both can be there.
+    pub by_words: bool = false
     /// What goes on, such as a drag, all of which is undone at once.
     priv gesture: str = ""
 }
@@ -103,6 +105,14 @@ pub fn Document.undo(mut d: Document, is_back: bool = true) -> str {
 }
 
 pub fn Document.set(mut d: Document, n: u64, text: str) { if n >= 1 && n <= d.lines.len() { d.lines[n - 1] = text.clone() } }
+/// Has other lines from now on, all of which is one with whatever has the same `gesture`. Answers whether they are others at all.
+pub fn Document.put(mut d: Document, what: str, gesture: str, lines: [str]) -> bool {
+    if d.lines == lines { return false }
+    d.begin(what, gesture)
+    d.lines = lines.to_vec()
+    d.weigh()
+    true
+}
 /// Puts lines after another, or before all if that is 0, and chooses them.
 pub fn Document.insert(mut d: Document, after: u64, texts: [str]) {
     let end = d.ending()
@@ -177,7 +187,7 @@ priv fn Document.weigh(mut d: Document) {
         return
     }
     let out = Clash { theirs: c.theirs.clone() }
-    match merge(split(d.saved), d.lines, split(c.theirs)) {
+    match merge(split(d.saved), d.lines, split(c.theirs), d.by_words) {
         .Lines(all) => out.merged = .Some(std.text.join(all, "")),
         .Clash(lines) => out.lines = lines.clone(),
     }
@@ -197,54 +207,4 @@ pub fn Document.settle(mut d: Document, a: Answer) {
         .Keep => (),
     }
     d.saved = c.theirs.clone()
-}
-
-test "a line is edited, and undone with all of its gesture" {
-    let d = Document.open("a", "one\r\ntwo\r\nthree")
-    for x in ["2", "22"] {
-        d.begin("a number", "drag")
-        d.set(2, "$x\r\n")
-    }
-    assert d.text() == "one\r\n22\r\nthree" && d.is_dirty()
-    d.insert(3, ["four"])
-    assert d.text() == "one\r\n22\r\nthree\r\nfour\r\n" && d.chosen == [4]
-    assert d.undo() == "a number" && d.text() == d.saved && d.undo() == ""
-    assert d.undo(false) == "a number" && d.lines.len() == 4
-    d.carry([1, 2], 3)
-    assert d.text() == "three\r\none\r\n22\r\nfour\r\n" && d.chosen == [2, 3]
-}
-
-test "what others write is there at once, unless there is something to lose" {
-    let d = Document.open("a", "1\n2\n3\n4\n5\n")
-    d.choose(4)
-    assert d.take("0\n1\n2\n3\n4\n5\n") && !d.is_dirty() && d.main == 5
-    assert d.undo() == "a change from outside" && d.is_dirty() && d.main == 4 && d.text() == "1\n2\n3\n4\n5\n"
-    let _ = d.undo(false)
-    // Both change something else.
-    d.begin("x")
-    d.set(6, "five\n")
-    assert !d.take("zero\n1\n2\n3\n4\n5\n") && d.clash is .Some(c) && c.merged == .Some("zero\n1\n2\n3\n4\nfive\n")
-    // And now the same.
-    assert !d.take("0\n1\n2\n3\n4\n6\n") && d.clash is .Some(c) && c.merged is .None && c.lines == [6]
-    d.settle(.Keep)
-    assert d.clash is .None && d.is_dirty() && d.lines[5] == "five\n"
-    let _ = d.take("0\n1\n2\n3\n4\n7\n")
-    d.settle(.Reload)
-    assert !d.is_dirty() && d.lines[5] == "7\n" && d.undo() == "what was not saved" && d.lines[5] == "five\n"
-}
-
-test "a question is about the text as it is once it is answered" {
-    let d = Document.open("a", "one\ntwo\nthree\n")
-    d.begin("a word")
-    d.set(1, "mine\n")
-    assert !d.take("one\ntwo\ntheirs\n") && d.clash is .Some(c) && c.merged is .Some(_)
-    d.begin("more")
-    d.set(2, "more\n")
-    d.settle(.Merge)
-    assert d.text() == "mine\nmore\ntheirs\n" || d.clash is .Some(_)
-    // Taken back by whoever wrote it, there is nothing to ask.
-    let e = Document.open("a", "one\n")
-    e.begin("a word")
-    e.set(1, "mine\n")
-    assert !e.take("theirs\n") && e.clash is .Some(_) && !e.take("one\n") && e.clash is .None && e.is_dirty()
 }

@@ -105,6 +105,8 @@ pub struct Pattern {
     pub step: f64 = 1.0, pub hold: f64 = 0.95, pub up: f32 = 0.0, pub vel: f32 = 0.7
     /// How much higher the section has it, and whether chords come one note after the other.
     pub key: f32 = 0.0, pub has_arp: bool = false
+    /// Whether it says that it gets louder or quieter on its way.
+    pub is_swelling: bool = false
     pub swing: f64 = 0.5, pub part: f64 = 1.0
     pub text: str, pub places: Vec<Piece> = [], pub written: Written
 }
@@ -145,6 +147,16 @@ pub struct Pulse {
 }
 pub fn Pulse.is_song(p: Pulse) -> bool { !p.sections.is_empty() }
 pub fn Pulse.sounds(p: Pulse) -> Vec<str> { [e.name.clone() for e in p.effects] }
+/// Whether a voice is only hit, like a drum: all that is written for it is `x`, or nothing is and it does not care for how high a note is.
+pub fn Pulse.is_hit(p: Pulse, voice: u64) -> bool {
+    let is_played = false
+    for s in p.sections { for x in s.patterns {
+        if x.voice != voice || x.written.strokes.is_empty() { continue }
+        is_played = true
+        if x.written.strokes.any({ k => k.what.any({ t => !(t.pitch is .Hit) }) }) { return false }
+    } }
+    is_played || !(p.voices[voice].program.asks(.Hz) || p.voices[voice].program.asks(.Note))
+}
 pub fn Pulse.voices(p: Pulse) -> Vec<str> { [v.name.clone() for v in p.voices] }
 /// How many sections there are until the form begins again or ends.
 pub fn Pulse.form_length(p: Pulse) -> u64 { p.form.len() }
@@ -928,6 +940,7 @@ priv fn Pulse.play(mut p: Pulse, t: Text, play: Play, h: Harmony, beats: f64, me
     }
     if !(x.step > 0.0) || !(x.swing > 0.0 && x.swing < 1.0) { fail PulseError { line, message: "`step` has to be more than 0, and `swing` from 0 to 1" } }
     x.has_arp = arp is .Some(_)
+    x.is_swelling = ramps.any({ x => x.0 is .None })
     x.written = t.book.read(play.notes, x.step, meter) catch { Unclear { message } => fail PulseError { line, message } }
     let (pattern, long, room) = (into.patterns.len(), x.written.long, x.to - x.from)
     if long > room + 0.001 && !x.written.strokes.is_empty() { fail PulseError { line, message: "it takes ${plain_number(long.to_f32())} beats, but there are only ${plain_number(room.to_f32())}" } }
