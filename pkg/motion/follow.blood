@@ -66,6 +66,11 @@ pub fn Follow.jump_to(mut e: Follow, yaw: f32, pitch: f32 = DOWN) {
     e.passage.end()
     e.is_new = true
 }
+/// As [[Follow.jump_to]], but nothing at all of what it did before is left, only what the player has set. From there on the same steps show the same.
+pub fn Follow.start_over(mut e: Follow, yaw: f32) {
+    e = Follow { fixed: e.fixed, shakiness: e.shakiness, wider: e.wider, ..Follow.new() }
+    e.jump_to(yaw)
+}
 /// As it looks where it was not before.
 priv const DOWN: f32 = -0.32
 priv fn Follow.aim(mut e: Follow, yaw: f32, pitch: f32) {
