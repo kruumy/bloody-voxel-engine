@@ -341,6 +341,7 @@ What belongs to a model can move in its file, and needs no code:
 | `frame N`, and then its voxels | other voxels from a frame on: a flame, or eyes that shut |
 | `morph N`, and then its voxels | the same shapes with other numbers, and all frames on the way there: a mouth that opens |
 | `move N X Y Z [AX AY AZ DEGREES]` | a part that goes from place to place, and turns |
+| `hang [LONG MAT]` | a part that hangs by its own weight, from its joint or on a cord, and swings with a `bve.motion.Sway` |
 | `loop N [RATE]` | when it begins again, and how many frames there are in a second |
 | `snap on` | it goes from voxel to voxel, and turns all at once, not evenly from one `move` to the next |
 

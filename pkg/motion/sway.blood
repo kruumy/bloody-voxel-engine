@@ -1,9 +1,9 @@
 /// Has what hangs on a model swing: the parts that have `hang` in their `.sculpt`. Whatever the model does pulls at them, and nothing that they
-/// do pulls at it.
+/// do pulls at it. The first of these is for each step, and the other for whenever it is drawn:
 ///
 /// ```blood
-/// g.sway.step(g.lamp.hooks(places, s.time, g.sway.hung()), DT, { p, _ => p })   // in each step
-/// g.lamp.draw(mut scene, places, paint, g.sway.hung(between))                       // and as often as it is drawn
+/// g.sway.step(g.lamp.hooks(places, g.clock, g.sway.hung()), DT) { p, half => bve.motion.on_ground(e.terrain, p, half, DT) }
+/// g.lamp.draw(mut scene, places, paint, g.sway.hung(between))
 /// ```
 namespace bve.motion
 
@@ -14,6 +14,8 @@ struct Swing { part: u64, cord: Cord, turn: math.Quat, before: math.Quat }
 
 /// How fast it turns around itself to look where its model does, in parts of what is left in a second.
 priv const FOLLOWS: f32 = 6.0
+/// How hard a liquid lifts it, as [[Cord]] falls.
+priv const FLOATS: f32 = 300.0
 
 /// Goes a step on, for a model that has these hooks now. `clear` answers where something so wide on each side has to go from a place to be in
 /// nothing.
@@ -35,6 +37,11 @@ pub fn Sway.step(mut w: Sway, hooks: [bve.render.Hook], dt: f32, clear: (math.Ve
         w.all[i].cord.dangle(h.at, pieces, dt) { p, n => clear(p, if n == pieces.len() { h.half } else { bve.render.CORD * h.piece }) }
         w.all[i].follow(h, dt)
     }
+}
+/// For [[Sway.step]]: where something so wide on each side goes from a place to lie on the ground there, or to come up in a liquid.
+pub fn on_ground(t: bve.terrain.Terrain, p: math.Vec3, half: f32, dt: f32) -> math.Vec3 {
+    if t.pool(p) is .Some(q) { return p.add(math.Vec3.Y.scale(q.deep.min(FLOATS * dt * dt))) }
+    if t.ground(p.sub(math.Vec3.new(0.0, half, 0.0)), 1.0, 0.0) is .Some(q) { math.Vec3 { y: p.y.max(q.y + half), ..p } } else { p }
 }
 /// Turns it as its cord goes, by the shortest way, and then around that to where the model looks.
 priv fn Swing.follow(mut x: Swing, h: bve.render.Hook, dt: f32) {
@@ -95,3 +102,22 @@ priv fn there(x: f32, yaw: f32) -> [math.Transform; 1] { [math.Transform.from_sc
 priv fn Rig.sway(r: Rig, mut w: Sway, x: f32, yaw: f32, floor: f32) { w.step(r.hooks(there(x, yaw), 0.0, w.hung()), 1.0 / 120.0) { p, half => math.Vec3 { y: p.y.max(floor + half), ..p } } }
 /// Where the bell is tied.
 priv fn Rig.bell(r: Rig, w: Sway, x: f32, between: f32) -> math.Vec3 { r.hooks(there(x, 0.0), 0.0, w.hung(between))[1].at }
+
+test "what hangs lies on the ground, and at the top of a liquid" {
+    let t = bve.terrain.Terrain.new()
+    let (stone, water) = (t.palette.define("stone", bve.voxel.Material { color: 0x808080 }), t.palette.define("water", bve.voxel.Material { color: 0x3070C0, kind: .Water }))
+    for z in -3i32..3 { for x in -3i32..6 {
+        t.set(x, -3, z, stone)
+        if x >= 0 { for y in -2i32..0 { t.set(x, y, z, water) } }
+    } }
+    let top = -t.grid.sunk(2, -1, 0, 0.5, 0.5)
+    for (x, y, least, most) in [(-1.5f32, -1.5f32, -1.951f32, -1.949f32), (2.5, 0.3, top - 0.05, top + 0.05)] {
+        let (c, was) = (Cord {}, math.Vec3.ZERO)
+        for i in 0..900u64 {
+            was = if c.points.is_empty() { math.Vec3.ZERO } else { c.points[8] }
+            let at = math.Vec3.new(x + (i.to_f32().min(120.0) * 0.05).sin() * 0.3, y, 0.0)
+            c.dangle(at, Vec.filled(8, 0.08f32), 1.0 / 120.0) { p, _ => on_ground(t, p, 0.05, 1.0 / 120.0) }
+        }
+        assert c.points[8].y > least && c.points[8].y < most && c.points[8].distance(was) < 0.0001
+    }
+}

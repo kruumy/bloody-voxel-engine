@@ -167,13 +167,9 @@ fn Stage.dress(mut t: Stage, chosen: Set<u64>, fresh: Set<u64>, mut meshes: bve.
 
 /// Where a part is at a frame, with all that it hangs on.
 fn Stage.place(t: Stage, part: Option<u64>, frame: f32) -> math.Transform {
-    let (out, on) = (math.Transform.IDENTITY, part)
-    while on is .Some(i) {
-        let (to, turn) = bve.voxel.place_at(t.shape.parts[i].path(), frame, t.shape.snaps)
-        out = math.Transform.mul(math.Transform.from_rotation_translation(turn, to), out)
-        on = t.shape.parts[i].parent
-    }
-    out
+    let .Some(i) = part else { return math.Transform.IDENTITY }
+    let (at, turn) = t.shape.place_of(i, frame)
+    math.Transform.from_rotation_translation(turn, at)
 }
 /// Whether a layer is what is seen of its part at a frame.
 priv fn Stage.is_seen(t: Stage, l: Layer, frame: f32) -> bool {

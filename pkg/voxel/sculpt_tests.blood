@@ -478,7 +478,24 @@ test "a part that hangs is at the end of its cord wherever its model is taken, w
     for (text, wrong) in [
         ("hang", "line 1: only a part can hang"),
         ("part a - 0 0 0\nhang", "line 2: only a part that is not for the game can hang by itself: call it `_a`"),
+        ("part _a - 0 0 0\nhang\npart _b _a 0 0 0\npart c _b 0 0 0", "line 4: nothing that is for the game can be on a part that hangs by itself: call it `_c`"),
+        ("color a FFFFFF\npart _a - 0 0 0\nhang -3 a", "line 3: a cord cannot be -3 voxels long"),
+        ("color a FFFFFF\ncolor b 000000\npart _a - 0 0 0\nhang 3 a|b", "line 4: only what is made of voxels can be of several colors"),
+        ("color a FFFFFF\ncolor b 000000\nlight 0 0 0 a|b", "line 3: only what is made of voxels can be of several colors"),
         ("part _a - 0 0 0\nmove 0 0 0 0\nhang", "line 3: a part goes where a `move` says, or it hangs, but not both"),
         ("part _a - 0 0 0\nhang\nmove 0 0 0 0", "line 3: a part goes where a `move` says, or it hangs, but not both"),
     ] { assert (try sculpt(text, mut plain)) is .Err(e) && e.text() == wrong }
+}
+
+test "what hangs does so straight down from a part that is turned, and is left out of a stamp with that if that is for the game" {
+    let p = Palette.new()
+    let s = sculpt("color a FFFFFF\npart _arm - 0 9 0\nmove 0 0 9 0 0 0 1 90\npart _bell _arm 0 -5 0\nhang 3 a\nbox 0 -1 0 1 1 1 a", mut p)?
+    let (at, turn) = s.place_of(1, 0.0)
+    assert at.distance(math.Vec3.new(5.0, 6.0, 0.0)) < 0.001 && turn.mul_vec3(math.Vec3.Y).distance(math.Vec3.Y) < 0.001
+    // Its cord, and the bell below that.
+    let seen: Vec<[i32; 3]> = []
+    s.each_at_rest() { c, _ => seen.push(c) }
+    assert seen.len() == 4 && [5i32, 6, 7, 8].all({ y => seen.contains([5, y, 0]) })
+    let left = sculpt("color a FFFFFF\npart arm - 0 9 0\npart _bell arm 0 -5 0\nhang 3 a\nbox 0 -1 0 1 1 1 a", mut p)?
+    left.each_at_rest() { _, _ => assert false }
 }

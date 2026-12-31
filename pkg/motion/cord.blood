@@ -13,11 +13,12 @@ priv const PULLS: u64 = 10
 priv const TIGHT: f32 = 0.3
 /// An end that goes farther than this in a step was not moved there, but put.
 priv const PUT: f32 = 3.0
-/// The same two for one with a loose end, which is there for its liveliness and soon still again; how fast any of it goes at most, in blocks a
-/// second; and how much less than the rest of it what is heavy there gives way.
+/// How fast any of it goes at most, in blocks a second.
+priv const FASTEST: f32 = 45.0
+/// How much of its speed is left and how hard it falls if it has a loose end, for it is there for its liveliness and soon still again; and how
+/// much less than the rest of it what is heavy there gives way.
 priv const SWINGS: f32 = 0.975
 priv const DROPS: f32 = 40.0
-priv const FASTEST: f32 = 45.0
 priv const LIGHT: f32 = 0.12
 
 /// A straight one of so many pieces.

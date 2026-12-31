@@ -425,6 +425,12 @@ priv fn Words.materials(mut w: Words, palette: Palette) -> Vec<u16> fails { Scul
     }
     out
 }
+/// The one that something has all of.
+priv fn Words.material(mut w: Words, palette: Palette) -> u16 fails { SculptError } {
+    let all = w.materials(palette)?
+    if all.len() > 1 { fail w.fault("only what is made of voxels can be of several colors") }
+    all[0]
+}
 /// What a shape is made of, which is nothing if it takes voxels away.
 priv fn Words.stuff(mut w: Words, how: How, palette: Palette) -> Vec<u16> fails { SculptError } { if how is .Carve { [AIR] } else { w.materials(palette)? } }
 /// All that is left, by name.
@@ -473,6 +479,12 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             let under = w.word("a parent")?
             let parent = s.out.part(under)
             if under != "-" && parent is .None { fail w.fault("there is no part `$under`") }
+            // Or the model would leave what hangs to the game as well, which knows nothing of it.
+            let on = parent
+            while on is .Some(k) && !what.starts_with("_") {
+                if s.out.parts[k].hang is .Some(_) { fail w.fault("nothing that is for the game can be on a part that hangs by itself: call it `_$what`") }
+                on = s.out.parts[k].parent
+            }
             s.begin_part(Part { name: what, parent, joint: w.point()?, grid: Grid.new() })
             s.begin_pose()
             if w.has_more() {
@@ -504,8 +516,10 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             let .Some(i) = s.out.open else { fail w.fault("only a part can hang") }
             let hang = Hang {}
             if w.has_more() {
-                hang.long = std.num.max(w.whole("how long its cord is")?, 0).to_u32()
-                hang.voxel = w.materials(palette)?[0]
+                let long = w.whole("how long its cord is")?
+                if long < 0 { fail w.fault("a cord cannot be $long voxels long") }
+                hang.long = long.to_u32()
+                hang.voxel = w.material(palette)?
             }
             if !s.out.parts[i].name.starts_with("_") { fail w.fault("only a part that is not for the game can hang by itself: call it `_${s.out.parts[i].name}`") }
             if !s.out.parts[i].keys.is_empty() { fail w.fault(EITHER) }
@@ -527,7 +541,7 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
         }
         "light" => {
             let at = frame.point(w.point()?)
-            let color = palette.material(w.materials(palette)?[0]).color
+            let color = palette.material(w.material(palette)?).color
             let lamp = Lamp { at, color }
             let values = w.values()?
             for key in values.keys_view() {

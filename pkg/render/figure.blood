@@ -49,6 +49,14 @@ pub const CORD: f32 = 0.3
 }
 /// How something hangs: its cord, from where it is tied to its end, as seen from the first of these, and how the part is turned there.
 pub struct Hung { pub part: u64, pub cord: Vec<math.Vec3>, pub turn: math.Quat }
+/// The same for a place that has a down of its own, such as [[Camera.before]]: how it hangs in there is how it hangs in the world.
+pub fn Hung.within(x: Hung, on: math.Transform) -> Hung {
+    let (up, ahead) = (on.y_axis.normalize_or_zero(), on.z_axis)
+    let upright = math.Quat.from_rotation_arc(math.Vec3.Y, up)
+    let own = upright.mul_vec3(math.Vec3.Z)
+    let turn = math.Quat.from_axis_angle(up, std.f32.atan2(own.cross(ahead).dot(up), own.dot(ahead))).mul(upright)
+    Hung { part: x.part, cord: [on.transform_vector3(p) for p in x.cord], turn: turn.mul(x.turn) }
+}
 
 priv fn Tie.hook(t: Tie, on: math.Transform) -> Hook {
     // What it hangs on can be stretched, but not what hangs.
@@ -143,7 +151,8 @@ priv fn Figure.draw_frame(f: Figure, mut s: Scene, places: [(math.Transform, Pai
         for (at, paint) in places {
             let h = t.hook(at)
             let x = h.hung(hung)
-            for i in 1..x.cord.len() { s.line(h.at.add(x.cord[i - 1]), h.at.add(x.cord[i]), CORD * h.piece, Paint { tint: t.color.extend(1.0), ..paint }) }
+            let string = Paint { tint: t.color.lerp(paint.tint.truncate(), paint.tint.w).extend(1.0), ..paint }
+            for i in 1..x.cord.len() { s.line(h.at.add(x.cord[i - 1]), h.at.add(x.cord[i]), CORD * h.piece, string) }
             ends.push((h.place(x), paint))
         }
         r.figure.draw_frame(mut s, ends, frame, snaps, hung)
@@ -188,4 +197,19 @@ test "a light shines where its part is, as far as the model is large" {
     scene.time = 1.0
     Figure.new(s, p, mut store).draw(mut scene, math.Transform.from_scale_rotation_translation(math.Vec3.splat(0.5), math.Quat.IDENTITY, math.Vec3.new(3.0, 0.0, 0.0)))
     assert scene.lights.len() == 1 && scene.lights[0].at.distance(math.Vec3.new(3.0, 2.5, 0.0)) < 0.001 && scene.lights[0].reach == 10.0 && scene.lights[0].color.x == 2.0
+}
+
+test "what hangs has the color of who it is on, and a down of its own where there is one" {
+    let p = bve.voxel.Palette.new()
+    let s = bve.voxel.sculpt("color a FF0000\npart _bob - 0 5 0\nhang 2 a\nbox 0 -1 0 1 1 1 a", mut p)?
+    let (store, scene) = (Store.new(), Scene.new())
+    let f = Figure.new(s, p, mut store)
+    let hook = f.hooks(math.Transform.IDENTITY, 0.0)[0]
+    let on = math.Transform.from_scale_rotation_translation(math.Vec3.splat(2.0), math.Quat.from_rotation_z(1.2).mul(math.Quat.from_rotation_x(0.7)), math.Vec3.X)
+    let x = hook.still().within(on)
+    // All of it is as if it had been moved with that place.
+    assert x.cord[2].distance(on.transform_vector3(math.Vec3.new(0.0, -2.0, 0.0))) < 0.001
+    for way in [math.Vec3.X, math.Vec3.Y, math.Vec3.Z] { assert x.turn.mul_vec3(way).scale(2.0).distance(on.transform_vector3(way)) < 0.001 }
+    f.draw(mut scene, math.Transform.IDENTITY, Paint { tint: math.Vec4 { x: 0.0, y: 0.0, z: 1.0, w: 0.5 } })
+    assert scene.count() == 3
 }
