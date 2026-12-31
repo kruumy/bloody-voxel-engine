@@ -31,7 +31,10 @@ pub fn Cord.step(mut c: Cord, from: math.Vec3, to: math.Vec3, long: f32, dt: f32
     c.points[last] = to
     if long <= from.distance(to) {
         // Nothing is left to hang.
-        for i in 1..last { c.points[i] = c.points[i].lerp(from.lerp(to, i.to_f32() / last.to_f32()), TIGHT) }
+        for i in 1..last {
+            c.points[i] = c.points[i].lerp(from.lerp(to, i.to_f32() / last.to_f32()), TIGHT)
+            c.points[i].y = c.points[i].y.max(floor)
+        }
         return
     }
     for _ in 0..PULLS {
@@ -60,6 +63,9 @@ test "a cord hangs, lies on the water, and is straight when it is pulled" {
     assert c.points.all({ p => p.y >= 3.0 })
     for _ in 0..600 { c.step(a, b, 1.0, 1.0 / 120.0) }
     assert c.points.all({ p => (p.y - 4.0).abs() < 0.05 })
+    // Nor does it go through the floor while it is pulled straight.
+    c.step(a, b, 1.0, 1.0 / 120.0, 3.99)
+    assert c.points.all({ p => p.y >= 3.99 })
     // Far away at once it is a new one.
     c.step(a.add(math.Vec3.X.scale(90.0)), b.add(math.Vec3.X.scale(90.0)), 1.0, 1.0 / 120.0)
     assert c.points[7].x == 93.0
