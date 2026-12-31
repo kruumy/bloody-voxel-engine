@@ -315,6 +315,11 @@ fn Window.middle(w: Window) -> bve.gui.Area {
     bve.gui.Area { x: w.left(), y: top, w: (w.gui.width - w.left() - w.side()).max(80.0), h: (w.gui.height - top - if w.has_mixer { DESK } else { 0.0 }).max(80.0) }
 }
 
+/// Shows all that can be said, or no more. It takes the place of the text where that leaves none.
+priv fn Window.turn_manual(mut w: Window) {
+    w.has_manual = !w.has_manual
+    if w.has_manual && w.left() >= w.gui.width { w.has_text = false }
+}
 priv fn Window.show_top(mut w: Window, mut g: bve.app.Engine) {
     let a = bve.gui.Area { w: w.gui.width, h: TOP }
     w.gui.fill(a, bve.gui.PANEL)
@@ -334,7 +339,7 @@ priv fn Window.show_top(mut w: Window, mut g: bve.app.Engine) {
     if w.gui.pick(row.cut_left(28.0, 14.0), bve.render.Icon.REDO, if forth.is_empty() { "" } else { "Again: $forth  Ctrl+Y" }, false, forth.is_empty()) { w.undo(false) }
     if is_narrow && w.gui.button(row.cut_right(26.0, 2.0), "i", look: .Bare, is_on: w.has_side, hint: "The note, its line and the song in numbers") { w.has_side = !w.has_side }
     if !is_narrow && w.gui.button(row.cut_right(26.0, 2.0), "?", look: .Bare, is_on: w.asking is .Keys, hint: "Mouse and keys  F1") { w.asking = .Keys }
-    if w.gui.pick(row.cut_right(28.0, 2.0), bve.render.Icon.SEARCH, "All that a .pulse can say  F2", w.has_manual) { w.has_manual = !w.has_manual }
+    if w.gui.pick(row.cut_right(28.0, 2.0), bve.render.Icon.SEARCH, "All that a .pulse can say  F2", w.has_manual) { w.turn_manual() }
     if w.gui.button(row.cut_right(62.0, 2.0), "Mixer", look: .Bare, is_on: w.has_mixer, hint: "How loud each voice is  M") { w.has_mixer = !w.has_mixer }
     if w.gui.button(row.cut_right(52.0, 10.0), "Text", look: .Bare, is_on: w.has_text, hint: "The file itself  U") { w.has_text = !w.has_text }
     if !w.pulse.is_song() {
@@ -385,7 +390,7 @@ priv fn Window.answer_keys(mut w: Window, mut g: bve.app.Engine) {
     if w.gui.tap_anywhere(.Char('O')) { w.asking = .Open }
     if !(w.asking is .Nothing) || w.doc.clash is .Some(_) || w.hold is .Some(_) || w.doc.path.is_empty() { return }
     if w.gui.tap(.F(1)) { w.asking = .Keys }
-    if w.gui.tap(.F(2)) { w.has_manual = !w.has_manual }
+    if w.gui.tap(.F(2)) { w.turn_manual() }
     if w.gui.tap(.Char('Z'), true) { w.undo(true) }
     if w.gui.tap(.Char('Y'), true) || w.gui.tap(.Char('Z'), true, true) { w.undo(false) }
     if w.gui.tap(.Space) { w.is_paused = !w.is_paused }
@@ -450,15 +455,16 @@ impl bve.app.Game for Window {
         w.answer_keys(mut g)
         w.gui.fill(bve.gui.Area { w: w.gui.width, h: w.gui.height }, bve.gui.NIGHT)
         if !w.doc.path.is_empty() {
-            if w.has_manual { w.show_manual() } else { w.show_sheet(mut g) }
+            // The text can take all of a phone.
+            let has_room = w.left() < w.gui.width
+            if w.has_manual { w.show_manual() } else if has_room { w.show_sheet(mut g) }
             if w.has_text { w.show_text(mut g) } else if w.left() > 0.0 { w.show_voices(mut g) }
             if w.side() > 0.0 { w.show_side(mut g) }
             if w.has_mixer { w.show_mixer(mut g) }
-            if w.pulse.is_song() { w.show_order(mut g) }
+            if w.pulse.is_song() && has_room { w.show_order(mut g) }
             w.show_top(mut g)
             // On a phone the bar has no room for it.
-            let m = w.middle()
-            if w.is_narrow() { w.show_fault(bve.gui.Area { x: m.x + 8.0, y: m.bottom() - 56.0, w: m.w - 16.0, h: 28.0 }) }
+            if w.is_narrow() { w.show_fault(bve.gui.Area { x: 8.0, y: w.middle().bottom() - 56.0, w: w.gui.width - 16.0, h: 28.0 }) }
         }
         w.show_asking(mut g)
         w.gui.notice(w.middle().bottom() - 140.0, w.said, w.said_for)
