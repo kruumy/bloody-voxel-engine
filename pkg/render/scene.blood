@@ -257,6 +257,17 @@ pub fn Camera.sees(c: Camera, p: math.Vec3, aspect: f32, margin: f32 = 0.05) -> 
     let .Some(q) = c.project(p, aspect, 1.0) else { return false }
     q.x > -margin && q.x < aspect + margin && q.y > -margin && q.y < 1.0 + margin
 }
+/// How far a ball is from the middle of the picture: 0 if it covers that, and 1 where it just touches an oval around it. `wide` and `high`
+/// are how far that goes to the sides and up, as parts of the height of the picture. `.None` if it is behind.
+pub fn Camera.off_middle(c: Camera, at: math.Vec3, radius: f32, wide: f32, high: f32) -> Option<f32> {
+    let .Some(p) = c.project(at, 0.0, 1.0) else { return .None }
+    let (x, y) = (p.x, p.y - 0.5)
+    let off = (x * x + y * y).sqrt()
+    let size = radius * 0.5 / (c.angle * 0.5).tan() / p.z
+    if off <= size { return .Some(0.0) }
+    let (u, v) = (x / wide, y / high)
+    .Some((u * u + v * v).sqrt() * (1.0 - size / off))
+}
 /// The way from the eye through a point of a picture of this size.
 pub fn Camera.ray(c: Camera, x: f32, y: f32, width: f32, height: f32) -> math.Vec3 {
     let right = c.way.cross(c.up).normalize_or_zero()
@@ -628,6 +639,15 @@ test "a ray meets the nearest box, and nothing it starts in" {
     let hit = s.cast(math.Vec3.ZERO, math.Vec3.X, 100.0)
     assert hit is .Some(m) && m.at.translation.x > 8.0 && m.at.translation.x < 12.0 && m.far > 7.9 && m.far < 10.0
     assert s.cast(math.Vec3.new(0.0, 5.0, 0.0), math.Vec3.X, 100.0) is .None && s.cast(math.Vec3.ZERO, math.Vec3.X, 5.0) is .None
+}
+
+test "an oval around the middle of the picture holds what is ahead, and whoever is large enough to get into it" {
+    let c = Camera { eye: math.Vec3.ZERO, way: math.Vec3.NEG_Z }
+    // Straight ahead, to the side, as far up, and somebody large to the side.
+    for (x, y, radius, is_in) in [(0.0f32, 0.0f32, 0.0f32, true), (3.0, 0.0, 0.0, false), (0.0, 3.0, 0.0, true), (3.0, 0.0, 2.0, true)] {
+        assert c.off_middle(math.Vec3.new(x, y, -10.0), radius, 0.2, 0.4) is .Some(off) && off < 1.0 == is_in
+    }
+    assert c.off_middle(math.Vec3.Z, 1.0, 0.2, 0.4) is .None
 }
 
 test "what is ahead is marked where it is, and all else at the edge that is nearer to it" {
