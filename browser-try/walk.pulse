@@ -1,0 +1,28 @@
+// A walk that becomes a chase: what the window is checked with, and a small example of a song that follows the game.
+input danger 0 0.5   // from 0 for a walk to 1 for running away
+tempo 100 + danger * 40
+
+chord Am A2 / A3 C4 E4
+chord F F2 / F3 A3 C4
+
+voice pluck = string(noise * fade(300), hz, 1.5) * adsr(1ms, 1, 1, 0.2) * vel
+voice bass = low(saw(hz), 500) * adsr(5ms, 0.2, 0.6, 0.1) * vel * 0.4
+voice drum = slide(140, 50, 0.15) * fade(14) * vel
+
+mix
+  out = pluck * 0.6 + bass * 0.5 + drum * ramp(danger, 0.3, 0.7) * 0.6 + reverb(pluck, 1.5) * 0.2
+
+section walk 4
+  chords Am F
+  play pluck step=1/2: $1 $2 $3 $2 $1 $3 $2 $3
+  play bass step=2: $0 $0+7
+  cut run if danger > 0.5
+
+section run 4
+  chords Am F
+  play pluck step=1/4 vel=0.9: $1 $2 $3 $4
+  play bass step=1/2: $0 $0 $0+12 $0
+  play drum: x x!0.6
+  cut walk if danger < 0.3
+
+sound jump 0.2 = slide(300, 700, 0.2) * fade(12) * 0.5

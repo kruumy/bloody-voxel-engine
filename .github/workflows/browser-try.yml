@@ -1,0 +1,29 @@
+name: Browser try
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [new, new2, old, old2]
+    env:
+      BLOOD_VERSION: 0.0.26
+      BLOOD_SHA256: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - run: sh vendor/bgpu/tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - run: sudo apt-get update -q && sudo apt-get install -qy lld mesa-vulkan-drivers xvfb imagemagick
+      - run: blood pkg fetch
+      - run: |
+          blood build bve.studio.main -o studio.wasm --target wasm32-unknown-unknown
+          blood build bve.studio.main -o pulse --dev
+          ./pulse pack studio.wasm page pkg/studio/songs/*.pulse
+          cp browser-try/walk.pulse page/
+      - run: xvfb-run -a -s '-screen 0 1280x800x24' node browser-try/try.mjs page shots ${{ matrix.mode }} || true
