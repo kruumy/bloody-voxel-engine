@@ -8,9 +8,10 @@ namespace bve.motion
     pub pitch: f32 = DOWN
     /// How much farther down it looks for now, whatever the player asks: see [[Follow.lean_to]].
     pub lean: f32 = 0.0
-    /// How far away it stands if there is room, and how much it sees, in radians.
+    /// How far away it stands if there is room, and how much it sees, in radians: see also [[Follow.widen]].
     pub far: f32 = 9.0
     pub angle: f32 = 1.0
+    priv wider: f32 = 0.0
     /// How fast it turns and tilts when it is told to do so by 1, and how far it tilts.
     pub turn_rate: f32 = 3.1
     pub tilt_rate: f32 = 2.1
@@ -124,6 +125,18 @@ pub fn Follow.heading(mut e: Follow, stick: math.Vec2) -> f32 {
     }
     e.ahead()
 }
+/// Has it see so much more than `angle` says, in radians, for a setting of the player. That shows at once, even while it stands still. Only its
+/// own picture gets wider: whatever is composed, as a [[Room]] or the camera of a scene is, stays as it was made.
+pub fn Follow.widen(mut e: Follow, much: f32) {
+    if much == e.wider { return }
+    e.wider = much
+    if e.room is .Some(_) { return }
+    e.now.angle = e.seen_angle()
+    e.before.angle = e.now.angle
+}
+/// How much it sees, all in all.
+priv fn Follow.seen_angle(e: Follow) -> f32 { (e.angle + e.wider).clamp(0.3, 2.2) }
+
 /// Has it stand still where it is.
 pub fn Follow.rest(mut e: Follow) { e.before = e.now }
 
@@ -137,7 +150,7 @@ pub fn Follow.turn(mut e: Follow, turn: f32, tilt: f32, dt: f32) {
 /// How far it has to lean to have a place in the picture that is so far straight below what it follows. `edge` is how far that stays
 /// from the lower edge, in radians.
 pub fn Follow.lean_to(e: Follow, below: f32, edge: f32 = 0.15) -> f32 {
-    let down = e.angle * 0.5 - edge
+    let down = e.seen_angle() * 0.5 - edge
     // Seen from the eye, the place is `down` under the middle of the picture when it looks this far down.
     let pitch = (e.far * down.sin() / below.max(0.01)).min(1.0).acos() - down
     (pitch + e.pitch).max(0.0)
@@ -198,7 +211,7 @@ priv fn Follow.behind(mut e: Follow, whom: math.Vec3, t: bve.terrain.Terrain, dt
     let from = e.open_focus(whom, t)
     let free = e.free_part(from, place, t)
     e.clear = if e.is_new { free } else { ease(e.clear, free, if free < e.clear { 26.0 } else { 3.0 }, dt) }
-    bve.render.Camera { eye: from.lerp(place, e.clear), way, angle: e.angle }
+    bve.render.Camera { eye: from.lerp(place, e.clear), way, angle: e.seen_angle() }
 }
 
 pub fn Follow.camera(e: Follow, between: f32) -> bve.render.Camera {
@@ -279,13 +292,14 @@ test "the camera does not hop from step to step under a roof" {
 test "a camera that leans has what is below in the picture, just above its edge" {
     let (t, e) = (bve.terrain.Terrain.new(), Follow {})
     assert e.lean_to(1.0) == 0.0
-    for below in [12.0f32, 25.0, 70.0] {
+    for (below, wider) in [(12.0f32, 0.0f32), (25.0, 0.0), (70.0, 0.0), (25.0, -0.2), (25.0, 0.5)] {
+        e.widen(wider)
         e.jump_to(0.4)
         e.lean = e.lean_to(below, 0.1)
         e.step(math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ONE, t, 0.01)
         let .Some(p) = e.now.project(math.Vec3.new(0.0, -below, 0.0), 1000.0, 1000.0) else { assert false }
-        let under = ((p.y / 500.0 - 1.0) * (e.angle * 0.5).tan()).atan()
-        assert (under - e.angle * 0.5 + 0.1).abs() < 0.001 && (p.x - 500.0).abs() < 0.1
+        let under = ((p.y / 500.0 - 1.0) * (e.now.angle * 0.5).tan()).atan()
+        assert (under - e.now.angle * 0.5 + 0.1).abs() < 0.001 && (p.x - 500.0).abs() < 0.1
     }
 }
 
@@ -332,4 +346,20 @@ test "a camera goes into a room through its passage, but cuts there if nobody se
     assert !e.visit(all, math.Vec3.ZERO, true, 0.0) && e.room is .Some(_) && !e.passage.is_on()
     e.see(math.Vec3.ZERO, t)
     assert !e.visit(all, out, true, 1.0, false) && e.room is .None && e.yaw == 1.0
+}
+
+test "a camera that is widened sees more at once, but one in a room sees what that was made for" {
+    let (t, e, r) = (bve.terrain.Terrain.new(), Follow {}, Room { at: math.Vec3.ZERO, eye: math.Vec3.new(-2.0, 3.0, 0.0) })
+    e.see(math.Vec3.ZERO, t)
+    e.widen(0.4)
+    assert e.camera(0.0).angle == 1.4 && e.camera(1.0).angle == 1.4 && e.angle == 1.0
+    e.see(math.Vec3.ZERO, t)
+    assert e.now.angle == 1.4
+    e.be_in(.Some(r), 0.0)
+    e.see(math.Vec3.ZERO, t)
+    e.widen(-0.1)
+    assert e.camera(0.5).angle == r.angle
+    e.be_in(.None, 0.0)
+    e.see(math.Vec3.ZERO, t)
+    assert e.camera(0.5).angle == 0.9
 }

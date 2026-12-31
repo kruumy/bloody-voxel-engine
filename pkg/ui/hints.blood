@@ -4,8 +4,10 @@ namespace bve.ui
 /// How a [[bubble]] looks if the game does not say: dark on light, as in a comic.
 pub const COMIC: Style = Style { text: math.Vec4 { x: 0.16, y: 0.1, z: 0.14, w: 1.0 }, panel: math.Vec4 { x: 1.0, y: 0.98, z: 0.92, w: 1.0 } }
 
-/// Something short that is said without anybody stopping for it, over a place in the picture. `much` is how much of it is there.
+/// Something short that is said without anybody stopping for it, over a place in the picture. `much` is how much of it is there. In a picture
+/// that is `w` wide it stays whole at the edges, and fades once the place itself is beyond them.
 pub fn bubble(mut ui: bve.render.Ui, x: f32, y: f32, k: f32, text: str, much: f32 = 1.0, w: f32 = std.f32.INFINITY, style: Style = COMIC) {
+    let much = much * (1.0 - (x - w).max(-x) / (20.0 * k)).clamp(0.0, 1.0)
     if much < 0.02 { return }
     let (wide, high) = (bve.render.text_width(k, text) + 14.0 * k, 16.0 * k)
     let middle = if w > wide { x.clamp(wide * 0.5, w - wide * 0.5) } else { x }
@@ -18,6 +20,9 @@ pub fn bubble(mut ui: bve.render.Ui, x: f32, y: f32, k: f32, text: str, much: f3
     ui.text(middle - bve.render.text_width(k, text) * 0.5, top + 4.0 * k, k, ink, text)
 }
 
+/// How long a [[Remark.call]] is still there when nobody calls any more.
+priv const LINGERS: f32 = 0.3
+
 /// Something that somebody says by the way, in a [[bubble]] that comes and goes.
 @derive(bve.inspect.Inspect) pub struct Remark {
     pub text: str = ""
@@ -29,6 +34,8 @@ pub fn Remark.say(mut r: Remark, text: str, seconds: f32) {
     r.text = text.clone()
     r.left = seconds
 }
+/// Goes on calling whoever is near, on each step that they are, without a flicker. What is said just then is not cut short by it.
+pub fn Remark.call(mut r: Remark, text: str) { if r.text == text { r.left = r.left.max(LINGERS) } else if !r.is_said() { r.say(text, LINGERS) } }
 /// Lets the bubble go, whatever was still to be read.
 pub fn Remark.hush(mut r: Remark) { r.left = 0.0 }
 /// Whether there is still something to be read.

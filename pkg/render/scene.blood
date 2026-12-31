@@ -277,6 +277,14 @@ pub fn Camera.ray(c: Camera, x: f32, y: f32, width: f32, height: f32) -> math.Ve
     c.way.add(right.scale((x - width * 0.5) * k)).add(right.cross(c.way).scale((height * 0.5 - y) * k)).normalize_or_zero()
 }
 
+/// Where something is that is a part of the picture and not of the world, such as a sign that hangs before it: so `far` away, from the middle of
+/// the picture to the right, up and toward whoever looks. All of that is in heights of the picture, and looks the same whatever the camera sees.
+pub fn Camera.before(c: Camera, far: f32) -> math.Transform {
+    let right = c.way.cross(c.up).normalize_or_zero()
+    let (tall, deep) = (2.0 * far * (c.angle * 0.5).tan(), 2.0 * far * (Camera.USUAL * 0.5).tan())
+    math.Transform.from_cols(right.scale(tall), right.cross(c.way).scale(tall), c.way.scale(-deep), c.eye.add(c.way.scale(far)))
+}
+
 /// Where to mark something in a picture of this size: at its own place, or at the edge if that is out of the picture, and then also
 /// which way it is from there. `edge` is how far the marks stay from the border.
 pub fn Camera.mark(c: Camera, at: math.Vec3, w: f32, h: f32, edge: f32) -> (math.Vec2, Option<math.Vec2>) {
@@ -567,6 +575,21 @@ test "what the camera looks at is in the picture" {
     let p = c.project(math.Vec3.new(11.0, 3.0, 5.0), 800.0, 600.0)
     assert p is .Some(q) && q.z == 10.0 && q.x > 400.0 && q.y < 300.0 && c.ray(q.x, q.y, 800.0, 600.0).dot(math.Vec3.new(10.0, 1.0, 2.0).normalize_or_zero()) > 0.9999
     assert c.space(1.6).holds(math.Vec3.new(11.0, 2.0, 3.0), 1.0) && !c.space(1.6).holds(math.Vec3.new(-11.0, 2.0, 3.0), 1.0)
+}
+
+test "what is before the camera looks the same whatever that sees" {
+    for angle in [0.8f32, Camera.USUAL, 1.9] {
+        let c = Camera { eye: math.Vec3.new(3.0, 2.0, 1.0), way: math.Vec3.new(0.6, 0.0, -0.8), angle }
+        let place = c.before(8.0)
+        let .Some(middle) = c.project(place.transform_point3(math.Vec3.ZERO), 800.0, 600.0) else { assert false }
+        assert middle.distance(math.Vec3.new(400.0, 300.0, 8.0)) < 0.01
+        // Half of the height to the right and a quarter up, and what comes nearer goes farther out.
+        let .Some(flat) = c.project(place.transform_point3(math.Vec3.new(0.5, 0.25, 0.0)), 800.0, 600.0) else { assert false }
+        let .Some(near) = c.project(place.transform_point3(math.Vec3.new(0.5, 0.25, 0.4)), 800.0, 600.0) else { assert false }
+        assert flat.distance(math.Vec3.new(700.0, 150.0, 8.0)) < 0.01
+        let k = 1.0 / (1.0 - 0.8 * (Camera.USUAL * 0.5).tan())
+        assert near.distance(math.Vec3.new(400.0 + 300.0 * k, 300.0 - 150.0 * k, 8.0 / k)) < 0.01
+    }
 }
 
 test "a wide picture has more in it, and what is out of it goes but for its shadow" {

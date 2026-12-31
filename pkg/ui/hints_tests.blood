@@ -12,6 +12,28 @@ test "a remark comes, stays as long as it is meant to, and goes" {
     assert !r.is_said()
 }
 
+test "a call stays while it goes on, and cuts nothing short" {
+    let r = Remark {}
+    for i in 0..200 {
+        r.step(0.01)
+        r.call("Psst!")
+        assert i < 100 || r.much > 0.99
+    }
+    for _ in 0..90 { r.step(0.01) }
+    assert !r.is_said() && r.much < 0.01
+    r.say("Ouch!", 1.0)
+    r.step(0.01)
+    r.call("Psst!")
+    assert r.text == "Ouch!"
+    r.call("Ouch!")
+    assert r.left > 0.9
+    for _ in 0..110 {
+        r.step(0.01)
+        r.call("Psst!")
+    }
+    assert r.is_said() && r.text == "Psst!"
+}
+
 test "the button for whoever says something waits until the bubble is gone" {
     let (r, ui) = (Remark { text: "Psst!", left: 1.0, much: 1.0 }, bve.render.Ui.new())
     r.draw(mut ui, 100.0, 100.0, 1.0, 200.0)
@@ -24,6 +46,15 @@ test "the button for whoever says something waits until the bubble is gone" {
     assert ui.count() == 0
     Remark {}.draw(mut ui, 100.0, 100.0, 1.0, 200.0, .Some(("E", "talk")))
     assert ui.count() > 0
+}
+
+test "a bubble is only there while the place that it is about is in the picture, or nearly" {
+    let ui = bve.render.Ui.new()
+    for (x, is_there) in [(0.0f32, true), (200.0, true), (-10.0, true), (210.0, true), (-21.0, false), (221.0, false)] {
+        ui.clear()
+        bubble(mut ui, x, 100.0, 1.0, "Psst!", 1.0, 200.0)
+        assert (ui.count() > 0) == is_there
+    }
 }
 
 test "a keycap is wider with what it does beside it" {
