@@ -47,7 +47,9 @@ namespace bve.motion
     priv stick: math.Vec2 = math.Vec2.ZERO
     priv held: Option<(math.Vec2, f32)> = .None
     priv shake: f32 = 0.0
-    priv kick: Spring = Spring {}
+    /// How far it is pushed to its right, up and nearer, and how far its head leans to its right, in radians.
+    priv kick: Spring3 = Spring3 {}
+    priv tipped: Spring = Spring {}
     priv clock: f32 = 0.0
     priv is_new: bool = true
 }
@@ -57,7 +59,11 @@ pub fn Follow.new() -> Follow { Follow {} }
 /// Shakes it, by up to 1.
 pub fn Follow.jolt(mut e: Follow, much: f32) { e.shake = (e.shake + much).min(1.0) }
 /// Pushes it nearer for a moment.
-pub fn Follow.punch(mut e: Follow, much: f32) { e.kick.speed += much }
+pub fn Follow.punch(mut e: Follow, much: f32) { e.knock(math.Vec3.new(0.0, 0.0, much)) }
+/// Pushes it to its right, up and nearer for a moment, by so many blocks a second.
+pub fn Follow.knock(mut e: Follow, by: math.Vec3) { e.kick.speed = e.kick.speed.add(by) }
+/// Has it lean its head to its right for a moment, by so many radians a second. It counts as shaking.
+pub fn Follow.tip(mut e: Follow, much: f32) { e.tipped.speed += much * e.shakiness }
 /// Is there at once with the next step, instead of going there.
 pub fn Follow.jump_to(mut e: Follow, yaw: f32, pitch: f32 = DOWN) {
     e.aim(yaw, pitch)
@@ -199,7 +205,8 @@ pub fn Follow.step(mut e: Follow, whom: math.Vec3, to: math.Vec3, rates: math.Ve
     e.clock += dt
     if e.is_new { e.focus = to }
     e.focus = math.Vec3.new(ease(e.focus.x, to.x, rates.x, dt), ease(e.focus.y, to.y, rates.y, dt), ease(e.focus.z, to.z, rates.z, dt))
-    e.kick.step(0.0, 3.0, 0.5, dt)
+    e.kick.step(math.Vec3.ZERO, 3.0, 0.5, dt)
+    e.tipped.step(0.0, 2.2, 0.55, dt)
     e.shake = (e.shake - dt * 2.2).max(0.0)
     let jitter = math.Vec3.new((e.clock * 71.0).sin(), (e.clock * 83.0).sin(), (e.clock * 67.0).sin()).scale(e.shake * e.shake * 0.35 * e.shakiness)
     e.before = e.now
@@ -211,12 +218,14 @@ pub fn Follow.step(mut e: Follow, whom: math.Vec3, to: math.Vec3, rates: math.Ve
 /// Where it stands behind whom it follows, as far as there is room.
 priv fn Follow.behind(mut e: Follow, whom: math.Vec3, t: bve.terrain.Terrain, dt: f32) -> bve.render.Camera {
     let way = look_of(e.yaw, (e.pitch - e.lean).max(e.lowest))
-    let place = e.focus.sub(way.scale(e.far - e.kick.at))
+    let right = way_of(e.yaw - std.f32.HALF_PI)
+    let place = e.focus.sub(way.scale(e.far - e.kick.at.z)).add(right.scale(e.kick.at.x)).add(math.Vec3.Y.scale(e.kick.at.y))
     // What is in between pushes it nearer at once, and lets it out again slowly.
     let from = e.open_focus(whom, t)
     let free = e.free_part(from, place, t)
     e.clear = if e.is_new { free } else { ease(e.clear, free, if free < e.clear { 26.0 } else { 3.0 }, dt) }
-    bve.render.Camera { eye: from.lerp(place, e.clear), way, angle: e.seen_angle() }
+    let lean = e.tipped.at.clamp(-0.5, 0.5)
+    bve.render.Camera { eye: from.lerp(place, e.clear), way, angle: e.seen_angle(), up: math.Vec3.Y.scale(lean.cos()).add(right.scale(lean.sin())) }
 }
 
 pub fn Follow.camera(e: Follow, between: f32) -> bve.render.Camera {
@@ -367,4 +376,19 @@ test "a camera that is widened sees more at once, but one in a room sees what th
     e.be_in(.None, 0.0)
     e.see(math.Vec3.ZERO, t)
     assert e.camera(0.5).angle == 0.9
+}
+
+test "a camera that is knocked and tipped is back where it was after a moment, and is seen on the way" {
+    let (t, e) = (bve.terrain.Terrain.new(), Follow {})
+    e.jump_to(0.0, 0.0)
+    e.see(math.Vec3.ZERO, t)
+    let was = e.now
+    e.knock(math.Vec3.new(6.0, -6.0, 0.0))
+    e.tip(2.0)
+    for _ in 0..5 { e.see(math.Vec3.ZERO, t) }
+    // North is ahead, so east is to the right.
+    assert e.now.eye.x > was.eye.x + 0.1 && e.now.eye.y < was.eye.y - 0.1 && e.now.up.x > 0.05
+    assert e.camera(0.5).up.x > e.before.up.x && e.camera(0.5).up.x < e.now.up.x
+    for _ in 0..200 { e.see(math.Vec3.ZERO, t) }
+    assert e.now.eye.distance(was.eye) < 0.001 && e.now.up.distance(math.Vec3.Y) < 0.001
 }
