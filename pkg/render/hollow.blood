@@ -1,0 +1,82 @@
+/// Room in the leaves of the ground around whoever is in them, or behind them, so that they are seen there.
+namespace bve.render
+
+/// The leaves between the eye and somebody shrink and are gone, those beside them give way, and those around tremble. What of the leaves is
+/// inside of a treetop is only drawn where that opens it.
+@derive(Copy, bve.inspect.Inspect) pub struct Hollow {
+    /// The middle of what is to be seen, and how far around that it is open.
+    pub at: math.Vec3
+    pub wide: f32 = 1.2
+    /// How much wider it is with each block toward the eye: with 0 it is a hole to look through, and with more a treetop is cut open.
+    pub flare: f32 = 0.0
+    /// How far leaves are pushed away right beside it.
+    pub push: f32 = 0.0
+    /// How far they tremble there, and how far away none does any more.
+    pub shake: f32 = 0.0
+    pub reach: f32 = 6.0
+}
+/// Leaves shrink from so far outside of its edge on, and are gone as far inside.
+const EDGE: f32 = 0.5
+/// It goes no farther toward the eye than that.
+const FARTHEST: f32 = 24.0
+
+/// Where it ends toward this eye.
+pub fn Hollow.end(h: Hollow, eye: math.Vec3) -> math.Vec3 { h.at.add(eye.sub(h.at).normalize_or_zero().scale(eye.distance(h.at).min(FARTHEST))) }
+/// How far it goes to the side there, and no leaf farther away than that is touched.
+pub fn Hollow.most(h: Hollow, eye: math.Vec3) -> f32 { h.wide + h.flare * h.end(eye).distance(h.at) + EDGE }
+/// How much of the leaves of a block with its middle there is gone for this eye, from 0 to 1.
+pub fn Hollow.part(h: Hollow, eye: math.Vec3, middle: math.Vec3) -> f32 { if h.wide <= 0.0 { 0.0 } else { (h.depth(eye, middle) * 0.5 / EDGE + 0.5).clamp(0.0, 1.0) } }
+/// Whether any of what is in a ball can be open for this eye.
+@inline fn Hollow.meets(h: Hollow, eye: math.Vec3, middle: math.Vec3, radius: f32) -> bool { h.depth(eye, middle) > -EDGE - radius * (1.0 + h.flare) }
+/// How far inside of its edge a place is.
+priv fn Hollow.depth(h: Hollow, eye: math.Vec3, at: math.Vec3) -> f32 {
+    let (way, off) = (h.end(eye).sub(h.at), at.sub(h.at))
+    let u = (off.dot(way) / way.length_sq().max(0.0001)).clamp(0.0, 1.0)
+    h.wide + h.flare * u * way.length() - off.sub(way.scale(u)).length()
+}
+
+/// What the shaders know of it: the leaves that give way and tremble, and which are gone.
+const HOLLOW: str = "
+// Leaves are moved by whoever is in them. What is one with the shadow below it is part of that body.
+fn stirred(p: vec3<f32>, kind: u32, o: Object) -> vec3<f32> {
+    if (kind != 2u || w.hollow.w <= 0.0 || o.look.z < -0.5) { return p; }
+    let d = p - w.hollow.xyz;
+    let far = max(length(d), 0.001);
+    let t = w.eye.w;
+    let tremble = vec3<f32>(sin(t * 31.0 + p.y * 2.1 + p.z), sin(t * 27.0 + p.x * 1.7) * 0.5, cos(t * 29.0 + p.x * 1.9 + p.y));
+    return p + d / far * w.stir.x * (1.0 - smoothstep(w.hollow.w * 0.5, w.hollow.w * 2.5, far)) + tremble * w.stir.y * (1.0 - smoothstep(0.0, w.stir.z, far));
+}
+
+// Whether anything of a voxel with its middle there is gone: smaller ones stand in for those, see `Terrain.draw`.
+fn is_hollow(middle: vec3<f32>) -> bool {
+    let to = w.eye.xyz - w.hollow.xyz;
+    let long = min(length(to), ${FARTHEST});
+    let way = normalize(to);
+    let off = middle - w.hollow.xyz;
+    let far = clamp(dot(off, way), 0.0, long);
+    return length(off - way * far) < w.hollow.w + w.stir.w * far + ${EDGE};
+}
+"
+
+test "it is open all the way to the eye, wider there if it is told so, and nowhere else" {
+    let (h, eye) = (Hollow { at: math.Vec3.ZERO, wide: 2.0 }, math.Vec3.new(10.0, 0.0, 0.0))
+    for x in [-1.0f32, 0.0, 5.0, 11.0] { assert h.part(eye, math.Vec3.new(x, 0.0, 0.0)) == 1.0 }
+    for at in [math.Vec3.new(-3.0, 0.0, 0.0), math.Vec3.new(5.0, 2.6, 0.0), math.Vec3.new(13.0, 0.0, 0.0)] { assert h.part(eye, at) == 0.0 && !h.meets(eye, at, 0.0) && h.meets(eye, at, 1.0) }
+    let edge = h.part(eye, math.Vec3.new(5.0, 2.0, 0.0))
+    assert (edge - 0.5).abs() < 0.001 && Hollow { wide: 0.0, ..h }.part(eye, math.Vec3.ZERO) == 0.0
+    let flared = Hollow { flare: 0.5, ..h }
+    assert flared.part(eye, math.Vec3.new(9.0, 5.0, 0.0)) == 1.0 && flared.part(eye, math.Vec3.new(0.0, 3.0, 0.0)) == 0.0 && flared.most(eye) == 7.0 + EDGE
+    // An eye far away does not open all that is on the way there.
+    assert h.part(math.Vec3.new(500.0, 0.0, 0.0), math.Vec3.new(FARTHEST + 3.0, 0.0, 0.0)) == 0.0
+}
+
+test "only the ground with leaves near it is drawn as open" {
+    let (s, o) = (Scene { hollow: .Some(Hollow { at: math.Vec3.new(0.0, 0.0, -9.0) }) }, Order {})
+    let leaves = Mesh { sways: true, ..CUBE }
+    for (mesh, z, is_ground) in [(leaves, -5.0f32, true), (leaves, -5.0, false), (CUBE, -5.0, true), (leaves, -30.0, true)] { s.draw(mesh, math.Transform.from_translation(math.Vec3.new(0.0, 0.0, z)), Paint { is_ground }) }
+    s.arrange(100, mut o)
+    assert o.count == 4 && !o.draws[HOLLOW_PASS].is_empty() && o.draws[HOLLOW_PASS].all({ d => d.first_instance == 0 }) && !o.draws[SOLID_PASS].any({ d => d.first_instance == 0 })
+    s.hollow = .None
+    s.arrange(100, mut o)
+    assert o.draws[HOLLOW_PASS].is_empty()
+}

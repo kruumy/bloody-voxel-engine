@@ -151,11 +151,18 @@ pub fn Terrain.set(mut t: Terrain, x: i32, y: i32, z: i32, voxel: u16) {
 pub fn Terrain.color(t: Terrain, voxel: u16) -> math.Vec3 { bve.render.hex(t.palette.material(voxel).color) }
 /// See [[bve.voxel.Grid.cast]].
 pub fn Terrain.cast(t: Terrain, from: math.Vec3, way: math.Vec3, reach: f32) -> Option<bve.voxel.Hit> { t.grid.cast(t.palette, from, way, reach) }
-/// What is first in the way from one place to another, if anything is.
-pub fn Terrain.between(t: Terrain, from: math.Vec3, to: math.Vec3) -> Option<bve.voxel.Hit> { t.cast(from, to.sub(from).normalize_or_zero(), from.distance(to)) }
+/// See [[bve.voxel.Grid.look]].
+pub fn Terrain.look(t: Terrain, from: math.Vec3, way: math.Vec3, reach: f32) -> Option<bve.voxel.Hit> { t.grid.look(t.palette, from, way, reach) }
+/// What is first in sight on the way from one place to another, if anything is.
+pub fn Terrain.between(t: Terrain, from: math.Vec3, to: math.Vec3) -> Option<bve.voxel.Hit> { t.look(from, to.sub(from).normalize_or_zero(), from.distance(to)) }
 /// See [[bve.voxel.Grid.ground]].
 pub fn Terrain.ground(t: Terrain, feet: math.Vec3, up: f32, down: f32) -> Option<bve.voxel.Ground> { t.grid.ground(t.palette, feet, up, down) }
-/// Where somebody would land who falls from here: on the ground, on a liquid that rests on it, or in mist, which can hang over nothing.
+/// See [[bve.voxel.Grid.surface]].
+pub fn Terrain.surface(t: Terrain, feet: math.Vec3, up: f32, down: f32) -> Option<bve.voxel.Ground> { t.grid.surface(t.palette, feet, up, down) }
+/// See [[bve.voxel.Grid.buried]].
+pub fn Terrain.buried(t: Terrain, b: bve.voxel.Body, at: math.Vec3) -> f32 { t.grid.buried(t.palette, b, at) }
+/// Where somebody would land who falls from here: on the ground, on a liquid that rests on it, or in what is soft or mist, which can hang over
+/// nothing.
 pub fn Terrain.below(t: Terrain, feet: math.Vec3, reach: f32) -> Option<bve.voxel.Ground> {
     let ground = t.ground(feet, 0.72, reach)
     let (x, z) = (feet.x.floor().to_i32(), feet.z.floor().to_i32())
@@ -164,7 +171,7 @@ pub fn Terrain.below(t: Terrain, feet: math.Vec3, reach: f32) -> Option<bve.voxe
     while y >= low {
         let voxel = t.at(x, y, z)
         let top = (y + 1).to_f32()
-        if t.palette.is_mist(voxel) && !t.palette.is_mist(was) && top <= feet.y { return .Some(bve.voxel.Ground { y: top, normal: math.Vec3.Y, voxel }) }
+        if t.palette.is_loose(voxel) && !t.palette.is_loose(was) && top <= feet.y { return .Some(bve.voxel.Ground { y: top, normal: math.Vec3.Y, voxel }) }
         // Whoever is in it already goes on to its bed, and nobody stands on what falls.
         if ground is .Some(_) && voxel != was && t.palette.is_liquid(voxel) && t.grid.wet_at(x, y, z).pace() != 3 {
             top -= t.grid.sunk(x, y, z, feet.x - x.to_f32(), feet.z - z.to_f32())
@@ -226,6 +233,7 @@ pub fn Terrain.draw(mut t: Terrain, mut meshes: bve.render.Store, mut s: bve.ren
         if sight.has_moved(p.mesh, at) { s.draw(p.mesh, at, bve.render.Paint { is_ground: true, ..look }) }
     }
     t.draw_props(mut meshes, mut s, how)
+    if s.hollow is .Some(h) { t.draw_hollow(mut s, h) }
 }
 /// Takes in the faces that were made since the last picture.
 priv fn Terrain.take_meshed(mut t: Terrain, mut meshes: bve.render.Store, now: f32) {
@@ -303,6 +311,38 @@ priv fn Terrain.draw_props(mut t: Terrain, mut meshes: bve.render.Store, mut s: 
 /// Props of one file that move alike, and where each of them is seen.
 priv struct Row { file: str, rate: f32, snaps: bool, stands: Vec<(math.Transform, bve.render.Paint)> = [] }
 priv fn Row.has(r: Row, p: bve.voxel.Prop) -> bool { r.rate == p.rate && r.snaps == p.snaps && r.file == p.model }
+
+/// Blocks that stand in for leaves are a little smaller, which the shader knows them by, and more so where the ground has faces too, for these to
+/// be seen.
+priv const STAND_IN: f32 = 0.998
+priv const DOUBLED: f32 = 0.98
+/// Smaller than that nobody would see them.
+priv const TINY: f32 = 0.12
+/// How unlike each other leaves shrink.
+priv const UNEVEN: f32 = 0.7
+/// The leaves around a [[bve.render.Hollow]]: one by one those that shrink, and those that are seen only as others are gone, for the ground has no
+/// faces between leaves.
+priv fn Terrain.draw_hollow(t: Terrain, mut s: bve.render.Scene, h: bve.render.Hollow) {
+    let eye = s.camera.eye
+    let (end, most) = (h.end(eye), math.Vec3.splat(h.most(eye) + 1.0))
+    // The narrow end is at `h.at`.
+    let near = math.Vec3.splat(h.most(h.at) + 1.0)
+    let (low, high) = (cell_at(h.at.sub(near).min(end.sub(most))), cell_at(h.at.add(near).max(end.add(most))))
+    for y in low.y..high.y + 1 { for z in low.z..high.z + 1 { for x in low.x..high.x + 1 {
+        let c = Cell { x, y, z }
+        if !t.is_leaf(c) { continue }
+        let (part, sides) = (h.part(eye, c.middle()), [Cell { x: x - 1, ..c }, Cell { x: x + 1, ..c }, Cell { y: y - 1, ..c }, Cell { y: y + 1, ..c }, Cell { z: z - 1, ..c }, Cell { z: z + 1, ..c }])
+        if part == 0.0 && !sides.any({ n => h.part(eye, n.middle()) > 0.0 && t.is_leaf(n) }) { continue }
+        let gone = (part * (1.0 + UNEVEN) - UNEVEN * bve.voxel.chance((x & 1023 | (y & 1023) << 10 | (z & 1023) << 20).to_u32(), 7)).clamp(0.0, 1.0)
+        let size = (1.0 - gone) * if part == 0.0 && sides.any({ n => t.at(n.x, n.y, n.z) == bve.voxel.AIR }) { DOUBLED } else { STAND_IN }
+        if size < TINY { continue }
+        let corner = c.middle().sub(math.Vec3.splat(size * 0.5))
+        s.draw(t.blocks[t.at(x, y, z).to_u64()], math.Transform.from_scale_rotation_translation(math.Vec3.splat(size), math.Quat.IDENTITY, corner), bve.render.Paint { is_ground: true })
+    } } }
+}
+priv fn cell_at(p: math.Vec3) -> Cell { Cell { x: p.x.floor().to_i32(), y: p.y.floor().to_i32(), z: p.z.floor().to_i32() } }
+priv fn Cell.middle(c: Cell) -> math.Vec3 { math.Vec3.new(c.x.to_f32() + 0.5, c.y.to_f32() + 0.5, c.z.to_f32() + 0.5) }
+priv fn Terrain.is_leaf(t: Terrain, c: Cell) -> bool { t.palette.material(t.at(c.x, c.y, c.z)).kind is .Leaf }
 
 /// How far up and down from its middle a heave looks for the ground.
 priv const HEAVE_UP: i32 = 2

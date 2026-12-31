@@ -458,3 +458,11 @@ test "a color says what it is made of, also in another palette" {
     let _ = sculpt("model deck deck.sculpt\npart raft - 0 0 0 deck", mut p, m.all)?
     assert p.made_of(1) == "wood"
 }
+
+test "a path and a stream go under what is soft" {
+    let p = Palette.new()
+    let s = sculpt("color grass 00FF00\ncolor sand FFFF00\ncolor water 0000FF water\ncolor leaf 208020 leaf solid=off\nbox 0 -3 0 20 4 9 grass\nbox 5 4 0 6 3 9 leaf\ntrail 1 2  19 2  1.4 sand\nstream 1 6  19 6  1.4 1 water sand", mut p)?
+    let (.Some(sand), .Some(water), .Some(leaf)) = (p.find("sand"), p.find("water"), p.find("leaf")) else { assert false }
+    for x in 2i32..18 { assert s.grid.at(x, 0, 2) == sand && s.grid.at(x, 0, 6) == water }
+    for z in [2i32, 6] { assert s.grid.at(7, 4, z) == leaf && s.grid.at(7, 6, z) == leaf }
+}

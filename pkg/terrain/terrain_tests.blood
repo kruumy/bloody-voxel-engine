@@ -300,9 +300,12 @@ test "a heave lifts the ground where it is, step by step, and nothing in its mid
     assert scene.count() - was == 8 - 1
 }
 
-test "whoever falls lands in mist, also if nothing is below it, and falls on from within it" {
+test "whoever falls lands in mist and in what is soft, also if nothing is below it, and falls on from within it" {
+    for stuff in [bve.voxel.Material { color: 0xFFFFFF, kind: .Mist }, bve.voxel.Material { color: 0xD9B84A, is_soft: true }] { lands_in(stuff) }
+}
+priv fn lands_in(stuff: bve.voxel.Material) {
     let t = Terrain.new()
-    let (rock, cloud) = (t.palette.define("rock", bve.voxel.Material { color: 0x808080 }), t.palette.define("cloud", bve.voxel.Material { color: 0xFFFFFF, kind: .Mist }))
+    let (rock, cloud) = (t.palette.define("rock", bve.voxel.Material { color: 0x808080 }), t.palette.define("stuff", stuff))
     t.set(0, 0, 0, rock)
     for x in 0i32..2 { for y in 4i32..7 { t.set(x, y, 0, cloud) } }
     for (at, y) in [(math.Vec3.new(0.5, 12.0, 0.5), 7.0f32), (math.Vec3.new(1.5, 12.0, 0.5), 7.0), (math.Vec3.new(0.5, 5.5, 0.5), 1.0)] {
@@ -310,4 +313,22 @@ test "whoever falls lands in mist, also if nothing is below it, and falls on fro
         assert g.y == y
     }
     assert t.below(math.Vec3.new(1.5, 5.5, 0.5), 20.0) is .None && t.below(math.Vec3.new(1.5, 12.0, 0.5), 3.0) is .None
+}
+
+test "leaves are drawn one by one around whoever is in them, but not where they are gone, nor where nobody sees them" {
+    let (t, store, scene) = (Terrain.new(), bve.render.Store.new(), bve.render.Scene.new())
+    let (leaf, rock) = (t.palette.define("leaf", bve.voxel.Material { color: 0x208020, kind: .Leaf, is_soft: true }), t.palette.define("rock", bve.voxel.Material { color: 0x808080 }))
+    for z in -5i32..6 { for y in -5i32..6 { for x in -5i32..6 { t.set(x, y, z, if y < -3 { rock } else { leaf }) } } }
+    t.work()
+    let bare = seen_with(mut t, mut store, mut scene, .None)
+    let near = seen_with(mut t, mut store, mut scene, .Some(bve.render.Hollow { at: math.Vec3.splat(0.5), wide: 1.0 }))
+    // A tunnel of six from its middle to the edge, with four walls, and what is around its end.
+    assert near - bare > 6 * 4 && near - bare < 6 * 24 && seen_with(mut t, mut store, mut scene, .Some(bve.render.Hollow { at: math.Vec3.new(0.5, 0.5, 9.0), wide: 1.0 })) == bare
+}
+priv fn seen_with(mut t: Terrain, mut store: bve.render.Store, mut scene: bve.render.Scene, how: Option<bve.render.Hollow>) -> u64 {
+    scene.clear()
+    scene.camera.eye = math.Vec3.new(0.5, 0.5, 20.0)
+    scene.hollow = how
+    t.draw(mut store, mut scene) { a => slide(a) }
+    scene.count()
 }
