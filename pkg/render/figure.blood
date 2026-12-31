@@ -19,6 +19,8 @@ priv struct Rider { keys: Vec<bve.voxel.Key>, figure: Figure }
 
 /// One of nothing.
 pub fn Figure.empty() -> Figure { Figure {} }
+/// Whether there is nothing of it to be seen, at any time.
+pub fn Figure.is_empty(f: Figure) -> bool { f.meshes.is_empty() && f.cels.is_empty() && f.riders.is_empty() }
 /// That of a part, or of all that is in none.
 pub fn Figure.new(s: bve.voxel.Sculpture, p: bve.voxel.Palette, mut meshes: Store, on: Option<u64> = .None) -> Figure {
     let grid = if on is .Some(i) { s.parts[i].grid } else { s.grid }
