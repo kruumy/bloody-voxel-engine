@@ -1,4 +1,5 @@
-/// A cord between two ends: it hangs down, swings, lies on what is under it, and is straight once there is no more of it than it takes.
+/// A cord: it hangs down between its two ends, swings, lies on what is under it, and is straight once there is no more of it than it takes. Or
+/// it is held at one end alone, and has something heavy at the other.
 namespace bve.motion
 
 /// Its points, from one end to the other, and where they were in the step before.
@@ -12,6 +13,13 @@ priv const PULLS: u64 = 10
 priv const TIGHT: f32 = 0.3
 /// An end that goes farther than this in a step was not moved there, but put.
 priv const PUT: f32 = 3.0
+/// How fast any of it goes at most, in blocks a second.
+priv const FASTEST: f32 = 45.0
+/// How much of its speed is left and how hard it falls if it has a loose end, for it is there for its liveliness and soon still again; and how
+/// much less than the rest of it what is heavy there gives way.
+priv const SWINGS: f32 = 0.975
+priv const DROPS: f32 = 40.0
+priv const LIGHT: f32 = 0.12
 
 /// A straight one of so many pieces.
 pub fn Cord.between(from: math.Vec3, to: math.Vec3, pieces: u64 = 14) -> Cord {
@@ -24,9 +32,7 @@ pub fn Cord.step(mut c: Cord, from: math.Vec3, to: math.Vec3, long: f32, dt: f32
     let last = c.points.len() - 1
     if c.points[0].distance(from) > PUT || c.points[last].distance(to) > PUT { c = Cord.between(from, to, last) }
     let piece = long / last.to_f32()
-    let were = c.points.clone()
-    for i in 1..last { c.points[i] = c.points[i].add(c.points[i].sub(c.before[i]).scale(KEEPS)).sub(math.Vec3.new(0.0, FALLS * dt * dt, 0.0)) }
-    c.before = move were
+    c.fall(1, last, KEEPS, FALLS, dt)
     c.points[0] = from
     c.points[last] = to
     if long <= from.distance(to) {
@@ -49,6 +55,58 @@ pub fn Cord.step(mut c: Cord, from: math.Vec3, to: math.Vec3, long: f32, dt: f32
         for i in 1..last { c.points[i].y = c.points[i].y.max(floor) }
     }
 }
+/// Its points from one to before another go on as they went, and fall.
+priv fn Cord.fall(mut c: Cord, from: u64, to: u64, keeps: f32, falls: f32, dt: f32) {
+    let were = c.points.clone()
+    for i in from..to {
+        let by = c.points[i].sub(c.before[i]).scale(keeps)
+        let far = by.length()
+        if far > FASTEST * dt { by = by.scale(FASTEST * dt / far) }
+        c.points[i] = c.points[i].add(by).sub(math.Vec3.new(0.0, falls * dt * dt, 0.0))
+    }
+    c.before = move were
+}
+/// Goes a step on with only its first end held, there. Each of its pieces has one of these lengths, and what is at the end of the last is heavy.
+/// `clear` answers where that point of it, by number, has to go to be in nothing. A cord with other pieces than before hangs straight down.
+pub fn Cord.dangle(mut c: Cord, from: math.Vec3, pieces: [f32], dt: f32, clear: (math.Vec3, u64) -> math.Vec3) {
+    let last = pieces.len()
+    if c.points.len() != last + 1 {
+        c.points = [from]
+        for i in 0..last { c.points.push(c.points[i].sub(math.Vec3.new(0.0, pieces[i], 0.0))) }
+        c.before = c.points.clone()
+    }
+    let by = from.sub(c.points[0])
+    if by.length() > PUT {
+        // It comes along as it is.
+        for i in 0..last + 1 {
+            c.points[i] = c.points[i].add(by)
+            c.before[i] = c.before[i].add(by)
+        }
+    }
+    c.fall(1, last + 1, SWINGS, DROPS, dt)
+    c.points[0] = from
+    for _ in 0..PULLS {
+        for i in 0..last {
+            let off = c.points[i + 1].sub(c.points[i])
+            let (a, b): (f32, f32) = (if i == 0 { 0.0 } else { 1.0 }, if i + 1 == last { LIGHT } else { 1.0 })
+            let by = off.scale((1.0 - pieces[i] / off.length().max(0.0001)) / (a + b))
+            c.points[i] = c.points[i].add(by.scale(a))
+            c.points[i + 1] = c.points[i + 1].sub(by.scale(b))
+        }
+    }
+    // However hard it is pulled, it gets no longer.
+    let long: f32 = 0.0
+    for i in 1..last + 1 {
+        long += pieces[i - 1]
+        let off = clear(c.points[i], i).sub(from)
+        c.points[i] = from.add(off.scale((long / off.length().max(0.0001)).min(1.0)))
+    }
+}
+/// Which way its last piece goes.
+pub fn Cord.way(c: Cord) -> math.Vec3 {
+    let n = c.points.len()
+    if n < 2 { math.Vec3.NEG_Y } else { c.points[n - 1].sub(c.points[n - 2]).normalize_or_zero() }
+}
 pub fn Cord.draw(c: Cord, mut s: bve.render.Scene, half: f32, paint: bve.render.Paint, between: f32) {
     for i in 1..c.points.len() { s.line(c.before[i - 1].lerp(c.points[i - 1], between), c.before[i].lerp(c.points[i], between), half, paint) }
 }
@@ -69,4 +127,31 @@ test "a cord hangs, lies on the water, and is straight when it is pulled" {
     // Far away at once it is a new one.
     c.step(a.add(math.Vec3.X.scale(90.0)), b.add(math.Vec3.X.scale(90.0)), 1.0, 1.0 / 120.0)
     assert c.points[7].x == 93.0
+}
+
+test "what hangs from a cord swings, comes to rest below it, and is never farther away than the cord is long" {
+    let (c, pieces, at) = (Cord {}, [0.1f32, 0.1, 0.1, 0.2], math.Vec3.new(0.0, 4.0, 0.0))
+    for _ in 0..30 { c.dangle(at, pieces, 1.0 / 120.0, { p, _ => p }) }
+    assert c.points[4].distance(at.sub(math.Vec3.new(0.0, 0.5, 0.0))) < 0.01 && c.way().distance(math.Vec3.NEG_Y) < 0.01
+    // Behind whoever runs with it, and on ahead once they stop.
+    let (behind, ahead): (f32, f32) = (0.0, 0.0)
+    for _ in 0..120 {
+        at.x += 0.1
+        c.dangle(at, pieces, 1.0 / 120.0, { p, _ => p })
+        behind = behind.max(at.x - c.points[4].x)
+        assert c.points[4].distance(at) < 0.5001
+    }
+    for _ in 0..60 {
+        c.dangle(at, pieces, 1.0 / 120.0, { p, _ => p })
+        ahead = ahead.max(c.points[4].x - at.x)
+    }
+    assert behind > 0.3 && ahead > 0.3
+    for _ in 0..900 { c.dangle(at, pieces, 1.0 / 120.0, { p, _ => p }) }
+    assert c.points[4].distance(at.sub(math.Vec3.new(0.0, 0.5, 0.0))) < 0.02
+    // It lies on what is under it, and comes along to wherever it is put.
+    for _ in 0..300 { c.dangle(at, pieces, 1.0 / 120.0, { p, _ => math.Vec3 { y: p.y.max(3.8), ..p } }) }
+    assert c.points[4].y >= 3.79
+    let was = c.points[4].sub(at)
+    c.dangle(at.add(math.Vec3.X.scale(90.0)), pieces, 1.0 / 120.0, { p, _ => p })
+    assert c.points[4].sub(at).sub(math.Vec3.X.scale(90.0)).distance(was) < 0.05
 }

@@ -458,3 +458,44 @@ test "a color says what it is made of, also in another palette" {
     let _ = sculpt("model deck deck.sculpt\npart raft - 0 0 0 deck", mut p, m.all)?
     assert p.made_of(1) == "wood"
 }
+
+test "a part that hangs is at the end of its cord wherever its model is taken, written down or seen" {
+    let p = Palette.new()
+    let text = "color a FFFFFF\ncolor b C80000\npart pole - 0 0 0\nbox 0 0 0 1 9 1 a\npart _lamp pole 3 8 0\nhang 4 b\nbox 0 -1 0 1 1 1 a"
+    let s = sculpt(text, mut p)?
+    let (lamp, plain) = (s.parts[1].clone(), Palette.new())
+    assert lamp.hang is .Some(h) && h.long == 4 && p.find("b") == .Some(h.voxel) && lamp.rests() == math.Vec3.new(3.0, 4.0, 0.0) && lamp.path()[0].to == lamp.rests()
+    // From the front, x goes to the left.
+    let f = s.front(p)
+    assert f.wide == 4 && f.at(0, 1) is .Some(_) && f.at(0, 4) is .Some(_) && f.at(0, 5) is .Some(_) && f.at(0, 0) is .None && f.at(0, 6) is .None
+    let again = sculpt(s.to_text(p), mut plain)?
+    assert again.parts[1].hang is .Some(h) && h.long == 4 && plain.material(h.voxel).color == 0xC80000
+    // It comes with the model that a part is, in the colors of that.
+    let q = Palette.new()
+    let both = sculpt("color z 102030\nmodel post post.sculpt\npart left - 0 0 0 post", mut q, [Model { file: "post.sculpt", shape: move s, palette: move p }])?
+    assert both.parts[2].name == "_left.lamp"
+    assert both.parts[2].hang is .Some(h) && q.material(h.voxel).color == 0xC80000
+    for (text, wrong) in [
+        ("hang", "line 1: only a part can hang"),
+        ("part a - 0 0 0\nhang", "line 2: only a part that is not for the game can hang by itself: call it `_a`"),
+        ("part _a - 0 0 0\nhang\npart _b _a 0 0 0\npart c _b 0 0 0", "line 4: nothing that is for the game can be on a part that hangs by itself: call it `_c`"),
+        ("color a FFFFFF\npart _a - 0 0 0\nhang -3 a", "line 3: a cord cannot be -3 voxels long"),
+        ("color a FFFFFF\ncolor b 000000\npart _a - 0 0 0\nhang 3 a|b", "line 4: only what is made of voxels can be of several colors"),
+        ("color a FFFFFF\ncolor b 000000\nlight 0 0 0 a|b", "line 3: only what is made of voxels can be of several colors"),
+        ("part _a - 0 0 0\nmove 0 0 0 0\nhang", "line 3: a part goes where a `move` says, or it hangs, but not both"),
+        ("part _a - 0 0 0\nhang\nmove 0 0 0 0", "line 3: a part goes where a `move` says, or it hangs, but not both"),
+    ] { assert (try sculpt(text, mut plain)) is .Err(e) && e.text() == wrong }
+}
+
+test "what hangs does so straight down from a part that is turned, and is left out of a stamp with that if that is for the game" {
+    let p = Palette.new()
+    let s = sculpt("color a FFFFFF\npart _arm - 0 9 0\nmove 0 0 9 0 0 0 1 90\npart _bell _arm 0 -5 0\nhang 3 a\nbox 0 -1 0 1 1 1 a", mut p)?
+    let (at, turn) = s.place_of(1, 0.0)
+    assert at.distance(math.Vec3.new(5.0, 6.0, 0.0)) < 0.001 && turn.mul_vec3(math.Vec3.Y).distance(math.Vec3.Y) < 0.001
+    // Its cord, and the bell below that.
+    let seen: Vec<[i32; 3]> = []
+    s.each_at_rest() { c, _ => seen.push(c) }
+    assert seen.len() == 4 && [5i32, 6, 7, 8].all({ y => seen.contains([5, y, 0]) })
+    let left = sculpt("color a FFFFFF\npart arm - 0 9 0\npart _bell arm 0 -5 0\nhang 3 a\nbox 0 -1 0 1 1 1 a", mut p)?
+    left.each_at_rest() { _, _ => assert false }
+}

@@ -39,6 +39,10 @@ fn Editor.add_key(mut e: Editor) {
         e.say("choose a part first: only parts move")
         return
     }
+    if e.stage.shape.parts[i].hang is .Some(_) {
+        e.say("this part hangs by its own weight, so it has no moves")
+        return
+    }
     let frame = e.frame.round().to_i32()
     let after: u64 = 0
     for x in e.plan.entries {
