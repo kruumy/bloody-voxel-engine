@@ -71,14 +71,23 @@ pub fn Rig.pose(r: Rig, root: math.Transform, bends: [Bend]) -> Vec<math.Transfo
 }
 
 /// Draws all of it, with the parts where [[Rig.pose]] says.
-pub fn Rig.draw(r: Rig, mut s: bve.render.Scene, places: [math.Transform], paint: bve.render.Paint = bve.render.Paint {}) {
-    for i in 0..r.parts.len() { r.parts[i].draw(mut s, places[i], paint) }
+pub fn Rig.draw(r: Rig, mut s: bve.render.Scene, places: [math.Transform], paint: bve.render.Paint = bve.render.Paint {}, hung: [bve.render.Hung] = []) {
+    for i in 0..r.parts.len() { r.parts[i].draw(mut s, places[i], paint, .None, hung) }
 }
-/// Draws only this part, with its joint at a place. It shows the frame that the time of the scene has come to, or the one given.
-pub fn Part.draw(x: Part, mut s: bve.render.Scene, at: math.Transform, paint: bve.render.Paint = bve.render.Paint {}, frame: Option<f32> = .None) { x.figure.draw(mut s, at, paint, frame) }
-/// Draws what is in none of the parts, with the origin of the model at a place.
-pub fn Rig.draw_still(r: Rig, mut s: bve.render.Scene, at: math.Transform, paint: bve.render.Paint = bve.render.Paint {}) {
-    r.still.draw(mut s, at, paint)
+/// All that hangs on its parts, for [[Sway.step]], with these at such places after so many seconds. `hung` is how that hangs now.
+pub fn Rig.hooks(r: Rig, places: [math.Transform], seconds: f32, hung: [bve.render.Hung] = []) -> Vec<bve.render.Hook> {
+    let out: Vec<bve.render.Hook> = []
+    for i in 0..r.parts.len() { for h in r.parts[i].figure.hooks(places[i], seconds, hung) { out.push(h) } }
+    out
+}
+/// Whether anything hangs on its parts.
+pub fn Rig.has_ties(r: Rig) -> bool { r.parts.any({ x => x.figure.has_ties() }) }
+/// Draws only this part, with its joint at a place. It shows the frame that the time of the scene has come to, or the one given. What hangs
+/// on it hangs as [[Sway.hung]] says.
+pub fn Part.draw(x: Part, mut s: bve.render.Scene, at: math.Transform, paint: bve.render.Paint = bve.render.Paint {}, frame: Option<f32> = .None, hung: [bve.render.Hung] = []) { x.figure.draw(mut s, at, paint, frame, hung) }
+/// Draws what is in none of the parts, with the origin of the model at a place. What hangs on that is told by `still.hooks`.
+pub fn Rig.draw_still(r: Rig, mut s: bve.render.Scene, at: math.Transform, paint: bve.render.Paint = bve.render.Paint {}, hung: [bve.render.Hung] = []) {
+    r.still.draw(mut s, at, paint, .None, hung)
 }
 
 /// Which of the parts called `names` each of these is on, for a model that somebody else has on, such as a hat. Its parts are called as those
@@ -94,6 +103,6 @@ pub fn Rig.worn_on(r: Rig, names: [str]) -> Vec<u64> fails { bve.voxel.ModelErro
     out
 }
 /// Draws it on whoever has it on, whose parts are at these places. `on` is from [[Rig.worn_on]].
-pub fn Rig.draw_worn(r: Rig, mut s: bve.render.Scene, on: [u64], places: [math.Transform], paint: bve.render.Paint = bve.render.Paint {}) {
-    for i in 0..r.parts.len() { r.parts[i].draw(mut s, places[on[i]], paint) }
+pub fn Rig.draw_worn(r: Rig, mut s: bve.render.Scene, on: [u64], places: [math.Transform], paint: bve.render.Paint = bve.render.Paint {}, hung: [bve.render.Hung] = []) {
+    for i in 0..r.parts.len() { r.parts[i].draw(mut s, places[on[i]], paint, .None, hung) }
 }
