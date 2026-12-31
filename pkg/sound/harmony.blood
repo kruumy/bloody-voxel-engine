@@ -1,0 +1,139 @@
+/// Scales, and chords by their signs.
+namespace bve.sound
+
+/// The notes of a key: so many half tones above its root, within an octave.
+pub struct Scale { pub root: f32, pub steps: Vec<f32> }
+pub const MODES: [(str, str); 13] = [
+    ("major", "0 2 4 5 7 9 11"), ("minor", "0 2 3 5 7 8 10"), ("harmonic", "0 2 3 5 7 8 11"),
+    ("melodic", "0 2 3 5 7 9 11"), ("dorian", "0 2 3 5 7 9 10"), ("phrygian", "0 1 3 5 7 8 10"),
+    ("lydian", "0 2 4 6 7 9 11"), ("mixolydian", "0 2 4 5 7 9 10"), ("locrian", "0 1 3 5 6 8 10"),
+    ("pentatonic", "0 2 4 7 9"), ("minor_pentatonic", "0 3 5 7 10"), ("blues", "0 3 5 6 7 10"),
+    ("whole", "0 2 4 6 8 10"),
+]
+priv fn numbers_in(text: str) -> Vec<f32> { [(std.num.parse_f64(x) ?? 0.0).to_f32() for x in text.split(" ")] }
+/// `D dorian`: a root without an octave, and one of [[MODES]].
+pub fn Scale.of(root: str, mode: str) -> Option<Scale> {
+    let note = note_of("${root}4") ?? return .None
+    for (name, steps) in MODES { if name == mode { return .Some(Scale { root: note, steps: numbers_in(steps) }) } }
+    .None
+}
+/// Which step of the scale a note is on, or the last one below it, and how many half tones above that it is.
+priv fn Scale.place(s: Scale, note: f32) -> (i32, f32) {
+    let octave = ((note - s.root) / 12.0 + 0.0001).floor()
+    let (rest, k) = (note - s.root - octave * 12.0, 0u64)
+    for i in 0..s.steps.len() { if s.steps[i] <= rest + 0.01 { k = i } }
+    (octave.to_i32() * s.steps.len().to_i32() + k.to_i32(), rest - s.steps[k])
+}
+pub fn Scale.has(s: Scale, note: f32) -> bool { s.place(note).1.abs() < 0.05 }
+/// A note so many steps of the scale away. One that is not of it stays as far off.
+pub fn Scale.moved(s: Scale, note: f32, by: i32) -> f32 {
+    if by == 0 { return note }
+    let (at, off) = s.place(note)
+    let (k, many) = (at + by, s.steps.len().to_i32())
+    let octave = if k >= 0 { k / many } else { -((many - 1 - k) / many) }
+    s.root + (octave * 12).to_f32() + s.steps[(k - octave * many).to_u64()] + off
+}
+/// The signs of the chords of three notes that can be made of it, from the root on, if it has seven.
+pub fn Scale.triads(s: Scale) -> Vec<str> {
+    if s.steps.len() != 7 { return [] }
+    let out: Vec<str> = []
+    for i in 0..7i32 {
+        let (low, mid, high) = (s.moved(s.root, i), s.moved(s.root, i + 2), s.moved(s.root, i + 4))
+        let kind = if high - low < 6.5 { "dim" } else if high - low > 7.5 { "aug" } else if mid - low < 3.5 { "m" } else { "" }
+        out.push("${class_name(low)}$kind")
+    }
+    out
+}
+/// The name of a note without its octave.
+pub fn class_name(note: f32) -> str { CLASSES[(note.round().to_i32() % 12 + 12).to_u64() % 12].clone() }
+
+/// What a chord sign can say after its root, longest first where one begins like another, and how far its notes are above that.
+pub const QUALITIES: [(str, str); 40] = [
+    ("maj13", "0 4 11 14 21"), ("maj7#11", "0 4 7 11 18"), ("maj9", "0 4 7 11 14"), ("maj7", "0 4 7 11"), ("maj", "0 4 7"),
+    ("mMaj7", "0 3 7 11"), ("m7b5", "0 3 6 10"), ("m11", "0 3 10 14 17"), ("m9", "0 3 7 10 14"), ("m7", "0 3 7 10"), ("m6", "0 3 7 9"), ("madd9", "0 3 7 14"), ("m", "0 3 7"),
+    ("dim7", "0 3 6 9"), ("dim", "0 3 6"), ("aug7", "0 4 8 10"), ("aug", "0 4 8"),
+    ("sus2", "0 2 7"), ("sus4", "0 5 7"), ("sus", "0 5 7"), ("add9", "0 4 7 14"), ("add11", "0 4 7 17"),
+    ("7sus4", "0 5 7 10"), ("7sus", "0 5 7 10"), ("9sus4", "0 5 10 14"), ("9sus", "0 5 10 14"), ("7b9", "0 4 7 10 13"), ("7#9", "0 4 7 10 15"), ("7b5", "0 4 6 10"), ("7#5", "0 4 8 10"), ("7#11", "0 4 10 14 18"), ("7alt", "0 4 8 10 15"), ("7b13", "0 4 10 13 20"),
+    ("69", "0 4 7 9 14"), ("13", "0 4 10 14 21"), ("11", "0 7 10 14 17"), ("9", "0 4 7 10 14"), ("7", "0 4 7 10"), ("6", "0 4 7 9"), ("5", "0 7 12"),
+]
+/// The root of a sign such as `F#m7/C#`, how far its notes are above that, and its bass. Notes are from 0 for C to 11.
+fn sign_of(text: str) -> Option<(f32, Vec<f32>, f32)> {
+    let ends = text.split("/")
+    if ends.len() > 2 || ends[0].is_empty() { return .None }
+    let long = if ends[0].len() > 1 && (ends[0].byte(1) == '#' || ends[0].byte(1) == 'b') { 2u64 } else { 1 }
+    let root = name_to_class(ends[0][..long]) ?? return .None
+    let bass = if ends.len() == 2 { name_to_class(ends[1]) ?? return .None } else { root }
+    let rest = ends[0][long..].clone()
+    if rest.is_empty() { return .Some((root, [0.0, 4.0, 7.0], bass)) }
+    for (name, notes) in QUALITIES { if name == rest { return .Some((root, numbers_in(notes), bass)) } }
+    .None
+}
+priv fn name_to_class(name: str) -> Option<f32> {
+    if name.is_empty() || name.len() > 2 { return .None }
+    let note = note_of("${name}4") ?? return .None
+    .Some(note - (note / 12.0).floor() * 12.0)
+}
+
+/// The notes of a sign, laid so that as little as can be moves from the chord before: each voice goes to the note that is nearest to it.
+/// Without one before it is around the C in the middle of a piano. Its bass is alone, in the octave of a bass guitar.
+fn voiced(name: str, before: [f32]) -> Option<Chord> {
+    let (root, notes, low) = sign_of(name) ?? return .None
+    let classes: Vec<f32> = []
+    for x in notes {
+        let c = (root + x) - ((root + x) / 12.0).floor() * 12.0
+        if !classes.contains(c) { classes.push(c) }
+    }
+    classes.sort_by({ (a: f32, b: f32) -> std.Ordering => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    let many = classes.len()
+    let (best, least): (Vec<f32>, f32) = ([], 9999.0)
+    for octave in 3..6u64 { for turn in 0..many {
+        // Close together, with each of its notes as the lowest once, and the same with the second from above an octave lower, which is wider.
+        for is_wide in [false, true] {
+            if is_wide && many < 4 { continue }
+            let all = [classes[(turn + k) % many] + (octave + 1 + (turn + k) / many).to_f32() * 12.0 for k in 0..many]
+            if is_wide {
+                let fallen = all[many - 2] - 12.0
+                all = [if k == 0 { fallen } else if k <= many - 2 { all[k - 1] } else { all[k] } for k in 0..many]
+            }
+            let (sum, way) = (0.0f32, 0.0f32)
+            for x in all { sum += x }
+            let middle = sum / many.to_f32()
+            for x in all {
+                let near: f32 = if before.is_empty() { 0.0 } else { 99.0 }
+                for y in before { near = near.min((x - y).abs()) }
+                way += near
+            }
+            for y in before {
+                let near: f32 = 99.0
+                for x in all { near = near.min((x - y).abs()) }
+                way += near
+            }
+            // Seconds next to each other are dull at the bottom, and all of it stays where a hand would.
+            let cost = way + (middle - 62.0).abs() * if before.is_empty() { 1.0 } else { 0.35 } + if all[1] - all[0] < 2.5 { 2.0 } else { 0.0 } + if all[many - 1] - all[many - 2] < 1.5 { 3.0 } else { 0.0 } + if is_wide { 0.5 } else { 0.0 } + (52.0 - all[0]).max(0.0)
+            if cost < least - 0.001 {
+                least = cost
+                best = all
+            }
+        }
+    } }
+    .Some(Chord { name: name.clone(), bass: low + if low < 4.0 { 36.0 } else { 24.0 }, notes: best })
+}
+
+test "a scale is gone up and down, and keeps what is beside it" {
+    let s = Scale.of("D", "dorian") ?? return
+    assert s.has(62.0) && s.has(53.0) && !s.has(61.0)
+    for (k, to) in [(-8i32, 48.0f32), (-7, 50.0), (-1, 60.0), (0, 62.0), (1, 64.0), (2, 65.0), (7, 74.0), (9, 77.0)] { assert s.moved(62.0, k) == to }
+    assert s.moved(63.0, 1) == 65.0 && Scale.of("H", "major") is .None && Scale.of("C", "loud") is .None
+}
+test "a chord is known by its sign, and goes the shortest way from the one before" {
+    let one = voiced("Dm7", []) ?? return
+    let two = voiced("G7", one.notes) ?? return
+    let three = voiced("Cmaj7/E", two.notes) ?? return
+    assert one.bass == 38.0 && two.bass == 31.0 && three.bass == 28.0
+    for (a, b) in [(one.notes.clone(), two.notes.clone()), (two.notes.clone(), three.notes.clone())] {
+        assert a.len() == 4 && b.len() == 4
+        for k in 0..4u64 { assert (a[k] - b[k]).abs() <= 3.0 }
+    }
+    for (name, _) in QUALITIES { assert voiced("Bb$name", []) is .Some(c) && c.notes[0] > 47.0 && c.notes[c.notes.len() - 1] < 84.0 }
+    assert voiced("Hm7", []) is .None && voiced("Cx", []) is .None && voiced("C/", []) is .None
+}

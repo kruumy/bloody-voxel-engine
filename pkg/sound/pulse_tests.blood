@@ -310,3 +310,90 @@ test "a voice never plays the note of another that is held for longer" {
     let _ = p.render(0.2)
     assert loudest(p.render(0.8)) < 0.2
 }
+
+/// The notes of the first section: when, how high and how loud.
+priv fn notes_of(text: str) -> Vec<(f64, f32, f32)> fails { PulseError } { [(n.at, n.note, n.vel) for n in pulse("voice v bright=0 = sine(hz) * gate * bright\n$text")?.sections[0].notes] }
+
+test "a phrase is played wherever it is named, higher, slower and quieter" {
+    assert wrong("voice v = hz\nphrase a: C4 D4\n  | E4\nsection s 6\n  play v: a").contains("a bar ends after 2 beats")
+    let m = notes_of("scale A minor\nphrase hook step=1/2: A4 C5\nphrase twice: hook hook>1\nsection s 3\n  play v once: hook:2 hook+12 .:1 | hook!0.5 .:3 | twice .:2")?
+    assert m == [(0.0, 69.0, 0.7), (1.0, 72.0, 0.7), (2.0, 81.0, 0.7), (2.5, 84.0, 0.7), (4.0, 69.0, 0.35), (4.5, 72.0, 0.35), (8.0, 69.0, 0.7), (8.5, 72.0, 0.7), (9.0, 71.0, 0.7), (9.5, 74.0, 0.7)]
+    assert wrong("phrase a: a\nvoice v = hz\nsection s 1\n  play v: a").contains("made of itself") && wrong("phrase C4: x") != "" && wrong("voice v = hz\nsection s 1\n  play v: C4>1").contains("scale D dorian")
+}
+
+test "it is another one in each round, and one grows louder meanwhile" {
+    let n = notes_of("section s 4\n  play v: C4 .:2 <D4 [E4 F4] .>")?
+    assert [(x.0, x.1) for x in n] == [(0.0, 60.0), (3.0, 62.0), (4.0, 60.0), (7.0, 64.0), (7.5, 65.0), (8.0, 60.0), (12.0, 60.0), (15.0, 62.0)]
+    let m = notes_of("section s 2\n  play v vel=0.2..1: C4 C4!0.5 (C4!0.9 E4):2")?
+    assert [(x.2 * 10.0).round() for x in m] == [2.0, 5.0, 9.0, 4.0, 6.0, 5.0, 9.0, 8.0]
+    let p = pulse("voice v bright=0.5 late=20ms = hz * bright\nsection s 1\n  play v bright=0..1: C4 C4 C4 C4")?
+    assert [x.params[0] for x in p.sections[0].notes] == [0.0, 0.25, 0.5, 0.75] && (p.sections[0].notes[1].late - 0.02).abs() < 0.0001
+    assert wrong("voice v = hz\nsection s 1\n  play v: <C4 D4:2>").contains("same time") && wrong("voice v = hz\nsection s 1\n  play v: <C4 D4").contains("without its `>`")
+}
+
+test "a level is there before all else in the mix, and a chord can be named by its sign" {
+    let text = "tempo 60\nvoice a = sine(hz) * gate\nmix\n  level a -6db pan=1\n  out = a\nsection s 1\n  chords Am7/G\n  play a: $$0:4"
+    let s = heard(text, 1.0)?
+    let (left, right) = (0.0f32, 0.0f32)
+    for i in 0..s.len() / 2 {
+        left = left.max(s[i * 2].abs())
+        right = right.max(s[i * 2 + 1].abs())
+    }
+    assert left < 0.001 && (right - 0.5012 * 1.41421).abs() < 0.01 && (pitch_of([s[i / 2 * 2 + 1] for i in 0..s.len()]) - 49.0).abs() < 1.5
+    assert wrong("voice a = hz\nmix\n  level b 1\n  out = a\nsection s 1\n  play a: x").contains("no voice `b`")
+}
+
+test "a note knows where it is written, also on a line that goes on" {
+    let q = pulse("voice v = hz\nsection s 2\n\tplay v step=1/2:  C4*2 (D4 E4):3 // one\n    |  F4(3,8) ")?
+    let lines = ["", "voice v = hz", "section s 2", "\tplay v step=1/2:  C4*2 (D4 E4):3 // one", "    |  F4(3,8) "]
+    let (all, w) = (q.patterns("s"), q.notes("s"))
+    let words: Vec<str> = []
+    for n in w {
+        let s = all[n.pattern].written.strokes[n.stroke].clone()
+        let (line, column) = all[n.pattern].place(s.what[n.tone].from)
+        assert line == n.line
+        words.push(lines[line][column..column + 2].clone())
+    }
+    assert words == ["C4", "C4", "D4", "E4", "F4", "F4", "F4"] && all[0].written.long == 8.0
+    assert [c.at for c in all[0].written.cells] == [0.0, 1.0, 4.0, 4.0]
+}
+
+test "a number that is changed is heard in the note that sounds" {
+    let text = "tempo 60\nvoice a = sine(hz) * 0.8\nmix\n  level a -1db\n  out = a\nsection s 1\n  play a: A4:4"
+    let p = Performance.new(pulse(text)?)
+    let before = loudest(p.render(0.5))
+    for (from, to, much) in [("0.8", "0.4", 0.5f32), ("-1db", "-7db", 0.501)] {
+        assert p.renew(pulse(text.replace(from, to))?) && p.notes() == 1
+        let _ = p.render(0.05)
+        assert (loudest(p.render(0.2)) / before - much).abs() < 0.01
+    }
+}
+test "other notes are heard without a break, and one that stands still is quiet by and by" {
+    let text = "tempo 60\nvoice a = sine(hz) * adsr(1ms, 1, 1, 0.1)\nsection s 1\n  play a: A4:4"
+    let (p, o) = (Performance.new(pulse(text)?), pulse("$text\n  play a: . . E4 .")?)
+    let _ = p.render(1.0)
+    assert p.renew(o) && p.notes() == 1 && loudest(p.render(0.5)) > 0.9
+    // Other numbers are no break either, but another instrument is another song.
+    assert p.renew(pulse("$text".replace("sine(hz) *", "sine(hz) * 0.5 *"))?) == false && p.renew(pulse(text.replace("0.1", "0.2"))?) && p.notes() == 1
+    p.is_still = true
+    let (_, beat) = p.place()
+    let _ = p.render(3.0)
+    assert p.place().1 == beat && loudest(p.render(0.5)) < 0.001
+    p.touch(p.pulse.sections[0].notes[0], 0.5)
+    assert loudest(p.render(0.2)) > 0.9
+}
+
+test "a phrase of another file is on the line that plays it, and a section has the scale of the one that it is like" {
+    let shelf = Shelf {}
+    let _ = shelf.take("b.pulse", std.bytes.of_str("voice v = hz\n\n\n\nphrase hook: C4 D4:3\n  | E4:4"))?
+    let p = pulse("use b.pulse\nsection a 2\n  play v: hook", shelf)?
+    assert p.notes("a").all({ n => n.line == 3 })
+    let q = pulse("voice v = hz\nsection a 1\n  scale D dorian\n  play v: D4>1\nsection b 1\n  like a")?
+    assert q.notes("b")[0].note == 64.0 && q.scale("b") is .Some(_)
+}
+test "a section that becomes shorter than it was heard begins again, and one note alone is as its voice has it" {
+    let text = "voice v bright=0.5 = hz * bright\nsection a 1\n  play v: C4\nsection b 4\n  play v: C4"
+    let p = Performance.new(pulse(text)?)
+    assert p.seek("b", 9.0) && p.renew(pulse(text.replace("b 4", "b 1"))?) && p.place() == ("b", 0.0)
+    assert p.pulse.note(0, 60.0, 0.5).params[0] == 0.5
+}

@@ -1,0 +1,7 @@
+// What two change at once: this is how it was before.
+tempo 90
+voice pluck = string(noise * fade(300), hz, 1.5) * adsr(1ms, 1, 1, 0.2) * vel
+voice bass = low(saw(hz), 500) * adsr(5ms, 0.2, 0.6, 0.1) * vel * 0.4
+section one 4
+  play pluck: C4 E4 G4 E4
+  play bass step=2: C2 G2

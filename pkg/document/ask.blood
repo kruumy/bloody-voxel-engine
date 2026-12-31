@@ -1,0 +1,111 @@
+/// What an editor asks: which file to open, and what to do when two have changed the same.
+namespace bve.document
+
+/// A window over everything, and what is in it.
+pub fn window_over(mut g: bve.gui.Gui, w: f32, h: f32) -> bve.gui.Area {
+    let (width, height) = (g.width, g.height)
+    g.veil()
+    let a = bve.gui.Area { w: width, h: height }.middle(w.min(width - 20.0), h.min(height - 20.0))
+    g.panel(a, 12.0)
+    a.within(20.0, 18.0)
+}
+
+/// Asks what to do about a clash, if there is one, and shows what is different. Whoever asked gives the answer to [[Document.settle]].
+pub fn show_clash(mut g: bve.gui.Gui, d: Document) -> Option<Answer> {
+    let .Some(c) = d.clash else { return .None }
+    let (can_merge, out): (bool, Option<Answer>) = (c.merged is .Some(_), .None)
+    let shown = if can_merge { 0 } else { std.num.min(c.lines.len(), 3) }
+    let body = window_over(mut g, 640.0, 214.0 + shown.to_f32() * 44.0)
+    let head = body.cut_top(24.0, 8.0)
+    g.icon(head.cut_left(22.0, 8.0), bve.render.Icon.WARNING, bve.gui.GOLD, 20.0)
+    g.label(head, "The file has changed", face: .Bold, size: 16.0)
+    let buttons = body.cut_bottom(32.0)
+    let _ = g.paragraph(body.cut_top(40.0, 6.0), "Something else has written ${std.path.file_name(d.path) ?? d.path}, and you have changes that are not in it.", bve.gui.FAINT)
+    let named = std.text.join(["$n" for n in c.lines.slice(0, std.num.min(c.lines.len(), 8))], ", ")
+    let _ = g.paragraph(body.cut_top(24.0, 4.0), if can_merge { "Both changed other lines, so they can be put together." } else { "Both changed the same: of yours that is line $named${if c.lines.len() > 8 { " and more" } else { "" }}." }, if can_merge { bve.gui.GREEN } else { bve.gui.GOLD })
+    let (theirs, moved) = (split(c.theirs), moved_lines(d.lines, split(c.theirs)))
+    for i in 0..shown {
+        let n = c.lines[i]
+        let row = body.cut_top(40.0, 4.0)
+        let other = moved.find_index({ x => x.0 == n })
+        for (who, text, color) in [("yours", if n <= d.lines.len() { d.lines[n - 1].trim() } else { "" }, bve.gui.BLUE), ("theirs", if other is .Some(k) { theirs[moved[k].1 - 1].trim() } else { "gone" }, bve.gui.GOLD)] {
+            let one = row.cut_top(20.0)
+            g.label(one.cut_left(46.0, 6.0), who, color: color, size: bve.gui.SMALL)
+            g.label(one, text, size: 12.0)
+        }
+    }
+    if g.button(buttons.cut_left(200.0, 8.0), "Reload, lose my changes", look: if can_merge { .Usual } else { .Harmful }) { out = .Some(.Reload) }
+    if g.button(buttons.cut_left(110.0, 8.0), "Keep mine") { out = .Some(.Keep) }
+    if g.button(buttons, "Merge both", look: .Strong, is_off: !can_merge) { out = .Some(.Merge) }
+    g.below()
+    out
+}
+
+/// All that the mouse and the keys do, in two columns. Answers whether it was seen enough.
+pub fn show_keys(mut g: bve.gui.Gui, all: [(str, str)]) -> bool {
+    let rows = (all.len() + 1) / 2
+    let body = window_over(mut g, 760.0, 24.0 * rows.to_f32() + 90.0)
+    g.label(body.cut_top(24.0, 10.0), "Mouse and keys", face: .Bold, size: 16.0)
+    for i in 0..all.len() {
+        let half = body.share(i / rows, 2, 24.0)
+        let row = bve.gui.Area { y: half.y + (i % rows).to_f32() * 24.0, h: 24.0, ..half }
+        g.label(row.cut_left(128.0, 6.0), all[i].0, color: bve.gui.BLUE)
+        g.label(row, all[i].1, color: bve.gui.FAINT)
+    }
+    let is_over = g.tap(.Escape) || g.tap(.F(1)) || g.clicked[0]
+    if is_over { g.clicked = [false; 3] }
+    g.below()
+    is_over
+}
+
+/// What there is to be opened, and what of it is looked for.
+pub struct Opening { pub wanted: str = "" }
+/// What came of it: nothing yet, that nothing is to be opened, or a path, which may be of a file that is not there yet.
+pub enum Opened { Nothing, Left, Path(str) }
+/// All files with an ending in the folder that the program was started in, and below. `fresh` is what a new one is called without a name.
+pub fn Opening.show(mut o: Opening, mut g: bve.gui.Gui, mut d: bve.app.Desk, title: str, ending: str, fresh: str, can_leave: bool) -> Opened {
+    d.find(ending)
+    let out: Opened = .Nothing
+    let body = window_over(mut g, 620.0, 520.0)
+    let head = body.cut_top(26.0, 10.0)
+    if can_leave && (g.pick(head.cut_right(26.0), bve.render.Icon.CLOSE, "") || g.field.is_empty() && g.tap(.Escape)) { out = .Left }
+    g.label(head, title, face: .Bold, size: 16.0)
+    let _ = g.sought(body.cut_top(28.0, 8.0), "open find", mut o.wanted, "Find, or write the path of a new one")
+    let low = body.cut_bottom(30.0)
+    let _ = body.cut_bottom(8.0)
+    let what = o.wanted.trim().lower()
+    let all = [p.clone() for p in d.found if what.is_empty() || p.lower().contains(what)]
+    let y = body.y - g.scroll("found", body, all.len().to_f32() * 28.0)
+    g.look_through(.Some(body))
+    for i in 0..all.len() {
+        let row = bve.gui.Area { y: y + i.to_f32() * 28.0, h: 28.0, w: body.w - 8.0, ..body }
+        if row.bottom() < body.y || row.y > body.bottom() { continue }
+        if g.is_over(row) { g.fill(row, bve.gui.LIT, 6.0) }
+        let inner = row.within(8.0, 0.0)
+        g.icon(inner.cut_left(18.0, 8.0), bve.render.Icon.FILE, bve.gui.BLUE)
+        let name = std.path.file_name(all[i]) ?? all[i].clone()
+        g.label(inner.cut_left(g.wide(name), 10.0), name)
+        g.label(inner, std.path.parent(all[i]) ?? "", color: bve.gui.DIM, size: bve.gui.SMALL)
+        if g.takes_click(row) { out = .Path(all[i].clone()) }
+    }
+    if all.is_empty() { let _ = g.paragraph(body.within(8.0, 8.0), "There is none here with that in its name. A file can be dropped on this window as well.", bve.gui.DIM) }
+    g.look_through(.None)
+    if bve.app.can_pick() && g.button(low.cut_left(160.0), "From the disk", icon: .Some(bve.render.Icon.FOLDER)) { d.pick(ending) }
+    let path = o.wanted.trim()
+    let is_new = path.ends_with(ending) && !all.contains(path)
+    if g.button(low.cut_right(160.0, 8.0), if is_new { "Make a new one" } else { "Open" }, look: .Strong, is_off: !is_new && all.len() != 1) { out = .Path(if is_new { path.clone() } else { all[0].clone() }) }
+    if !is_new && !fresh.is_empty() && g.button(low.cut_right(120.0), "A new one", icon: .Some(bve.render.Icon.PLUS)) {
+        let (stem, name, n) = (fresh[..fresh.len() - ending.len()].clone(), fresh.clone(), 2u64)
+        while d.found.any({ p => p == name || p.ends_with("/$name") }) {
+            name = "$stem$n$ending"
+            n += 1
+        }
+        out = .Path(name)
+    }
+    g.below()
+    if out is .Path(_) {
+        g.give_up()
+        o.wanted = ""
+    }
+    out
+}

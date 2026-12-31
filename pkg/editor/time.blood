@@ -21,7 +21,7 @@ priv fn Editor.only(e: Editor, name: str) -> Option<u64> {
 }
 /// Sets a word of `loop` or `snap`, which are written if they are not there yet.
 priv fn Editor.set_only(mut e: Editor, name: str, i: u64, to: str, gesture: str) {
-    if e.only(name) is .Some(n) { e.change("the time", n, e.doc.line(n).with(i, to), gesture) } else {
+    if e.only(name) is .Some(n) { e.change("the time", n, e.line(n).with(i, to), gesture) } else {
         let main = e.doc.main
         let first = if name == "loop" { if i == 1 { "loop $to" } else { "loop ${e.stage.shape.length} $to" } } else { "$name $to" }
         let at = e.plan.end_of(Spot {})
@@ -157,7 +157,7 @@ fn Editor.show_time(mut e: Editor) {
     }
     if moved is .Some((n, to)) {
         if to < 0.0 { e.choose(n) } else {
-            e.change("when it is", n, e.doc.line(n).with(1, bve.gui.short(to)), "key $n")
+            e.change("when it is", n, e.line(n).with(1, bve.gui.short(to)), "key $n")
             e.frame = to
         }
     }

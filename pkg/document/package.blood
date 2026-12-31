@@ -1,0 +1,13 @@
+/// `bve.document`: a text that a person edits in a window while an agent writes into the same file.
+Package {
+    name: "bve.document"
+    deps: [
+        Dep { name: "bve.app", allow_ffi: true, caps: [.Stdio, .Env, .Fs, .Process, .Clock, .Scheduler] }
+        Dep { name: "bve.gui", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bve.render", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "math", source: .Blood }
+    ]
+    caps: [.Stdio, .Env, .Fs, .Process, .Clock, .Scheduler]
+    ffi: Ffi {}
+}

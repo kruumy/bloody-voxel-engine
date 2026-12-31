@@ -10,7 +10,7 @@ const COMMANDS: [(str, str); 7] = [
     ("record SCRIPT", "begins a new game in a window, and writes what is done in it as a new script, to play it again"),
     ("check", "reads all files of the game, and lists all that is wrong with them"),
     ("help [WORD]", "lists this, and all that a script can use; or only what is about a WORD: a command such as `play`, a cue such as `expect`, or `scripts`"),
-    ("pack PROGRAM FOLDER [--single]", "puts the PROGRAM for players into a folder to give to them, with its files beside it, or with them inside; one for browsers becomes a page with all of them inside"),
+    ("pack PROGRAM FOLDER [--single] [FILE ...]", "puts the PROGRAM for players into a folder to give to them, with its files beside it, or with them inside; one for browsers becomes a page with all of them inside. FILEs are for a tool to open: they go inside too, and whoever has the page finds them there"),
     ("sculpt MODEL OUT", "writes a model, such as a .vox, as a sculpture with nothing but boxes, one for each block of one color"),
 ]
 const BEGIN: str = "Without arguments the game runs in a window. With them it does this:"
@@ -86,7 +86,13 @@ priv fn do_as_told<G: Game + bve.inspect.Inspect + std.Clone>(move g: G, s: Setu
                 0
             }
             "pack" => {
-                files.pack(s, first, second ?? "out/pack", std.sys.Env.arg(3) == .Some("--single"))?
+                let (is_single, brought): (bool, Vec<str>) = (std.sys.Env.arg(3) == .Some("--single"), [])
+                let i = if is_single { 4u64 } else { 3 }
+                while std.sys.Env.arg(i) is .Some(path) {
+                    brought.push(path)
+                    i += 1
+                }
+                files.pack(s, first, second ?? "out/pack", is_single, brought)?
                 0
             }
             "sculpt" => {

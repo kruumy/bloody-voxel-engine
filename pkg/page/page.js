@@ -44,7 +44,8 @@ for (let i = 0; i < 10; i++) KEYS['Digit' + i] = 0x30 + i
 for (let i = 1; i <= 12; i++) KEYS['F' + i] = 0x40000039 + i
 // Some layouts have a sign where others have a letter, such as the comma of AZERTY. Only Chrome and Edge tell.
 navigator.keyboard?.getLayoutMap?.().then(layout => { for (const [code, sign] of layout) if (code.startsWith('Key') && /^[!-~]$/.test(sign)) KEYS[code] = sign.charCodeAt(0) }).catch(() => {})
-const keyOf = e => (/^[a-z]$/i.test(e.key) ? e.key.toLowerCase().charCodeAt(0) : KEYS[e.code])
+// The keyboards of phones do not say where a key is, but those that are no letters have the same names.
+const keyOf = e => (/^[a-z]$/i.test(e.key) ? e.key.toLowerCase().charCodeAt(0) : KEYS[e.code] ?? KEYS[e.key])
 /** What the browser does with these is worth more than what a game could. Ctrl is a button of games like any other. */
 const isOfBrowser = e => (e.ctrlKey && (e.shiftKey || e.code === 'KeyR')) || ['F5', 'F11', 'F12'].includes(e.code)
 
@@ -52,6 +53,8 @@ const isOfBrowser = e => (e.ctrlKey && (e.shiftKey || e.code === 'KeyR')) || ['F
 const TAP = 8
 /** A finger that stays there for so long, in milliseconds, holds the button. */
 const HOLD = 300
+/** How long the button is held where a finger came down before what it drags follows, in milliseconds: the program looks at the mouse in steps. */
+const SETTLE = 50
 /** How much closer or farther apart two fingers come, in points, for a line of the wheel. */
 const PINCH = 24
 
@@ -65,8 +68,8 @@ const BUTTONS = [0, 1, 2, 3, 8, 16, 9, 10, 11, 4, 5, 12, 13, 14, 15]
 
 /** How often files on the disk are looked at, in milliseconds. */
 const LOOK = 300
-/** What the names of files begin with that the browser keeps. */
-const KEPT = 'file '
+/** What the names of files begin with that the browser keeps, and those of what they were where they came from. */
+const KEPT = 'file ', WAS = 'was '
 
 /**
  * Files of the person, for a program that edits some. Chrome and Edge let a page hold a file on the disk: then it is written there, and
@@ -81,8 +84,8 @@ class Desk {
     const timer = setInterval(() => { for (const f of this.files.values()) if (f.handle && !f.isBusy) this.busy(f, () => this.read(f)) }, LOOK)
     gone.addEventListener('abort', () => clearInterval(timer))
   }
-  kept(name) { try { return localStorage.getItem(KEPT + name) } catch { return null } }
-  keep(name, bytes) { try { localStorage.setItem(KEPT + name, new TextDecoder().decode(bytes)); return true } catch { return false } }
+  kept(name, as = KEPT) { try { return localStorage.getItem(as + name) } catch { return null } }
+  keep(name, bytes, as = KEPT) { try { localStorage.setItem(as + name, new TextDecoder().decode(bytes)); return true } catch { return false } }
 
   look(name) {
     const f = this.files.get(name)
@@ -124,7 +127,7 @@ class Desk {
     this.came(name)
   }
 
-  write(name, bytes) {
+  write(name, bytes, asks) {
     const f = this.files.get(name)
     if (f?.handle) {
       const was = f.bytes
@@ -132,15 +135,21 @@ class Desk {
       this.busy(f, () => this.save(name, f, bytes, was))
       return true
     }
-    const isKept = this.keep(name, bytes)
+    // Where the browser keeps nothing it is here for as long as the page is, which has to be known before that is closed.
+    if (!this.keep(name, bytes) && !asks && !this.hasWarned) {
+      this.hasWarned = true
+      alert(`This browser does not keep ${name}: it is gone once the page is closed, unless you put it on the disk.`)
+    }
     if (f) f.bytes = bytes
+    else this.files.set(name, { bytes })
+    if (!asks) return true
     if (window.showSaveFilePicker) this.place(name, bytes)
     else {
       const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([bytes])), download: name })
       a.click()
       setTimeout(() => URL.revokeObjectURL(a.href), 60000)
     }
-    return isKept || !!f
+    return true
   }
   async save(name, f, bytes, was) {
     try {
@@ -185,15 +194,17 @@ class Desk {
       else if (file) await this.take(file)
     }
   }
-  /** One from elsewhere, which `?open=` in the address names. What the browser keeps by that name already stays as it is. */
+  /** One from elsewhere, which `?open=` in the address names. It never takes the place of another by that name. */
   async fetch(url) {
     const from = await fetch(url, { credentials: 'omit' })
     if (!from.ok) throw new Error(from.statusText || from.status)
     const bytes = new Uint8Array(await from.arrayBuffer()), text = new TextDecoder().decode(bytes)
     const whole = decodeURIComponent(url.pathname.split('/').pop()), dot = whole.lastIndexOf('.')
     let name = whole
-    for (let i = 2; ![null, text].includes(this.kept(name)); i++) name = `${whole.slice(0, dot)}-${i}${whole.slice(dot)}`
-    await this.open(name, { bytes })
+    // One that the person has changed since it came from there goes on as it is, and one of another place is left alone.
+    for (let i = 2; this.kept(name) !== null && this.kept(name) !== text && this.kept(name, WAS) !== text; i++) name = `${whole.slice(0, dot)}-${i}${whole.slice(dot)}`
+    this.keep(name, bytes, WAS)
+    await this.open(name, { bytes: this.look(name) ?? bytes })
   }
 }
 
@@ -282,6 +293,24 @@ class Page {
       document.documentElement.requestFullscreen?.().then(() => navigator.keyboard?.lock?.(['Escape']), e => { this.wantsScreen = !navigator.userActivation?.isActive }).catch(never)
     }
     if (this.speaker?.state === 'suspended') this.speaker.resume().catch(never)
+  }
+  /**
+   * Phones and tablets show their keyboard only for a field of the page that somebody touches: there is one at the top while a text is
+   * written, if it was a finger that began it. What it is told by the keys goes the way of all keys.
+   */
+  showKeys(isOn) {
+    if (!isOn || !this.byFinger) return this.keysField?.remove()
+    const field = this.keysField ??= Object.assign(document.createElement('input'), { placeholder: 'Touch here to write', autocapitalize: 'off', autocomplete: 'off', spellcheck: false })
+    field.style.cssText = 'position: fixed; top: 8px; left: 50%; width: 14em; margin-left: -7em; padding: .5em; border: 0; border-radius: .5em; font: 16px system-ui; text-align: center'
+    // Keyboards that do not tell their keys tell here what they write, and that they erase only if there is something: a blank.
+    const empty = () => field.setSelectionRange((field.value = ' ').length, 1)
+    field.oninput = e => {
+      if (e.inputType === 'deleteContentBackward') for (const kind of [KEY_DOWN, KEY_UP]) this.tell(kind, { 2: KEYS.Backspace })
+      else if (e.data) this.tell(TEXT_CAME, { 1: () => this.lend(e.data) })
+      empty()
+    }
+    field.onfocus = empty
+    document.body.append(field)
   }
   freeMouse() {
     this.wantsMouse = false
@@ -384,8 +413,19 @@ class Page {
     const press = button => { if (!this.held.has(button)) this.press(button, BUTTON_DOWN, BUTTON_UP, { 1: button + 1 }) }
     const apart = () => { const [a, b] = fingers.values(); return Math.hypot(a.x - b.x, a.y - b.y) }
     /** The most fingers that there were since the first came down, and whether any of them went somewhere. */
-    let most = 0, went = false, hold = 0
-    const byFinger = f => e => { if (e.pointerType === 'touch') { f(e); e.preventDefault() } }
+    let most = 0, went = false, hold = 0, settles = 0
+    /** Takes hold where the finger came down, and not where it is once it is clear that it drags. */
+    const drag = f => {
+      press(0)
+      settles = setTimeout(() => settle(f), SETTLE)
+    }
+    /** And then has that come along, at once if the finger has gone already. */
+    const settle = f => {
+      if (settles) point(f.x, f.y, f.x - f.fromX, f.y - f.fromY)
+      clearTimeout(settles)
+      settles = 0
+    }
+    const byFinger = f => e => { this.byFinger = e.pointerType === 'touch'; if (this.byFinger) { f(e); e.preventDefault() } }
     on(canvas, 'pointerdown', byFinger(e => {
       canvas.focus({ preventScroll: true })
       canvas.setPointerCapture(e.pointerId)
@@ -396,7 +436,10 @@ class Page {
       }
       fingers.set(e.pointerId, { x: e.offsetX, y: e.offsetY, fromX: e.offsetX, fromY: e.offsetY })
       most = Math.max(most, fingers.size)
-      if (most > 1) this.letGo(0)
+      if (most > 1) {
+        settle(fingers.values().next().value)
+        this.letGo(0)
+      }
     }))
     on(canvas, 'pointermove', byFinger(e => {
       const f = fingers.get(e.pointerId)
@@ -404,14 +447,17 @@ class Page {
       const was = fingers.size === 2 && apart(), [byX, byY] = [e.offsetX - f.x, e.offsetY - f.y];
       [f.x, f.y] = [e.offsetX, e.offsetY]
       const far = Math.hypot(f.x - f.fromX, f.y - f.fromY) > TAP
-      if (far && !went && most === 1 && !this.wantsMouse && this.drags) press(0)
+      const takesHold = most === 1 && !this.wantsMouse && this.drags
+      if (far && !went && takesHold) drag(f)
       went ||= far
-      if (most === 1) point(f.x, f.y, byX, byY)
+      if (most === 1 && !settles && (went || !takesHold)) point(f.x, f.y, byX, byY)
       else if (went && was) this.tell(WHEEL, { 2: [(apart() - was) / PINCH] })
     }))
     const lift = isTap => byFinger(e => {
+      const f = fingers.get(e.pointerId)
       if (!fingers.delete(e.pointerId) || fingers.size) return
       clearTimeout(hold)
+      settle(f)
       const button = most > 1 ? 2 : 0
       if (isTap && !went) press(button)
       this.letGo(button)
@@ -426,6 +472,7 @@ class Page {
     this.freeMouse()
     if (document.fullscreenElement) document.exitFullscreen()
     this.speaker?.close()
+    this.keysField?.remove()
   }
 
   /** A page inside of another may not be allowed to have any. */
@@ -463,7 +510,7 @@ class Page {
         this.found = bytes ?? new Uint8Array()
         return bytes ? bytes.length : -1
       },
-      bve_page_write: (name, n, bytes, length) => (this.desk.write(this.text(name, n), new Uint8Array(this.memory, bytes >>> 0, length).slice()) ? 1 : 0),
+      bve_page_write: (name, n, bytes, length, asks) => (this.desk.write(this.text(name, n), new Uint8Array(this.memory, bytes >>> 0, length).slice(), !!asks) ? 1 : 0),
       bve_page_list: () => {
         this.found = new TextEncoder().encode(this.desk.names().join('\n'))
         return this.found.length
@@ -550,8 +597,8 @@ class Page {
       SDL_SetCursor: which => { this.canvas.style.cursor = CURSORS[Number(which) - 1] ?? ''; return 1 },
 
       SDL_SetWindowTitle: (_window, title) => { document.title = this.line(title); return 1 },
-      SDL_StartTextInput: () => { this.writes = true; return 1 },
-      SDL_StopTextInput: () => { this.writes = false; return 1 },
+      SDL_StartTextInput: () => { this.writes = true; this.showKeys(true); return 1 },
+      SDL_StopTextInput: () => { this.writes = false; this.showKeys(false); return 1 },
       SDL_SetClipboardText: text => {
         this.clip = this.line(text)
         navigator.clipboard?.writeText(this.clip).catch(() => {})

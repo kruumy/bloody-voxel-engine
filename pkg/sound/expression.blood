@@ -14,7 +14,7 @@ struct Unclear { message: str }
 struct Formula { name: str, takes: Vec<(str, Vec<Token>)>, is: Vec<Token>, is_usual: bool = false }
 
 /// All that an expression can name, but for what the engine has.
-struct Known { formulas: Vec<Formula> = [], inputs: Vec<str> = [], samples: Vec<(str, Wave)> = [], curves: Vec<(str, Curve)> = [], pictures: Vec<(str, Picture)> = [], params: Vec<str> = [], signals: Vec<str> = [], silent: Vec<str> = [] }
+struct Known { formulas: Vec<Formula> = [], inputs: Vec<str> = [], samples: Vec<(str, Wave)> = [], curves: Vec<(str, Curve)> = [], pictures: Vec<(str, Picture)> = [], params: Vec<str> = [], signals: Vec<str> = [], silent: Vec<str> = [], levels: Vec<(str, f32, f32)> = [] }
 
 /// One side, or two.
 @derive(Copy) enum Value { One { r: u64 }, Two { l: u64, r: u64 } }
@@ -304,7 +304,18 @@ priv fn Builder.named(mut b: Builder, name: str, k: Known) -> Value fails { Uncl
     }
     if b.place is .Mix {
         if k.silent.contains(name) { return b.number(0.0) }
-        for i in 0..k.signals.len() { if k.signals[i] == name { return .Two { l: b.told(.Signal { n: i, side: 0 }), r: b.told(.Signal { n: i, side: 1 }) } } }
+        for i in 0..k.signals.len() {
+            if k.signals[i] != name { continue }
+            let v = Value.Two { l: b.told(.Signal { n: i, side: 0 }), r: b.told(.Signal { n: i, side: 1 }) }
+            for (voice, gain, pan) in k.levels {
+                if voice != name { continue }
+                // As `pan` does it, which leaves what is in the middle as loud as it is.
+                let turn = (pan + 1.0) * std.f32.PI / 4.0
+                let sides = if pan == 0.0 { (gain, gain) } else { (gain * turn.cos() * 1.41421, gain * turn.sin() * 1.41421) }
+                v = b.emit(.Mul, [v, .Two { l: b.constant(sides.0), r: b.constant(sides.1) }])?
+            }
+            return v
+        }
     }
     for i in 0..k.inputs.len() { if k.inputs[i] == name { return .One { r: b.told(.Input { n: i }) } } }
     let what: Option<Told> = match name {

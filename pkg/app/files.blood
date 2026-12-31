@@ -84,6 +84,15 @@ fn Files.read(f: Files, path: str) -> Vec<u8> needs { std.sys.Fs } fails { Troub
     try { std.sys.Fs.read("${f.folder}/$path")? } catch { _ => fail Trouble { message: "$path should be beside the program, in ${f.folder}, but it cannot be read there" } }
 }
 
+/// What the names of files inside a program begin with that are not for the game, but for whoever uses it to open.
+const BROUGHT: str = "@"
+/// Those files, by their names.
+fn Files.brought(f: Files) -> Map<str, Vec<u8>> {
+    let out: Map<str, Vec<u8>> = Map.new()
+    for (path, bytes) in f.inside.entries() { if path.starts_with(BROUGHT) { out.insert(path[BROUGHT.len()..].clone(), bytes.clone()) } }
+    out
+}
+
 /// Holds all files of a game as they are now.
 fn Files.hold(mut f: Files, s: Setup) needs { std.sys.Fs } fails { Trouble } { for path in f.paths(s) { f.held.insert(path.clone(), f.read(path)?) } }
 /// The same files as they are by now, whatever is held.

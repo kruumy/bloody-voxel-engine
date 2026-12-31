@@ -1,39 +1,41 @@
-/// The text that is edited: what is in the file, what it was before, and what happens if somebody else writes to it.
-namespace bve.editor
+/// A text that is edited: what is in the file, what it was before, and what happens if somebody else writes to it.
+namespace bve.document
 
 /// How it was before something was done.
 priv struct Was { text: str, what: str, chosen: Vec<u64> }
 
 /// A file that changed while there were edits that are not saved.
-struct Clash {
-    theirs: str
+pub struct Clash {
+    pub theirs: str
     /// Both together, if nothing overlaps.
-    merged: Option<str> = .None
+    pub merged: Option<str> = .None
     /// The lines of ours that both changed.
-    lines: Vec<u64> = []
+    pub lines: Vec<u64> = []
 }
 
-struct Document {
-    path: str = ""
+pub struct Document {
+    pub path: str = ""
     /// Each with its own end, so that nothing changes that nobody touched.
-    lines: Vec<str> = []
+    pub lines: Vec<str> = []
     /// What is in the file, as far as is known.
-    saved: str = ""
+    pub saved: str = ""
     /// Counts all changes, to know when there is something new to be seen.
-    version: u64 = 1
+    pub version: u64 = 1
     /// The lines that are chosen, counted from 1 and in order. The last that was clicked is the first in [[Document.main]].
-    chosen: Vec<u64> = []
-    main: u64 = 0
-    clash: Option<Clash> = .None
+    pub chosen: Vec<u64> = []
+    pub main: u64 = 0
+    pub clash: Option<Clash> = .None
     priv past: Vec<Was> = []
     priv future: Vec<Was> = []
+    /// Whether changes of the same line come together by its words, if both can be there.
+    pub by_words: bool = false
     /// What goes on, such as a drag, all of which is undone at once.
     priv gesture: str = ""
 }
 priv const MOST_STEPS: u64 = 300
 
 /// The lines of a text, each with its end.
-fn split(text: str) -> Vec<str> {
+pub fn split(text: str) -> Vec<str> {
     let (out, from): (Vec<str>, u64) = ([], 0)
     while from < text.len() {
         let to = (text.find_from("\n", from) ?? text.len() - 1) + 1
@@ -42,38 +44,38 @@ fn split(text: str) -> Vec<str> {
     }
     out
 }
-fn Document.open(path: str, text: str) -> Document { Document { path: path.clone(), lines: split(text), saved: text.clone() } }
-fn Document.text(d: Document) -> str { std.text.join(d.lines, "") }
-fn Document.is_dirty(d: Document) -> bool { d.text() != d.saved }
-fn Document.line(d: Document, n: u64) -> Line { Line.of(if n >= 1 && n <= d.lines.len() { d.lines[n - 1] } else { "" }) }
+/// One of no file.
+pub fn Document.new() -> Document { Document {} }
+pub fn Document.open(path: str, text: str) -> Document { Document { path: path.clone(), lines: split(text), saved: text.clone() } }
+pub fn Document.text(d: Document) -> str { std.text.join(d.lines, "") }
+pub fn Document.is_dirty(d: Document) -> bool { d.text() != d.saved }
 /// What a line ends with: nothing, if it is the last and the text does.
-fn Document.end_of_line(d: Document, n: u64) -> str { if d.lines[n - 1].ends_with("
-") { "
-" } else if d.lines[n - 1].ends_with("
-") { "
-" } else { "" } }
-/// What a line ends with here.
-priv fn Document.ending(d: Document) -> str { if !d.lines.is_empty() && d.lines[0].ends_with("\r\n") { "\r\n" } else { "\n" } }
+pub fn Document.end_of_line(d: Document, n: u64) -> str {
+    let l = d.lines[n - 1].clone()
+    if l.ends_with("\r\n") { "\r\n" } else if l.ends_with("\n") { "\n" } else { "" }
+}
+/// What a line of these ends with.
+pub fn ending_of(lines: [str]) -> str { if !lines.is_empty() && lines[0].ends_with("\r\n") { "\r\n" } else { "\n" } }
 
-fn Document.is_chosen(d: Document, n: u64) -> bool { d.chosen.contains(n) }
-fn Document.choose(mut d: Document, n: u64) {
+pub fn Document.is_chosen(d: Document, n: u64) -> bool { d.chosen.contains(n) }
+pub fn Document.choose(mut d: Document, n: u64) {
     d.chosen = if n == 0 { [] } else { [n] }
     d.main = n
 }
 /// Takes a line to those that are chosen, or away from them.
-fn Document.toggle(mut d: Document, n: u64) {
+pub fn Document.toggle(mut d: Document, n: u64) {
     if d.is_chosen(n) { d.chosen.retain({ x => x != n }) } else { d.chosen.push(n) }
     d.chosen.sort()
     d.main = if d.is_chosen(n) { n } else if d.chosen.is_empty() { 0 } else { d.chosen[0] }
 }
 /// All from the last that was clicked to this one.
-fn Document.choose_to(mut d: Document, n: u64) {
+pub fn Document.choose_to(mut d: Document, n: u64) {
     let from = if d.main == 0 { n } else { d.main }
     d.chosen = [i for i in std.num.min(from, n)..std.num.max(from, n) + 1]
 }
 
 /// To be called before something is changed. What has the same `gesture` as the change before is one with it.
-fn Document.begin(mut d: Document, what: str, gesture: str = "") {
+pub fn Document.begin(mut d: Document, what: str, gesture: str = "") {
     if gesture.is_empty() || gesture != d.gesture {
         d.past.push(Was { text: d.text(), what: what.clone(), chosen: d.chosen.clone() })
         if d.past.len() > MOST_STEPS { d.past.drop_front(1) }
@@ -82,13 +84,16 @@ fn Document.begin(mut d: Document, what: str, gesture: str = "") {
     d.gesture = gesture.clone()
     d.version += 1
 }
-fn Document.is_gesture(d: Document, gesture: str) -> bool { d.gesture == gesture }
-/// Ends a gesture, so that the next change is one of its own.
-fn Document.rest(mut d: Document) { d.gesture = "" }
-fn Document.can_undo(d: Document) -> str { if d.past.is_empty() { "" } else { d.past[d.past.len() - 1].what.clone() } }
-fn Document.can_redo(d: Document) -> str { if d.future.is_empty() { "" } else { d.future[d.future.len() - 1].what.clone() } }
+pub fn Document.is_gesture(d: Document, gesture: str) -> bool { d.gesture == gesture }
+/// Ends a gesture, so that the next change is one of its own. If all came back to where it was, there is nothing to undo.
+pub fn Document.rest(mut d: Document) {
+    if !d.gesture.is_empty() && !d.past.is_empty() && d.past[d.past.len() - 1].text == d.text() { let _ = try d.past.pop() }
+    d.gesture = ""
+}
+pub fn Document.can_undo(d: Document) -> str { if d.past.is_empty() { "" } else { d.past[d.past.len() - 1].what.clone() } }
+pub fn Document.can_redo(d: Document) -> str { if d.future.is_empty() { "" } else { d.future[d.future.len() - 1].what.clone() } }
 /// Goes back, or forth again, and says what was undone.
-fn Document.undo(mut d: Document, is_back: bool = true) -> str {
+pub fn Document.undo(mut d: Document, is_back: bool = true) -> str {
     let taken = if is_back { (try d.past.pop()).ok() } else { (try d.future.pop()).ok() }
     let .Some(was) = move taken else { return "" }
     let now = Was { text: d.text(), what: was.what.clone(), chosen: d.chosen.clone() }
@@ -102,10 +107,29 @@ fn Document.undo(mut d: Document, is_back: bool = true) -> str {
     was.what.clone()
 }
 
-fn Document.set(mut d: Document, n: u64, l: Line) { if n >= 1 && n <= d.lines.len() { d.lines[n - 1] = l.text.clone() } }
+pub fn Document.set(mut d: Document, n: u64, text: str) { if n >= 1 && n <= d.lines.len() { d.lines[n - 1] = text.clone() } }
+/// Has other lines from now on, all of which is one with whatever has the same `gesture`. Answers whether they are others at all.
+pub fn Document.put(mut d: Document, what: str, gesture: str, lines: [str]) -> bool {
+    if d.lines == lines { return false }
+    d.begin(what, gesture)
+    d.lines = lines.to_vec()
+    d.weigh()
+    true
+}
+/// Has the lines again that were there before the last [[Document.put]], as if that had never been. If that one `went_on` with a gesture,
+/// all of the gesture before it stays.
+pub fn Document.take_back(mut d: Document, was: [str], went_on: bool) {
+    d.lines = was.to_vec()
+    d.version += 1
+    if !went_on {
+        let _ = try d.past.pop()
+        d.gesture = ""
+    }
+    d.weigh()
+}
 /// Puts lines after another, or before all if that is 0, and chooses them.
-fn Document.insert(mut d: Document, after: u64, texts: [str]) {
-    let end = d.ending()
+pub fn Document.insert(mut d: Document, after: u64, texts: [str]) {
+    let end = ending_of(d.lines)
     if after > 0 && after <= d.lines.len() && !d.lines[after - 1].ends_with("\n") { d.lines[after - 1].push(end) }
     let rest = d.lines.slice(after, d.lines.len())
     d.lines.truncate(after)
@@ -117,7 +141,7 @@ fn Document.insert(mut d: Document, after: u64, texts: [str]) {
     for x in rest { d.lines.push(x.clone()) }
     d.main = if d.chosen.is_empty() { 0 } else { d.chosen[0] }
 }
-fn Document.remove(mut d: Document, lines: [u64]) {
+pub fn Document.remove(mut d: Document, lines: [u64]) {
     let gone = lines.to_vec()
     let left: Vec<str> = []
     for i in 0..d.lines.len() { if !gone.contains(i + 1) { left.push(d.lines[i].clone()) } }
@@ -125,7 +149,7 @@ fn Document.remove(mut d: Document, lines: [u64]) {
     d.choose(0)
 }
 /// Moves lines to after another one, which is none of them, and keeps them chosen.
-fn Document.carry(mut d: Document, lines: [u64], after: u64) {
+pub fn Document.carry(mut d: Document, lines: [u64], after: u64) {
     let (taken, before): (Vec<str>, u64) = ([], 0)
     for n in lines {
         taken.push(d.lines[n - 1].clone())
@@ -136,7 +160,7 @@ fn Document.carry(mut d: Document, lines: [u64], after: u64) {
 }
 
 /// Takes in what the file is now. Answers whether the text is another one because of that.
-fn Document.take(mut d: Document, now: str) -> bool {
+pub fn Document.take(mut d: Document, now: str) -> bool {
     if now == d.saved {
         // Whoever changed it has taken that back.
         d.clash = .None
@@ -177,7 +201,7 @@ priv fn Document.weigh(mut d: Document) {
         return
     }
     let out = Clash { theirs: c.theirs.clone() }
-    match merge(split(d.saved), d.lines, split(c.theirs)) {
+    match merge(split(d.saved), d.lines, split(c.theirs), d.by_words) {
         .Lines(all) => out.merged = .Some(std.text.join(all, "")),
         .Clash(lines) => out.lines = lines.clone(),
     }
@@ -185,8 +209,8 @@ priv fn Document.weigh(mut d: Document) {
 }
 
 /// Does one of the three things there are to do, if it can still be done.
-@derive(Copy, Eq) enum Answer { Reload, Keep, Merge }
-fn Document.settle(mut d: Document, a: Answer) {
+@derive(Copy, Eq) pub enum Answer { Reload, Keep, Merge }
+pub fn Document.settle(mut d: Document, a: Answer) {
     // The text can have become another one since the question.
     d.weigh()
     if a is .Merge && d.clash is .Some(c) && c.merged is .None { return }
@@ -197,38 +221,4 @@ fn Document.settle(mut d: Document, a: Answer) {
         .Keep => (),
     }
     d.saved = c.theirs.clone()
-}
-
-test "a line is edited, and undone with all of its gesture" {
-    let d = Document.open("a", "one\r\ntwo\r\nthree")
-    for x in ["2", "22"] {
-        d.begin("a number", "drag")
-        d.set(2, Line.of("$x\r\n"))
-    }
-    assert d.text() == "one\r\n22\r\nthree" && d.is_dirty()
-    d.insert(3, ["four"])
-    assert d.text() == "one\r\n22\r\nthree\r\nfour\r\n" && d.chosen == [4]
-    assert d.undo() == "a number" && d.text() == d.saved && d.undo() == ""
-    assert d.undo(false) == "a number" && d.lines.len() == 4
-    d.carry([1, 2], 3)
-    assert d.text() == "three\r\none\r\n22\r\nfour\r\n" && d.chosen == [2, 3]
-}
-
-test "what others write is there at once, unless there is something to lose" {
-    let d = Document.open("a", "1\n2\n3\n4\n5\n")
-    d.choose(4)
-    assert d.take("0\n1\n2\n3\n4\n5\n") && !d.is_dirty() && d.main == 5
-    assert d.undo() == "a change from outside" && d.is_dirty() && d.main == 4 && d.text() == "1\n2\n3\n4\n5\n"
-    let _ = d.undo(false)
-    // Both change something else.
-    d.begin("x")
-    d.set(6, Line.of("five\n"))
-    assert !d.take("zero\n1\n2\n3\n4\n5\n") && d.clash is .Some(c) && c.merged == .Some("zero\n1\n2\n3\n4\nfive\n")
-    // And now the same.
-    assert !d.take("0\n1\n2\n3\n4\n6\n") && d.clash is .Some(c) && c.merged is .None && c.lines == [6]
-    d.settle(.Keep)
-    assert d.clash is .None && d.is_dirty() && d.lines[5] == "five\n"
-    let _ = d.take("0\n1\n2\n3\n4\n7\n")
-    d.settle(.Reload)
-    assert !d.is_dirty() && d.lines[5] == "7\n" && d.undo() == "what was not saved" && d.lines[5] == "five\n"
 }

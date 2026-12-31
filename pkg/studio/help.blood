@@ -1,9 +1,11 @@
 /// `pulse help`: all that the program can do, and all that a `.pulse` can say, so that an agent needs to read nothing else.
 namespace bve.studio
 
-const USES: [(str, str); 8] = [
+const USES: [(str, str); 10] = [
     ("FILE", "plays it in a window, and has it change at once when another program writes into it"),
     ("check FILE ... [WORD ...]", "finds what is wrong, with its line, and tells how loud each voice and each effect is and whether it is low or high. The exit status is 1 if something is wrong"),
+    ("read FILE [SECTION ...]", "tells which notes each voice plays in each bar, whatever way they are written: phrases, chords and rhythms are worked out. `2.5:C4 E4` begins at the middle of the second beat, and `*` is after a note that is not in the chord"),
+    ("judge FILE ... [WORD ...]", "says what a musician would: which key it is in, how each section differs from the one before, how high each voice goes and how much of it is to be heard among the others, and, line by line, what is most likely not meant: notes that rub, that are not in the scale, that are muddy, or that no person would play so evenly. With several files a table compares them"),
     ("render FILE OUT.wav [WORD ...]", "makes a recording. These words say of what:
 seconds=20: how much, or else all sections once
 from=verse: from this section on
@@ -31,6 +33,8 @@ side=left: only one side of it"),
 ]
 const STEPS: str = "To make a song:
   ./pulse check SONG.pulse                         # is it right, and is anything too loud, or not to be heard?
+  ./pulse judge SONG.pulse                         # what would a musician say about it? Or compare it: judge SONG.pulse ANOTHER.pulse
+  ./pulse read SONG.pulse verse                    # which notes are those, bar by bar?
   ./pulse picture SONG.pulse OUT.png seconds=20    # does it look as it should sound?
   ./pulse render SONG.pulse OUT.wav danger=0..1    # for somebody to listen to
   ./pulse SONG.pulse                               # or for them to listen while you write

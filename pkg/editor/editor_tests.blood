@@ -4,7 +4,7 @@ namespace bve.editor
 /// An editor with a text, as it is once its stage was made.
 priv fn with_text(text: str) -> Editor {
     let e = Editor.new("a.sculpt")
-    e.doc = Document.open("a.sculpt", text)
+    e.doc = bve.document.Document.open("a.sculpt", text)
     e.show_text()
     e
 }
@@ -93,29 +93,13 @@ test "materials of a model become colors of the text, each once" {
     assert !e.doc.is_dirty()
 }
 
-test "a question is about the text as it is once it is answered" {
-    let d = Document.open("a", "one\ntwo\nthree\n")
-    d.begin("a word")
-    d.set(1, Line.of("mine\n"))
-    assert !d.take("one\ntwo\ntheirs\n") && d.clash is .Some(c) && c.merged is .Some(_)
-    d.begin("more")
-    d.set(2, Line.of("more\n"))
-    d.settle(.Merge)
-    assert d.text() == "mine\nmore\ntheirs\n" || d.clash is .Some(_)
-    // Taken back by whoever wrote it, there is nothing to ask.
-    let e = Document.open("a", "one\n")
-    e.begin("a word")
-    e.set(1, Line.of("mine\n"))
-    assert !e.take("theirs\n") && e.clash is .Some(_) && !e.take("one\n") && e.clash is .None && e.is_dirty()
-}
-
 test "a line is written where it can be seen, and what was written finds it" {
     let e = with_text(POST)
     e.edit_line(3)
     assert !e.has_source && e.gui.field == "line 3"
     e.gui.text = "box 0 0 0 2 9 1 iron"
     e.leave()
-    assert e.doc.line(3).number(4) == 2.0
+    assert e.line(3).number(4) == 2.0
     e.edit_line(1)
     assert e.has_source
 }

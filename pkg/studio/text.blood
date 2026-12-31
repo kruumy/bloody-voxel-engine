@@ -1,0 +1,96 @@
+/// The file itself beside the notes, and all that can be said in it.
+namespace bve.studio
+
+priv const LINE: f32 = 18.0
+
+/// Chooses a line, and has the text be seen there.
+fn Window.show_line(mut w: Window, line: u64) {
+    w.has_text = true
+    w.picked = []
+    w.doc.choose(std.num.min(line, w.doc.lines.len()))
+    w.gui.reveal("text", (std.num.max(line, 1) - 1).to_f32() * LINE, LINE, w.gui.height - TOP)
+}
+/// Has a line say something else.
+fn Window.change_line(mut w: Window, mut g: bve.app.Engine, n: u64, text: str) {
+    if n == 0 || n > w.doc.lines.len() { return }
+    w.doc.choose(n)
+    let _ = w.put(mut g, "line $n", lines_with(w.doc.lines, n, "$text${w.doc.end_of_line(n)}"))
+}
+
+/// The text. The lines glow whose notes are heard, and those that are new.
+fn Window.show_text(mut w: Window, mut g: bve.app.Engine) {
+    let a = bve.gui.Area { y: TOP, w: w.text, h: w.gui.height - TOP }
+    w.gui.fill(a, bve.gui.NIGHT)
+    let heard: Set<u64> = Set.new()
+    if !w.is_paused { for n in w.base.notes { if n.at <= w.now.beat && w.now.beat < n.at + n.held { let _ = heard.insert(n.line) } } }
+    let (y, main) = (a.y + 6.0 - w.gui.scroll("text", a, w.doc.lines.len().to_f32() * LINE + 12.0), w.line())
+    w.gui.look_through(.Some(a))
+    for i in 0..w.doc.lines.len() {
+        let (n, row) = (i + 1, bve.gui.Area { x: a.x, y: y + i.to_f32() * LINE, w: a.w - 8.0, h: LINE })
+        if row.bottom() < a.y || row.y > a.bottom() { continue }
+        let is_bad = if w.fault is .Some(f) { f.line == n } else { false }
+        if is_bad { w.gui.fill(row, bve.gui.RED.scale(0.35)) } else if n == main { w.gui.fill(row, bve.gui.CHOSEN) } else if w.gui.is_over(row) { w.gui.fill(row, bve.gui.PANEL) }
+        if w.fresh.contains(n) && w.glow > 0.0 { w.gui.fill(row, math.Vec4 { w: 0.3 * w.glow, ..bve.gui.GOLD }) }
+        let (rest, is_heard) = (row, heard.contains(n))
+        let margin = rest.cut_left(40.0, 8.0)
+        if is_heard { w.gui.fill(bve.gui.Area { w: 3.0, ..margin }, bve.gui.GREEN) }
+        w.gui.label(margin, "$n", color: if is_heard { bve.gui.GREEN } else { bve.gui.DIM }, size: bve.gui.SMALL, side: .Right)
+        let (id, text) = ("line $n", w.doc.lines[i].trim_end())
+        if w.gui.field == id {
+            if w.gui.written(rest, id, text, size: 12.0) is .Some(new) { w.change_line(mut g, n, new) }
+            continue
+        }
+        let first = words_of(text).get_cloned(0) ?? ""
+        let color = if text.trim().starts_with("//") { bve.gui.DIM } else if bve.sound.WORDS.any({ x => x.is(first) }) { bve.gui.BLUE } else { bve.gui.INK }
+        let _ = rest.cut_left((text.len() - text.trim_start().len()).to_f32() * 7.0)
+        w.gui.label(rest, text.trim_start(), color: color, size: 12.0)
+        let is_twice = w.gui.is_twice
+        if w.gui.takes_click(row) {
+            w.picked = []
+            w.doc.choose(n)
+            if is_twice { w.gui.write_in(id, text) }
+        }
+    }
+    w.gui.look_through(.None)
+    let by = w.gui.splitter("text wide", bve.gui.Area { x: w.text - 3.0, y: TOP, w: 6.0, h: w.gui.height - TOP })
+    // A phone has no room for both the text and the notes.
+    let room = w.gui.width - w.side() - 320.0
+    w.text = if room < 200.0 { w.gui.width } else { (w.text + by).clamp(200.0, room) }
+}
+
+/// All that can be said, as in `pulse help`, instead of the notes.
+fn Window.show_manual(mut w: Window) {
+    let a = w.middle()
+    w.gui.fill(a, bve.gui.PANEL)
+    let body = a.within(14.0, 10.0)
+    w.gui.sought(body.cut_top(28.0, 8.0), "manual", mut w.asked, "All that can be said: find a word")
+    let what = w.asked.trim().lower()
+    let all = [x.clone() for x in entries() if x.0.lower().contains(what) || x.1.lower().contains(what)]
+    let y = body.y - w.gui.scroll("manual $what", body, w.manual_high)
+    let from = y
+    w.gui.look_through(.Some(body))
+    for (form, about) in all {
+        let line = bve.gui.Area { y, h: 18.0, w: body.w - 10.0, ..body }
+        // What is far out of sight is as high as it was, about.
+        if y > body.bottom() + 40.0 {
+            y += 30.0 + (about.len().to_f32() * 6.4 / line.w).ceil() * 16.0
+            continue
+        }
+        w.gui.label(line, form, face: .Bold, size: 12.5)
+        y += 19.0
+        y += w.gui.paragraph(bve.gui.Area { y, ..line }, about, bve.gui.FAINT, 11.5) + 10.0
+    }
+    w.manual_high = y - from + 12.0
+    w.gui.look_through(.None)
+    if w.gui.field.is_empty() && w.gui.tap(.Escape) { w.has_manual = false }
+}
+/// Every word, and what it does.
+priv fn entries() -> Vec<(str, str)> {
+    let out = [(x.form.clone(), x.what.clone()) for x in words()]
+    for (name, what) in bve.sound.NOTES { out.push((name.clone(), "in the notes of a `play`: $what")) }
+    for (name, what) in bve.sound.NAMES { out.push((name.clone(), what.clone())) }
+    for line in bve.sound.USUAL.lines() { let at = line.find(" = ") ?? continue
+        out.push((line[4..at].clone(), "is made of others: ${line[at + 3..]}"))
+    }
+    out
+}
