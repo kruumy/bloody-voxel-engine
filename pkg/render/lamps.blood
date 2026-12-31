@@ -27,10 +27,11 @@ namespace bve.render
     pub beam: f32 = 0.0
 }
 pub const Light.WIDEST: f32 = 2.4
-/// A light with a cone that shines on a place, as far as that, and is so wide there from its middle to its edge.
+/// A light with a cone that shines on a place, and is so wide there from its middle to its edge. It gets as far again behind that, as a light
+/// is gone at the end of its reach.
 pub fn Light.shining_on(at: math.Vec3, to: math.Vec3, wide: f32) -> Light {
     let far = at.distance(to).max(0.001)
-    Light { at, way: to.sub(at).scale(1.0 / far), reach: far, cone: (wide / far).atan() * 2.0 }
+    Light { at, way: to.sub(at).scale(1.0 / far), reach: far * 2.0, cone: (wide / far).atan() * 2.0 }
 }
 
 /// Puts a light somewhere. Of those that can be seen, the nearest [[LIGHTS]] shine.
@@ -51,12 +52,14 @@ pub fn Scene.motes(mut s: Scene, l: Light, far: f32, tint: math.Vec4 = math.Vec4
     }
 }
 
+/// How a fire comes and goes, from -1 to 1: `own` has each do so by itself. Give it a faster clock for a livelier one.
+pub fn flicker(clock: f32, own: f32 = 0.0) -> f32 { (clock * 11.0 + own).sin() * (clock * 7.3 + own * 0.3).sin() }
+
 /// The light of a model that stands there, whose voxels are as large as the place says.
 pub fn Scene.shine(mut s: Scene, l: bve.voxel.Lamp, on: math.Transform) {
     let at = on.transform_point3(l.at)
     // No two of them flicker as one.
-    let own = (at.x + at.z) * 1.7
-    let much = l.power * (1.0 + l.flicker * (s.time * 11.0 + own).sin() * (s.time * 7.3 + own * 0.3).sin())
+    let much = l.power * (1.0 + l.flicker * flicker(s.time, (at.x + at.z) * 1.7))
     s.light(Light { at, color: linear(l.color).scale(much), reach: l.reach * on.x_axis.length(), shadows: l.shadows })
 }
 
@@ -372,11 +375,24 @@ test "a cone has one picture and lights only what is in it, and what throws no s
 test "a light shines on a place as wide as it should, and its motes stay in it" {
     for to in [math.Vec3.new(3.0, -8.0, 1.0), math.Vec3.new(9.0, 0.2, 0.0)] {
         let l = Light.shining_on(math.Vec3.ZERO, to, 4.0)
-        assert l.way.dot(to.normalize_or_zero()) > 0.9999 && (l.reach - to.length()).abs() < 0.001 && ((l.cone * 0.5).tan() * l.reach - 4.0).abs() < 0.001
+        assert l.way.dot(to.normalize_or_zero()) > 0.9999 && l.reach > to.length() * 1.5 && ((l.cone * 0.5).tan() * to.length() - 4.0).abs() < 0.001
         let s = Scene { time: 3.0 }
-        s.motes(l, l.reach)
-        assert s.things.len() == 40 && s.things.all { t => !t.paint.casts && t.middle.length() <= l.reach * 1.2 && t.middle.normalize_or_zero().dot(l.way) > (l.cone * 0.5).cos() - 0.001 }
+        s.motes(l, to.length())
+        assert s.things.len() == 40 && s.things.all { t => !t.paint.casts && t.middle.length() <= to.length() * 1.2 && t.middle.normalize_or_zero().dot(l.way) > (l.cone * 0.5).cos() - 0.001 }
     }
+}
+
+test "a flicker stays within its bounds, and that of each fire is its own" {
+    let (least, most, apart): (f32, f32, f32) = (0.0, 0.0, 0.0)
+    for n in 0..2000u32 {
+        let clock = n.to_f32() * 0.01
+        let much = flicker(clock)
+        assert much.abs() <= 1.0
+        least = least.min(much)
+        most = most.max(much)
+        apart = apart.max((much - flicker(clock, 1.7)).abs())
+    }
+    assert least < -0.9 && most > 0.9 && apart > 1.0
 }
 
 test "the nearest lamps have shadows, and those of the next are weaker the nearer it is to having none" {
