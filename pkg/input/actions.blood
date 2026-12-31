@@ -236,6 +236,8 @@ pub fn Actions.step(mut a: Actions, d: Devices) {
     }
     for b in a.bindings { a.now[b.action] += read(d, b.control, a.dead) * b.scale }
 }
+/// What is held now does nothing until all is let go, so that the click which leaves a menu is not the first one of the game.
+pub fn Actions.let_go(mut a: Actions) { a.is_deaf = true }
 /// Goes on to the next step, with values from elsewhere.
 pub fn Actions.step_to(mut a: Actions, values: [f32]) {
     a.before = a.now.clone()

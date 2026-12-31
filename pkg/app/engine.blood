@@ -19,6 +19,8 @@ pub struct Engine {
     pub actions: bve.input.Actions
     /// How much wider the picture is than high, for a camera that has to show as much on a phone held upright.
     pub aspect: f32 = 1.78
+    /// How many pixels high it is, for whoever has to know what the mouse is on of what is written over it.
+    pub high: f32 = 720.0
     /// How many seconds each of the last pictures took, or 0 without a window.
     pub pace: f32 = 0.0
     /// For programs that are no games.
@@ -37,6 +39,7 @@ pub fn Engine.new(s: Setup) -> Engine fails { Trouble } {
 fn Engine.play(mut e: Engine, mut t: bve.input.Track, step: u64, line: u64) {
     e.actions.step_to(t.play(step, line))
     if t.aspect is .Some(x) { e.aspect = x }
+    if t.high is .Some(x) { e.high = x }
     if t.is_pad is .Some(x) { e.actions.is_pad = x }
 }
 

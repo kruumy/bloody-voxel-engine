@@ -131,6 +131,13 @@ pub fn Ui.picture(mut u: Ui, e: Easel, columns: u64, rows: u64, rim: f32, ink: m
     u.push(e.x, e.y, e.wide, e.tall, ink, [first, 0, PICTURE, rim.to_bits()])
 }
 
+/// Draws a model as a little picture, with so many dots across and up for each of its own, so that it can go into another picture whose dots
+/// are of another size.
+pub fn Ui.front(mut u: Ui, e: Easel, f: bve.voxel.Front, rim: f32, ink: math.Vec4, across: f32 = 1.0, up: f32 = 1.0) {
+    let (columns, rows) = ((f.wide.to_f32() * across).round().to_u64(), (f.tall.to_f32() * up).round().to_u64())
+    u.picture(e, columns, rows, rim, ink) { i, j => if f.at((i.to_f32() / across).to_u64(), (j.to_f32() / up).to_u64()) is .Some(c) { hex(c).extend(1.0) } else { math.Vec4.ZERO } }
+}
+
 /// What is left when a picture is all covered.
 priv const NIGHT: math.Vec4 = math.Vec4 { x: 0.02, y: 0.01, z: 0.03, w: 1.0 }
 /// The picture closes in a circle around its middle, from 0, which is not at all, to 1.
@@ -283,6 +290,19 @@ test "a picture is one mark, and is still itself after it was put over others" {
     assert under.count() == 3 && under.dots.len() == (5 + 6 + 5 + 1) * 4
     // Where the last one begins, and that a rectangle keeps what it has there.
     assert under.bytes[2 * MARK_SIZE + 48] == 11 && under.bytes[MARK_SIZE + 48] == 0
+}
+
+test "a model as a picture has as many dots as are asked for, and is clear where it has nothing" {
+    let f = bve.voxel.Front { wide: 2, tall: 1, dots: [.Some(0xFF0000), .None] }
+    let u = Ui.new()
+    u.front(Easel.square(0.0, 0.0, 1.0), f, 0.0, WHITE)
+    assert u.count() == 1 && u.dots.len() == (5 + 2) * 4 && u.dots[20..28].to_vec() == [255, 0, 0, 255, 0, 0, 0, 0]
+    u.clear()
+    u.front(Easel.square(0.0, 0.0, 1.0), f, 0.0, WHITE, 1.5, 2.0)
+    assert u.dots.len() == (5 + 3 * 2) * 4
+    u.clear()
+    u.front(Easel.square(0.0, 0.0, 1.0), bve.voxel.Front {}, 0.0, WHITE)
+    assert u.count() == 0
 }
 
 test "an iris leaves its middle free until it is shut" {
