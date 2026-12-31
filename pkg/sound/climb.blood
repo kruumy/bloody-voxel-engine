@@ -8,26 +8,27 @@
 namespace bve.sound
 
 @derive(Copy, bve.inspect.Inspect) pub struct Climb {
-    /// The note that its sound is made at. The first one is that, or the next above it that is in tune.
+    /// The note that its sound is made at. The first one is that, or the next above it if that is not in tune.
     pub from: f32 = 72.0
     /// It goes no higher than this, but stays on the last note below.
     pub most: f32 = 96.0
     /// For how many seconds the last one counts.
     pub soon: f32 = 1.0
-    /// Which note the last one was, and how long that still counts.
-    pub note: f32 = 72.0, pub left: f32 = 0.0
+    /// How many half tones above `from` the last one was, and how long that still counts.
+    pub up: f32 = 0.0, pub left: f32 = 0.0
 }
 
 pub fn Climb.step(mut c: Climb, dt: f32) { c.left -= dt }
 /// Goes on to the note of the next one.
 pub fn Climb.next(mut c: Climb, m: Mixer) {
-    let up = m.above(if c.left > 0.0 { c.note } else { c.from - 1.0 })
-    if c.left <= 0.0 || up <= c.most { c.note = up }
+    let note = m.above(c.from + if c.left > 0.0 { c.up } else { -2.0 })
+    while note < c.from { note = m.above(note) }
+    if c.left <= 0.0 || note <= c.most { c.up = note - c.from }
     c.hold()
 }
 /// Has the last one count from now on: for what goes on for a while, and only then is over.
 pub fn Climb.hold(mut c: Climb) { c.left = c.soon }
-/// Has the next one begin anew.
+/// Has the next one begin anew, unless this one is held after all.
 pub fn Climb.forget(mut c: Climb) { c.left = 0.0 }
 /// How fast to play its sound, so that it is at that note.
-pub fn Climb.rate(c: Climb) -> f32 { half_tones(c.note - c.from) }
+pub fn Climb.rate(c: Climb) -> f32 { half_tones(c.up) }
