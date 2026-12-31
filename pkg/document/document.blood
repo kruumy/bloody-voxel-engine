@@ -85,8 +85,11 @@ pub fn Document.begin(mut d: Document, what: str, gesture: str = "") {
     d.version += 1
 }
 pub fn Document.is_gesture(d: Document, gesture: str) -> bool { d.gesture == gesture }
-/// Ends a gesture, so that the next change is one of its own.
-pub fn Document.rest(mut d: Document) { d.gesture = "" }
+/// Ends a gesture, so that the next change is one of its own. If all came back to where it was, there is nothing to undo.
+pub fn Document.rest(mut d: Document) {
+    if !d.gesture.is_empty() && !d.past.is_empty() && d.past[d.past.len() - 1].text == d.text() { let _ = try d.past.pop() }
+    d.gesture = ""
+}
 pub fn Document.can_undo(d: Document) -> str { if d.past.is_empty() { "" } else { d.past[d.past.len() - 1].what.clone() } }
 pub fn Document.can_redo(d: Document) -> str { if d.future.is_empty() { "" } else { d.future[d.future.len() - 1].what.clone() } }
 /// Goes back, or forth again, and says what was undone.

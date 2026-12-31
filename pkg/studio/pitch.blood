@@ -27,6 +27,11 @@ fn Ground.climbed(g: Ground, snap: Snap, note: f32, by: i32) -> f32 {
     }
     at
 }
+/// The place that is nearest to a pitch, and the lower of two.
+fn Ground.nearest(g: Ground, snap: Snap, note: f32) -> f32 {
+    for far in 0..12u64 { for way in [-1.0f32, 1.0] { if g.takes(snap, note + far.to_f32() * way) { return note + far.to_f32() * way } } }
+    note
+}
 /// How many places it is from one note to where one is pulled, to the nearest.
 fn Ground.places(g: Ground, snap: Snap, from: f32, to: f32) -> i32 {
     let way: i32 = if to < from { -1 } else { 1 }

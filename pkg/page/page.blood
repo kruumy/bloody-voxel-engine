@@ -12,7 +12,8 @@ pub shareable extern service Page {
     @target(os: "wasm") fn keep(name: [u8], text: [u8]) -> bool = "bve_page_keep"
     /// How many bytes a file of the person has, for [[take]], or -1 if there is none of that name.
     @target(os: "wasm") fn look(name: [u8]) -> i32 = "bve_page_look"
-    @target(os: "wasm") fn write(name: [u8], bytes: [u8]) -> bool = "bve_page_write"
+    /// `asks` is whether the person is to say where on the disk it goes, if it is not there yet.
+    @target(os: "wasm") fn write(name: [u8], bytes: [u8], asks: bool) -> bool = "bve_page_write"
     /// How long the names of all of them are, a line each.
     @target(os: "wasm") fn list() -> i32 = "bve_page_list"
     @target(os: "wasm") fn pick(ending: [u8]) = "bve_page_pick"
@@ -43,8 +44,8 @@ pub fn look(name: str) -> Option<Vec<u8>> needs { Page } {
     }
     .None
 }
-/// Writes one. If it is not on the disk yet, the person is asked for a place there, and the browser keeps it as well.
-pub fn write(name: str, bytes: [u8]) -> bool needs { Page } { if std.os.target() is .Wasm { Page.write(std.bytes.of_str(name), bytes) } else { false } }
+/// Writes one. If it is not on the disk yet, the browser keeps it, and if it `asks`, the person is asked for a place there as well.
+pub fn write(name: str, bytes: [u8], asks: bool = true) -> bool needs { Page } { if std.os.target() is .Wasm { Page.write(std.bytes.of_str(name), bytes, asks) } else { false } }
 /// The names of all that there are.
 pub fn list() -> Vec<str> needs { Page } {
     if std.os.target() is .Wasm { return std.text.from_utf8_lossy(found(Page.list())).split("\n").filter { x => !x.is_empty() } }

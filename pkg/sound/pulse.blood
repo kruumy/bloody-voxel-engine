@@ -112,6 +112,8 @@ pub struct Pattern {
 }
 /// Which line some of its notes stand in, and from where on.
 pub fn Pattern.place(p: Pattern, at: u64) -> (u64, u64) { place_in(p.places, at) }
+/// How long a stroke is as it is written: until the next one, unless it says how long it is held.
+pub fn Pattern.long_of(p: Pattern, stroke: u64) -> f64 { if p.written.strokes[stroke].held is .Some(h) { h / p.hold.max(0.01) } else { p.written.strokes[stroke].long } }
 priv fn place_in(places: [Piece], at: u64) -> (u64, u64) {
     let out = (0u64, 0u64)
     for x in places { if x.from <= at { out = (x.line, x.column + at - x.from) } }

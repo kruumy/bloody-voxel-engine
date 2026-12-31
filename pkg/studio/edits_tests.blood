@@ -45,12 +45,15 @@ test "notes are longer, gone, louder and drawn" {
     assert told(b.louder([(k, 0.4f32) for k in keys_at(b, 0.0) if k.line == 9 && k.slot == 0])) == "  play v: (C4!0.4 E4) $$ hook .\n  play d: x*4"
     assert told(b.louder([(k, 0.35f32) for k in keys_at(b, 2.0)])) == "  play v: (C4 E4) $$ hook!0.5 .\n  play d: x*2 x!0.35 x"
     assert told(b.say(keys_at(b, 1.0), '?', "?0.5")) == "  play v: (C4 E4) $$?0.5 hook .\n  play d: x x?0.5 x*2"
-    let d = Drawn { voice: "v", at: 7.0, long: 1.0, note: 60.0, vel: 0.7, is_hit: false, step: 1.0, snap: .Chord }
-    assert told(b.draw(d, 0)) == "  play v: (C4 E4) $$ hook $$3\n  play d: x*4"
+    let d = Drawn { voice: 0, at: 7.0, long: 1.0, note: 60.0, vel: 0.7, is_hit: false, step: 1.0, snap: .Chord }
+    assert told(b.draw([d], 0)) == "  play v: (C4 E4) $$ hook $$3\n  play d: x*4"
     let e = base_of("  play d bars=2: x . . .")?
-    assert told(e.draw(Drawn { snap: .Any, ..d }, 0)) == "  play d bars=2: x . . .\n  play v step=1 once: @7 C4:1!0.7"
-    assert told(e.draw(Drawn { voice: "d", at: 5.0, is_hit: true, vel: 0.9, ..d }, 0)) == "  play d bars=2: x x!0.9 . ."
-    assert told(e.draw(Drawn { voice: "d", at: 2.5, is_hit: true, step: 0.5, vel: 0.9, ..d }, 0)) == "  play d bars=2: x . . .\n  play d step=1/2: @2.5 x!0.9 @4"
+    assert told(e.draw([Drawn { snap: .Any, ..d }], 0)) == "  play d bars=2: x . . .\n  play v step=1 once: @7 C4:1!0.7"
+    assert told(e.draw([Drawn { voice: 1, at: 5.0, is_hit: true, vel: 0.9, ..d }], 0)) == "  play d bars=2: x x!0.9 . ."
+    assert told(e.draw([Drawn { voice: 1, at: 2.5, is_hit: true, step: 0.5, vel: 0.9, ..d }], 0)) == "  play d bars=2: x . . .\n  play d step=1/2: @2.5 x!0.9 @4"
+    // Several are added at once, and what goes elsewhere is left.
+    let more = b.draw([Drawn { at: 6.0, ..d }, Drawn { at: 7.0, note: 57.0, ..d }, Drawn { voice: 1, at: 0.5, is_hit: true, ..d }], 0)
+    assert told(more) == "  play v: (C4 E4) $$ $$3:0=0.95 hook $$2\n  play d: x*4" && more.rest.len() == 1 && more.rest[0].voice == 1
 }
 test "a pattern is written out, and then each round can be changed alone" {
     let c = base_of("  play d step=1/2: x . <x [x x]!0.5> @2 x:2 // so\n  play v: C4")?

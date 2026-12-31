@@ -111,27 +111,127 @@ fn level_in(lines: [str], voice: str) -> (f32, f32) {
     (0.0, 0.0)
 }
 
-/// One of the chords of a section is another one from now on, as long as it was. `n` counts them as they are written.
+/// Which section says something that is in this one: itself, or the one that it is `like`.
+fn owner_of(lines: [str], section: str, word: str) -> Option<str> {
+    let name = section.clone()
+    for _ in 0..9 {
+        let (from, to) = section_lines(lines, name) ?? break
+        let next = ""
+        for i in from + 1..to {
+            let w = words_of(lines[i])
+            if w.is_empty() { continue }
+            if w[0] == word { return .Some(name) }
+            if w[0] == "like" && w.len() > 1 { next = w[1].clone() }
+        }
+        name = next
+    }
+    .None
+}
+/// One of the chords of a section is another one from now on, as long as it was. `n` counts them as they are heard, for they come again.
 fn with_chord(lines: [str], section: str, n: u64, chord: str) -> Vec<str> {
     let out = lines.to_vec()
-    let (from, to) = section_lines(out, section) ?? return out
+    let own = owner_of(out, section, "chords") ?? section.clone()
+    let (from, to) = section_lines(out, own) ?? return out
     for i in from..to {
         let w = words_of(out[i])
         if w.is_empty() || w[0] != "chords" { continue }
-        let k: u64 = 0
-        for (a, b) in spans(out[i])[1..] {
-            let was = out[i][a..b].clone()
-            if was == "|" { continue }
-            if k == n {
-                let long = if (try was.find(":")).ok() is .Some(at) { was[at..].clone() } else { "" }
-                out[i] = put_in(out[i], a, b, "$chord$long")
-                return out
-            }
-            k += 1
-        }
+        let all = [(a, b) for (a, b) in spans(out[i]).slice(1, w.len()) if out[i][a..b] != "|"]
+        if all.is_empty() { return out }
+        let (a, b) = all[n % all.len()]
+        let was = out[i][a..b].clone()
+        let long = if (try was.find(":")).ok() is .Some(at) { was[at..].clone() } else { "" }
+        out[i] = put_in(out[i], a, b, "$chord$long")
         return out
     }
     inserted(out, from + 1, ["  chords $chord"])
+}
+/// Says something of the whole song, such as its `tempo` or its `scale`, or no more if the text is empty. New, it stands before the first line that is no comment.
+fn with_word(lines: [str], word: str, text: str) -> Vec<str> {
+    let out = lines.to_vec()
+    let first = out.len()
+    for i in 0..out.len() {
+        let w = words_of(out[i])
+        if w.is_empty() { continue }
+        if w[0] == word && !out[i].starts_with(" ") {
+            if text.is_empty() { let _ = try out.remove(i) } else { out[i] = reworded(out[i], [text.trim()]) }
+            return out
+        }
+        first = std.num.min(first, i)
+    }
+    if text.is_empty() { out } else { inserted(out, first, ["$word ${text.trim()}"]) }
+}
+/// What it says of that, or nothing.
+fn word_in(lines: [str], word: str) -> str {
+    for x in lines { if !x.starts_with(" ") {
+        let w = words_of(x)
+        if w.len() > 1 && w[0] == word { return std.text.join(w.slice(1, w.len()), " ") }
+    } }
+    ""
+}
+/// A section that is `like` another says all of that itself from now on, so that a change in one of them is none in the other.
+fn with_own(lines: [str], section: str) -> Vec<str> {
+    let out = lines.to_vec()
+    for _ in 0..9 {
+        let (from, to) = section_lines(out, section) ?? return out
+        let like = [i for i in from + 1..to if words_of(out[i]).get_cloned(0) == .Some("like")]
+        if like.is_empty() { return out }
+        let at = like[0]
+        let own = [words_of(out[i]).get_cloned(0) ?? "" for i in from + 1..to]
+        let without: Vec<str> = []
+        for i in from + 1..to { let w = words_of(out[i]); if !w.is_empty() && w[0] == "without" { for x in w.slice(1, w.len()) { without.push(x.clone()) } } }
+        let (a, b) = section_lines(out, words_of(out[at]).get_cloned(1) ?? "") ?? return out
+        let (more, is_in): (Vec<str>, bool) = ([], true)
+        for i in a + 1..b {
+            let w = words_of(out[i])
+            // What it says itself goes before what the other one does, and where that goes on is its own matter.
+            if !w.is_empty() && !w[0].starts_with("|") { is_in = !(w[0] == "play" && w.len() > 1 && without.any({ x => x == w[1].split(":")[0] })) && (w[0] == "play" || !own.any({ x => x == w[0] })) && w[0] != "then" && w[0] != "cut" }
+            if is_in && !w.is_empty() { more.push(out[i].trim_end()) }
+        }
+        let rest = [out[i].clone() for i in 0..out.len() if i != at && !(i > from && i < to && words_of(out[i]).get_cloned(0) == .Some("without"))]
+        out = inserted(rest, at, more)
+    }
+    out
+}
+
+/// A new instrument, before the first section, and in the mix: in what comes out, before that is made loud as a whole.
+fn with_voice(lines: [str], name: str, text: str, much: str) -> Vec<str> {
+    let out = lines.to_vec()
+    let (last, first, mix): (Option<u64>, Option<u64>, bool) = (.None, .None, false)
+    for i in 0..out.len() {
+        let w = words_of(out[i])
+        if w.is_empty() { continue }
+        if w[0] == "mix" { mix = true }
+        if mix && w[0] == "out" && w.len() > 2 {
+            let (from, to) = (spans(out[i])[2].0, spans(out[i])[w.len() - 1].1)
+            let was = out[i][from..to].clone()
+            out[i] = put_in(out[i], from, to, mixed_in(was, "$name * $much"))
+        }
+        if w[0] == "voice" { last = .Some(i) } else if (w[0] == "mix" || w[0] == "section") && first is .None { first = .Some(i) }
+    }
+    let at = first ?? out.len()
+    // Behind the last instrument, and all that belongs to it.
+    if last is .Some(i) {
+        at = i + 1
+        while at < out.len() && out[at].starts_with(" ") && !out[at].trim().is_empty() { at += 1 }
+    }
+    inserted(out, at, ["voice $name = $text"])
+}
+/// `limit(a + b, -1db)` with another one in its first part, or whatever it is with that added.
+priv fn mixed_in(was: str, more: str) -> str {
+    let (deep, comma, open): (i32, Option<u64>, Option<u64>) = (0, .None, .None)
+    for i in 0..was.len() {
+        let c = was.byte(i)
+        if c == '(' {
+            if deep == 0 { if i == 0 || open is .Some(_) { return "$was + $more" }; open = .Some(i) }
+            deep += 1
+        } else if c == ')' {
+            deep -= 1
+            if deep == 0 && i + 1 < was.len() { return "$was + $more" }
+        } else if c == ',' && deep == 1 && comma is .None { comma = .Some(i) } else if deep == 0 && !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') { return "$was + $more" }
+    }
+    if open is .None { return "$was + $more" }
+    let at = comma ?? was.len() - 1
+    put_in(was, at, at, " + $more")
 }
 
 /// Adds a line to a section, behind its last `play`, or where its notes would be.
@@ -158,8 +258,17 @@ fn with_key(line: str, key: str, value: str) -> str {
     }
     if value.is_empty() { line.clone() } else { put_in(line, colon, colon, " $key=$value") }
 }
-/// Another section with all that one has, behind it, for somebody to change. Answers its name too.
-fn doubled(lines: [str], section: str, bars: str) -> (Vec<str>, str) {
+/// What a `play` says for a key, or nothing.
+fn key_in(line: str, key: str) -> str {
+    let colon = (try line.find(":")).ok() ?? return ""
+    for (a, b) in spans(line) { if a < colon { let one = line[a..std.num.min(b, colon)].clone(); if one.starts_with("$key=") { return one[key.len() + 1..].clone() } } }
+    ""
+}
+/// A `play` with a word such as `once`, or without it.
+fn with_flag(line: str, word: str) -> str { let colon = (try line.find(":")).ok() ?? return line.clone(); put_in(line, colon, colon, " $word") }
+fn without_word(line: str, word: str) -> str { with_key(line, word, "") }
+/// Another section behind one, with all that that has, for somebody to change, or with nothing in it. Answers its name too.
+fn doubled(lines: [str], section: str, bars: str, is_like: bool = true) -> (Vec<str>, str) {
     let base = section.clone()
     while base.len() > 1 && base.byte(base.len() - 1) >= '0' && base.byte(base.len() - 1) <= '9' { base = base[..base.len() - 1].clone() }
     let n: u64 = 2
@@ -167,8 +276,34 @@ fn doubled(lines: [str], section: str, bars: str) -> (Vec<str>, str) {
     let (from, to) = section_lines(lines, section) ?? return (lines.to_vec(), section.clone())
     // It says the same, so that each of the two can be changed alone.
     let new = ["", "section $base$n $bars"].to_vec()
-    for i in from + 1..to { new.push(lines[i].trim_end()) }
+    if is_like { for i in from + 1..to { new.push(lines[i].trim_end()) } }
     (inserted(lines, to, new), "$base$n")
+}
+/// Has a section be called something else, wherever it is named.
+fn renamed(lines: [str], section: str, name: str) -> Vec<str> {
+    let out = lines.to_vec()
+    for i in 0..out.len() {
+        let w = words_of(out[i])
+        if w.len() < 2 || !["section", "form", "like", "then", "cut"].any({ x => x == w[0] }) { continue }
+        let all = spans(out[i])
+        for n in 1..all.len() {
+            let (a, b) = all[all.len() - n]
+            // A section is named once in most lines, and what follows are other words.
+            if out[i][a..b] == section && (w[0] == "form" || all.len() - n == 1) { out[i] = put_in(out[i], a, b, name) }
+        }
+    }
+    out
+}
+fn without_section(lines: [str], section: str) -> Vec<str> {
+    let (from, to) = section_lines(lines, section) ?? return lines.to_vec()
+    // The empty line behind it goes too.
+    [lines[i].clone() for i in 0..lines.len() if i < from || i > to || i == to && !lines[i].trim().is_empty()]
+}
+/// The lines with another text in one of them.
+fn lines_with(lines: [str], n: u64, text: str) -> Vec<str> {
+    let out = lines.to_vec()
+    out[n - 1] = text.clone()
+    out
 }
 /// How many bars a section has.
 fn with_bars(lines: [str], section: str, bars: u64) -> Vec<str> {
@@ -190,6 +325,19 @@ test "the order of a song, its levels and its chords are written where they belo
     assert with_level(loud, "a", 2.0, -0.25)[2] == "  level a 2db pan=-0.25\n" && with_level(loud, "a", 0.0, 0.0) == song
     assert with_chord(song, "one", 1, "Dm7")[5] == "  chords C | Dm7:2 G:2 // so\n" && with_chord(song, "two", 0, "Dm7")[11] == "  chords Dm7\n"
 }
+test "a section that is like another becomes one of its own" {
+    let song = bve.document.split("section a 2\n  chords C F\n  play v: x\n    | x\n  play d: x // hit\n  then b\nsection b 1\n  like a\n  without v\n  play v: C4\n")
+    let own = with_own(song, "b")
+    assert std.text.join(own.slice(6, own.len()), "") == "section b 1\n  chords C F\n  play d: x // hit\n  play v: C4\n"
+    assert owner_of(song, "b", "chords") == .Some("a") && with_chord(song, "b", 3, "G")[1] == "  chords C G\n"
+}
+test "the whole song has a word, and an instrument more" {
+    let song = bve.document.split("// so\nvoice a = x\n  b = 1\n\nmix\n  out = limit(a * 0.5 + tanh(a, 2), -1db) // all\nsection s 1\n")
+    assert with_word(song, "tempo", "120")[1] == "tempo 120\n" && with_word(with_word(song, "tempo", "120"), "tempo", "90 + x")[1] == "tempo 90 + x\n" && with_word(with_word(song, "tempo", "120"), "tempo", "") == song
+    let more = with_voice(song, "hat", "noise", "0.2")
+    assert more[3] == "voice hat = noise\n" && more[6] == "  out = limit(a * 0.5 + tanh(a, 2) + hat * 0.2, -1db) // all\n"
+    assert mixed_in("a + b", "c") == "a + b + c" && mixed_in("low(a) + b", "c") == "low(a) + b + c" && mixed_in("low(a)", "c") == "low(a + c)" && mixed_in("2 * low(a)", "c") == "2 * low(a) + c"
+}
 test "sections are made longer, doubled and added to" {
     let song = bve.document.split(SONG)
     assert section_lines(song, "one") == .Some((4, 9)) && with_bars(song, "one", 8)[4] == "section one 8 // first\n"
@@ -197,5 +345,7 @@ test "sections are made longer, doubled and added to" {
     assert more[8] == "  play a: .\n" && more[9] == "  then two\n"
     let (two, name) = doubled(song, "one", "2")
     assert name == "one2" && two[9] == "\n" && two[10] == "section one2 2\n" && two[13] == "    | x:4\n" && two[14] == "  then two\n" && two[16] == "section two 1\n"
+    assert renamed(song, "two", "end")[11] == "section end 1\n" && renamed(song, "one", "a")[13] == "form a two // in order" && without_section(song, "one")[5] == "section two 1\n"
+    assert key_in("  play a vel=1 once: vel=2", "vel") == "1" && key_in("  play a: x", "vel") == "" && with_flag("  play a: x", "once") == "  play a once: x" && without_word("  play a once: x", "once") == "  play a: x"
     assert with_key("  play a step=1/2 once: C4:2", "step", "1/4") == "  play a step=1/4 once: C4:2" && with_key("  play a once: C4", "vel", "0.5") == "  play a once vel=0.5: C4" && with_key("  play a vel=1 once: C4", "vel", "") == "  play a once: C4"
 }

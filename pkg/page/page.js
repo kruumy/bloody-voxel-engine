@@ -124,7 +124,7 @@ class Desk {
     this.came(name)
   }
 
-  write(name, bytes) {
+  write(name, bytes, asks) {
     const f = this.files.get(name)
     if (f?.handle) {
       const was = f.bytes
@@ -134,6 +134,7 @@ class Desk {
     }
     const isKept = this.keep(name, bytes)
     if (f) f.bytes = bytes
+    if (!asks) return isKept || !!f
     if (window.showSaveFilePicker) this.place(name, bytes)
     else {
       const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([bytes])), download: name })
@@ -463,7 +464,7 @@ class Page {
         this.found = bytes ?? new Uint8Array()
         return bytes ? bytes.length : -1
       },
-      bve_page_write: (name, n, bytes, length) => (this.desk.write(this.text(name, n), new Uint8Array(this.memory, bytes >>> 0, length).slice()) ? 1 : 0),
+      bve_page_write: (name, n, bytes, length, asks) => (this.desk.write(this.text(name, n), new Uint8Array(this.memory, bytes >>> 0, length).slice(), !!asks) ? 1 : 0),
       bve_page_list: () => {
         this.found = new TextEncoder().encode(this.desk.names().join('\n'))
         return this.found.length

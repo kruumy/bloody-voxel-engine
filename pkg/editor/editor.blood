@@ -97,7 +97,7 @@ struct Editor {
     opens: bve.document.Opening = bve.document.Opening {}
     saves: bool = false
     closes: bool = false
-    /// What there is to be opened, and what of it is looked for.
+    /// What is looked for in the outline.
     find: str = ""
     hover: Option<Hit> = .None
     /// Which buttons turn and move the view.
@@ -394,7 +394,7 @@ impl bve.app.Game for Editor {
             e.show_top()
         } else { e.gui.fill(bve.gui.Area { w: e.gui.width, h: e.gui.height }, bve.gui.NIGHT) }
         e.show_asking(mut g.desk)
-        e.show_said()
+        e.gui.notice(TOP + 12.0, e.said, e.said_for)
         e.replan()
         if e.saves {
             e.saves = false

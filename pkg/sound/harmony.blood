@@ -33,6 +33,19 @@ pub fn Scale.moved(s: Scale, note: f32, by: i32) -> f32 {
     let octave = if k >= 0 { k / many } else { -((many - 1 - k) / many) }
     s.root + (octave * 12).to_f32() + s.steps[(k - octave * many).to_u64()] + off
 }
+/// The signs of the chords of three notes that can be made of it, from the root on, if it has seven.
+pub fn Scale.triads(s: Scale) -> Vec<str> {
+    if s.steps.len() != 7 { return [] }
+    let out: Vec<str> = []
+    for i in 0..7i32 {
+        let (low, mid, high) = (s.moved(s.root, i), s.moved(s.root, i + 2), s.moved(s.root, i + 4))
+        let kind = if high - low < 6.5 { "dim" } else if high - low > 7.5 { "aug" } else if mid - low < 3.5 { "m" } else { "" }
+        out.push("${class_name(low)}$kind")
+    }
+    out
+}
+/// The name of a note without its octave.
+pub fn class_name(note: f32) -> str { CLASSES[(note.round().to_i32() % 12 + 12).to_u64() % 12].clone() }
 
 /// What a chord sign can say after its root, longest first where one begins like another, and how far its notes are above that.
 pub const QUALITIES: [(str, str); 40] = [

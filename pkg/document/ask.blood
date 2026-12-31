@@ -41,6 +41,23 @@ pub fn show_clash(mut g: bve.gui.Gui, d: Document) -> Option<Answer> {
     out
 }
 
+/// All that the mouse and the keys do, in two columns. Answers whether it was seen enough.
+pub fn show_keys(mut g: bve.gui.Gui, all: [(str, str)]) -> bool {
+    let rows = (all.len() + 1) / 2
+    let body = window_over(mut g, 760.0, 24.0 * rows.to_f32() + 90.0)
+    g.label(body.cut_top(24.0, 10.0), "Mouse and keys", face: .Bold, size: 16.0)
+    for i in 0..all.len() {
+        let half = body.share(i / rows, 2, 24.0)
+        let row = bve.gui.Area { y: half.y + (i % rows).to_f32() * 24.0, h: 24.0, ..half }
+        g.label(row.cut_left(128.0, 6.0), all[i].0, color: bve.gui.BLUE)
+        g.label(row, all[i].1, color: bve.gui.FAINT)
+    }
+    let is_over = g.tap(.Escape) || g.tap(.F(1)) || g.clicked[0]
+    if is_over { g.clicked = [false; 3] }
+    g.below()
+    is_over
+}
+
 /// What there is to be opened, and what of it is looked for.
 pub struct Opening { pub wanted: str = "" }
 /// What came of it: nothing yet, that nothing is to be opened, or a path, which may be of a file that is not there yet.

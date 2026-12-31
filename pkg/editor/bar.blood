@@ -153,30 +153,7 @@ fn Editor.show_asking(mut e: Editor, mut d: bve.app.Desk) {
             }
         },
         .Help => {
-            let body = bve.document.window_over(mut e.gui, 720.0, 24.0 * 12.0 + 90.0)
-            e.gui.label(body.cut_top(24.0, 10.0), "Keys", face: .Bold, size: 16.0)
-            for i in 0..KEYS.len() {
-                let half = body.share(i / 12, 2, 24.0)
-                let row = bve.gui.Area { y: half.y + (i % 12).to_f32() * 24.0, h: 24.0, ..half }
-                e.gui.label(row.cut_left(128.0, 6.0), KEYS[i].0, color: bve.gui.BLUE)
-                e.gui.label(row, KEYS[i].1, color: bve.gui.FAINT)
-            }
-            if e.gui.tap(.Escape) || e.gui.tap(.F(1)) || e.gui.clicked[0] {
-                e.asking = .Nothing
-                e.gui.clicked = [false; 3]
-            }
-            e.gui.below()
+            if bve.document.show_keys(mut e.gui, KEYS) { e.asking = .Nothing }
         }
     }
-}
-
-/// What was done last, for a moment.
-fn Editor.show_said(mut e: Editor) {
-    if e.said_for <= 0.0 || e.said.is_empty() { return }
-    let much = e.said_for.min(1.0)
-    let text = e.gui.fit(e.said.replace("\n", "  "), e.gui.width * 0.6)
-    let w = e.gui.wide(text) + 28.0
-    let a = bve.gui.Area { x: (e.gui.width - w) * 0.5, y: TOP + 12.0, w, h: 30.0 }
-    e.gui.fill(a, math.Vec4 { w: 0.95 * much, ..bve.gui.RAISED }, 15.0)
-    e.gui.label(a, text, color: math.Vec4 { w: much, ..bve.gui.INK }, side: .Middle)
 }

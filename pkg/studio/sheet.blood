@@ -1,0 +1,709 @@
+/// The notes of a section on one sheet of time: the chords, the tones and the drums, and how loud each is, all to be taken with the mouse.
+namespace bve.studio
+
+/// Which part of it is seen: from which beat on, how wide a beat is, or 0 for all of the section, the highest pitch, and how high each is.
+struct Sheet {
+    from: f64 = 0.0, wide: f32 = 0.0
+    top: f32 = 84.0, row: f32 = 12.0
+    /// What it was moved to last, so that something is seen when there is something else to be seen.
+    of: str = ""
+}
+/// Where the beats are on the screen.
+@derive(Copy) struct Span { x: f32, w: f32, from: f64, wide: f32 }
+fn Span.x_of(s: Span, at: f64) -> f32 { s.x + ((at - s.from) * s.wide.to_f64()).to_f32() }
+fn Span.beat(s: Span, x: f32) -> f64 { s.from + ((x - s.x) / s.wide).to_f64() }
+
+/// What is done with the mouse.
+@derive(Copy, Eq) enum Deed { Move, Stretch, Draw, Loud, Lift, Paint, Wipe, Frame, Seek }
+/// What is held with the mouse, how the section was when that began, and which notes it is about.
+struct Hold {
+    what: Deed, base: Base, keys: Vec<Key> = [], gesture: str
+    main: Key = Key { line: 0, stroke: 0, slot: 0 }
+    /// Where the note began that was clicked, and how high it was.
+    at: f64 = 0.0, note: f32 = 0.0
+    /// Where the mouse was.
+    beat: f64 = 0.0, x: f32 = 0.0, y: f32 = 0.0
+    /// What was heard of it last.
+    heard: f32 = -1.0
+    voice: u64 = 0, is_on: bool = true
+    loud: Vec<(Key, f32)> = []
+}
+
+/// Into how many beats time can be divided.
+const GRIDS: [(str, f64); 7] = [("As it fits", 0.0), ("1 beat", 1.0), ("1/2", 0.5), ("1/4", 0.25), ("1/8", 0.125), ("1/3", 0.33333334), ("1/6", 0.16666667)]
+const GUTTER: f32 = 64.0
+priv const HEAD_HIGH: f32 = 36.0
+priv const RULER_HIGH: f32 = 20.0
+priv const CHORDS_HIGH: f32 = 22.0
+priv const LOUD_HIGH: f32 = 64.0
+priv const FOOT_HIGH: f32 = 20.0
+priv const HIT_HIGH: f32 = 24.0
+
+/// Into how many beats the time of a voice is divided: what was chosen, or a quarter, unless its own steps are something else.
+fn Window.step_of(w: Window, voice: u64) -> f64 {
+    if w.grid > 0.0 { return w.grid }
+    let out: f64 = 0.25
+    for p in w.base.patterns { if p.voice == voice && !is_same((p.step / out).round(), p.step / out) { out = p.step } }
+    out
+}
+/// What notes keep to now: Alt frees them, or has them keep to the chord if they are free.
+fn Window.snap_now(w: Window) -> Snap { if !w.gui.alt { w.snap } else if w.snap is .Any { .Chord } else { .Any } }
+
+/// The drums that there are rows for.
+priv fn Window.drums(w: Window) -> Vec<u64> { [i for i in 0..w.base.voices.len() if w.pulse.is_hit(i)] }
+
+/// All of the middle: what notes keep to, the bars, the chords, the tones, the drums, and how loud they are.
+fn Window.show_sheet(mut w: Window, mut g: bve.app.Engine) {
+    let a = w.middle()
+    if !w.pulse.is_song() {
+        let _ = w.gui.paragraph(a.within(16.0, 14.0), if w.pulse.sounds().is_empty() { "There is nothing in it yet. The text is at the top right, and all that it can say is beside that." } else { "There is no song in it. Its effects are on the right, and its text at the top." }, bve.gui.DIM)
+        return
+    }
+    let head = a.cut_top(HEAD_HIGH)
+    w.show_head(mut g, head)
+    let foot = a.cut_bottom(FOOT_HIGH)
+    let drums = w.drums()
+    let loud = a.cut_bottom(LOUD_HIGH.min(a.h * 0.25))
+    let hits = a.cut_bottom((drums.len().to_f32() * HIT_HIGH + 2.0).min(a.h * 0.5))
+    let (ruler, chords) = (a.cut_top(RULER_HIGH), a.cut_top(CHORDS_HIGH))
+    let roll = a
+    let s = w.span(bve.gui.Area { x: a.x + GUTTER, w: a.w - GUTTER, ..a })
+    let whole = bve.gui.Area { x: s.x, y: ruler.y, w: s.w, h: foot.y - ruler.y }
+    w.move_sheet(whole, roll, s)
+    w.fit_rows(roll)
+
+    if std.mem.replace(mut w.hold, .None) is .Some(h) { w.go_on(mut g, move h, s, roll, loud) }
+    let under = w.note_under(s, roll)
+    w.show_roll(s, roll, under)
+    w.show_hits(mut g, s, hits, drums)
+    w.show_loud(s, loud)
+    w.show_ruler(mut g, s, ruler)
+    w.show_chords(mut g, s, chords)
+    // Where it is, over all of them.
+    if s.x_of(w.now.beat) >= s.x && s.x_of(w.now.beat) <= s.x + s.w && !w.now.section.is_empty() { w.gui.fill(bve.gui.Area { x: s.x_of(w.now.beat), w: 1.5, ..whole }, bve.gui.GOLD) }
+    if w.hold is .Some(h) && h.what is .Frame { w.show_frame(h.x, h.y) }
+    if w.hold is .None { w.take_mouse(mut g, s, roll, under) }
+    w.show_foot(foot, under)
+}
+
+/// Which beats are seen: all of the section, unless somebody looks nearer.
+priv fn Window.span(w: Window, a: bve.gui.Area) -> Span {
+    let fit = a.w / w.base.beats.max(1.0).to_f32()
+    Span { x: a.x, w: a.w, from: if w.sheet.wide > fit { w.sheet.from } else { 0.0 }, wide: fit.max(w.sheet.wide) }
+}
+priv fn Window.move_sheet(mut w: Window, a: bve.gui.Area, roll: bve.gui.Area, s: Span) {
+    let seen = (s.w / s.wide).to_f64()
+    let from = s.from
+    if w.gui.wheel != 0.0 && w.gui.is_over(a) {
+        let by = std.mem.replace(mut w.gui.wheel, 0.0)
+        if w.gui.ctrl {
+            // What the mouse is at stays there.
+            let at = s.beat(w.gui.x)
+            let wide = (s.wide * (by * 0.18).exp()).clamp(s.w / w.base.beats.max(1.0).to_f32(), 400.0)
+            w.sheet.wide = if wide <= s.w / w.base.beats.max(1.0).to_f32() * 1.001 { 0.0 } else { wide }
+            from = at - ((w.gui.x - s.x) / wide).to_f64()
+            seen = (s.w / wide).to_f64()
+        } else if w.gui.shift { from -= by.to_f64() * seen * 0.12 } else if w.gui.alt {
+            let at = w.sheet.top - (w.gui.y - roll.y) / w.sheet.row
+            w.sheet.row = (w.sheet.row + by).clamp(6.0, 26.0)
+            w.sheet.top = at + (w.gui.y - roll.y) / w.sheet.row
+        } else { w.sheet.top += by * 2.0 }
+    }
+    if w.gui.buttons[2] && w.gui.is_over(a) {
+        from -= (w.gui.by_x / s.wide).to_f64()
+        w.sheet.top += w.gui.by_y / w.sheet.row
+        w.gui.cursor = .Move
+    }
+    w.sheet.from = from.min(w.base.beats - seen).max(0.0)
+    w.sheet.top = w.sheet.top.min(120.0).max(12.0 + roll.h / w.sheet.row)
+}
+/// Has the notes of the voice be seen when it, or the section, becomes another one.
+priv fn Window.fit_rows(mut w: Window, roll: bve.gui.Area) {
+    let of = "${w.base.section} ${w.tune}"
+    if w.sheet.of == of || w.hold is .Some(_) { return }
+    let is_first = w.sheet.of.is_empty()
+    w.sheet.of = of
+    let (low, high): (f32, f32) = (127.0, 0.0)
+    for n in w.base.notes { if w.base.voices[n.voice] == w.tune {
+        low = low.min(n.note)
+        high = high.max(n.note)
+    } }
+    if high < low { return }
+    let bottom = w.sheet.top - roll.h / w.sheet.row
+    if !is_first && high <= w.sheet.top - 1.0 && low >= bottom + 1.0 { return }
+    w.sheet.top = ((low + high) * 0.5 + roll.h / w.sheet.row * 0.5 + 1.0).round()
+}
+
+/// Where the row of a pitch is.
+priv fn Window.y_of(w: Window, roll: bve.gui.Area, note: f32) -> f32 { roll.y + (w.sheet.top - note) * w.sheet.row }
+priv fn Window.note_area(w: Window, s: Span, roll: bve.gui.Area, i: u64) -> bve.gui.Area {
+    let (n, at) = (w.base.notes[i], w.base.at(i))
+    bve.gui.Area { x: s.x_of(at) + 0.5, y: w.y_of(roll, n.note), w: (n.held.to_f32() * s.wide - 1.0).max(3.0), h: w.sheet.row }
+}
+/// The note that the mouse is over, those of the voice that is worked on before all others, and whether it is at its end.
+priv fn Window.note_under(w: Window, s: Span, roll: bve.gui.Area) -> Option<(u64, bool)> {
+    if w.hold is .Some(_) || !w.gui.is_over(bve.gui.Area { x: s.x, w: s.w, ..roll }) { return .None }
+    let out: Option<(u64, bool)> = .None
+    for i in 0..w.base.notes.len() {
+        let is_own = w.base.voices[w.base.notes[i].voice] == w.tune
+        if w.pulse.is_hit(w.base.notes[i].voice) || !is_own && out is .Some(_) { continue }
+        let one = w.note_area(s, roll, i)
+        let edge = (one.w * 0.3).min(7.0)
+        // Its end can be taken from a little way off.
+        let reach = bve.gui.Area { w: one.w + if is_own { 3.0 } else { 0.0 }, ..one }
+        if !reach.has(w.gui.x, w.gui.y) { continue }
+        if is_own || out is .None { out = .Some((i, w.gui.x > one.right() - edge)) }
+        if is_own && w.gui.x <= one.right() { return out }
+    }
+    out
+}
+
+priv fn is_black(note: i32) -> bool { [1i32, 3, 6, 8, 10].any({ x => x == ((note % 12) + 12) % 12 }) }
+/// Lines for the bars, the beats and the steps, as far as there is room for them.
+priv fn Window.show_grid(mut w: Window, s: Span, a: bve.gui.Area, step: f64) {
+    let n = (s.from / step).ceil()
+    while n * step <= w.base.beats + SAME {
+        let (at, x) = (n * step, s.x_of(n * step))
+        n += 1.0
+        if x > s.x + s.w + 1.0 { break }
+        let (is_bar, is_beat) = (is_same((at / w.base.meter).round(), at / w.base.meter), is_same(at.round(), at))
+        if !is_beat && step.to_f32() * s.wide < 7.0 || !is_bar && s.wide < 5.0 { continue }
+        w.gui.fill(bve.gui.Area { x, w: 1.0, ..a }, if is_bar { bve.gui.DIM } else if is_beat { bve.gui.EDGE } else { math.Vec4 { w: 0.45, ..bve.gui.EDGE } })
+    }
+}
+
+priv fn Window.show_roll(mut w: Window, s: Span, roll: bve.gui.Area, under: Option<(u64, bool)>) {
+    let (sheet, gutter) = (bve.gui.Area { x: s.x, w: s.w, ..roll }, bve.gui.Area { w: GUTTER, ..roll })
+    let row = w.sheet.row
+    w.gui.fill(roll, bve.gui.SUNK)
+    w.gui.look_through(.Some(roll))
+    let over: Option<i32> = if w.gui.is_over(roll) { .Some((w.sheet.top - (w.gui.y - roll.y) / row).ceil().to_i32()) } else { .None }
+    let (high, low) = (w.sheet.top.ceil().to_i32(), (w.sheet.top - roll.h / row).floor().to_i32())
+    for note in low..high + 1 {
+        let one = bve.gui.Area { y: w.y_of(roll, note.to_f32()), h: row, ..sheet }
+        // The rows of the scale are a little lighter, and without one those of the white keys.
+        let is_in = if w.base.scale is .Some(x) { x.has(note.to_f32()) } else { !is_black(note) }
+        if is_in { w.gui.fill(one, math.Vec4 { w: 0.75, ..bve.gui.PANEL }) }
+        let key = bve.gui.Area { y: one.y, h: row, ..gutter }
+        w.gui.fill(key.within(0.0, 0.5), bve.gui.LIT)
+        if is_black(note) { w.gui.fill(bve.gui.Area { w: GUTTER * 0.6, ..key }, bve.gui.NIGHT, 1.5) }
+        let is_over = over == .Some(note)
+        if is_over { w.gui.fill(key.within(0.0, 0.5), bve.gui.CHOSEN) }
+        if row >= 9.0 && (note % 12 == 0 || is_over) { w.gui.label(key.within(6.0, 0.0), bve.sound.name_of(note.to_f32()), color: if is_over { bve.gui.INK } else { bve.gui.FAINT }, size: 10.0, side: .Right) }
+    }
+    // The notes of each chord, for as long as it is there.
+    for (from, to, _, chord) in w.base.chords {
+        let (x, end) = (s.x_of(from).max(s.x), s.x_of(to).min(s.x + s.w))
+        if end <= x { continue }
+        for note in low..high + 1 { if chord.any({ c => c.round().to_i32() % 12 == note % 12 }) { w.gui.fill(bve.gui.Area { x, y: w.y_of(roll, note.to_f32()), w: end - x, h: row }, math.Vec4 { w: 0.09, ..bve.gui.BLUE }) } }
+    }
+    w.gui.look_through(.Some(sheet))
+    let voice = w.voice_index(w.tune) ?? 0
+    w.show_grid(s, sheet, w.step_of(voice))
+    // Those of others are below, and those that come again are fainter: each is there once in the text.
+    for is_own in [false, true] { for i in 0..w.base.notes.len() {
+        let (n, k) = (w.base.notes[i], w.keys[i])
+        if w.pulse.is_hit(n.voice) || (w.base.voices[n.voice] == w.tune) != is_own { continue }
+        let one = w.note_area(s, roll, i)
+        if one.right() < s.x || one.x > s.x + s.w || one.bottom() < roll.y || one.y > roll.bottom() { continue }
+        let (color, is_picked) = (hue_of(n.voice), is_own && w.picked.contains(k))
+        if !is_own {
+            w.gui.fill(one.within(0.0, 1.0), math.Vec4 { w: 0.2, ..color }, 2.0)
+            continue
+        }
+        let much = (0.3 + 0.7 * n.said.min(1.0)) * if n.round > 0 && !is_picked { 0.55 } else { 1.0 }
+        w.gui.fill(one.within(0.0, 0.5), math.Vec4 { w: much, ..color }, 2.5)
+        // A darker end shows where it can be taken.
+        if one.w > 14.0 && n.round == 0 { w.gui.fill(bve.gui.Area { x: one.right() - 4.0, w: 2.0, ..one.within(0.0, 3.0) }, math.Vec4 { w: 0.4, ..bve.gui.NIGHT }, 1.0) }
+        if n.chance < 1.0 { w.gui.rim(one.within(0.0, 0.5), math.Vec4 { w: 0.8, ..color }, 2.5) }
+        if is_picked { w.gui.rim(one.within(-0.5, 0.0), bve.gui.INK, 3.0, 1.5) } else if under is .Some((k, _)) && k == i { w.gui.rim(one.within(0.0, 0.5), bve.gui.FAINT, 2.5) }
+        if w.glow > 0.0 && w.fresh.contains(n.line) { w.gui.rim(one.within(-1.5, -1.0), math.Vec4 { w: w.glow, ..bve.gui.GOLD }, 4.0, 2.0) }
+        if row >= 11.0 && one.w > 26.0 { w.gui.label(one.within(4.0, 0.0), bve.sound.name_of(n.note), color: math.Vec4 { w: 0.75, ..bve.gui.NIGHT }, size: 10.0) }
+    } }
+    w.gui.look_through(.None)
+    if w.tune.is_empty() { w.gui.label(sheet, "No voice here plays tones", color: bve.gui.DIM, side: .Middle) }
+}
+
+/// A drum to each row, and a cell to each step: what FL Studio has its channels as.
+priv fn Window.show_hits(mut w: Window, mut g: bve.app.Engine, s: Span, a: bve.gui.Area, drums: [u64]) {
+    w.gui.fill(a, bve.gui.NIGHT)
+    w.gui.fill(bve.gui.Area { h: 1.0, ..a }, bve.gui.EDGE)
+    let y = a.y + 1.0 - w.gui.scroll("hits", bve.gui.Area { w: GUTTER, ..a }, drums.len().to_f32() * HIT_HIGH + 2.0)
+    w.gui.look_through(.Some(a))
+    for r in 0..drums.len() {
+        let (v, row) = (drums[r], bve.gui.Area { y: y + r.to_f32() * HIT_HIGH, h: HIT_HIGH, ..a })
+        if row.bottom() < a.y || row.y > a.bottom() { continue }
+        let (name, color, step, line) = (w.base.voices[v].clone(), hue_of(v), w.step_of(v), row)
+        let head = line.cut_left(GUTTER)
+        if name == w.voice { w.gui.fill(head, bve.gui.CHOSEN) } else if w.gui.is_over(head) { w.gui.fill(head, bve.gui.LIT) }
+        w.gui.label(head.within(6.0, 0.0), name, size: bve.gui.SMALL, color: if w.is_silent(name) { bve.gui.DIM } else { bve.gui.INK })
+        w.gui.hint(head, name)
+        if w.gui.takes_click(head) { w.choose_voice(name) }
+        let wide = step.to_f32() * s.wide
+        w.gui.look_through(.Some(bve.gui.Area { x: s.x, w: s.w, y: a.y, h: a.h }))
+        let n = (s.from / step + SAME).floor()
+        while n * step < w.base.beats - SAME && s.x_of(n * step) < s.x + s.w {
+            let cell = bve.gui.Area { x: s.x_of(n * step), y: row.y, w: wide, h: HIT_HIGH }.within(1.0, 2.0)
+            // Each second beat is a little lighter, to be counted by the eye.
+            let is_even = ((n * step + SAME).floor() / 2.0).floor() * 2.0 == (n * step + SAME).floor()
+            if cell.w > 2.0 { w.gui.fill(cell, if is_even { bve.gui.RAISED } else { bve.gui.PANEL }, 3.0) }
+            n += 1.0
+        }
+        for i in 0..w.base.notes.len() {
+            let note = w.base.notes[i]
+            if note.voice != v { continue }
+            let (cell, is_picked) = (bve.gui.Area { x: s.x_of(w.base.at(i)), y: row.y, w: wide.min(HIT_HIGH * 1.6).max(4.0), h: HIT_HIGH }.within(1.0, 2.0), name == w.voice && w.picked.contains(w.keys[i]))
+            let much = note.said.clamp(0.12, 1.0)
+            w.gui.fill(cell, math.Vec4 { w: if note.round > 0 { 0.16 } else { 0.28 }, ..color }, 3.0)
+            w.gui.fill(bve.gui.Area { y: cell.bottom() - cell.h * much, h: cell.h * much, ..cell }, math.Vec4 { w: if note.round > 0 && !is_picked { 0.5 } else { 0.95 }, ..color }, 3.0)
+            if is_picked { w.gui.rim(cell, bve.gui.INK, 3.0, 1.5) }
+            if w.glow > 0.0 && w.fresh.contains(note.line) { w.gui.rim(cell, math.Vec4 { w: w.glow, ..bve.gui.GOLD }, 3.0, 2.0) }
+        }
+        if w.hold is .None && w.gui.is_over(line) {
+            w.gui.cursor = .Hand
+            let (at, near) = (((s.beat(w.gui.x) / step + SAME).floor() * step).max(0.0), w.hit_at(v, s.beat(w.gui.x), step))
+            let is_on = w.gui.takes_click(line)
+            if is_on || w.gui.takes_click(line, 1) {
+                w.choose_voice(name)
+                if is_on && w.gui.ctrl { if near is .Some(k) { w.toggle_key(w.keys[k], w.base.at(k)) } } else {
+                    let h = Hold { what: .Paint, base: Base {}, gesture: w.gesture(), voice: v, is_on: is_on && near is .None, beat: at }
+                    w.paint(mut g, h, at)
+                    w.begin(move h)
+                }
+            }
+        }
+        w.gui.look_through(.Some(a))
+    }
+    w.gui.look_through(.None)
+}
+/// The hit of a drum in the same step as a beat, if there is one.
+priv fn Window.hit_at(w: Window, voice: u64, beat: f64, step: f64) -> Option<u64> {
+    let from = (beat / step + SAME).floor() * step
+    for i in 0..w.base.notes.len() { if w.base.notes[i].voice == voice && w.base.at(i) >= from - SAME && w.base.at(i) < from + step - SAME { return .Some(i) } }
+    .None
+}
+/// Has there be a hit at a step, or none.
+priv fn Window.paint(mut w: Window, mut g: bve.app.Engine, h: Hold, beat: f64) {
+    let step = w.step_of(h.voice)
+    if beat < 0.0 || beat >= w.base.beats - SAME { return }
+    let at = (beat / step + SAME).floor() * step
+    match w.hit_at(h.voice, at, step) {
+        .None => if h.is_on && w.apply(mut g, "a hit", w.base.draw([Drawn { voice: h.voice, at, long: step, note: 60.0, vel: w.vel, is_hit: true, step }], w.line()), h.gesture) { w.hear(mut g.sound, at) },
+        .Some(i) => if !h.is_on { let _ = w.apply(mut g, "what was taken away", w.base.without([w.keys[i]]), h.gesture) },
+    }
+}
+
+/// How loud each note of the voice is, as a bar to be pulled.
+priv fn Window.show_loud(mut w: Window, s: Span, a: bve.gui.Area) {
+    w.gui.fill(a, bve.gui.SUNK)
+    w.gui.fill(bve.gui.Area { h: 1.0, ..a }, bve.gui.EDGE)
+    let lane = bve.gui.Area { x: s.x, w: s.w, ..a }
+    w.gui.label(bve.gui.Area { w: GUTTER, h: 18.0, ..a }.within(6.0, 0.0), "Loudness", color: bve.gui.DIM, size: 10.0)
+    w.gui.look_through(.Some(lane))
+    let voice = w.voice_index(w.voice) ?? w.base.voices.len()
+    for i in 0..w.base.notes.len() {
+        let n = w.base.notes[i]
+        if n.voice != voice { continue }
+        let (x, h) = (s.x_of(w.base.at(i)), (a.h - 10.0) * n.said.clamp(0.0, 1.0))
+        let (is_picked, much) = (w.picked.contains(w.keys[i]), if n.round > 0 { 0.45f32 } else { 0.9 })
+        let color = if is_picked { bve.gui.INK } else { math.Vec4 { w: much, ..hue_of(voice) } }
+        w.gui.fill(bve.gui.Area { x, y: a.bottom() - h, w: 2.0, h }, color)
+        w.gui.fill(bve.gui.Area { x: x - 2.0, y: a.bottom() - h - 3.0, w: 6.0, h: 6.0 }, color, 3.0)
+    }
+    w.gui.look_through(.None)
+    if w.hold is .None && w.gui.is_over(lane) {
+        w.gui.cursor = .Upright
+        w.gui.hint(lane, "Drag over notes to say how loud they are. Those that are chosen go up and down together")
+        if w.gui.takes_click(lane) {
+            // One that is chosen takes the others along.
+            let near = w.loud_near(s, w.gui.x)
+            if near is .Some(i) && w.picked.contains(w.keys[i]) && w.picked.len() > 1 { w.begin(Hold { what: .Lift, base: w.base.clone(), keys: w.picked.clone(), gesture: w.gesture(), y: w.gui.y }) } else { w.begin(Hold { what: .Loud, base: w.base.clone(), gesture: w.gesture(), x: w.gui.x, y: w.gui.y }) }
+        }
+    }
+}
+/// The note of the voice whose bar is next to a place, if one is near enough.
+priv fn Window.loud_near(w: Window, s: Span, x: f32) -> Option<u64> {
+    let (out, best): (Option<u64>, f32) = (.None, 9.0)
+    for i in 0..w.base.notes.len() { if w.base.voices[w.base.notes[i].voice] == w.voice {
+        let far = (s.x_of(w.base.at(i)) - x).abs()
+        if far < best {
+            best = far
+            out = .Some(i)
+        }
+    } }
+    out
+}
+
+/// The bars, and below them where each line of the voice plays, and where it comes again.
+priv fn Window.show_ruler(mut w: Window, mut g: bve.app.Engine, s: Span, a: bve.gui.Area) {
+    w.gui.fill(a, bve.gui.PANEL)
+    let lane = bve.gui.Area { x: s.x, w: s.w, ..a }
+    w.gui.look_through(.Some(lane))
+    let (bar, many) = ((s.from / w.base.meter).floor(), 1.0f64)
+    while (many * w.base.meter).to_f32() * s.wide < 26.0 { many *= 2.0 }
+    bar = (bar / many).floor() * many
+    while bar * w.base.meter < w.base.beats {
+        let x = s.x_of(bar * w.base.meter)
+        w.gui.fill(bve.gui.Area { x, w: 1.0, ..a }, bve.gui.DIM)
+        w.gui.write(x + 4.0, a.y + 3.0, "${bar.to_u64() + 1}", bve.gui.FAINT, bve.gui.SMALL)
+        bar += many
+    }
+    let color = hue_of(w.voice_index(w.voice) ?? 0)
+    for p in w.base.patterns {
+        if w.base.voices[p.voice] != w.voice { continue }
+        let one = bve.gui.Area { x: s.x_of(p.from) + 1.0, y: a.bottom() - 4.0, w: (p.to - p.from).to_f32() * s.wide - 2.0, h: 3.0 }
+        w.gui.fill(one, math.Vec4 { w: 0.3, ..color }, 1.5)
+        w.gui.fill(bve.gui.Area { w: if p.written.long > 0.0 { one.w.min(p.written.long.to_f32() * s.wide - 2.0) } else { one.w }, ..one }, color, 1.5)
+    }
+    w.gui.look_through(.None)
+    if w.hold is .None && w.gui.is_over(lane) { w.gui.cursor = .Hand }
+    if w.hold is .None && w.gui.takes_click(lane) {
+        w.begin(Hold { what: .Seek, base: Base {}, gesture: "" })
+        w.seek(mut g.sound, s.beat(w.gui.x))
+    }
+}
+priv fn Window.seek(mut w: Window, mut m: bve.sound.Mixer, beat: f64) {
+    let (section, at) = (w.base.section.clone(), beat.clamp(0.0, w.base.beats - 0.01))
+    m.steer() { p => { let _ = p.seek(section, at) } }
+    w.look(m)
+}
+
+/// The chords, each to become another one with a click.
+priv fn Window.show_chords(mut w: Window, mut g: bve.app.Engine, s: Span, a: bve.gui.Area) {
+    w.gui.fill(a, bve.gui.PANEL)
+    w.gui.label(bve.gui.Area { w: GUTTER, ..a }.within(6.0, 0.0), "Chords", color: bve.gui.DIM, size: 10.0)
+    let lane = bve.gui.Area { x: s.x, w: s.w, ..a }
+    let chosen: Option<(u64, str)> = .None
+    let all = w.base.chords.clone()
+    if all.is_empty() && w.gui.field != "chord 0" {
+        if w.gui.button(bve.gui.Area { w: 130.0, ..lane }.within(2.0, 1.0), "+ a chord", look: .Bare) { w.gui.write_in("chord 0", "") }
+        return
+    }
+    if all.is_empty() { all.push((0.0, w.base.beats, "", [])) }
+    w.gui.look_through(.Some(lane))
+    for i in 0..all.len() {
+        let (from, to, name) = (all[i].0, all[i].1, all[i].2.clone())
+        let one = bve.gui.Area { x: s.x_of(from), w: (to - from).to_f32() * s.wide, ..lane }.within(1.0, 2.0)
+        if one.right() < s.x || one.x > s.x + s.w { continue }
+        let (id, is_now) = ("chord $i", w.now.beat >= from && w.now.beat < to)
+        if w.gui.field == id {
+            w.gui.fill(one, bve.gui.SUNK, 4.0)
+            if w.gui.written(one.within(6.0, 0.0), id, name) is .Some(text) { chosen = .Some((i, text)) }
+            continue
+        }
+        w.gui.fill(one, if is_now { bve.gui.CHOSEN } else if w.gui.is_over(one) { bve.gui.LIT } else { bve.gui.RAISED }, 4.0)
+        w.gui.label(one.within(6.0, 0.0), name, face: .Bold, size: 12.0, color: if is_now { bve.gui.BLUE } else { bve.gui.INK })
+        if w.gui.is_over(one) { w.gui.cursor = .Hand }
+        if w.gui.takes_click(one) {
+            w.menu_at = bve.gui.Area { y: a.bottom() + 2.0, x: one.x, w: 120.0, h: 0.0 }
+            w.gui.menu = id.clone()
+        }
+        if w.gui.menu == id {
+            let names = w.chord_names()
+            names.push(OTHER.clone())
+            let at = w.menu_at
+            if w.gui.list(at, id, names, name) is .Some(k) { if k + 1 == names.len() { w.gui.write_in(id, name) } else { chosen = .Some((i, names[k].clone())) } }
+        }
+    }
+    w.gui.look_through(.None)
+    if chosen is .Some((i, text)) && !text.trim().is_empty() { let _ = w.put_right(mut g, "a chord", with_chord(w.doc.lines, w.base.section, i, text.trim())) }
+}
+priv const OTHER: str = "Another one ..."
+/// All chords of the song, and those that its scale has.
+priv fn Window.chord_names(w: Window) -> Vec<str> {
+    let out = w.pulse.book.names()
+    for (section, _) in w.pulse.sections() { for (_, _, name, _) in w.pulse.chords(section) { if !out.contains(name) { out.push(name.clone()) } } }
+    if w.base.scale is .Some(s) { for x in s.triads() { if !out.contains(x) { out.push(x.clone()) } } }
+    out
+}
+/// Has other lines, if they make a song: a word that somebody has written may be none.
+fn Window.put_right(mut w: Window, mut g: bve.app.Engine, what: str, lines: [str], gesture: str = "") -> bool {
+    let was = w.fault is .None
+    if !w.put(mut g, what, lines, gesture) { return false }
+    if was && w.fault is .Some(f) {
+        let said = f.message.clone()
+        let _ = w.doc.undo()
+        w.make(mut g)
+        w.say(said)
+        return false
+    }
+    true
+}
+
+/// Above the sheet: the voice, its steps, what notes keep to, and what can be done with them.
+priv fn Window.show_head(mut w: Window, mut g: bve.app.Engine, a: bve.gui.Area) {
+    w.gui.fill(a, bve.gui.PANEL)
+    let row = a.within(8.0, 5.0)
+    let voice = w.voice_index(w.voice)
+    w.gui.fill(row.cut_left(12.0, 6.0).middle(10.0, 10.0), hue_of(voice ?? 0), 5.0)
+    w.gui.label(row.cut_left(w.gui.wide(w.voice, bve.gui.TEXT, .Bold).min(90.0), 14.0), w.voice, face: .Bold)
+    let steps = row.cut_left(104.0, 8.0)
+    let own = GRIDS.find_index({ x => (x.1 - w.grid).abs() < 0.001 }) ?? 0
+    if w.gui.menu(steps, "grid", [x.0.clone() for x in GRIDS], if own == 0 { "Steps ${step_name(w.step_of(voice ?? 0))}" } else { "Steps ${GRIDS[own].0}" }) is .Some(i) { w.grid = GRIDS[i].1 }
+    w.gui.hint(steps, "How fine time is divided  0 to 6")
+    let snaps = row.cut_left(168.0, 8.0)
+    if w.gui.choice(snaps, ["Chord", "Scale", "Any"], match w.snap { .Chord => 0, .Scale => 1, .Any => 2 }) is .Some(i) { w.snap = [Snap.Chord, .Scale, .Any][i] }
+    w.gui.hint(snaps, if w.snap is .Any { "Notes go to any pitch, and with Alt along the chord" } else { "What notes keep to, unless you hold Alt" })
+    if w.gui.pick(row.cut_right(28.0, 2.0), bve.render.Icon.TRASH, "Take the notes away  Del", false, w.picked.is_empty()) { w.remove(mut g) }
+    if w.gui.pick(row.cut_right(28.0, 8.0), bve.render.Icon.COPY, "The same again behind them  Ctrl+D", false, w.picked.is_empty()) { w.double(mut g) }
+    // A pattern comes again and again, and a section can be like another one: both can be written out.
+    if w.repeated() is .Some(line) && row.w > 84.0 && w.gui.button(row.cut_right(80.0, 4.0), "Write out", look: .Bare, hint: "Each time that the pattern comes can be another one from then on") { if w.base.written_out(line) is .Some(lines) { let _ = w.put_right(mut g, "the pattern written out", lines) } }
+    if owner_of(w.doc.lines, w.base.section, "like") == .Some(w.base.section.clone()) && row.w > 84.0 && w.gui.button(row.cut_right(80.0, 4.0), "Its own", look: .Bare, hint: "This section is like another one: what is changed here is no more changed there") { let _ = w.put_right(mut g, "a section of its own", with_own(w.doc.lines, w.base.section)) }
+}
+priv fn step_name(x: f64) -> str {
+    for n in 1..33u64 { if ((x * n.to_f64()) - 1.0).abs() < 0.001 { return if n == 1 { "1 beat" } else { "1/$n" } } }
+    beats_text(x)
+}
+/// The line that is worked on, if it is heard again and again.
+priv fn Window.repeated(w: Window) -> Option<u64> {
+    for p in w.base.patterns { if w.base.voices[p.voice] == w.voice && (w.picked.is_empty() || w.picked[0].line == p.line) { return if !p.is_once && p.written.long > 0.0 && p.to - p.from > p.written.long + SAME { .Some(p.line) } else { .None } } }
+    .None
+}
+
+/// Where the note stands that the mouse is over, and where else it is heard.
+priv fn Window.show_foot(mut w: Window, a: bve.gui.Area, under: Option<(u64, bool)>) {
+    w.gui.fill(a, bve.gui.PANEL)
+    let line = if under is .Some((i, _)) { w.base.notes[i].line } else if !w.picked.is_empty() { w.picked[0].line } else { 0 }
+    let body = a.within(8.0, 0.0)
+    if line == 0 || line > w.doc.lines.len() {
+        w.gui.label(body, "Click for a note, drag it to move it, and the right button takes it away", color: bve.gui.DIM, size: bve.gui.SMALL)
+        return
+    }
+    let others = [name.clone() for (name, _) in w.pulse.sections() if name != w.base.section && w.pulse.patterns(name).any({ p => p.line == line })]
+    if !others.is_empty() {
+        let text = "also in ${std.text.join(others, ", ")}"
+        w.gui.label(body.cut_right(w.gui.wide(text, bve.gui.SMALL).min(body.w * 0.4), 10.0), text, color: bve.gui.GOLD, size: bve.gui.SMALL, side: .Right)
+    }
+    w.gui.label(body, "$line: ${w.doc.lines[line - 1].trim()}", color: bve.gui.DIM, size: bve.gui.SMALL)
+}
+
+// What the mouse does.
+
+fn Window.begin(mut w: Window, move h: Hold) {
+    w.hold = .Some(h)
+    // Nothing else is taken with it.
+    if w.gui.buttons[0] { w.gui.drag = HELD }
+}
+priv const HELD: str = "sheet"
+
+fn Window.toggle_key(mut w: Window, k: Key, at: f64) {
+    if w.picked.contains(k) { w.picked.retain({ x => x != k }) } else {
+        w.picked.push(k)
+        w.near = at
+    }
+}
+/// Plays the notes that are chosen, as far as they begin together with the one that is held.
+fn Window.hear(w: Window, mut m: bve.sound.Mixer, near: f64) {
+    if !w.is_paused || w.picked.is_empty() { return }
+    let .Some(first) = w.base.note(w.picked[0], near) else { return }
+    m.steer() { p => for k in w.picked { if w.base.note(k, first.at) is .Some(n) && is_same(n.at, first.at) { p.touch(n, n.held.min(1.0)) } } }
+}
+
+/// Begins whatever a click on the roll means.
+priv fn Window.take_mouse(mut w: Window, mut g: bve.app.Engine, s: Span, roll: bve.gui.Area, under: Option<(u64, bool)>) {
+    let sheet = bve.gui.Area { x: s.x, w: s.w, ..roll }
+    if !w.gui.is_over(sheet) || w.tune.is_empty() { return }
+    let beat = s.beat(w.gui.x)
+    let is_own = if under is .Some((i, _)) { w.base.voices[w.base.notes[i].voice] == w.tune } else { false }
+    w.gui.cursor = if w.gui.ctrl { .Cross } else if under is .Some((_, is_end)) && is_own { if is_end { .Sideways } else { .Move } } else if under is .Some(_) { .Hand } else { .Arrow }
+    if w.gui.takes_click(sheet, 1) {
+        w.begin(Hold { what: .Wipe, base: Base {}, gesture: w.gesture() })
+        return
+    }
+    if !w.gui.takes_click(sheet) { return }
+    if w.voice != w.tune { w.choose_voice(w.tune.clone()) }
+    let .Some((i, is_end)) = under else {
+        if w.gui.ctrl {
+            w.begin(Hold { what: .Frame, base: Base {}, keys: if w.gui.shift { w.picked.clone() } else { [] }, gesture: "", beat, x: w.gui.x, y: w.gui.y })
+            return
+        }
+        if beat >= w.base.beats { return }
+        let h = Hold { what: .Draw, base: w.base.clone(), gesture: w.gesture() }
+        w.draw_at(mut g, mut h, s, roll)
+        w.begin(move h)
+        return
+    }
+    let (n, k, at) = (w.base.notes[i], w.keys[i], w.base.at(i))
+    if !is_own {
+        w.choose_voice(w.base.voices[n.voice].clone())
+        w.picked = [k]
+        w.hear(mut g.sound, n.at)
+        return
+    }
+    if w.gui.ctrl {
+        w.toggle_key(k, at)
+        return
+    }
+    if !w.picked.contains(k) { w.picked = [k] }
+    w.near = at
+    w.vel = n.said
+    w.long = w.long_of(i)
+    w.begin(Hold { what: if is_end { .Stretch } else { .Move }, base: w.base.clone(), keys: w.picked.clone(), gesture: w.gesture(), main: k, at, note: n.note, beat, y: w.gui.y, heard: n.note })
+    w.hear(mut g.sound, n.at)
+}
+/// How long a note is as it is written, in beats: it is held a little less.
+fn Window.long_of(w: Window, i: u64) -> f64 { let n = w.base.notes[i]; w.base.patterns[n.pattern].long_of(n.stroke) }
+
+/// Goes on with what is held, or ends it.
+priv fn Window.go_on(mut w: Window, mut g: bve.app.Engine, move h: Hold, s: Span, roll: bve.gui.Area, loud: bve.gui.Area) {
+    let (step, beat, has_moved) = (w.step_of(w.voice_index(w.tune) ?? 0), s.beat(w.gui.x), w.gui.has_moved())
+    let by = ((beat - h.beat) / step).round() * step
+    match h.what {
+        .Move => if has_moved {
+            let e = h.base.pull(h.keys, h.main, Pull { by, from: h.note, to: h.note + (h.y - w.gui.y) / w.sheet.row, at: h.at, snap: w.snap_now(), twice: w.gui.shift })
+            if w.apply(mut g, if w.gui.shift { "a copy of notes" } else { "what was moved" }, e, h.gesture) { w.hear_other(mut g.sound, mut h, h.at + by) }
+        },
+        .Stretch => if has_moved && w.apply(mut g, "how long notes are", h.base.stretch(h.keys, by, step), h.gesture) {
+            for i in 0..w.keys.len() { if !w.picked.is_empty() && w.keys[i] == w.picked[0] { w.long = w.long_of(i) } }
+        },
+        .Draw => w.draw_at(mut g, mut h, s, roll),
+        .Loud => {
+            let (was, now) = (loud_at(loud, h.y), loud_at(loud, w.gui.y))
+            // All that the mouse went over, however quick it was.
+            for i in 0..h.base.notes.len() {
+                let x = s.x_of(h.base.at(i))
+                if h.base.voices[h.base.notes[i].voice] != w.voice || x < h.x.min(w.gui.x) - 5.0 || x > h.x.max(w.gui.x) + 5.0 { continue }
+                let part = if (w.gui.x - h.x).abs() < 1.0 { 1.0 } else { ((x - h.x) / (w.gui.x - h.x)).clamp(0.0, 1.0) }
+                let one = (h.base.key(h.base.notes[i]), was + (now - was) * part)
+                if h.loud.find_index({ y => y.0 == one.0 }) is .Some(j) { h.loud[j] = one } else { h.loud.push(one) }
+            }
+            w.vel = now
+            let _ = w.apply(mut g, "how loud notes are", h.base.louder(h.loud), h.gesture)
+            h.x = w.gui.x
+            h.y = w.gui.y
+        }
+        .Lift => {
+            let up = loud_at(loud, w.gui.y) - loud_at(loud, h.y)
+            let all: Vec<(Key, f32)> = []
+            for k in h.keys { if h.base.note(k, 0.0) is .Some(n) { all.push((k, (n.said + up).clamp(0.02, 1.0))) } }
+            let _ = w.apply(mut g, "how loud notes are", h.base.louder(all), h.gesture)
+        }
+        .Paint => {
+            let of = w.step_of(h.voice)
+            // Each step on the way.
+            let (n, to) = ((h.beat / of + SAME).floor(), (beat / of + SAME).floor())
+            while n != to {
+                n += if to > n { 1.0 } else { -1.0 }
+                w.paint(mut g, h, n * of)
+            }
+            h.beat = to * of
+        }
+        .Wipe => if w.note_under(s, roll) is .Some((i, _)) && w.base.voices[w.base.notes[i].voice] == w.tune {
+            w.doc.choose(w.keys[i].line)
+            let _ = w.apply(mut g, "what was taken away", w.base.without([w.keys[i]]), h.gesture)
+        },
+        .Frame => {
+            w.picked = h.keys.clone()
+            for i in 0..w.base.notes.len() {
+                let (n, y, at) = (w.base.notes[i], w.y_of(roll, w.base.notes[i].note), w.base.at(i))
+                let is_in = at + n.held > h.beat.min(beat) && at < h.beat.max(beat) && y + w.sheet.row > h.y.min(w.gui.y) && y < h.y.max(w.gui.y)
+                if is_in && w.base.voices[n.voice] == w.tune && !w.picked.contains(w.keys[i]) { w.picked.push(w.keys[i]) }
+            }
+        }
+        .Seek => w.seek(mut g.sound, beat),
+    }
+    if w.gui.buttons[0] || w.gui.buttons[1] { w.hold = .Some(h) } else { w.doc.rest() }
+}
+/// How loud a place in the lane below is.
+priv fn loud_at(a: bve.gui.Area, y: f32) -> f32 { ((a.bottom() - y) / (a.h - 10.0)).clamp(0.02, 1.0) }
+priv fn Window.show_frame(mut w: Window, x: f32, y: f32) {
+    let a = bve.gui.Area { x: x.min(w.gui.x), y: y.min(w.gui.y), w: (x - w.gui.x).abs(), h: (y - w.gui.y).abs() }
+    w.gui.fill(a, math.Vec4 { w: 0.12, ..bve.gui.BLUE })
+    w.gui.rim(a, bve.gui.BLUE)
+}
+/// Has the note that is drawn be where the mouse is.
+priv fn Window.draw_at(mut w: Window, mut g: bve.app.Engine, mut h: Hold, s: Span, roll: bve.gui.Area) {
+    let voice = w.voice_index(w.tune) ?? return
+    let step = w.step_of(voice)
+    let at = ((s.beat(w.gui.x) / step + SAME).floor() * step).clamp(0.0, (h.base.beats - step).max(0.0))
+    let note = h.base.ground_at(at).nearest(w.snap_now(), (w.sheet.top - (w.gui.y - roll.y) / w.sheet.row).ceil())
+    let long = if w.long > 0.0 { w.long } else { step.max(0.5) }
+    let e = h.base.draw([Drawn { voice, at, long: long.min(h.base.beats - at), note, vel: w.vel, is_hit: false, step, snap: w.snap_now() }], w.doc.main)
+    if w.apply(mut g, "a new note", e, h.gesture) { w.hear_other(mut g.sound, mut h, at) }
+}
+/// Plays what is held once more if it is at another pitch than it was heard at.
+priv fn Window.hear_other(w: Window, mut m: bve.sound.Mixer, mut h: Hold, near: f64) {
+    if w.picked.is_empty() { return }
+    let .Some(n) = w.base.note(w.picked[0], near) else { return }
+    if h.heard != n.note { w.hear(mut m, near) }
+    h.heard = n.note
+}
+
+// What is done with the notes that are chosen.
+
+fn Window.remove(mut w: Window, mut g: bve.app.Engine) {
+    if w.picked.is_empty() { return }
+    w.doc.choose(w.picked[0].line)
+    let _ = w.apply(mut g, "what was taken away", w.base.without(w.picked))
+    w.picked = []
+}
+/// From where to where the chosen notes go, in beats.
+priv fn Window.extent(w: Window) -> (f64, f64) {
+    let (from, to) = (w.base.beats, 0.0f64)
+    for k in w.picked { if w.base.note(k, 0.0) is .Some(n) {
+        from = from.min(n.at)
+        to = to.max(n.at + n.held)
+    } }
+    (from, to)
+}
+/// Has the same notes once more, right behind them: by whole steps, beats or bars, whichever there is room for.
+fn Window.double(mut w: Window, mut g: bve.app.Engine) {
+    if w.picked.is_empty() { return }
+    let (from, to) = w.extent()
+    let (long, step) = (to - from, w.step_of(w.voice_index(w.voice) ?? 0))
+    let by = if long > w.base.meter * 0.5 { w.base.meter } else if long > 1.0 { 1.0 } else { step }
+    let _ = w.apply(mut g, "the same again", w.base.pull(w.picked, w.picked[0], Pull { by: (long / by).ceil() * by, twice: true }))
+}
+priv fn Window.keep_notes(mut w: Window) {
+    let (from, _) = w.extent()
+    w.kept = []
+    let step = w.step_of(w.voice_index(w.voice) ?? 0)
+    from = (from / step + SAME).floor() * step
+    for k in w.picked { for i in 0..w.keys.len() { if w.keys[i] == k && w.base.notes[i].round == 0 {
+        let n = w.base.notes[i]
+        w.kept.push(Drawn { voice: n.voice, at: w.base.at(i) - from, long: w.long_of(i), note: n.note, vel: n.said, is_hit: w.pulse.is_hit(n.voice), step })
+    } } }
+    w.say("${w.kept.len()} notes copied")
+}
+/// Puts the notes that were copied at a beat, those that there is room for.
+priv fn Window.put_notes(mut w: Window, mut g: bve.app.Engine, at: f64) {
+    let own = w.voice_index(w.voice)
+    let is_one = !w.kept.is_empty() && w.kept.all({ d => d.voice == w.kept[0].voice })
+    // Those of one voice go to the one that is worked on.
+    let left = [Drawn { at: d.at + at, voice: if is_one && w.pulse.is_hit(own ?? d.voice) == d.is_hit { own ?? d.voice } else { d.voice }, snap: w.snap, ..d } for d in w.kept if d.at + at < w.base.beats - SAME && d.voice < w.base.voices.len()]
+    let (gesture, all) = (w.gesture(), Edit { lines: [] })
+    while !left.is_empty() {
+        let e = w.base.draw(left, w.doc.main)
+        left = e.rest.clone()
+        for c in e.came { all.came.push(c) }
+        if !w.apply(mut g, "what was put there", e, gesture) { break }
+    }
+    w.doc.rest()
+    w.pick_came(all.came)
+}
+fn Window.answer_note_keys(mut w: Window, mut g: bve.app.Engine) {
+    if !w.pulse.is_song() { return }
+    let step = w.step_of(w.voice_index(w.voice) ?? 0)
+    if w.gui.tap(.Char('A'), true) { w.picked = []; for i in 0..w.keys.len() { if w.base.voices[w.base.notes[i].voice] == w.voice && !w.picked.contains(w.keys[i]) { w.picked.push(w.keys[i]) } } }
+    if w.gui.tap(.Char('V'), true) && !w.kept.is_empty() { w.put_notes(mut g, (w.now.beat / step + SAME).floor() * step) }
+    if w.picked.is_empty() { return }
+    if w.gui.tap(.Escape) { w.picked = [] }
+    if w.gui.tap(.Delete) || w.gui.tap(.Backspace) { w.remove(mut g) }
+    if w.gui.tap(.Char('D'), true) { w.double(mut g) }
+    if w.gui.tap(.Char('C'), true) { w.keep_notes() }
+    if w.gui.tap(.Char('X'), true) {
+        w.keep_notes()
+        w.remove(mut g)
+    }
+    for (key, way) in [(bve.input.Key.Left, -1.0f64), (.Right, 1.0)] {
+        if w.gui.tap(key) { let _ = w.apply(mut g, "what was moved", w.base.pull(w.picked, w.picked[0], Pull { by: way * step, at: w.near }), "step") }
+        if w.gui.tap(key, false, true) { let _ = w.apply(mut g, "how long notes are", w.base.stretch(w.picked, way * step, step), "step") }
+    }
+    for (key, way) in [(bve.input.Key.Up, 1i32), (.Down, -1)] {
+        let is_far = w.gui.tap(key, false, true)
+        if !is_far && !w.gui.tap(key) { continue }
+        let .Some(n) = w.base.note(w.picked[0], w.near) else { continue }
+        let to = if is_far { n.note + way.to_f32() * 12.0 } else { w.base.ground(w.base.patterns[n.pattern], n.at).climbed(w.snap, n.note, way) }
+        if w.apply(mut g, "what was moved", w.base.pull(w.picked, w.picked[0], Pull { from: n.note, to, at: n.at, snap: if is_far { .Any } else { w.snap } }), "step") { w.hear(mut g.sound, n.at) }
+    }
+}

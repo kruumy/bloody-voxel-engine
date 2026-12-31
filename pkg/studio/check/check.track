@@ -1,5 +1,6 @@
 // What the window has to be able to do. It is played with a picture of 1280 by 720, from the root of the repository:
 //   pulse play pkg/studio/check/check.track out/pulse 1280x720
+// The first beat of the sheet is at 254 from the left and each is 48 wide, and C4 is at 382 from the top and each half tone 12 high.
 0 !copy pkg/studio/check/walk.pulse out/pulse/walk.pulse
 +0 !tell open out/pulse/walk.pulse
 +0 !until section = walk 120
@@ -7,17 +8,145 @@
 +0 !expect tempo > 99
 +60 !shot walk
 
-// The song follows what it is told, at the next bar.
+// The song follows what it is told, at the next bar, if it does not stay in its section.
++0 !tap r
 +0 !tell input 0 1
 +0 !until section = run 400
 +90 !expect tempo > 135
 +0 !shot run
++0 !tell input 0 0
++0 !tell go walk
++0 !tap r
++0 !tap space
++2 !expect is_paused = 1
 
-// A line that is changed is in the file and is heard at once, and one that is wrong is told, while the song goes on.
+// A note goes along the chord, and with Alt anywhere. All of a drag is undone at once, and is in the file once it ends.
++0 !point 262 418
++1 !press mouse.left
++1 !point 262 400
++1 !point 262 382
++1 !expect line = play_pluck_step=1/2:_$2_$2_$3_$2_$1_$3_$2_$3
++0 !expect is_saved = 0
++1 !release mouse.left
++3 !expect is_saved = 1
++0 !expect undo = what_was_moved
++0 !expect picked = 1
++0 !shot moved
++0 !tap ctrl+z
++2 !expect undo = nothing
++0 !press alt
++0 !point 262 418
++1 !press mouse.left
++1 !point 262 406
++1 !release mouse.left
++0 !release alt
++1 !expect line = play_pluck_step=1/2:_Bb3_$2_$3_$2_$1_$3_$2_$3
++0 !tap ctrl+z
+
+// One that comes back to where it was is no change.
++1 !point 262 418
++1 !press mouse.left
++1 !point 262 382
++1 !point 262 418
++1 !release mouse.left
++1 !expect undo = nothing
+
+// Its end makes it longer, Shift has there be two of it, and the arrows move it as well.
++0 !point 274 418
++1 !press mouse.left
++1 !point 298 418
++1 !release mouse.left
++1 !expect line = play_pluck_step=1/2:_$1=0.95_$2_$3_$2_$1_$3_$2_$3
++0 !tap ctrl+z
++1 !point 262 418
++0 !press shift
++1 !press mouse.left
++1 !point 286 418
++1 !release mouse.left
++0 !release shift
++1 !expect line = play_pluck_step=1/2:_$1_($2_$1)_$3_$2_$1_$3_$2_$3
++0 !tap ctrl+z
++1 !point 262 418
++1 !tap mouse.left
++2 !tap up
++1 !expect line = play_pluck_step=1/2:_$2_$2_$3_$2_$1_$3_$2_$3
++0 !tap ctrl+z
+
+// A click is a new note, and the right button takes it away.
++0 !tell snap any
++1 !point 648 238
++1 !tap mouse.left
++2 !expect undo = a_new_note
++0 !expect line = play_pluck_step=1/2:_($1_C5)_$2_$3_$2_$1_$3_$2_$3
++0 !shot drawn
++0 !tap mouse.right
++2 !expect line = play_pluck_step=1/2:_$1_$2_$3_$2_$1_$3_$2_$3
++0 !tell snap chord
+
+// All in a frame are chosen, are louder together, and are gone together.
++0 !press ctrl
++0 !point 352 310
++1 !press mouse.left
++1 !point 440 430
++1 !release mouse.left
++0 !release ctrl
++1 !expect picked = 4
++0 !point 352 662
++1 !press mouse.left
++1 !point 352 680
++1 !release mouse.left
++1 !shot quieter
++1 !tap delete
++1 !expect line = play_pluck_step=1/2:_$1_$2_$3_$2_._._._.
++0 !tap ctrl+z
++1 !tap ctrl+z
++1 !expect undo = what_was_taken_away
+
+// The mouse goes over notes to say how loud they are.
++0 !point 250 690
++1 !point 256 690
++1 !press mouse.left
++1 !point 350 650
++1 !release mouse.left
++1 !expect undo = how_loud_notes_are
++0 !shot loud
++0 !tap ctrl+z
+
+// Drums are steps to be clicked, and more of them with the button held.
++0 !tell go run
++3 !expect section = run
++0 !point 284 622
++1 !press mouse.left
++1 !point 296 622
++1 !release mouse.left
++1 !expect voice = drum
++0 !expect line = play_drum:_x:0.5_x:0.25_x:0.25_x!0.6
++0 !shot drums
++0 !point 272 622
++1 !tap mouse.left
++1 !shot steps
+
+// The order is carried elsewhere, and a fader is a line of the mix.
++0 !tap space
++0 !point 260 62
++1 !press mouse.left
++1 !point 470 62
++1 !shot carried
++0 !release mouse.left
++2 !expect form = run,walk
++0 !tap m
++20 !shot mixer
++0 !point 240 570
++1 !press mouse.left
++1 !point 240 600
++1 !release mouse.left
++2 !expect undo = how_loud_a_voice_is
++0 !shot fader
++0 !tap m
+
+// A line that is changed as text is in the file and is heard at once, and one that is wrong is told, while the song goes on.
 +0 !tell line 3 tempo_200
 +0 !until tempo > 199 120
-+0 !expect reads = 2
-+0 !expect section = run
 +0 !tell line 3 tempo_200_+
 +0 !until fault = 3 120
 +0 !shot wrong
@@ -25,32 +154,62 @@
 +0 !tap ctrl+z
 +0 !until fault = -1 120
 
-// What others write can be undone as well, and nothing of it is lost with what was changed here before.
+// What others write is there at once, and can be undone as well.
 +0 !copy pkg/studio/songs/techno.pulse out/pulse/walk.pulse
-+0 !until lines > 35 120
++0 !until lines > 40 120
++0 !expect reads = 1
 +0 !tap ctrl+z
-+0 !until lines < 35 120
-+5 !expect tempo > 199
-+0 !tap ctrl+z
-+0 !until tempo < 141 120
-+5 !expect fault = -1
++0 !until lines < 40 120
++0 !until is_saved = 1 60
+
+// Two change the same line at once, but other notes of it: both changes are in it.
++0 !copy pkg/studio/check/duet.pulse out/pulse/duet.pulse
++0 !tell open out/pulse/duet.pulse
++0 !until section = one 120
++0 !tap space
++2 !shot duet
++0 !point 262 454
++1 !press mouse.left
++1 !point 262 382
++1 !expect line = play_pluck:_F#4_E4_G4_E4
++0 !copy pkg/studio/check/duet.other.pulse out/pulse/duet.pulse
++60 !expect line = play_pluck:_F#4_E4_G4_E4
++0 !release mouse.left
++0 !until line = play_pluck:_F#4_E4_G4_B4 90
++0 !expect clash = none
++0 !until is_saved = 1 60
++0 !shot both
+// The same note is asked about.
++0 !copy pkg/studio/check/duet.pulse out/pulse/duet.pulse
++0 !until line = play_pluck:_C4_E4_G4_E4 90
++0 !point 262 454
++1 !press mouse.left
++1 !point 262 382
++0 !copy pkg/studio/check/duet.same.pulse out/pulse/duet.pulse
++60 !release mouse.left
++0 !until clash = overlaps 90
++1 !shot clash
++0 !tell answer keep
++1 !expect clash = none
++0 !until is_saved = 1 60
++0 !expect line = play_pluck:_F#4_E4_G4_E4
 
 // Where a line is can be given to an agent.
-+0 !tell choose 16
-+1 !tap c
-+2 !expect copied = out/pulse/walk.pulse:16__chords_Am_F
-+0 !tap space
-+2 !expect is_paused = 1
++0 !tap c
++2 !expect copied = out/pulse/duet.pulse:6__play_pluck:_F#4_E4_G4_E4
 
-// All that can be said is there to be looked through.
-+0 !tap f1
+// All that can be said is there to be looked through, and all that the keys do.
++0 !tap f2
 +30 !shot manual
++0 !tap f2
++1 !tap f1
++2 !shot keys
 +0 !tap f1
 
 // Without a section left there is no song, and the one that was heard leaves.
-+0 !tap space
 +0 !until song.tempo > 1 120
-+0 !copy pkg/studio/check/knock.pulse out/pulse/walk.pulse
++0 !copy pkg/studio/check/knock.pulse out/pulse/duet.pulse
 +0 !until section = none 120
 +0 !until song = none 600
 +0 !expect fault = -1
++0 !shot knock

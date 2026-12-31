@@ -34,6 +34,8 @@ pub struct Stroke {
 struct Phrase { name: str, line: u64, step: f64, places: Vec<Piece> = [], notes: str }
 /// What notes can name, for whoever reads some.
 pub struct Book { chords: Vec<Chord> = [], phrases: Vec<Phrase> = [] }
+/// The chords that have names of their own here.
+pub fn Book.names(b: Book) -> Vec<str> { [c.name.clone() for c in b.chords] }
 /// What came of reading notes: the strokes, the words they are of, and how many beats all of it takes.
 pub struct Written { pub strokes: Vec<Stroke>, pub cells: Vec<Cell>, pub long: f64 }
 pub fn Book.read(b: Book, text: str, step: f64, meter: f64) -> Written fails { Unclear } {
@@ -55,7 +57,7 @@ fn Chord.note(c: Chord, n: i32) -> f32 {
 fn Chord.higher(c: Chord, much: f32) -> Chord { Chord { name: c.name.clone(), bass: c.bass + much, notes: [x + much for x in c.notes] } }
 
 /// The number of a note such as `F#3`: 60 is C4.
-fn note_of(text: str) -> Option<f32> {
+pub fn note_of(text: str) -> Option<f32> {
     if text.is_empty() { return .None }
     let steps: [f32; 7] = [9.0, 11.0, 0.0, 2.0, 4.0, 5.0, 7.0]
     let c = text.byte(0)
@@ -69,11 +71,11 @@ fn note_of(text: str) -> Option<f32> {
     if octave < -1.0 || octave > 10.0 { return .None }
     .Some(x + (octave + 1.0) * 12.0)
 }
+const CLASSES: [str; 12] = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
 /// The name of a note, for whoever reads it.
 pub fn name_of(note: f32) -> str {
-    let names: [str; 12] = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
     let n = note.round().to_i32()
-    "${names[(n % 12).to_u64()]}${n / 12 - 1}"
+    "${CLASSES[(n % 12).to_u64()]}${n / 12 - 1}"
 }
 /// A number of beats, such as `1.5` or `2/3`.
 pub fn beats_of(text: str) -> Option<f64> {

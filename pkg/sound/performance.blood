@@ -125,7 +125,6 @@ fn Performance.follow(mut p: Performance, o: Performance) {
 fn Performance.renew(mut p: Performance, o: Pulse) -> bool {
     if o.body != p.pulse.body && !p.pulse.is_like(o) { return false }
     let (name, beat) = p.place()
-    let at = p.at
     if o.body != p.pulse.body {
         // Notes that were worked out with other numbers are not those that come now.
         p.rest()
@@ -134,11 +133,7 @@ fn Performance.renew(mut p: Performance, o: Pulse) -> bool {
     }
     p.leads = o.leads()
     p.pulse = o.clone()
-    p.section = 0
-    p.at = 0
     if !p.seek(name, beat) { let _ = p.go(o.sections[o.form[0]].name) }
-    // Of several times that it comes, the one that it was in.
-    if at < o.form.len() && o.form[at] == p.section { p.at = at }
     true
 }
 /// Whether two songs have the same inputs, voices and machines, whatever numbers these say.
@@ -149,9 +144,20 @@ priv fn Pulse.is_like(p: Pulse, o: Pulse) -> bool {
     for i in 0..p.voices.len() { if p.voices[i].name != o.voices[i].name || !p.voices[i].program.is_like(o.voices[i].program) { return false } }
     true
 }
-/// Goes on at a beat of a section, or answers that there is none.
+/// Goes on at one of the sections of the form, counted from 0, or answers that there are fewer.
+pub fn Performance.go_to(mut p: Performance, at: u64) -> bool {
+    if at >= p.pulse.form.len() { return false }
+    let _ = p.go(p.pulse.sections[p.pulse.form[at]].name)
+    p.at = at
+    true
+}
+/// Which section of the form it is in.
+pub fn Performance.order(p: Performance) -> u64 { p.at }
+/// Goes on at a beat of a section, or answers that there is none. If the section comes several times, it stays the one that it was.
 pub fn Performance.seek(mut p: Performance, name: str, beat: f64) -> bool {
+    let at = p.at
     if !p.go(name) || beat >= p.pulse.sections[p.section].beats { return false }
+    if at < p.pulse.form.len() && p.pulse.form[at] == p.section { p.at = at }
     p.beat = beat.max(0.0)
     while p.next < p.pulse.sections[p.section].notes.len() && p.pulse.sections[p.section].notes[p.next].at < p.beat { p.next += 1 }
     true

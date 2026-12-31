@@ -14,7 +14,7 @@ pub struct Watched {
 }
 
 /// Something to be written.
-priv struct Writing { path: str, bytes: Vec<u8>, over: Option<Vec<u8>> }
+priv struct Writing { path: str, bytes: Vec<u8>, over: Option<Vec<u8>>, asks: bool }
 
 pub struct Desk {
     /// What the devices say in this step, whatever the actions of the program are.
@@ -64,10 +64,11 @@ pub fn Desk.file(d: Desk, path: str) -> Option<view Watched> from { d } {
     .None
 }
 /// Writes a file after this step. If it is watched, it is only written if it is still as it was seen last: else it changes in
-/// [[Desk.file]], and what was to be written is lost.
-pub fn Desk.write(mut d: Desk, path: str, move bytes: Vec<u8>) {
+/// [[Desk.file]], and what was to be written is lost. In browsers the person is asked for a place on the disk, if it has none yet and it `asks`:
+/// else the browser alone keeps it.
+pub fn Desk.write(mut d: Desk, path: str, move bytes: Vec<u8>, asks: bool = true) {
     let over: Option<Vec<u8>> = if d.file(path) is .Some(f) { if f.is_there { .Some(f.bytes.clone()) } else { .None } } else { .None }
-    d.writings.push(Writing { path: path.clone(), bytes, over })
+    d.writings.push(Writing { path: path.clone(), bytes, over, asks })
 }
 
 /// Looks for all files whose names end so, in the folder that the program was started in and below. They are in `found` after this step.
@@ -82,8 +83,8 @@ pub fn Desk.pick(mut d: Desk, ending: str) { d.picks = ending.clone() }
 // The files themselves: on the disk, or those that a page in a browser was given.
 
 priv fn read_now(path: str) -> Option<Vec<u8>> needs { Shelf } { if std.os.target() is .Wasm { bve.page.look(path) } else { (try std.sys.Fs.read(path)).ok() } }
-priv fn write_now(path: str, bytes: Vec<u8>) -> bool needs { Shelf } {
-    if std.os.target() is .Wasm { return bve.page.write(path, bytes) }
+priv fn write_now(path: str, bytes: Vec<u8>, asks: bool) -> bool needs { Shelf } {
+    if std.os.target() is .Wasm { return bve.page.write(path, bytes, asks) }
     try {
         make_folder_of(path)?
         std.sys.Fs.write_atomic(path, bytes)?
@@ -144,7 +145,7 @@ pub fn Desk.serve(mut d: Desk) needs { Shelf } {
             d.waited = LOOKS
             continue
         }
-        if write_now(w.path, w.bytes) { for i in 0..d.files.len() { if d.files[i].path == w.path { d.files[i].see(.Some(w.bytes.clone())) } } } else { d.trouble = "${w.path} cannot be written" }
+        if write_now(w.path, w.bytes, w.asks) { for i in 0..d.files.len() { if d.files[i].path == w.path { d.files[i].see(.Some(w.bytes.clone())) } } } else { d.trouble = "${w.path} cannot be written" }
     }
     d.waited += 1
     if d.waited < LOOKS { return }
