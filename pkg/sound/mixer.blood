@@ -114,7 +114,7 @@ pub fn Mixer.take(mut m: Mixer, path: str, bytes: [u8]) -> str {
     }
     if p.is_song() {
         for s in mut m.songs {
-            if s.path != path { continue }
+            if s.path != path || s.of.renew(p) { continue }
             let anew = Performance.new(p.clone())
             anew.follow(s.of)
             s.of = move anew
