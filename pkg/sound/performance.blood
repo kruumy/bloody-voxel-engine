@@ -120,23 +120,33 @@ fn Performance.follow(mut p: Performance, o: Performance) {
     p.age = o.age
     p.is_moved = true
 }
-/// Has other sections from now on, if nothing else is another: all that sounds goes on. Answers whether that was so.
+/// Is the song as it was changed, if that has the same voices and the same machines: whatever sounds goes on, with other notes or other
+/// numbers. Answers whether that was so.
 fn Performance.renew(mut p: Performance, o: Pulse) -> bool {
-    if o.body != p.pulse.body { return false }
+    if o.body != p.pulse.body && !p.pulse.is_like(o) { return false }
     let (name, beat) = p.place()
     let at = p.at
+    if o.body != p.pulse.body {
+        // Notes that were worked out with other numbers are not those that come now.
+        p.rest()
+        for t in mut p.takes { t.key = 0 }
+        p.known.clear()
+    }
     p.leads = o.leads()
-    p.pulse.sections = o.sections.clone()
-    p.pulse.conditions = o.conditions.clone()
-    p.pulse.form = o.form.clone()
-    p.pulse.again = o.again
-    p.pulse.manners = o.manners
-    p.pulse.book = o.book.clone()
+    p.pulse = o.clone()
     p.section = 0
     p.at = 0
     if !p.seek(name, beat) { let _ = p.go(o.sections[o.form[0]].name) }
     // Of several times that it comes, the one that it was in.
     if at < o.form.len() && o.form[at] == p.section { p.at = at }
+    true
+}
+/// Whether two songs have the same inputs, voices and machines, whatever numbers these say.
+priv fn Pulse.is_like(p: Pulse, o: Pulse) -> bool {
+    let is_so = p.inputs.len() == o.inputs.len() && p.voices.len() == o.voices.len() && p.mix.is_like(o.mix) && p.tune.is_like(o.tune)
+    if !is_so { return false }
+    for i in 0..p.inputs.len() { if p.inputs[i].name != o.inputs[i].name { return false } }
+    for i in 0..p.voices.len() { if p.voices[i].name != o.voices[i].name || !p.voices[i].program.is_like(o.voices[i].program) { return false } }
     true
 }
 /// Goes on at a beat of a section, or answers that there is none.

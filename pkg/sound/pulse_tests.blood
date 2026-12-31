@@ -358,11 +358,23 @@ test "a note knows where it is written, also on a line that goes on" {
     assert [c.at for c in all[0].written.cells] == [0.0, 1.0, 4.0, 4.0]
 }
 
+test "a number that is changed is heard in the note that sounds" {
+    let text = "tempo 60\nvoice a = sine(hz) * 0.8\nmix\n  level a -1db\n  out = a\nsection s 1\n  play a: A4:4"
+    let p = Performance.new(pulse(text)?)
+    let before = loudest(p.render(0.5))
+    for (from, to, much) in [("0.8", "0.4", 0.5f32), ("-1db", "-7db", 0.501)] {
+        assert p.renew(pulse(text.replace(from, to))?) && p.notes() == 1
+        let _ = p.render(0.05)
+        assert (loudest(p.render(0.2)) / before - much).abs() < 0.01
+    }
+}
 test "other notes are heard without a break, and one that stands still is quiet by and by" {
     let text = "tempo 60\nvoice a = sine(hz) * adsr(1ms, 1, 1, 0.1)\nsection s 1\n  play a: A4:4"
     let (p, o) = (Performance.new(pulse(text)?), pulse("$text\n  play a: . . E4 .")?)
     let _ = p.render(1.0)
-    assert p.renew(o) && p.notes() == 1 && loudest(p.render(0.5)) > 0.9 && !p.renew(pulse(text.replace("0.1", "0.2"))?)
+    assert p.renew(o) && p.notes() == 1 && loudest(p.render(0.5)) > 0.9
+    // Other numbers are no break either, but another instrument is another song.
+    assert p.renew(pulse("$text".replace("sine(hz) *", "sine(hz) * 0.5 *"))?) == false && p.renew(pulse(text.replace("0.1", "0.2"))?) && p.notes() == 1
     p.is_still = true
     let (_, beat) = p.place()
     let _ = p.render(3.0)
