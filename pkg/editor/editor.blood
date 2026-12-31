@@ -93,8 +93,8 @@ struct Editor {
     /// The line that the outline was scrolled to, and how high all fields of a line are.
     revealed: u64 = 0
     line_high: f32 = 0.0
-    /// What is looked for among the files, whether it is saved at the end of this step, and whether it ends once that is done.
-    wanted: str = ""
+    /// Which file to open next, whether it is saved at the end of this step, and whether it ends once that is done.
+    opens: bve.document.Opening = bve.document.Opening {}
     saves: bool = false
     closes: bool = false
     /// What there is to be opened, and what of it is looked for.
