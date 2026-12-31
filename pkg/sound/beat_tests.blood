@@ -17,3 +17,16 @@ test "every beat is hit once, and so is every part of one, also while the tempo 
     }
     assert beats == 9 && parts == 35
 }
+
+test "what lasts until a beat, or a part of one, ends on it, and never too early" {
+    for tempo in [68.0f32, 120.0, 175.0] { for at in [-1.3f64, 0.0, 0.2, 0.5, 7.99] { for parts in [1u64, 2, 4] {
+        let b = Beat { tempo, at }
+        for least in [0.0f32, 0.42, 1.0] {
+            let left = b.until(parts, least)
+            let one = 60.0 / tempo / parts.to_f32()
+            assert left >= least - 0.001 && left <= least + one + 0.001
+            let there = (at + (left * tempo / 60.0).to_f64()) * parts.to_f64()
+            assert (there - (there + 0.5).floor()).abs() < 0.001
+        }
+    } } }
+}

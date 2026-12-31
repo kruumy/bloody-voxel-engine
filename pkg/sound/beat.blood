@@ -38,3 +38,11 @@ pub fn Beat.hit(b: Beat, parts: u64 = 1) -> Option<u64> {
 }
 /// How far it is from one beat to the next, from 0 to 1.
 pub fn Beat.part(b: Beat) -> f32 { (b.at - b.at.floor()).to_f32() }
+/// In how many seconds the next beat comes, or the next part, of so many to a beat: the first that is at least so far away. For what has to
+/// end with the music.
+pub fn Beat.until(b: Beat, parts: u64 = 1, least: f32 = 0.0) -> f32 {
+    let one = 60.0 / (b.tempo.max(1.0) * parts.to_f32())
+    let at = b.at * parts.to_f64()
+    let left = (1.0 - (at - at.floor()).to_f32()) * one
+    left + ((least - left) / one).ceil().max(0.0) * one
+}
