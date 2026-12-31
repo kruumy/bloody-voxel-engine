@@ -16,7 +16,7 @@ fn Span.beat(s: Span, x: f32) -> f64 { s.from + ((x - s.x) / s.wide).to_f64() }
 /// What a click on the sheet does: with a finger there is neither a right button nor a key to be held.
 @derive(Copy, Eq) enum Tool { Draw, Choose, Wipe }
 /// What is done with the mouse.
-@derive(Copy, Eq) enum Deed { Move, Stretch, Draw, Loud, Lift, Paint, Wipe, Frame, Seek }
+@derive(Copy, Eq) enum Deed { Scroll, Move, Stretch, Draw, Loud, Lift, Paint, Wipe, Frame, Seek }
 /// What is held with the mouse, how the section was when that began, and which notes it is about.
 struct Hold {
     what: Deed, base: Base, keys: Vec<Key> = [], gesture: str
@@ -76,7 +76,7 @@ fn Window.show_sheet(mut w: Window, mut g: bve.app.Engine) {
 
     if std.mem.replace(mut w.hold, .None) is .Some(h) { w.go_on(mut g, move h, s, roll, loud) }
     let under = w.note_under(s, roll)
-    w.show_roll(s, roll, under)
+    w.show_roll(mut g, s, roll, under)
     w.show_hits(mut g, s, hits, drums)
     w.show_loud(s, loud)
     w.show_ruler(mut g, s, ruler)
@@ -85,7 +85,7 @@ fn Window.show_sheet(mut w: Window, mut g: bve.app.Engine) {
     if s.x_of(w.now.beat) >= s.x && s.x_of(w.now.beat) <= s.x + s.w && !w.now.section.is_empty() { w.gui.fill(bve.gui.Area { x: s.x_of(w.now.beat), w: 1.5, ..whole }, bve.gui.GOLD) }
     if w.hold is .Some(h) && h.what is .Frame { w.show_frame(h.x, h.y) }
     if w.hold is .None { w.take_mouse(mut g, s, roll, under) }
-    w.show_foot(foot, under)
+    w.show_foot(foot, s, under)
 }
 
 /// Which beats are seen: all of the section, unless somebody looks nearer.
@@ -174,7 +174,12 @@ priv fn Window.show_grid(mut w: Window, s: Span, a: bve.gui.Area, step: f64) {
     }
 }
 
-priv fn Window.show_roll(mut w: Window, s: Span, roll: bve.gui.Area, under: Option<(u64, bool)>) {
+/// Plays a pitch with the voice that is worked on.
+priv fn Window.touch_key(w: Window, mut m: bve.sound.Mixer, note: f32) {
+    let (voice, vel) = (w.voice_index(w.tune) ?? return, w.vel)
+    m.steer() { p => p.touch(bve.sound.Note.of(voice, note, vel), 1.0) }
+}
+priv fn Window.show_roll(mut w: Window, mut g: bve.app.Engine, s: Span, roll: bve.gui.Area, under: Option<(u64, bool)>) {
     let (sheet, gutter) = (bve.gui.Area { x: s.x, w: s.w, ..roll }, bve.gui.Area { w: GUTTER, ..roll })
     let row = w.sheet.row
     w.gui.fill(roll, bve.gui.SUNK)
@@ -223,6 +228,12 @@ priv fn Window.show_roll(mut w: Window, s: Span, roll: bve.gui.Area, under: Opti
         if row >= 11.0 && one.w > 26.0 { w.gui.label(one.within(4.0, 0.0), bve.sound.name_of(n.note), color: math.Vec4 { w: 0.75, ..bve.gui.NIGHT }, size: 10.0) }
     } }
     w.gui.look_through(.None)
+    // The keys are played with a click, and pulled up and down.
+    if w.hold is .None && w.gui.is_over(gutter) { w.gui.cursor = .Upright }
+    if w.hold is .None && over is .Some(note) && w.gui.takes_click(gutter) {
+        w.touch_key(mut g.sound, note.to_f32())
+        w.begin(Hold { what: .Scroll, base: Base {}, gesture: "" })
+    }
     if w.tune.is_empty() { w.gui.label(sheet, "No voice here plays tones", color: bve.gui.DIM, side: .Middle) }
 }
 
@@ -437,22 +448,27 @@ priv fn Window.show_head(mut w: Window, mut g: bve.app.Engine, a: bve.gui.Area) 
     w.gui.fill(a, bve.gui.PANEL)
     let row = a.within(8.0, 5.0)
     let voice = w.voice_index(w.voice)
-    w.gui.fill(row.cut_left(12.0, 6.0).middle(10.0, 10.0), hue_of(voice ?? 0), 5.0)
-    w.gui.label(row.cut_left(w.gui.wide(w.voice, bve.gui.TEXT, .Bold).min(90.0), 14.0), w.voice, face: .Bold)
-    let steps = row.cut_left(104.0, 8.0)
+    w.gui.fill(row.cut_left(12.0, 4.0).middle(10.0, 10.0), hue_of(voice ?? 0), 5.0)
+    // On a phone all of it has to be shorter.
+    let is_narrow = w.is_narrow()
+    if w.gui.menu(row.cut_left(if is_narrow { 88.0 } else { 108.0 }, if is_narrow { 4.0 } else { 8.0 }), "voice", w.base.voices, w.voice) is .Some(i) { w.choose_voice(w.base.voices[i].clone()) }
+    let steps = row.cut_left(if is_narrow { 70.0 } else { 104.0 }, if is_narrow { 4.0 } else { 8.0 })
     let own = GRIDS.find_index({ x => (x.1 - w.grid).abs() < 0.001 }) ?? 0
-    if w.gui.menu(steps, "grid", [x.0.clone() for x in GRIDS], if own == 0 { "Steps ${step_name(w.step_of(voice ?? 0))}" } else { "Steps ${GRIDS[own].0}" }) is .Some(i) { w.grid = GRIDS[i].1 }
+    let name = if own == 0 { step_name(w.step_of(voice ?? 0)) } else { GRIDS[own].0.clone() }
+    if w.gui.menu(steps, "grid", [x.0.clone() for x in GRIDS], if is_narrow { name } else { "Steps $name" }) is .Some(i) { w.grid = GRIDS[i].1 }
     w.gui.hint(steps, "How fine time is divided  0 to 6")
-    let snaps = row.cut_left(168.0, 8.0)
-    if w.gui.choice(snaps, ["Chord", "Scale", "Any"], match w.snap { .Chord => 0, .Scale => 1, .Any => 2 }) is .Some(i) { w.snap = [Snap.Chord, .Scale, .Any][i] }
+    let (snaps, snap) = (row.cut_left(if is_narrow { 76.0 } else { 168.0 }, if is_narrow { 4.0 } else { 8.0 }), SNAPS.find_index({ x => x.1 == w.snap }) ?? 0)
+    let names = [x.0.clone() for x in SNAPS]
+    if (if is_narrow { w.gui.menu(snaps, "snap", names, names[snap]) } else { w.gui.choice(snaps, names, snap) }) is .Some(i) { w.snap = SNAPS[i].1 }
     w.gui.hint(snaps, if w.snap is .Any { "Notes go to any pitch, and with Alt along the chord" } else { "What notes keep to, unless you hold Alt" })
     for (tool, icon, hint) in [(Tool.Draw, bve.render.Icon.BRUSH, "Draw notes  B"), (.Choose, bve.render.Icon.SELECT, "Choose notes  V"), (.Wipe, bve.render.Icon.MINUS, "Take notes away  E")] { if w.gui.pick(row.cut_left(28.0, 2.0), icon, hint, w.tool == tool) { w.tool = tool } }
     if w.gui.pick(row.cut_right(28.0, 2.0), bve.render.Icon.TRASH, "Take the notes away  Del", false, w.picked.is_empty()) { w.remove(mut g) }
-    if w.gui.pick(row.cut_right(28.0, 8.0), bve.render.Icon.COPY, "The same again behind them  Ctrl+D", false, w.picked.is_empty()) { w.double(mut g) }
+    if !is_narrow && w.gui.pick(row.cut_right(28.0, 8.0), bve.render.Icon.COPY, "The same again behind them  Ctrl+D", false, w.picked.is_empty()) { w.double(mut g) }
     // A pattern comes again and again, and a section can be like another one: both can be written out.
     if w.repeated() is .Some(line) && row.w > 84.0 && w.gui.button(row.cut_right(80.0, 4.0), "Write out", look: .Bare, hint: "Each time that the pattern comes can be another one from then on") { if w.base.written_out(line) is .Some(lines) { let _ = w.put_right(mut g, "the pattern written out", lines) } }
     if owner_of(w.doc.lines, w.base.section, "like") == .Some(w.base.section.clone()) && row.w > 84.0 && w.gui.button(row.cut_right(80.0, 4.0), "Its own", look: .Bare, hint: "This section is like another one: what is changed here is no more changed there") { let _ = w.put_right(mut g, "a section of its own", with_own(w.doc.lines, w.base.section)) }
 }
+priv const SNAPS: [(str, Snap); 3] = [("Chord", .Chord), ("Scale", .Scale), ("Any", .Any)]
 priv fn step_name(x: f64) -> str {
     for n in 1..33u64 { if ((x * n.to_f64()) - 1.0).abs() < 0.001 { return if n == 1 { "1 beat" } else { "1/$n" } } }
     beats_text(x)
@@ -464,10 +480,25 @@ priv fn Window.repeated(w: Window) -> Option<u64> {
 }
 
 /// Where the note stands that the mouse is over, and where else it is heard.
-priv fn Window.show_foot(mut w: Window, a: bve.gui.Area, under: Option<(u64, bool)>) {
+priv fn Window.show_foot(mut w: Window, a: bve.gui.Area, s: Span, under: Option<(u64, bool)>) {
     w.gui.fill(a, bve.gui.PANEL)
     let line = if under is .Some((i, _)) { w.base.notes[i].line } else if !w.picked.is_empty() { w.picked[0].line } else { 0 }
     let body = a.within(8.0, 0.0)
+    let fit = s.w / w.base.beats.max(1.0).to_f32()
+    for (text, much, hint) in [("+", 1.4f32, "Nearer in time  Ctrl+wheel"), ("-", 0.714, "Further away")] { if w.gui.button(body.cut_right(22.0, 2.0).within(0.0, 1.0), text, look: .Bare, hint: hint.clone(), is_off: much < 1.0 && s.wide <= fit) {
+        let wide = (s.wide * much).min(400.0)
+        // What is in the middle stays there.
+        w.sheet.from = (s.from + (s.w / s.wide - s.w / wide).to_f64() * 0.5).max(0.0)
+        w.sheet.wide = if wide <= fit * 1.001 { 0.0 } else { wide }
+    } }
+    if s.wide > fit * 1.001 {
+        // Which part of the section is seen, to be pulled along.
+        let rail = body.cut_right((body.w * 0.4).min(180.0), 10.0).middle((body.w * 0.4).min(180.0), 8.0)
+        w.gui.fill(rail, bve.gui.SUNK, 4.0)
+        let (part, seen) = ((s.from / w.base.beats).to_f32(), fit / s.wide)
+        w.gui.fill(bve.gui.Area { x: rail.x + rail.w * part, w: rail.w * seen, ..rail }, bve.gui.DIM, 4.0)
+        if w.gui.holds_on("sheet along", rail) { w.sheet.from += (w.gui.by_x / rail.w).to_f64() * w.base.beats }
+    }
     if line == 0 || line > w.doc.lines.len() {
         w.gui.label(body, "Click for a note, drag it to move it, and the right button takes it away", color: bve.gui.DIM, size: bve.gui.SMALL)
         return
@@ -604,6 +635,7 @@ priv fn Window.go_on(mut w: Window, mut g: bve.app.Engine, move h: Hold, s: Span
             }
         }
         .Seek => w.seek(mut g.sound, beat),
+        .Scroll => if has_moved { w.sheet.top += w.gui.by_y / w.sheet.row },
     }
     if w.gui.buttons[0] || w.gui.buttons[1] { w.hold = .Some(h) } else { w.doc.rest() }
 }

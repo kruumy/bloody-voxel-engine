@@ -5,34 +5,38 @@
 namespace bve.app
 
 /// `from` was made with [[run]]. Only what the game reads goes with it.
-fn Files.pack(f: Files, s: Setup, from: str, to: str, is_single: bool) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Trouble } {
+fn Files.pack(f: Files, s: Setup, from: str, to: str, is_single: bool, brought: [str]) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Trouble } {
     let name = std.path.file_name(from.replace("\\", "/")) ?? ""
     if name == (std.path.file_name(f.program) ?? "") { fail Trouble { message: "$from is this program, which is not for players" } }
     let program = read_bytes(from)?
     let is_page = program.len() > 8 && program.view_of()[..4] == WASM
     if (if is_page { section(program, INSIDE_PAGE) is .Some(_) } else { !(try { ending(from)? } catch { _ => fail Trouble { message: "$from cannot be read" } }).is_empty() }) { fail Trouble { message: "$from is packed already" } }
     if std.sys.Fs.exists(to) ?? true { fail Trouble { message: "$to is there already: take it away first" } }
-    if is_page { write("$to/index.html", page_of(program, s.title, f.all(s)?)?)? } else { f.pack_native(s, from, "$to/$name", to, is_single)? }
+    if is_page { write("$to/index.html", page_of(program, s.title, f.all(s, brought)?)?)? } else {
+        if !is_single && !brought.is_empty() { fail Trouble { message: "files for a tool to open go inside the program: write --single before them" } }
+        f.pack_native(s, from, "$to/$name", to, is_single, brought)?
+    }
     print("$to is ready. Before you give it to anyone, put the licenses into it: of the game, the engine, bgpu and Blood, with their third-party notices")
 }
 
-/// All files of a game in one piece, for [[pieces]].
-priv fn Files.all(f: Files, s: Setup) -> std.bytes.Bytes needs { std.sys.Fs } fails { Trouble } {
+/// All files of a game in one piece, for [[pieces]], and those that a tool can open.
+priv fn Files.all(f: Files, s: Setup, brought: [str]) -> std.bytes.Bytes needs { std.sys.Fs } fails { Trouble } {
     let all = std.bytes.Bytes.new()
-    for path in f.paths(s) {
-        let bytes = f.read(path)?
-        all.push_u64_le(path.len())
-        all.push_str(path)
-        all.push_u64_le(bytes.len())
-        all.push_bytes(bytes)
-    }
+    for path in f.paths(s) { push_piece(mut all, path, f.read(path)?) }
+    for path in brought { push_piece(mut all, "$BROUGHT${std.path.file_name(path.replace("\\", "/")) ?? path}", read_bytes(path)?) }
     all
 }
+priv fn push_piece(mut all: std.bytes.Bytes, path: str, bytes: [u8]) {
+    all.push_u64_le(path.len())
+    all.push_str(path)
+    all.push_u64_le(bytes.len())
+    all.push_bytes(bytes)
+}
 
-priv fn Files.pack_native(f: Files, s: Setup, from: str, program: str, to: str, is_single: bool) needs { std.sys.Fs, std.sys.Env } fails { Trouble } {
+priv fn Files.pack_native(f: Files, s: Setup, from: str, program: str, to: str, is_single: bool, brought: [str]) needs { std.sys.Fs, std.sys.Env } fails { Trouble } {
     copy(from, program)?
     if is_single {
-        let all = f.all(s)?
+        let all = f.all(s, brought)?
         let n = all.len()
         all.push_u64_le(n)
         all.push_str(INSIDE)

@@ -98,6 +98,8 @@ struct Ways {
     pub pattern: u64 = 0, pub stroke: u64 = 0, pub tone: u64 = 0, pub round: u64 = 0
     pub chance: f32, late: f32, loose: f32, pub is_slur: bool, only: Option<u64>, params: [f32; 8]
 }
+/// One alone, for [[Performance.touch]].
+pub fn Note.of(voice: u64, note: f32, vel: f32) -> Note { Note { at: 0.0, held: 1.0, voice, note, vel, said: vel, line: 0, chance: 1.0, late: 0.0, loose: 0.0, is_slur: false, only: .None, params: [0.0; 8] } }
 /// Whether it is neither late nor early by anything.
 pub fn Note.is_on_time(n: Note) -> bool { n.late == 0.0 && n.loose == 0.0 }
 /// A `play` as it was understood, for whoever changes it: which voice, from which beat to which it is heard, how long it is until it

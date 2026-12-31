@@ -7,7 +7,7 @@ priv const FIELD: f32 = 24.0
 
 /// The panel is laid out from the top to the bottom.
 fn Window.show_side(mut w: Window, mut g: bve.app.Engine) {
-    let a = bve.gui.Area { x: w.gui.width - SIDE, y: TOP, w: SIDE, h: w.gui.height - TOP }
+    let a = bve.gui.Area { x: w.gui.width - w.side(), y: TOP, w: w.side(), h: w.gui.height - TOP }
     w.gui.fill(a, bve.gui.PANEL)
     w.gui.fill(bve.gui.Area { w: 1.0, ..a }, bve.gui.EDGE)
     let body = a.within(12.0, 0.0)

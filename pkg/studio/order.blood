@@ -6,7 +6,7 @@ priv const ADD_MENU: str = "add section"
 
 /// One block for each section that comes, as wide as it is long, and then those that nothing but the game leads to.
 fn Window.show_order(mut w: Window, mut g: bve.app.Engine) {
-    let a = bve.gui.Area { x: w.left(), y: TOP, w: w.gui.width - w.left() - SIDE, h: ORDER }
+    let a = bve.gui.Area { x: w.left(), y: TOP, w: w.gui.width - w.left() - w.side(), h: ORDER }
     w.gui.fill(a, bve.gui.NIGHT)
     w.gui.fill(bve.gui.Area { y: a.bottom() - 1.0, h: 1.0, ..a }, bve.gui.EDGE)
     let ((names, again), body) = (w.pulse.form(), a.within(8.0, 6.0))

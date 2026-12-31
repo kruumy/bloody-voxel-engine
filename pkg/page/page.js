@@ -132,16 +132,18 @@ class Desk {
       this.busy(f, () => this.save(name, f, bytes, was))
       return true
     }
-    const isKept = this.keep(name, bytes)
+    this.keep(name, bytes)
+    // Where the browser keeps nothing it is here for as long as the page is.
     if (f) f.bytes = bytes
-    if (!asks) return isKept || !!f
+    else this.files.set(name, { bytes })
+    if (!asks) return true
     if (window.showSaveFilePicker) this.place(name, bytes)
     else {
       const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([bytes])), download: name })
       a.click()
       setTimeout(() => URL.revokeObjectURL(a.href), 60000)
     }
-    return isKept || !!f
+    return true
   }
   async save(name, f, bytes, was) {
     try {
@@ -284,6 +286,21 @@ class Page {
     }
     if (this.speaker?.state === 'suspended') this.speaker.resume().catch(never)
   }
+  /**
+   * Phones and tablets show their keyboard only for a field of the page that somebody touches: there is one at the top while a text is
+   * written, if it was a finger that began it. What it is told by the keys goes the way of all keys, and it stays empty.
+   */
+  showKeys(isOn) {
+    if (!isOn || !this.byFinger) return this.keysField?.remove()
+    const field = this.keysField ??= Object.assign(document.createElement('input'), { placeholder: 'Touch here to write', autocapitalize: 'off', autocomplete: 'off', spellcheck: false })
+    field.style.cssText = 'position: fixed; top: 8px; left: 50%; width: 14em; margin-left: -7em; padding: .5em; border: 0; border-radius: .5em; font: 16px system-ui; text-align: center'
+    // Keyboards that do not tell their keys tell the letters here.
+    field.oninput = e => {
+      if (e.data) this.tell(TEXT_CAME, { 1: () => this.lend(e.data) })
+      field.value = ''
+    }
+    document.body.append(field)
+  }
   freeMouse() {
     this.wantsMouse = false
     document.exitPointerLock?.()
@@ -386,7 +403,7 @@ class Page {
     const apart = () => { const [a, b] = fingers.values(); return Math.hypot(a.x - b.x, a.y - b.y) }
     /** The most fingers that there were since the first came down, and whether any of them went somewhere. */
     let most = 0, went = false, hold = 0
-    const byFinger = f => e => { if (e.pointerType === 'touch') { f(e); e.preventDefault() } }
+    const byFinger = f => e => { this.byFinger = e.pointerType === 'touch'; if (this.byFinger) { f(e); e.preventDefault() } }
     on(canvas, 'pointerdown', byFinger(e => {
       canvas.focus({ preventScroll: true })
       canvas.setPointerCapture(e.pointerId)
@@ -551,8 +568,8 @@ class Page {
       SDL_SetCursor: which => { this.canvas.style.cursor = CURSORS[Number(which) - 1] ?? ''; return 1 },
 
       SDL_SetWindowTitle: (_window, title) => { document.title = this.line(title); return 1 },
-      SDL_StartTextInput: () => { this.writes = true; return 1 },
-      SDL_StopTextInput: () => { this.writes = false; return 1 },
+      SDL_StartTextInput: () => { this.writes = true; this.showKeys(true); return 1 },
+      SDL_StopTextInput: () => { this.writes = false; this.showKeys(false); return 1 },
       SDL_SetClipboardText: text => {
         this.clip = this.line(text)
         navigator.clipboard?.writeText(this.clip).catch(() => {})

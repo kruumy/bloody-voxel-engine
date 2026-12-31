@@ -277,6 +277,10 @@ A song that was made elsewhere can become one: `pulse trace` finds its instrumen
 `pkg/studio/songs` has ten short songs in as many styles, from techno and metal to jazz and an orchestra, to begin from or to learn from. In a
 browser it runs too, on the [website](https://kruumy.github.io/bloody-voxel-engine/play/studio/), where `?open=URL` opens a song from elsewhere.
 
+`./pulse pack studio.wasm out/studio data/*.pulse` makes such a page of your own, with your songs inside. There the browser keeps what is changed, and
+the button beside the name puts it on the disk. Chrome and Edge can hold a file on the disk, and then it is shared with an agent as elsewhere. With
+fingers there are buttons for what the right button and the keys do otherwise: draw, choose and take away.
+
 A note that comes again as it was is not worked out again but kept, so a song costs the least once it has been round. `pulse check` tells how much
 of a core one takes the first time.
 

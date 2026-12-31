@@ -97,7 +97,7 @@ fn Window.show_mixer(mut w: Window, mut g: bve.app.Engine) {
         if w.gui.number(side, "pan $name", if wide > 62.0 { "side" } else { "" }, pan, 0.05) is .Some(p) { let _ = w.put_right(mut g, "where a voice is", with_level(w.doc.lines, name, loud, p.to.clamp(-1.0, 1.0)), gesture) }
         w.gui.hint(side, "Which side it is on: -1 is left, and 1 right")
         w.gui.label(inner.cut_bottom(14.0, 2.0), "${bve.gui.short((loud * 10.0).round() / 10.0)} dB", color: bve.gui.FAINT, size: 10.0, side: .Middle)
-        if w.gui.fader(inner, "loud $name", loud, QUIETEST, LOUDEST, 0.0, metered(w.voice_loud(i)), hue_of(i)) is .Some(db) { let _ = w.put_right(mut g, "how loud a voice is", with_level(w.doc.lines, name, (db * 2.0).round() * 0.5, pan), gesture) }
+        if w.gui.fader(inner, "loud $name", loud, QUIETEST, LOUDEST, 0.0, metered(w.voice_loud(i)).min(0.99), hue_of(i)) is .Some(db) { let _ = w.put_right(mut g, "how loud a voice is", with_level(w.doc.lines, name, (db * 2.0).round() * 0.5, pan), gesture) }
         if w.gui.takes_click(one) { w.choose_voice(name) }
     }
     w.gui.look_through(.None)
@@ -106,7 +106,7 @@ fn Window.show_mixer(mut w: Window, mut g: bve.app.Engine) {
 /// Instruments to begin with: a name, what they are, and how much of them there is in the mix.
 const VOICES_TO_ADD: [(str, str, str); 16] = [
     ("Kick", "tanh(sine(46 + 130 * fade(40)) * fade(9) * 1.7 + high(noise, 3k) * fade(300) * 0.3) * vel", "0.6"),
-    ("Snare", "(band(noise, 1.8k, 0.5) * fade(22) + sine(190) * fade(30) * 0.6) * vel", "0.45"),
+    ("Snare", "(band(noise, 1.8k, 0.5) * fade(22) + sine(190) * fade(30) * 0.6) * vel", "0.6"),
     ("Clap", "band(noise, 1.4k, 1) * (fade(140) + fade(140, 11ms) + fade(16, 22ms)) * vel", "0.5"),
     ("Hat", "high(noise, 8k) * fade(60) * vel", "0.25"),
     ("Open hat", "high(noise, 7k) * fade(9) * adsr(1ms, 1, 1, 30ms) * vel", "0.2"),
@@ -122,3 +122,15 @@ const VOICES_TO_ADD: [(str, str, str); 16] = [
     ("Lead", "low(square(hz) + saw(hz * 1.005), 2.6k) * adsr(8ms, 0.2, 0.6, 0.15) * vel", "0.16"),
     ("Brass", "low(saw(hz) + saw(hz * 0.997), 400 + 2600 * vel * soft(t * 14)) * adsr(30ms, 0.2, 0.8, 0.12) * vel", "0.2"),
 ]
+
+test "a new song is right, and each instrument that can be added to it is heard, and not too loud" {
+    let lines = bve.document.split(FIRST)
+    assert remarks_in(bve.sound.pulse(FIRST)?, "verse").is_empty()
+    for (title, text, much) in VOICES_TO_ADD {
+        let all = with_line(with_voice(lines, "new", text, much), "verse", "play new vel=0.8: ${if text.contains("hz") { "A2 $$1 $$2 $$3" } else { "x" }}")
+        let p = bve.sound.pulse(std.text.join(all, ""))?
+        assert p.doubts.is_empty()
+        let own = Take.of(p, Request { alone: ["new"], seconds: 4.0 })?.level()
+        if own.peak < -24.0 || own.peak > -3.0 { assert "$title" == "${own.peak}" }
+    }
+}
