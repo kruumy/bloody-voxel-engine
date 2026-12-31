@@ -52,7 +52,7 @@ impl<G> Tools<G> for Taping<G> {
     fn is_fresh(t: Taping<G>) -> bool { true }
     fn acted(mut t: Taping<G>, e: Engine) -> Option<Note> {
         let from = t.tape.kept()
-        t.tape.take(e.actions, e.aspect)
+        t.tape.take(e.actions, e.aspect, e.high)
         .Some(Note { path: t.path.clone(), from, text: t.tape.text(from) })
     }
 }
