@@ -45,6 +45,8 @@ struct World {
     twilight: vec4<f32>,   // the color low above the sun, and nothing
     stars: vec4<f32>,      // how bright they are, how much of a river they have, how many fall, and nothing
     turn: vec4<f32>,       // how far they have turned, as a quaternion
+    hollow: vec4<f32>,     // the middle of the room in leaves, and how wide that is, which is 0 if there is none
+    stir: vec4<f32>,       // how far leaves are pushed away there, how far they tremble, how far away none does, and how much wider that room gets toward the eye
     lamps: array<Lamp, 128>,
 };
 @group(0) @binding(0) var<uniform> w: World;
@@ -189,7 +191,7 @@ struct Which { at: vec4<u32> };
 @vertex fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> @builtin(position) vec4<f32> {
     let c = corner_of(vertex);
     let o = objects[instance];
-    return w.shadow_proj[which.at.x] * vec4<f32>(own_place(windy(placed(o, c.local), c.kind), o.look.z > 0.5), 1.0);
+    return w.shadow_proj[which.at.x] * vec4<f32>(own_place(stirred(windy(placed(o, c.local), c.kind), c.kind, o), o.look.z > 0.5), 1.0);
 }
 "
 
@@ -225,7 +227,7 @@ fn turned(o: Object, n: vec3<f32>) -> vec3<f32> {
     let c = corner_of(vertex);
     let o = objects[instance];
     var out: Seen;
-    out.at = own_place(windy(placed(o, c.local), c.kind), o.look.z > 0.5);
+    out.at = own_place(stirred(windy(placed(o, c.local), c.kind), c.kind, o), o.look.z > 0.5);
     out.clip = w.view_proj * vec4<f32>(out.at, 1.0);
     out.uv = c.uv;
     out.light = c.light;
@@ -396,7 +398,16 @@ fn grown_over(o: Object, local: vec3<f32>, n: vec3<f32>) -> u32 {
     return select(0u, soil, high < o.growth.z * most);
 }
 
-@fragment fn fs(v: Seen) -> @location(0) vec4<f32> {
+@fragment fn fs(v: Seen) -> @location(0) vec4<f32> { return seen(v); }
+
+// The same for ground with a hollow in its leaves. Blocks that stand in for some of them there are a little smaller, and stay.
+@fragment fn fs_hollow(v: Seen) -> @location(0) vec4<f32> {
+    let o = objects[v.instance];
+    if (v.look.y == 2u && o.row0.x >= 1.0 && is_hollow(placed(o, floor(v.local) + 0.5))) { discard; }
+    return seen(v);
+}
+
+fn seen(v: Seen) -> vec4<f32> {
     let o = objects[v.instance];
     let n = v.normal;
     let far = distance(v.at, w.eye.xyz);

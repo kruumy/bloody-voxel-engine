@@ -953,7 +953,7 @@ priv fn Sculptor.grid(s: Sculptor) -> view Grid from { s } { s.out.last_grid() }
 /// The highest voxel of a column that is in the open, if it is one of `on`.
 priv fn Sculptor.top(s: Sculptor, x: i32, z: i32, on: [u16]) -> Option<i32> {
     let best: Option<i32> = .None
-    for cy in -8i32..8 {
+    for cy in LOWEST >> 5..8 {
         let .Some(c) = s.grid().chunk(ChunkAt { x: x >> 5, y: cy, z: z >> 5 }) else { continue }
         for y in 0i32..32 { if c.cells[cell_index(x, y, z)] != AIR { best = .Some(cy * 32 + y) } }
     }
@@ -962,6 +962,19 @@ priv fn Sculptor.top(s: Sculptor, x: i32, z: i32, on: [u16]) -> Option<i32> {
     if on.len() > 0 && !on.any({ v => v == own }) { return .None }
     .Some(y)
 }
+
+/// The highest that is under whatever is soft, such as treetops: paths and streams are on the ground.
+priv fn Sculptor.bare_top(s: Sculptor, palette: Palette, x: i32, z: i32) -> Option<i32> {
+    let .Some(y) = s.top(x, z, []) else { return .None }
+    while y >= LOWEST {
+        let voxel = s.grid().at(x, y, z)
+        if voxel != AIR && !palette.is_soft(voxel) { return .Some(y) }
+        y -= 1
+    }
+    .None
+}
+/// As far down as the ground is looked for.
+priv const LOWEST: i32 = -256
 
 priv fn Sculptor.is_liquid(s: Sculptor, p: Palette, x: i32, y: i32, z: i32) -> bool {
     let voxel = s.grid().at(x, y, z)
@@ -1092,7 +1105,7 @@ priv fn Sculptor.shape(mut s: Sculptor, name: str, how: How, frame: Frame, mut w
                     let (ex, ez) = (px - ax - dx * t, pz - az - dz * t)
                     if (ex * ex + ez * ez).sqrt() > r + s.noise.simplex2(px * 0.3, pz * 0.3).value * 0.6 { continue }
                     let (gx, _, gz) = frame.of(i, 0, k)
-                    let .Some(y) = s.top(gx, gz, []) else { continue }
+                    let .Some(y) = s.bare_top(palette, gx, gz) else { continue }
                     s.put(Frame {}, how, gx, y, gz, of)
                 }
             }
@@ -1114,9 +1127,9 @@ priv fn Sculptor.shape(mut s: Sculptor, name: str, how: How, frame: Frame, mut w
                     let u = (ex * ex + ez * ez).sqrt() / (r + s.noise.simplex2(px * 0.3, pz * 0.3).value * 0.6)
                     let (gx, _, gz) = frame.of(i, 0, k)
                     if u > 1.0 { continue }
-                    let .Some(top) = s.top(gx, gz, []) else { continue }
+                    let .Some(top) = s.bare_top(palette, gx, gz) else { continue }
                     let level = top
-                    for z in gz - 1..gz + 2 { for x in gx - 1..gx + 2 { level = std.num.min(level, s.top(x, z, []) ?? level) } }
+                    for z in gz - 1..gz + 2 { for x in gx - 1..gx + 2 { level = std.num.min(level, s.bare_top(palette, x, z) ?? level) } }
                     dug.push((gx, gz, top, level, level - (deep * (1.0 - u * u)).round().max(1.0).to_i32()))
                 }
             }
