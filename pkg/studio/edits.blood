@@ -84,22 +84,31 @@ fn Base.pull(b: Base, keys: [Key], main: Key, p: Pull) -> Edit {
         let to: Vec<(u64, u64, f32, f32, f64)> = []
         for y in spots { for slot in y.slots { if b.note(Key { line: x.line, stroke: y.stroke, slot }, p.at) is .Some(n) { to.push((y.stroke, slot, n.note, b.ground(x, n.at).climbed(p.snap, n.note, places), n.at)) } } }
         if places != 0 && !p.twice {
-            for y in spots { if x.written.strokes[y.stroke].phrase is .Some(_) { for z in to { if z.0 == y.stroke && z.1 == y.slots[0] { s.raise(y.stroke, z.3 - z.2, if p.snap is .Scale { places } else { 0 }) } } } }
+            // However many of its notes are chosen, a phrase goes up once.
+            let raised: Vec<u64> = []
+            for y in spots { if x.written.strokes[y.stroke].phrase is .Some(_) {
+                let .Some(id) = s.loosen(y.stroke) else { continue }
+                if raised.contains(id) { continue }
+                raised.push(id)
+                for z in to { if z.0 == y.stroke && z.1 == y.slots[0] { s.raise(y.stroke, z.3 - z.2, if p.snap is .Scale { places } else { 0 }) } }
+            } }
             s.change([Spot { stroke: y.stroke, own: y.own, slots: y.slots.clone() } for y in spots if x.written.strokes[y.stroke].phrase is .None]) { w, y => risen(plain, w, y, b, x, to) }
         }
         for y in spots { for z in to { if z.0 == y.stroke { came.push(Came { line: x.line, at: x.written.strokes[y.stroke].at, note: z.3 }) } } }
         if !p.twice && p.by == 0.0 { return }
-        let ids: Vec<u64> = []
+        let (ids, seen): (Vec<u64>, Vec<u64>) = ([], [])
         for y in spots {
             let .Some(id) = s.loosen(y.stroke) else { continue }
             let own = s.part(id, y.slots)
+            if seen.contains(own) { continue }
+            seen.push(own)
             if p.twice {
                 let at = s.item(own)
                 let text = s.items[at].text.clone()
-                if places != 0 && plain.word(text) is .Some(w) { text = risen(plain, w, Spot { stroke: 0, own: y.own, slots: [k for k in 0..y.slots.len()] }, b, x, [(z.0, y.slots.find_index({ k => k == z.1 }) ?? 0, z.2, z.3, z.4) for z in to if z.0 == y.stroke]) }
+                if places != 0 && s.items[at].kind is .Block { for z in to { if z.0 == y.stroke && z.1 == y.slots[0] { text = plain.raised(text, z.3 - z.2, if p.snap is .Scale { places } else { 0 }) } } } else if places != 0 && plain.word(text) is .Some(w) { text = risen(plain, w, Spot { stroke: 0, own: y.own, slots: [k for k in 0..y.slots.len()] }, b, x, [(z.0, y.slots.find_index({ k => k == z.1 }) ?? 0, z.2, z.3, z.4) for z in to if z.0 == y.stroke]) }
                 let (when, long) = (s.items[at].at + p.by, s.items[at].long)
-                if when >= 0.0 && when < x.to - x.from - SAME { ids.push(s.insert(when, long, text)) }
-            } else if !ids.contains(own) { ids.push(own) }
+                if when >= 0.0 && when < x.to - x.from - SAME { ids.push(s.insert(x.wrapped(when), long, text)) }
+            } else { ids.push(own) }
         }
         if p.twice {
             // The notes that are there already stay as they are written.
@@ -109,9 +118,11 @@ fn Base.pull(b: Base, keys: [Key], main: Key, p: Pull) -> Edit {
         } else { s.shift(ids, p.by) }
         // How far they really went.
         let gone = if p.twice { p.by } else { s.went }
-        for k in 0..came.len() { if came[k].line == x.line { came[k].at += gone } }
+        for k in 0..came.len() { if came[k].line == x.line { came[k].at = x.wrapped(came[k].at + gone) } }
     } }
 }
+/// Where a beat of a `play` stands in its text: one that comes again and again is written once.
+priv fn bve.sound.Pattern.wrapped(p: bve.sound.Pattern, at: f64) -> f64 { if p.is_once || p.written.long <= 0.0 { at } else { at - (at / p.written.long + 0.0001).floor() * p.written.long } }
 /// A stroke with some of its pitches where they are to go: each is the stroke, which pitch, what it is and what it should be, and when.
 priv fn risen(s: Score, w: Word, y: Spot, b: Base, x: bve.sound.Pattern, to: [(u64, u64, f32, f32, f64)]) -> str {
     let (text, whole) = (w.text.clone(), x.written.strokes[y.own].up)
@@ -127,14 +138,16 @@ priv fn risen(s: Score, w: Word, y: Spot, b: Base, x: bve.sound.Pattern, to: [(u
 
 /// Makes notes longer or shorter, but none shorter than `least`.
 fn Base.stretch(b: Base, keys: [Key], by: f64, least: f64) -> Edit {
-    b.each(keys) { s, i, spots, came => for y in spots {
+    b.each(keys) { s, i, spots, came => { let seen: Vec<u64> = []; for y in spots {
         let id = s.loosen(y.stroke) ?? continue
         let own = s.part(id, y.slots)
         let x = s.items[s.item(own)].clone()
-        let long = b.patterns[i].long_of(y.stroke)
-        s.stretch(own, (long + by).max(least.min(long)))
+        // A phrase is as long as all of it, and is stretched once.
+        let long = if x.kind is .Block { x.long } else { b.patterns[i].long_of(y.stroke) }
+        if !seen.contains(own) { s.stretch(own, (long + by).max(least.min(long))) }
+        seen.push(own)
         for k in y.slots { if b.note(Key { line: b.patterns[i].line, stroke: y.stroke, slot: k }, 0.0) is .Some(n) { came.push(Came { line: b.patterns[i].line, at: x.at, note: n.note }) } }
-    } }
+    } } }
 }
 fn Base.without(b: Base, keys: [Key]) -> Edit {
     b.each(keys) { s, i, spots, came => {
@@ -209,14 +222,13 @@ fn Base.draw(b: Base, all: [Drawn], line: u64) -> Edit {
     if all.is_empty() { return Edit { lines: b.lines.clone() } }
     let home = b.home(all[0], line) ?? return b.begin(all)
     let (p, s) = (b.patterns[home].clone(), b.score(home))
-    let (long, out) = (p.written.long, Edit { lines: [] })
+    let out = Edit { lines: [] }
     for d in all {
         if b.home(d, line) != .Some(home) {
             out.rest.push(d)
             continue
         }
-        let at = d.at - p.from
-        if !p.is_once && long > 0.0 { at -= (at / long + 0.0001).floor() * long }
+        let at = p.wrapped(d.at - p.from)
         let text = if d.is_hit { "x" } else { b.note_word(d, b.ground(p, d.at)) }
         if (d.vel - p.vel).abs() > 0.005 || p.is_swelling { text.push("!${loudness(d.vel)}") }
         let _ = s.insert(at, d.long, text)
@@ -258,7 +270,11 @@ fn Base.written_out(b: Base, line: u64) -> Option<Vec<str>> {
     while now < room - SAME {
         let words: Vec<str> = []
         for c in p.written.cells {
-            if now + c.until > room + SAME && !(c.kind is .Bar) { break }
+            if now + c.until > room + SAME && !(c.kind is .Bar) {
+                // The last round is cut short by the end of the section.
+                for x in b.cut_off(b.pattern(line) ?? 0, c, now, room) { words.push(x.clone()) }
+                break
+            }
             words.push(match c.kind {
                 .At => "@${beats_text(now + c.until)}",
                 .Turns => { let one = turn_of(b.score(b.pattern(line) ?? 0), p, c, round); if c.times > 1 { "$one*${c.times}" } else { one } }
@@ -271,16 +287,36 @@ fn Base.written_out(b: Base, line: u64) -> Option<Vec<str>> {
         round += 1
     }
     let all = b.lines.clone()
-    // What it was on several lines is on one for each round now.
-    for k in 1..p.places.len() { all[p.places[k].line - 1] = "" }
     let first = p.places[0]
+    // What it was on several lines is on one for each round now, and what is said beside them stands below.
+    for k in 1..p.places.len() {
+        let l = all[p.places[k].line - 1].clone()
+        all[p.places[k].line - 1] = if (try l.find("//")).ok() is .Some(at) { "${l[..l.len() - l.trim_start().len()]}${l[at..]}" } else { "" }
+    }
     let (was, to) = (all[first.line - 1].clone(), if p.places.len() > 1 { p.places[1].from - 1 } else { p.text.len() })
     let head = was[..first.column].clone()
     let indent = was[..was.len() - was.trim_start().len()].clone()
-    all[first.line - 1] = if is_even { "$head ${std.text.join(out, "\n$indent  | ")}${was[first.column + to..]}" } else { "$head ${std.text.join(out, " ")}${was[first.column + to..]}" }
+    all[first.line - 1] = if is_even { "$head ${std.text.join(out, "${bve.document.ending_of(b.lines)}$indent  | ")}${was[first.column + to..]}" } else { "$head ${std.text.join(out, " ")}${was[first.column + to..]}" }
     let text: str = ""
     for i in 0..all.len() { if !all[i].is_empty() || i >= b.lines.len() || b.lines[i].is_empty() { text.push(all[i]) } }
     .Some(bve.document.split(text))
+}
+/// The notes of a word that begin before the end, each with where it goes, and the rest of what there is time for. A phrase goes as a whole or not at all.
+priv fn Base.cut_off(b: Base, i: u64, c: bve.sound.Cell, now: f64, room: f64) -> Vec<str> {
+    let (s, out, at): (Score, Vec<str>, f64) = (b.score(i), [], now + c.at)
+    for stroke in c.first..c.first + c.many {
+        let .Some(id) = s.loosen(stroke) else { continue }
+        let x = s.items[s.item(id)].clone()
+        if !(x.kind is .One) || now + x.at >= room - SAME { continue }
+        let w = s.word(x.text) ?? continue
+        let long = x.long.min(room - now - x.at)
+        if !is_same(at, now + x.at) { out.push("@${beats_text(now + x.at)}") }
+        let one = s.word(w.with(':', if is_same(long, s.of.step) { "" } else { ":${beats_text(long)}" })) ?? continue
+        out.push(if long < x.long - SAME && !w.is_hit() { one.with('=', "=${beats_text(w.is.held ?? x.long * s.of.hold)}") } else { one.text.clone() })
+        at = now + x.at + long
+    }
+    if at < room - SAME { out.push("@${beats_text(room)}") }
+    out
 }
 /// What `<A B C>` is in one round.
 priv fn turn_of(s: Score, p: bve.sound.Pattern, c: bve.sound.Cell, round: u64) -> str {
@@ -288,6 +324,8 @@ priv fn turn_of(s: Score, p: bve.sound.Pattern, c: bve.sound.Cell, round: u64) -
     let inside = text[1..body - 1].clone()
     let w = s.read(inside) ?? return text
     let one = w.cells[round % w.cells.len()]
-    let (word, rest) = (inside[one.from..one.to].clone(), text[body..].clone())
-    if rest.is_empty() { word } else { "[$word]$rest" }
+    let (word, rest, long) = (inside[one.from..one.to].clone(), text[body..].clone(), (c.until - c.at) / c.times.to_f64())
+    if rest.is_empty() { return word }
+    // A group is a step long if it does not say it.
+    "[$word]$rest${if rest.contains(":") || is_same(long, p.step) { "" } else { ":${beats_text(long)}" }}"
 }

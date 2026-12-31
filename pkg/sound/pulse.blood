@@ -98,8 +98,6 @@ struct Ways {
     pub pattern: u64 = 0, pub stroke: u64 = 0, pub tone: u64 = 0, pub round: u64 = 0
     pub chance: f32, late: f32, loose: f32, pub is_slur: bool, only: Option<u64>, params: [f32; 8]
 }
-/// One alone, for [[Performance.touch]].
-pub fn Note.of(voice: u64, note: f32, vel: f32) -> Note { Note { at: 0.0, held: 1.0, voice, note, vel, said: vel, line: 0, chance: 1.0, late: 0.0, loose: 0.0, is_slur: false, only: .None, params: [0.0; 8] } }
 /// Whether it is neither late nor early by anything.
 pub fn Note.is_on_time(n: Note) -> bool { n.late == 0.0 && n.loose == 0.0 }
 /// A `play` as it was understood, for whoever changes it: which voice, from which beat to which it is heard, how long it is until it
@@ -168,6 +166,8 @@ pub fn Pulse.voices(p: Pulse) -> Vec<str> { [v.name.clone() for v in p.voices] }
 pub fn Pulse.form_length(p: Pulse) -> u64 { p.form.len() }
 /// All notes of a section, in order: when each begins and how long it is held, in beats.
 pub fn Pulse.notes(p: Pulse, section: str) -> Vec<Note> { for s in p.sections { if s.name == section { return s.notes.clone() } }; [] }
+/// One note alone, with the usual numbers of its voice, for [[Performance.touch]].
+pub fn Pulse.note(p: Pulse, voice: u64, note: f32, vel: f32) -> Note { Note { at: 0.0, held: 1.0, voice, note, vel, said: vel, line: 0, chance: 1.0, late: 0.0, loose: 0.0, is_slur: false, only: .None, params: p.voices[voice].params } }
 /// The lines that play in a section.
 pub fn Pulse.patterns(p: Pulse, section: str) -> Vec<Pattern> { for s in p.sections { if s.name == section { return s.patterns.clone() } }; [] }
 /// The chords of a section: from which beat to which each is there, its name and its notes, of which the first is its bass.
@@ -281,7 +281,7 @@ priv fn Reader.read(mut r: Reader, text: str, shelf: Shelf, is_used: bool) fails
         if line.starts_with("|") {
             if r.block is .Phrase {
                 let k = r.out.book.phrases.len() - 1
-                r.out.book.phrases[k].places.push(Piece { from: r.out.book.phrases[k].notes.len() + 1, line: i + 1, column })
+                if !is_used { r.out.book.phrases[k].places.push(Piece { from: r.out.book.phrases[k].notes.len() + 1, line: i + 1, column }) }
                 r.out.book.phrases[k].notes.push(" $line")
                 continue
             }
@@ -473,7 +473,7 @@ priv fn Reader.command(mut r: Reader, words: [str], rest: str, shelf: Shelf, is_
             let step = if w.len() == 2 { beats_of(w[1][5..]) ?? 0.0 } else { 1.0 }
             if !(step > 0.0) { fail r.wrong("`step` should be a number of beats, such as 1/2") }
             r.out.book.phrases.retain({ x => x.name != name })
-            r.out.book.phrases.push(Phrase { name, line, step, places: [Piece { from: 0, line, column: column + colon + 1 }], notes: rest[colon + 1..].clone() })
+            r.out.book.phrases.push(Phrase { name, line, step, places: if is_used { [] } else { [Piece { from: 0, line, column: column + colon + 1 }] }, notes: rest[colon + 1..].clone() })
             r.block = .Phrase
         }
         "scale" => {
@@ -594,11 +594,12 @@ priv fn Reader.command(mut r: Reader, words: [str], rest: str, shelf: Shelf, is_
             if words.len() != 2 { fail r.miswritten(word) }
             let from = r.out.sections.find_index({ x => x.name == words[1] }) ?? fail r.wrong("there is no section `${words[1]}` above this one")
             if from == at { fail r.wrong("a section cannot be like itself") }
-            let (plays, chords, tempo, meter) = (r.out.sections[from].plays.clone(), r.out.sections[from].chords.clone(), r.out.sections[from].tempo.clone(), r.out.sections[from].meter)
+            let (plays, chords, tempo, meter, scale) = (r.out.sections[from].plays.clone(), r.out.sections[from].chords.clone(), r.out.sections[from].tempo.clone(), r.out.sections[from].meter, r.out.sections[from].scale.clone())
             for p in move plays { r.out.sections[at].plays.push(p) }
             if r.out.sections[at].chords is .None { r.out.sections[at].chords = chords }
             if r.out.sections[at].tempo is .None { r.out.sections[at].tempo = tempo }
             if r.out.sections[at].meter is .None { r.out.sections[at].meter = meter }
+            if r.out.sections[at].scale is .None { r.out.sections[at].scale = scale }
         }
         "without" => {
             let at = r.section(word)?
@@ -744,7 +745,7 @@ pub fn pulse(text: str, shelf: Shelf = Shelf {}) -> Pulse fails { PulseError } {
     }
     r.read(text, shelf, false)?
     let Reader { out: t, .. } = move r
-    let p = Pulse { manners: t.manners, body: t.body(shelf) }
+    let p = Pulse { manners: t.manners, body: t.body() }
     t.known.signals = [v.name.clone() for v in t.voices]
     // Effects come first, as all others can `read` them.
     let is_read = t.read()
@@ -835,7 +836,7 @@ priv fn Pulse.arrange(mut p: Pulse, t: Text) fails { PulseError } {
 }
 
 /// What of a text its sections do not say, as a number: what is heard goes on if only the notes are others.
-priv fn Text.body(t: Text, shelf: Shelf) -> u64 {
+priv fn Text.body(t: Text) -> u64 {
     let out: u64 = 7
     let add = [written(l.is) for l in t.mix]
     for l in t.mix { add.push(l.name.clone()) }
@@ -844,6 +845,8 @@ priv fn Text.body(t: Text, shelf: Shelf) -> u64 {
         for (name, x) in v.params { add.push("$name=$x") }
         for l in v.lines { add.push("${l.name}=${written(l.is)}") }
     }
+    // A voice can `read` an effect, as loud as that is made.
+    for s in t.sounds { if s.ways.loud is .Some(x) { add.push("${s.name} $x") } }
     for s in t.sounds { for l in s.lines { add.push("${s.name} ${s.long} ${l.name}=${written(l.is)}") } }
     for f in t.known.formulas { add.push("${f.form()}=${written(f.is)}") }
     for i in t.inputs { add.push("${i.name} ${i.usual} ${i.over}") }
@@ -981,8 +984,10 @@ priv fn Pulse.play(mut p: Pulse, t: Text, play: Play, h: Harmony, beats: f64, me
             // Up to a little before it is pressed again.
             if pedal > 0.0 { held = held.max(((at / pedal + 0.0001).floor() + 1.0) * pedal - at - 0.1) }
             let places = if s.phrase is .Some(k) { t.book.phrases[k].places.view_of() } else { x.places.view_of() }
-            let one = Note { at: x.swung(at), held, chance: s.chance, is_slur: s.is_slur, line: place_in(places, s.from).0, pattern, stroke: i, round, late, ..n }
-            let much = 1.0 + vary * hiss(i.to_u32() * 7 + line.to_u32())
+            // A phrase of another file is on no line of this one.
+            let line = if places.is_empty() { line } else { place_in(places, s.from).0 }
+            let one = Note { at: x.swung(at), held, chance: s.chance, is_slur: s.is_slur, line, pattern, stroke: i, round, late, ..n }
+            let much = 1.0 + vary * hiss(i.to_u32() * 7 + play.line.to_u32())
             let through = ((at - x.from) / room).to_f32()
             for (what, a, b) in ramps {
                 let now = a + (b - a) * through

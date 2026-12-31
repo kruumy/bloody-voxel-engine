@@ -58,7 +58,7 @@ priv fn Window.drums(w: Window) -> Vec<u64> { [i for i in 0..w.base.voices.len()
 fn Window.show_sheet(mut w: Window, mut g: bve.app.Engine) {
     let a = w.middle()
     if !w.pulse.is_song() {
-        let _ = w.gui.paragraph(a.within(16.0, 14.0), if w.pulse.sounds().is_empty() { "There is nothing in it yet. The text is at the top right, and all that it can say is beside that." } else { "There is no song in it. Its effects are on the right, and its text at the top." }, bve.gui.DIM)
+        let _ = w.gui.paragraph(a.within(16.0, 14.0), if w.fault is .Some(_) { "It can be heard once that is right." } else if w.pulse.sounds().is_empty() { "There is nothing in it yet. The text is at the top right, and all that it can say is beside that." } else { "There is no song in it. Its effects are on the right, and its text at the top." }, bve.gui.DIM)
         return
     }
     let head = a.cut_top(HEAD_HIGH)
@@ -177,7 +177,7 @@ priv fn Window.show_grid(mut w: Window, s: Span, a: bve.gui.Area, step: f64) {
 /// Plays a pitch with the voice that is worked on.
 priv fn Window.touch_key(w: Window, mut m: bve.sound.Mixer, note: f32) {
     let (voice, vel) = (w.voice_index(w.tune) ?? return, w.vel)
-    m.steer() { p => p.touch(bve.sound.Note.of(voice, note, vel), 1.0) }
+    m.steer() { p => p.touch(w.pulse.note(voice, note, vel), 1.0) }
 }
 priv fn Window.show_roll(mut w: Window, mut g: bve.app.Engine, s: Span, roll: bve.gui.Area, under: Option<(u64, bool)>) {
     let (sheet, gutter) = (bve.gui.Area { x: s.x, w: s.w, ..roll }, bve.gui.Area { w: GUTTER, ..roll })
@@ -431,11 +431,11 @@ priv fn Window.chord_names(w: Window) -> Vec<str> {
 }
 /// Has other lines, if they make a song: a word that somebody has written may be none.
 fn Window.put_right(mut w: Window, mut g: bve.app.Engine, what: str, lines: [str], gesture: str = "") -> bool {
-    let was = w.fault is .None
+    let (is_right, was, went_on) = (w.fault is .None, w.doc.lines.clone(), !gesture.is_empty() && w.doc.is_gesture(gesture))
     if !w.put(mut g, what, lines, gesture) { return false }
-    if was && w.fault is .Some(f) {
+    if is_right && w.fault is .Some(f) {
         let said = f.message.clone()
-        let _ = w.doc.undo()
+        w.doc.take_back(was, went_on)
         w.make(mut g)
         w.say(said)
         return false
@@ -689,12 +689,14 @@ fn Window.double(mut w: Window, mut g: bve.app.Engine) {
     let by = if long > w.base.meter * 0.5 { w.base.meter } else if long > 1.0 { 1.0 } else { step }
     let _ = w.apply(mut g, "the same again", w.base.pull(w.picked, w.picked[0], Pull { by: (long / by).ceil() * by, twice: true }))
 }
+/// The round of its pattern that a pitch is heard in first: one of `<>` is not there in each.
+priv fn Window.first_round(w: Window, k: Key) -> u64 { let n = w.base.note(k, 0.0) ?? return 0; n.round }
 priv fn Window.keep_notes(mut w: Window) {
     let (from, _) = w.extent()
     w.kept = []
     let step = w.step_of(w.voice_index(w.voice) ?? 0)
     from = (from / step + SAME).floor() * step
-    for k in w.picked { for i in 0..w.keys.len() { if w.keys[i] == k && w.base.notes[i].round == 0 {
+    for k in w.picked { for i in 0..w.keys.len() { if w.keys[i] == k && w.base.notes[i].round == w.first_round(k) {
         let n = w.base.notes[i]
         w.kept.push(Drawn { voice: n.voice, at: w.base.at(i) - from, long: w.long_of(i), note: n.note, vel: n.said, is_hit: w.pulse.is_hit(n.voice), step })
     } } }
@@ -711,11 +713,15 @@ priv fn Window.put_notes(mut w: Window, mut g: bve.app.Engine, at: f64) {
         let e = w.base.draw(left, w.doc.main)
         left = e.rest.clone()
         for c in e.came { all.came.push(c) }
-        if !w.apply(mut g, "what was put there", e, gesture) { break }
+        // What is there already is no reason to leave out the others.
+        let is_there = e.lines == w.doc.lines
+        if !w.apply(mut g, "what was put there", e, gesture) && !is_there { break }
     }
     w.doc.rest()
     w.pick_came(all.came)
 }
+/// What the arrows do one after the other is one gesture.
+const STEP: str = "step"
 fn Window.answer_note_keys(mut w: Window, mut g: bve.app.Engine) {
     if !w.pulse.is_song() { return }
     let step = w.step_of(w.voice_index(w.voice) ?? 0)
@@ -731,14 +737,14 @@ fn Window.answer_note_keys(mut w: Window, mut g: bve.app.Engine) {
         w.remove(mut g)
     }
     for (key, way) in [(bve.input.Key.Left, -1.0f64), (.Right, 1.0)] {
-        if w.gui.tap(key) { let _ = w.apply(mut g, "what was moved", w.base.pull(w.picked, w.picked[0], Pull { by: way * step, at: w.near }), "step") }
-        if w.gui.tap(key, false, true) { let _ = w.apply(mut g, "how long notes are", w.base.stretch(w.picked, way * step, step), "step") }
+        if w.gui.tap(key) { let _ = w.apply(mut g, "what was moved", w.base.pull(w.picked, w.picked[0], Pull { by: way * step, at: w.near }), STEP) }
+        if w.gui.tap(key, false, true) { let _ = w.apply(mut g, "how long notes are", w.base.stretch(w.picked, way * step, step), STEP) }
     }
     for (key, way) in [(bve.input.Key.Up, 1i32), (.Down, -1)] {
         let is_far = w.gui.tap(key, false, true)
         if !is_far && !w.gui.tap(key) { continue }
         let .Some(n) = w.base.note(w.picked[0], w.near) else { continue }
         let to = if is_far { n.note + way.to_f32() * 12.0 } else { w.base.ground(w.base.patterns[n.pattern], n.at).climbed(w.snap, n.note, way) }
-        if w.apply(mut g, "what was moved", w.base.pull(w.picked, w.picked[0], Pull { from: n.note, to, at: n.at, snap: if is_far { .Any } else { w.snap } }), "step") { w.hear(mut g.sound, n.at) }
+        if w.apply(mut g, "what was moved", w.base.pull(w.picked, w.picked[0], Pull { from: n.note, to, at: n.at, snap: if is_far { .Any } else { w.snap } }), STEP) { w.hear(mut g.sound, n.at) }
     }
 }

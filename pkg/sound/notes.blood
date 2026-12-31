@@ -215,7 +215,7 @@ priv fn Pen.turns(mut p: Pen, mut out: Vec<Stroke>, now: f64) -> f64 fails { Unc
     p.is_inside = true
     loop {
         p.skip()
-        if p.byte() == 0 { fail Unclear { message: "there is a `<` without its `>`" } }
+        if p.byte() == 0 { fail Unclear { message: "there is a `<` without its `>`, which needs a blank before it if a `-` follows: `<C4 E4 >-12`" } }
         if p.byte() == '>' {
             p.at += 1
             break

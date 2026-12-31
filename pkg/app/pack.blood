@@ -23,7 +23,13 @@ fn Files.pack(f: Files, s: Setup, from: str, to: str, is_single: bool, brought: 
 priv fn Files.all(f: Files, s: Setup, brought: [str]) -> std.bytes.Bytes needs { std.sys.Fs } fails { Trouble } {
     let all = std.bytes.Bytes.new()
     for path in f.paths(s) { push_piece(mut all, path, f.read(path)?) }
-    for path in brought { push_piece(mut all, "$BROUGHT${std.path.file_name(path.replace("\\", "/")) ?? path}", read_bytes(path)?) }
+    let names: Vec<str> = []
+    for path in brought {
+        let name = std.path.file_name(path.replace("\\", "/")) ?? path.clone()
+        if names.contains(name) { fail Trouble { message: "$path has the name of another file: only one of them would be found" } }
+        push_piece(mut all, "$BROUGHT$name", read_bytes(path)?)
+        names.push(name)
+    }
     all
 }
 priv fn push_piece(mut all: std.bytes.Bytes, path: str, bytes: [u8]) {

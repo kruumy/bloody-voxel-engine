@@ -4,8 +4,8 @@
 namespace bve.studio
 
 /// Something that is worth a look: which line it is about, where it is heard first, and what it is, with the voices that it is about in the
-/// middle. The same `kind` in a section is told once, with in how many bars it is.
-struct Remark { line: u64, section: str, at: f64 = 0.0, kind: str = "", text: str, who: Vec<str> = [], rest: str = "", bar: f64 = -1.0, times: u64 = 1 }
+/// middle. The same `kind` in a section is told once, with in how many bars it is, from the first `bar` to the `last`.
+struct Remark { line: u64, section: str, at: f64 = 0.0, kind: str = "", text: str, who: Vec<str> = [], rest: str = "", bar: f64 = -1.0, last: f64 = -1.0, times: u64 = 1 }
 fn Remark.told(r: Remark) -> str {
     let last = if r.who.len() > 1 { " and ${r.who[r.who.len() - 1]}" } else { "" }
     "${r.text}${if r.who.is_empty() { "" } else { std.text.join(r.who.slice(0, if r.who.len() > 1 { r.who.len() - 1 } else { 1 }), ", ") }}$last${r.rest}${if r.times > 1 { ", and in ${r.times - 1} more bars" } else { "" }}"
@@ -44,7 +44,6 @@ priv fn judged(p: bve.sound.Pulse, path: str, want: Request) -> Judged needs { b
     let (form, _) = p.form()
     let beats: f64 = 0.0
     for name in form { for s in sections { if s.0 == name { beats += s.1 } } }
-    let tempo = whole.notes.len().to_f32() / (whole.seconds() / 60.0).max(0.01)
     say("\n$path: ${std.text.join(form, " ")}, ${bve.app.short(whole.seconds().round())} s")
     say("  key    ${std.text.join(["${x.0} (${percent(x.1)} of its notes)" for x in keys.slice(0, std.num.min(keys.len(), 2))], ", or ")}")
 
@@ -225,8 +224,10 @@ fn remarks_in(p: bve.sound.Pulse, section: str) -> Vec<Remark> {
             if together >= 0.75 && high.note < 48.0 && far > 0.5 && far < 4.5 { remark(mut out, meter, Remark { line: high.line, section: section.clone(), at: b.at, kind: "mud ${bve.sound.class_name(low.note)} ${bve.sound.class_name(high.note)}", text: "${bve.sound.name_of(low.note)} and ${bve.sound.name_of(high.note)} are muddy in ", who: if low.voice == high.voice { [voices[low.voice].clone()] } else { [voices[low.voice].clone(), voices[high.voice].clone()] }, rest: ": so low, notes need a fifth or more between them" }) }
         }
     }
-    for x in p.patterns(section) {
-        let own = [n for n in p.notes(section) if n.line == x.line]
+    let patterns = p.patterns(section)
+    for i in 0..patterns.len() {
+        let x = patterns[i].clone()
+        let own = [n for n in p.notes(section) if n.pattern == i]
         let often = own.len().to_f64() / (x.to - x.from).max(0.1)
         if own.len() >= 16 && often >= 1.9 && p.is_hit(x.voice) && own.all({ n => (n.said - own[0].said).abs() < 0.005 && (n.vel - n.said).abs() < 0.0001 && n.is_on_time() }) { out.push(Remark { line: x.line, section: section.clone(), text: "all ${own.len()} hits of ${voices[x.voice]} are as loud as each other and exactly on time, as only machines are: `vary=0.2`, `loose=0.008` or `!0.5` on some make it a player" }) }
     }
@@ -241,9 +242,13 @@ priv fn chord_at(chords: [(f64, f64, str, Vec<f32>)], at: f64) -> Vec<f32> {
 /// Adds one, or counts it to the one of the same kind.
 priv fn remark(mut all: Vec<Remark>, meter: f64, move r: Remark) {
     r.bar = (r.at / meter + 0.0001).floor()
+    r.last = r.bar
     for x in mut all { if x.kind == r.kind {
         if x.bar == r.bar && x.times == 1 { for name in r.who { if !x.who.contains(name) { x.who.push(name.clone()) } } }
-        if r.bar > x.bar + x.times.to_f64() - 1.0 { x.times += 1 }
+        if r.bar > x.last {
+            x.last = r.bar
+            x.times += 1
+        }
         return
     } }
     all.push(move r)
@@ -309,6 +314,10 @@ test "what rubs, what is muddy and what is not in the scale is told, and what is
     assert remarks_on("  play a: C4:4\n  play b: E4:4")? == [] && remarks_on("  play a: C4:4\n  play b: C#5:4")?.any({ x => x.starts_with("C#5 of `b` is not in the scale") })
     assert remarks_on("  play a: E4:4\n  play b: (F4 F5):4 | .:4")? == ["F4 of `b` rubs against E of `a`, which is half a tone away"] && remarks_on("  chords E7\n  play a: $$:4")? == []
     assert remarks_on("  play a: (C2 E2):4")?[0].contains("muddy") && remarks_on("  play a: (C2 E2):4")?[0].ends_with("in 1 more bars") && remarks_on("  play a: (C2 G2):4")? == []
+    assert remarks_on("  play hat step=1/4: x*16\n    | x*16")?.len() == 1
+    let all: Vec<Remark> = []
+    for at in [0.0f64, 16.0, 17.0, 18.0] { remark(mut all, 4.0, Remark { line: 1, section: "s", at, kind: "k", text: "" }) }
+    assert all.len() == 1 && all[0].times == 2
     assert remarks_on("  play hat step=1/4: x*16")?.len() == 1 && remarks_on("  play hat step=1/4 vary=0.2: x*16")? == [] && remarks_on("  play hat: x")? == []
 }
 test "a key is found, and a section is told bar by bar" {

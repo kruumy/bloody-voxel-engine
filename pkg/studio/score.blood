@@ -51,6 +51,8 @@ struct Item {
     /// Its number, which it keeps, and which strokes of the line it is.
     id: u64 = 0, first: u64, many: u64
     at: f64, long: f64
+    /// How much of that is of the `-` behind it, which only the last of its strokes has, if it is several.
+    more: f64 = 0.0
     text: str
     /// Where its text begins in that of the line.
     from: u64 = 0
@@ -104,10 +106,9 @@ priv fn Score.items_of(mut s: Score, w: bve.sound.Written, text: str, first: u64
     for i in 0..w.cells.len() {
         let c = w.cells[i]
         if c.kind is .More {
-            // It is of the note before, and there is no such thing if that is several.
             if !out.is_empty() {
                 let last = out.len() - 1
-                out[last].long += (c.until - c.at) * scale
+                out[last].lengthen((c.until - c.at) * scale)
                 out[last].tail = i + 1
             }
             continue
@@ -121,6 +122,11 @@ priv fn Score.items_of(mut s: Score, w: bve.sound.Written, text: str, first: u64
     }
     out
 }
+/// Has the last of its strokes go on for so much longer.
+priv fn Item.lengthen(mut x: Item, by: f64) {
+    x.long += by
+    if !(x.kind is .One) { x.more += by }
+}
 fn Score.item(s: Score, id: u64) -> u64 { s.items.find_index({ x => x.id == id }) ?? 0 }
 fn Score.has(s: Score, id: u64) -> bool { s.items.any({ x => x.id == id }) }
 priv fn Score.item_of(s: Score, stroke: u64) -> Option<u64> { s.items.find_index({ x => stroke >= x.first && stroke < x.first + x.many }) }
@@ -128,7 +134,8 @@ priv fn Score.item_of(s: Score, stroke: u64) -> Option<u64> { s.items.find_index
 /// Takes an item apart, once. Of one that comes several times only those from `from` to before `to` are apart, and the others stay together.
 priv fn Score.open(mut s: Score, i: u64, from: u64, to: u64) {
     let x = s.items[i].clone()
-    let out: Vec<Item> = []
+    let (out, more): (Vec<Item>, f64) = ([], std.mem.replace(mut x.more, 0.0))
+    x.long -= more
     match x.kind {
         .Run => {
             let (unit, each) = (x.long / x.times.to_f64(), x.many / x.times)
@@ -164,14 +171,10 @@ priv fn Score.open(mut s: Score, i: u64, from: u64, to: u64) {
                     y.layer = x.layer
                     y.from += x.from + 1
                     y.tail = 0
-                    if y.kind is .One {
-                        if s.word(y.text) is .Some(one) {
-                            let text = one.text.clone()
-                            if up != "" { text = s.word(text).map({ move z => z.with('+', added(z, up)) }) ?? text }
-                            if much != 1.0 { text = s.word(text).map({ move z => z.with('!', "!${loudness((z.is.vel ?? s.of.vel) * much)}") }) ?? text }
-                            y.text = text
-                        }
-                    }
+                    if y.kind is .Run {
+                        y.each = s.said(y.each, up, much)
+                        y.text = "${y.each}*${y.times}"
+                    } else { y.text = s.said(y.text, up, much) }
                     out.push(move y)
                 }
             }
@@ -182,9 +185,39 @@ priv fn Score.open(mut s: Score, i: u64, from: u64, to: u64) {
         s.items[i].kind = .Block
         return
     }
+    if more > 0.0 {
+        let last = out.len() - 1
+        out[last].lengthen(more)
+        // Its text does not say that.
+        out[last].is_moved = true
+    }
     let _ = try s.items.remove(i)
     for x in move out { s.items.push(x) }
     s.sort()
+}
+/// A text of one word, with what was said of all that is around it.
+priv fn Score.said(s: Score, text: str, up: str, much: f32) -> str {
+    if up == "" && much == 1.0 { return text.clone() }
+    if s.kind_of(text) is .Group | .Block {
+        let (a, b) = suffix_of(text[s.body_of(text)..])
+        return s.suffixed(text, sum_of(a, up), b * much)
+    }
+    let out = text.clone()
+    if up != "" { out = s.word(out).map({ move z => z.with('+', added(z, up)) }) ?? out }
+    if much != 1.0 { out = s.word(out).map({ move z => z.with('!', "!${loudness((z.is.vel ?? s.of.vel) * much)}") }) ?? out }
+    out
+}
+/// A group, a phrase or `<>` that is so much higher and louder, and as long as it was.
+priv fn Score.suffixed(s: Score, text: str, up: str, much: f32) -> str {
+    let from = s.body_of(text)
+    let (body, rest, long) = (text[..from].clone(), text[from..].clone(), "")
+    if (try rest.find(":")).ok() is .Some(at) {
+        let to = (try rest.find_from("!", at)).ok() ?? rest.len()
+        long = rest[at..to].clone()
+    }
+    // Without a blank the last word in it would be so much lower.
+    if up.starts_with("-") && body.ends_with(">") && !body.ends_with(" >") { body = "${body[..from - 1]} >" }
+    "$body$up$long${if (much - 1.0).abs() < 0.01 { "" } else { "!${loudness(much)}" }}"
 }
 priv fn Score.sort(mut s: Score) {
     s.items.sort_by({ (a: Item, b: Item) -> std.Ordering => if a.layer != b.layer { if a.layer < b.layer { .Less } else { .Greater } } else if is_same(a.at, b.at) {
@@ -221,8 +254,10 @@ priv fn suffix_of(rest: str) -> (str, f32) {
 }
 /// How much higher a stroke is, and so much more.
 priv fn added(w: Word, up: str) -> str {
-    let own = if w.part('+') is .Some((from, to)) { w.text[from..to].clone() } else { return up.clone() }
-    let (a, b) = (ups_in(own), ups_in(up))
+    if w.part('+') is .Some((from, to)) { sum_of(w.text[from..to], up) } else { up.clone() }
+}
+priv fn sum_of(one: str, other: str) -> str {
+    let (a, b) = (ups_in(one), ups_in(other))
     ups_text(a.0 + b.0, a.1 + b.1)
 }
 /// Steps of the scale and half tones, as in `>2+12`.
@@ -296,7 +331,7 @@ fn Score.change(mut s: Score, spots: [Spot], f: (Word, Spot) -> str) {
                 for y in own { if !places.contains((y.stroke - x.first) % each) { places.push((y.stroke - x.first) % each) } }
                 if places.len() * x.times == own.len() {
                     let new = s.changed(x.each, x.from, [Spot { stroke: (y.stroke - x.first) % each, own: y.own, slots: y.slots.clone() } for y in own if (y.stroke - x.first) / each == 0], f)
-                    if new is .Some(text) { s.replace(i, if text.is_empty() { "" } else { "$text*${x.times}" }) } else { s.apart(i, own, mut left) }
+                    if new is .Some((text, is_cut)) { s.replace(i, if text.is_empty() { "" } else { "$text*${x.times}" }, is_cut) } else { s.apart(i, own, mut left) }
                 } else { s.apart(i, own, mut left) }
             }
             .Rhythm => if own.len() == x.many {
@@ -304,7 +339,7 @@ fn Score.change(mut s: Score, spots: [Spot], f: (Word, Spot) -> str) {
             } else { s.apart(i, own, mut left) },
             .Group | .Block => {
                 let new = s.changed(x.text, x.from, [Spot { stroke: y.stroke - x.first, own: y.own, slots: y.slots.clone() } for y in own], f)
-                if new is .Some(text) { s.replace(i, text) } else if x.kind is .Group { s.apart(i, own, mut left) }
+                if new is .Some((text, is_cut)) { s.replace(i, text, is_cut) } else if x.kind is .Group { s.apart(i, own, mut left) }
             }
         }
     }
@@ -317,22 +352,28 @@ priv fn Score.apart(mut s: Score, i: u64, own: [Spot], mut left: Vec<Spot>) {
     s.open(i, k, k + 1)
     for y in own { left.push(Spot { stroke: y.stroke, own: y.own, slots: y.slots.clone() }) }
 }
-priv fn Score.replace(mut s: Score, i: u64, text: str) {
+/// Without its last stroke, `is_cut`, there is nothing that the `-` behind it could be of.
+priv fn Score.replace(mut s: Score, i: u64, text: str, is_cut: bool = false) {
     if text.is_empty() {
         let _ = try s.items.remove(i)
         return
     }
+    if is_cut && s.items[i].more > 0.0 {
+        s.items[i].long -= std.mem.replace(mut s.items[i].more, 0.0)
+        s.items[i].is_moved = true
+    }
     s.items[i].text = text.clone()
     if s.items[i].kind is .Run { s.items[i].each = text[..text.len() - "*${s.items[i].times}".len()].clone() }
 }
-/// A text of several strokes in which some are changed, or nothing if one of them is written once and heard several times. An empty one is gone.
-priv fn Score.changed(s: Score, text: str, from: u64, spots: [Spot], f: (Word, Spot) -> str) -> Option<str> {
+/// A text of several strokes in which some are changed, and whether the last is gone, or nothing if one of them is written once and heard
+/// several times. An empty one is gone.
+priv fn Score.changed(s: Score, text: str, from: u64, spots: [Spot], f: (Word, Spot) -> str) -> Option<(str, bool)> {
     let w = s.read(text) ?? return .None
     let all = [y.stroke for y in spots]
     // From the right, so that places stay what they are.
     let order = [(w.strokes[y.stroke].from, y.stroke) for y in spots if y.stroke < w.strokes.len()]
     order.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else { .Equal } })
-    let (out, last) = (text.clone(), text.len() + 1)
+    let (out, last, is_cut) = (text.clone(), text.len() + 1, false)
     for (at, n) in order {
         let own = w.strokes[n].clone()
         if own.phrase is .Some(_) { return .None }
@@ -342,10 +383,24 @@ priv fn Score.changed(s: Score, text: str, from: u64, spots: [Spot], f: (Word, S
         let one = s.word(text[own.from..own.to].clone()) ?? return .None
         let k = spots.find_index({ y => y.stroke == n }) ?? return .None
         let new = f(one, spots[k])
-        if own.from == 0 && own.to == text.len() { return .Some(new) }
-        out = put_in(out, own.from, own.to, if !new.is_empty() { new } else if one.part(':') is .Some((a, b)) { ".${one.text[a..b]}" } else { "." })
+        if own.from == 0 && own.to == text.len() { return .Some((new, false)) }
+        if !new.is_empty() {
+            out = put_in(out, own.from, own.to, new)
+            continue
+        }
+        is_cut = is_cut || own.from == w.strokes[w.strokes.len() - 1].from
+        let behind = unheld(out[own.to..].clone())
+        out = "${out[..own.from]}.${if one.part(':') is .Some((a, b)) { one.text[a..b].clone() } else { "" }}$behind"
     }
-    .Some(out)
+    .Some((out, is_cut))
+}
+/// What comes behind a stroke that is gone: each `-` that went on with it is a rest.
+priv fn unheld(rest: str) -> str {
+    let out = rest.clone()
+    for i in 0..rest.len() {
+        if rest.byte(i) == '-' && (i + 1 == rest.len() || rest.byte(i + 1) == ' ' || rest.byte(i + 1) == ']') { out = put_in(out, i, i + 1, ".") } else if rest.byte(i) != ' ' { break }
+    }
+    out
 }
 
 /// Adds a stroke. It goes where nothing else sounds, if one of the layers has such a place.
@@ -357,7 +412,7 @@ fn Score.insert(mut s: Score, at: f64, long: f64, text: str) -> u64 {
     } }
     s.count += 1
     let first: u64 = 1000000 + s.count
-    s.items.push(Item { kind: .One, id: s.count, first, many: 1, at, long, text: text.clone(), layer, is_moved: true })
+    s.items.push(Item { kind: s.kind_of(text), id: s.count, first, many: 1, at, long, text: text.clone(), layer, is_moved: true })
     s.sort()
     s.count
 }
@@ -414,21 +469,15 @@ fn Score.drop(mut s: Score, id: u64) { s.items.retain({ x => x.id != id }) }
 fn Score.raise(mut s: Score, stroke: u64, tones: f32, steps: i32) {
     let id = s.loosen(stroke) ?? return
     let i = s.item(id)
-    let from = s.body_of(s.items[i].text)
-    let to = from
-    while to < s.items[i].text.len() && s.items[i].text.byte(to) != ':' && s.items[i].text.byte(to) != '!' { to += 1 }
-    let (a, b) = ups_in(s.items[i].text[from..to].clone())
-    s.items[i].text = put_in(s.items[i].text, from, to, if steps != 0 { ups_text(a + steps, b) } else { ups_text(a, b + tones) })
+    s.items[i].text = s.raised(s.items[i].text, tones, steps)
 }
+fn Score.raised(s: Score, text: str, tones: f32, steps: i32) -> str { s.said(text, if steps != 0 { ups_text(steps, 0.0) } else { ups_text(0, tones) }, 1.0) }
 /// The same with how loud it is, as a part of what it says itself.
 fn Score.swell(mut s: Score, stroke: u64, much: f32) {
     let id = s.loosen(stroke) ?? return
     let i = s.item(id)
     let text = s.items[i].text.clone()
-    let at = (try text.find_from("!", s.body_of(text))).ok() ?? text.len()
-    let to = std.num.min(at + 1, text.len())
-    while to < text.len() && (is_digit(text.byte(to)) || text.byte(to) == '.') { to += 1 }
-    s.items[i].text = put_in(text, at, to, if (much - 1.0).abs() < 0.01 { "" } else { "!${loudness(much)}" })
+    s.items[i].text = s.suffixed(text, suffix_of(text[s.body_of(text)..]).0, much)
 }
 priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
 /// Whether something else begins in the middle of an item.
@@ -446,7 +495,7 @@ priv fn Score.settle(mut s: Score) {
             let x = s.items[i].clone()
             if x.kind is .One | .Block { continue }
             let .Some(at) = s.cut_at(i) else { continue }
-            let k = std.num.min(((at - x.at) / x.long * x.times.to_f64() + 0.0001).floor().to_u64(), x.times - 1)
+            let k = std.num.min(((at - x.at) / (x.long - x.more) * x.times.to_f64() + 0.0001).floor().to_u64(), x.times - 1)
             s.open(i, k, k + 1)
             went = true
             break
@@ -554,9 +603,13 @@ priv fn Score.write_layer(s: Score, k: u64, mut out: Vec<Out>) {
         let bar = p.next_bar(x.at)
         let room = next.min(bar) - x.at
         if !(x.kind is .One) {
-            let text = s.with_long(x)
-            out.push(Out { lead, text })
-            p.now = x.at + x.long
+            out.push(Out { lead, text: s.with_long(x) })
+            p.now = x.at + x.long - x.more
+            let n = x.more / s.of.step
+            if x.long <= room + SAME && (n - n.round()).abs() < 0.001 {
+                for _ in 0..n.round().to_u64() { out.push(Out { lead: " ", text: "-" }) }
+                p.now = x.at + x.long
+            }
             continue
         }
         let w = s.word(x.text) ?? continue
@@ -589,7 +642,7 @@ priv fn Score.lead_of(s: Score, x: Item) -> str {
 /// What goes only as a whole, as long as it is now.
 priv fn Score.with_long(s: Score, x: Item) -> str {
     let one = if x.kind is .Run { x.each.clone() } else { x.text.clone() }
-    let unit = if x.kind is .Run { x.long / x.times.to_f64() } else { x.long }
+    let unit = (x.long - x.more) / x.times.to_f64()
     let was = s.long_of(one)
     let text = if is_same(was, unit) { one } else {
         // Its length stands behind its last bracket or its name.

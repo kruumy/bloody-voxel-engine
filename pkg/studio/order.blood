@@ -55,10 +55,10 @@ fn Window.show_order(mut w: Window, mut g: bve.app.Engine) {
             g.sound.steer() { p => { let _ = p.go_to(k) } }
             w.look(g.sound)
         } } else if w.gui.let_go("order $k", true) {
-            let list = names.clone()
+            let (list, at) = (names.clone(), if !is_other && to > k { to - 1 } else { to })
             if !is_other { let _ = try list.remove(k) }
-            let _ = try list.insert(if !is_other && to > k { to - 1 } else { to }, name)
-            let _ = w.put_right(mut g, "the order", with_form(w.doc.lines, list, again))
+            let _ = try list.insert(at, name)
+            if list != names { let _ = w.put_right(mut g, "the order", with_form(w.doc.lines, list, loop_with(if is_other { again } else { loop_without(again, k) }, at))) }
         } else if w.gui.has_moved() {
             let at = if to < names.len() { starts[to].0 - 2.0 } else { starts[to - 1].0 + starts[to - 1].1 + 1.0 }
             w.gui.fill(bve.gui.Area { x: at - 1.0, y: a.y + 2.0, w: 3.0, h: a.h - 4.0 }, bve.gui.BLUE, 1.5)
@@ -80,13 +80,14 @@ priv fn Window.show_order_menus(mut w: Window, mut g: bve.app.Engine, names: [st
             let list = names.to_vec()
             match deeds[i] {
                 "Put it into the order" => { list.push(name); let _ = w.put_right(mut g, "the order", with_form(w.doc.lines, list, again)) }
-                "Once more" => { let _ = try list.insert(k + 1, name); let _ = w.put_right(mut g, "the order", with_form(w.doc.lines, list, again)) }
-                "Take it out of the order" => if list.len() > 1 { let _ = try list.remove(k); let _ = w.put_right(mut g, "the order", with_form(w.doc.lines, list, moved_loop(again, k))) } else { w.say("something has to be heard") },
+                "Once more" => { let _ = try list.insert(k + 1, name); let _ = w.put_right(mut g, "the order", with_form(w.doc.lines, list, loop_with(again, k + 1))) }
+                "Take it out of the order" => if list.len() > 1 { let _ = try list.remove(k); let _ = w.put_right(mut g, "the order", with_form(w.doc.lines, list, loop_without(again, k))) } else { w.say("something has to be heard") },
                 "Go on here after the last" => { let _ = w.put_right(mut g, "the order", with_form(w.doc.lines, list, .Some(k))) }
                 "End after the last" => { let _ = w.put_right(mut g, "the order", with_form(w.doc.lines, list, .None)) }
                 "Delete the section" => if w.pulse.sections().len() > 1 {
                     let rest = [x.clone() for x in list if x != name]
-                    let _ = w.put_right(mut g, "a section", without_section(if rest.is_empty() { w.doc.lines.clone() } else { with_form(w.doc.lines, rest, if again is .Some(_) { .Some(0) } else { .None }) }, name))
+                    let next: Option<u64> = if again is .Some(n) { .Some([i for i in 0..n if list[i] != name].len()) } else { .None }
+                    let _ = w.put_right(mut g, "a section", without_section(if rest.is_empty() { w.doc.lines.clone() } else { with_form(w.doc.lines, rest, next) }, name))
                 } else { w.say("a song needs one") },
                 _ => w.add_section(mut g, name, if is_other { names.len() } else { k + 1 }),
             }
@@ -107,7 +108,9 @@ priv fn Window.show_order_menus(mut w: Window, mut g: bve.app.Engine, names: [st
     }
 }
 /// Where the order goes on after the last once one of it is gone.
-priv fn moved_loop(again: Option<u64>, gone: u64) -> Option<u64> { if again is .Some(n) { .Some(if n > gone { n - 1 } else { n }) } else { .None } }
+priv fn loop_without(again: Option<u64>, gone: u64) -> Option<u64> { if again is .Some(n) { .Some(if n > gone { n - 1 } else { n }) } else { .None } }
+/// The same once there is one more at a place. If all of it is heard again, that is so with the new one too.
+priv fn loop_with(again: Option<u64>, new: u64) -> Option<u64> { if again is .Some(n) { .Some(if n >= new && n > 0 { n + 1 } else { n }) } else { .None } }
 /// Another section, with all that one has, or an empty one, at a place of the order.
 priv fn Window.add_section(mut w: Window, mut g: bve.app.Engine, like: str, at: u64) {
     let (names, again) = w.pulse.form()
@@ -115,5 +118,10 @@ priv fn Window.add_section(mut w: Window, mut g: bve.app.Engine, like: str, at: 
     let beats = w.pulse.sections()[w.pulse.sections().find_index({ s => s.0 == of }) ?? 0].1
     let (lines, name) = doubled(w.doc.lines, of, "${(beats / w.pulse.meter(of)).round().to_u64()}", !like.is_empty())
     let _ = try names.insert(std.num.min(at, names.len()), name.clone())
-    if w.put_right(mut g, "a section", with_form(lines, names, if again is .Some(n) { .Some(if n >= at && n > 0 { n + 1 } else { n }) } else { .None })) { w.go(mut g.sound, name) }
+    if w.put_right(mut g, "a section", with_form(lines, names, loop_with(again, at))) { w.go(mut g.sound, name) }
+}
+
+test "the order goes on at the same section again, whatever comes before it" {
+    assert loop_with(.Some(1), 1) == .Some(2) && loop_with(.Some(0), 0) == .Some(0) && loop_with(.Some(1), 2) == .Some(1) && loop_with(.None, 0) == .None
+    assert loop_without(.Some(2), 0) == .Some(1) && loop_without(.Some(1), 1) == .Some(1)
 }

@@ -133,7 +133,8 @@ fn Performance.renew(mut p: Performance, o: Pulse) -> bool {
     }
     p.leads = o.leads()
     p.pulse = o.clone()
-    if !p.seek(name, beat) { let _ = p.go(o.sections[o.form[0]].name) }
+    // One that is shorter now begins again, and without it the song does.
+    if !p.seek(name, beat) && !p.go(name) { let _ = p.go(o.sections[o.form[0]].name) }
     true
 }
 /// Whether two songs have the same inputs, voices and machines, whatever numbers these say.

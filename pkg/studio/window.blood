@@ -252,13 +252,10 @@ fn Window.apply(mut w: Window, mut g: bve.app.Engine, what: str, e: Edit, gestur
         w.say(if f.line > 0 { "line ${f.line} is wrong: that comes first" } else { f.message })
         return false
     }
-    if !w.put(mut g, what, e.lines, gesture) { return false }
-    if w.fault is .Some(f) {
+    let was = w.doc.version
+    if !w.put_right(mut g, what, e.lines, gesture) {
         // Nobody can do anything about a line that they did not write.
-        let said = f.message.clone()
-        let _ = w.doc.undo()
-        w.make(mut g)
-        w.say("that cannot be written: $said")
+        if w.doc.version != was { w.say("that cannot be written: ${w.said}") }
         return false
     }
     w.pick_came(e.came)
@@ -340,7 +337,10 @@ priv fn Window.show_top(mut w: Window, mut g: bve.app.Engine) {
     if w.gui.pick(row.cut_right(28.0, 2.0), bve.render.Icon.SEARCH, "All that a .pulse can say  F2", w.has_manual) { w.has_manual = !w.has_manual }
     if w.gui.button(row.cut_right(62.0, 2.0), "Mixer", look: .Bare, is_on: w.has_mixer, hint: "How loud each voice is  M") { w.has_mixer = !w.has_mixer }
     if w.gui.button(row.cut_right(52.0, 10.0), "Text", look: .Bare, is_on: w.has_text, hint: "The file itself  U") { w.has_text = !w.has_text }
-    if !w.pulse.is_song() { return }
+    if !w.pulse.is_song() {
+        if !w.is_narrow() { w.show_fault(row) }
+        return
+    }
     if w.gui.button(row.cut_left(34.0, 6.0), "", icon: .Some(if w.is_paused { bve.render.Icon.PLAY } else { bve.render.Icon.PAUSE }), look: if w.is_paused { .Strong } else { .Usual }, hint: "Play or pause  Space") { w.is_paused = !w.is_paused }
     if is_narrow {
         if w.gui.pick(row.cut_left(28.0, 6.0), bve.render.Icon.LOOP, "Stay in this section  R", w.stays) { w.stays = !w.stays }
@@ -358,10 +358,13 @@ priv fn Window.show_top(mut w: Window, mut g: bve.app.Engine) {
         w.gui.fill(one, bve.gui.SUNK, 2.0)
         w.gui.meter(one, metered(g.sound.peaks[side]))
     }
-    if w.fault is .Some(f) {
-        let text = if f.line > 0 { "line ${f.line}: ${f.message}" } else { f.message.clone() }
-        if row.w > 60.0 && w.gui.button(row, text, icon: .Some(bve.render.Icon.WARNING), look: .Harmful, hint: text.clone()) && f.line > 0 { w.show_line(f.line) }
-    }
+    w.show_fault(row)
+}
+/// What is wrong, if anything is: a click goes to its line.
+priv fn Window.show_fault(mut w: Window, a: bve.gui.Area) {
+    let .Some(f) = w.fault else { return }
+    let text = if f.line > 0 { "line ${f.line}: ${f.message}" } else { f.message.clone() }
+    if a.w > 60.0 && w.gui.button(a, text, icon: .Some(bve.render.Icon.WARNING), look: .Harmful, hint: text.clone()) && f.line > 0 { w.show_line(f.line) }
 }
 /// How far up a meter something is: from 48 decibels below the most up to it.
 fn metered(x: f32) -> f32 { (1.0 + x.max(0.00001).ln() / 5.526).clamp(0.0, 1.0) }
@@ -440,6 +443,8 @@ impl bve.app.Game for Window {
             w.picked = []
             w.see(w.seen_section())
         }
+        // What is held in one of the panels has ended.
+        if w.hold is .None && w.gui.drag.is_empty() && !w.doc.is_gesture(STEP) { w.doc.rest() }
         w.glow = (w.glow - bve.app.DT / 2.5).max(0.0)
         w.said_for -= bve.app.DT
         w.answer_keys(mut g)
@@ -451,6 +456,9 @@ impl bve.app.Game for Window {
             if w.has_mixer { w.show_mixer(mut g) }
             if w.pulse.is_song() { w.show_order(mut g) }
             w.show_top(mut g)
+            // On a phone the bar has no room for it.
+            let m = w.middle()
+            if w.is_narrow() { w.show_fault(bve.gui.Area { x: m.x + 8.0, y: m.bottom() - 56.0, w: m.w - 16.0, h: 28.0 }) }
         }
         w.show_asking(mut g)
         w.gui.notice(w.middle().bottom() - 140.0, w.said, w.said_for)
@@ -560,3 +568,11 @@ section verse 4
 
 form verse
 "
+
+test "without a song the inputs are what they were told" {
+    let (w, m) = (Window.new("a.pulse"), bve.sound.Mixer.new())
+    w.pulse = bve.sound.pulse("input danger 0\nsound roar 1 loop = noise * danger")?
+    m.tell("danger", 0.5)
+    w.look(m)
+    assert w.now.inputs == [0.5]
+}

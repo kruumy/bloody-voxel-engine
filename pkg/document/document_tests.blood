@@ -90,3 +90,12 @@ test "what is dragged while somebody else writes comes together with it, or is a
     let _ = e.put("notes", "", ["play a: E4 D4\n"])
     assert !e.take("play a: A4 D4\n") && e.clash is .Some(c) && c.merged is .None && c.lines == [1]
 }
+
+test "what turned out to be wrong is taken back alone, and not all of its gesture" {
+    let d = Document.open("a", "one\n")
+    assert d.put("steps", "step", ["two\n"]) && d.put("steps", "step", ["wrong\n"])
+    d.take_back(["two\n"], true)
+    assert d.text() == "two\n" && d.can_redo() == "" && d.put("more", "", ["wrong\n"])
+    d.take_back(["two\n"], false)
+    assert d.text() == "two\n" && d.undo() == "steps" && d.text() == "one\n"
+}

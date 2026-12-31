@@ -142,6 +142,13 @@
 +1 !release mouse.left
 +2 !expect undo = how_loud_a_voice_is
 +0 !shot fader
+// Pulled once more it is another change, to be undone alone.
++1 !point 240 600
++1 !press mouse.left
++1 !point 240 620
++1 !release mouse.left
++2 !tap ctrl+z
++2 !expect undo = how_loud_a_voice_is
 +0 !tap m
 
 // A line that is changed as text is in the file and is heard at once, and one that is wrong is told, while the song goes on.

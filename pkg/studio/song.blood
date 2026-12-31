@@ -22,10 +22,10 @@ priv fn reworded(line: str, words: [str]) -> str {
     put_in(line, all[0].1, all[all.len() - 1].1, " ${std.text.join(words.to_vec(), " ")}")
 }
 priv fn inserted(lines: [str], at: u64, new: [str]) -> Vec<str> {
-    let out = [lines[i].clone() for i in 0..at]
+    let (out, end) = ([lines[i].clone() for i in 0..at], bve.document.ending_of(lines))
     // The last line of a file may have no end.
-    if at > 0 && !out[at - 1].ends_with("\n") { out[at - 1].push("\n") }
-    for x in new { out.push("$x\n") }
+    if at > 0 && !out[at - 1].ends_with("\n") { out[at - 1].push(end) }
+    for x in new { out.push("$x$end") }
     for i in at..lines.len() { out.push(lines[i].clone()) }
     out
 }
@@ -147,26 +147,28 @@ fn with_chord(lines: [str], section: str, n: u64, chord: str) -> Vec<str> {
 }
 /// Says something of the whole song, such as its `tempo` or its `scale`, or no more if the text is empty. New, it stands before the first line that is no comment.
 fn with_word(lines: [str], word: str, text: str) -> Vec<str> {
-    let out = lines.to_vec()
-    let first = out.len()
-    for i in 0..out.len() {
-        let w = words_of(out[i])
-        if w.is_empty() { continue }
-        if w[0] == word && !out[i].starts_with(" ") {
-            if text.is_empty() { let _ = try out.remove(i) } else { out[i] = reworded(out[i], [text.trim()]) }
-            return out
-        }
-        first = std.num.min(first, i)
+    let (out, is_none) = (lines.to_vec(), text.trim().is_empty())
+    if line_of_song(out, word) is .Some(i) {
+        if is_none { let _ = try out.remove(i) } else { out[i] = reworded(out[i], [text.trim()]) }
+        return out
     }
-    if text.is_empty() { out } else { inserted(out, first, ["$word ${text.trim()}"]) }
+    if is_none { out } else { inserted(out, out.find_index({ x => !words_of(x).is_empty() }) ?? out.len(), ["$word ${text.trim()}"]) }
+}
+/// Which line says that of the whole song, and not of a section, counted from 0.
+priv fn line_of_song(lines: [str], word: str) -> Option<u64> {
+    let is_in = false
+    for i in 0..lines.len() {
+        let w = words_of(lines[i])
+        if w.is_empty() { continue }
+        is_in = w[0] == "section" || is_in && is_of_section(w[0])
+        if !is_in && w[0] == word { return .Some(i) }
+    }
+    .None
 }
 /// What it says of that, or nothing.
 fn word_in(lines: [str], word: str) -> str {
-    for x in lines { if !x.starts_with(" ") {
-        let w = words_of(x)
-        if w.len() > 1 && w[0] == word { return std.text.join(w.slice(1, w.len()), " ") }
-    } }
-    ""
+    let w = words_of(lines[line_of_song(lines, word) ?? return ""])
+    std.text.join(w.slice(1, w.len()), " ")
 }
 /// A section that is `like` another says all of that itself from now on, so that a change in one of them is none in the other.
 fn with_own(lines: [str], section: str) -> Vec<str> {
@@ -183,8 +185,8 @@ fn with_own(lines: [str], section: str) -> Vec<str> {
         let (more, is_in): (Vec<str>, bool) = ([], true)
         for i in a + 1..b {
             let w = words_of(out[i])
-            // What it says itself goes before what the other one does, and where that goes on is its own matter.
-            if !w.is_empty() && !w[0].starts_with("|") { is_in = !(w[0] == "play" && w.len() > 1 && without.any({ x => x == w[1].split(":")[0] })) && (w[0] == "play" || !own.any({ x => x == w[0] })) && w[0] != "then" && w[0] != "cut" }
+            // What it says itself goes before what the other one does, and `like` brings neither where that goes on nor how much higher it is.
+            if !w.is_empty() && !w[0].starts_with("|") { is_in = !(w[0] == "play" && w.len() > 1 && without.any({ x => x == w[1].split(":")[0] })) && (w[0] == "play" || !own.any({ x => x == w[0] })) && !["then", "cut", "key"].any({ x => x == w[0] }) }
             if is_in && !w.is_empty() { more.push(out[i].trim_end()) }
         }
         let rest = [out[i].clone() for i in 0..out.len() if i != at && !(i > from && i < to && words_of(out[i]).get_cloned(0) == .Some("without"))]
@@ -200,7 +202,8 @@ fn with_voice(lines: [str], name: str, text: str, much: str) -> Vec<str> {
     for i in 0..out.len() {
         let w = words_of(out[i])
         if w.is_empty() { continue }
-        if w[0] == "mix" { mix = true }
+        // Effects have an `out` as well.
+        mix = w[0] == "mix" || mix && (w[0] == "level" || w.len() > 1 && w[1] == "=")
         if mix && w[0] == "out" && w.len() > 2 {
             let (from, to) = (spans(out[i])[2].0, spans(out[i])[w.len() - 1].1)
             let was = out[i][from..to].clone()
@@ -212,7 +215,7 @@ fn with_voice(lines: [str], name: str, text: str, much: str) -> Vec<str> {
     // Behind the last instrument, and all that belongs to it.
     if last is .Some(i) {
         at = i + 1
-        while at < out.len() && out[at].starts_with(" ") && !out[at].trim().is_empty() { at += 1 }
+        while at < out.len() && words_of(out[at]).get_cloned(1) == .Some("=") { at += 1 }
     }
     inserted(out, at, ["voice $name = $text"])
 }
@@ -336,6 +339,10 @@ test "the whole song has a word, and an instrument more" {
     assert with_word(song, "tempo", "120")[1] == "tempo 120\n" && with_word(with_word(song, "tempo", "120"), "tempo", "90 + x")[1] == "tempo 90 + x\n" && with_word(with_word(song, "tempo", "120"), "tempo", "") == song
     let more = with_voice(song, "hat", "noise", "0.2")
     assert more[3] == "voice hat = noise\n" && more[6] == "  out = limit(a * 0.5 + tanh(a, 2) + hat * 0.2, -1db) // all\n"
+    let small = bve.document.split("voice a = x\r\nmix\r\n  out = a\r\nsound s 1\r\n  out = noise\r\nsection s 1\r\ntempo 90\r\n")
+    let two = with_voice(small, "b", "x", "1")
+    assert two[1] == "voice b = x\r\n" && two[3] == "  out = a + b * 1\r\n" && two[5] == "  out = noise\r\n"
+    assert word_in(small, "tempo") == "" && with_word(small, "tempo", "80")[0] == "tempo 80\r\n"
     assert mixed_in("a + b", "c") == "a + b + c" && mixed_in("low(a) + b", "c") == "low(a) + b + c" && mixed_in("low(a)", "c") == "low(a + c)" && mixed_in("2 * low(a)", "c") == "2 * low(a) + c"
 }
 test "sections are made longer, doubled and added to" {

@@ -382,3 +382,18 @@ test "other notes are heard without a break, and one that stands still is quiet 
     p.touch(p.pulse.sections[0].notes[0], 0.5)
     assert loudest(p.render(0.2)) > 0.9
 }
+
+test "a phrase of another file is on the line that plays it, and a section has the scale of the one that it is like" {
+    let shelf = Shelf {}
+    let _ = shelf.take("b.pulse", std.bytes.of_str("voice v = hz\n\n\n\nphrase hook: C4 D4:3\n  | E4:4"))?
+    let p = pulse("use b.pulse\nsection a 2\n  play v: hook", shelf)?
+    assert p.notes("a").all({ n => n.line == 3 })
+    let q = pulse("voice v = hz\nsection a 1\n  scale D dorian\n  play v: D4>1\nsection b 1\n  like a")?
+    assert q.notes("b")[0].note == 64.0 && q.scale("b") is .Some(_)
+}
+test "a section that becomes shorter than it was heard begins again, and one note alone is as its voice has it" {
+    let text = "voice v bright=0.5 = hz * bright\nsection a 1\n  play v: C4\nsection b 4\n  play v: C4"
+    let p = Performance.new(pulse(text)?)
+    assert p.seek("b", 9.0) && p.renew(pulse(text.replace("b 4", "b 1"))?) && p.place() == ("b", 0.0)
+    assert p.pulse.note(0, 60.0, 0.5).params[0] == 0.5
+}
