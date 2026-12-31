@@ -53,7 +53,9 @@ fn Window.show_text(mut w: Window, mut g: bve.app.Engine) {
     }
     w.gui.look_through(.None)
     let by = w.gui.splitter("text wide", bve.gui.Area { x: w.text - 3.0, y: TOP, w: 6.0, h: w.gui.height - TOP })
-    w.text = (w.text + by).clamp(200.0, (w.gui.width - w.side() - 320.0).max(200.0))
+    // A phone has no room for both the text and the notes.
+    let room = w.gui.width - w.side() - 320.0
+    w.text = if room < 200.0 { w.gui.width } else { (w.text + by).clamp(200.0, room) }
 }
 
 /// All that can be said, as in `pulse help`, instead of the notes.

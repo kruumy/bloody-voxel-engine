@@ -53,6 +53,8 @@ const isOfBrowser = e => (e.ctrlKey && (e.shiftKey || e.code === 'KeyR')) || ['F
 const TAP = 8
 /** A finger that stays there for so long, in milliseconds, holds the button. */
 const HOLD = 300
+/** How long the button is held where a finger came down before what it drags follows, in milliseconds: the program looks at the mouse in steps. */
+const SETTLE = 50
 /** How much closer or farther apart two fingers come, in points, for a line of the wheel. */
 const PINCH = 24
 
@@ -411,7 +413,18 @@ class Page {
     const press = button => { if (!this.held.has(button)) this.press(button, BUTTON_DOWN, BUTTON_UP, { 1: button + 1 }) }
     const apart = () => { const [a, b] = fingers.values(); return Math.hypot(a.x - b.x, a.y - b.y) }
     /** The most fingers that there were since the first came down, and whether any of them went somewhere. */
-    let most = 0, went = false, hold = 0
+    let most = 0, went = false, hold = 0, settles = 0
+    /** Takes hold where the finger came down, and not where it is once it is clear that it drags. */
+    const drag = f => {
+      press(0)
+      settles = setTimeout(() => settle(f), SETTLE)
+    }
+    /** And then has that come along, at once if the finger has gone already. */
+    const settle = f => {
+      if (settles) point(f.x, f.y, f.x - f.fromX, f.y - f.fromY)
+      clearTimeout(settles)
+      settles = 0
+    }
     const byFinger = f => e => { this.byFinger = e.pointerType === 'touch'; if (this.byFinger) { f(e); e.preventDefault() } }
     on(canvas, 'pointerdown', byFinger(e => {
       canvas.focus({ preventScroll: true })
@@ -423,7 +436,10 @@ class Page {
       }
       fingers.set(e.pointerId, { x: e.offsetX, y: e.offsetY, fromX: e.offsetX, fromY: e.offsetY })
       most = Math.max(most, fingers.size)
-      if (most > 1) this.letGo(0)
+      if (most > 1) {
+        settle(fingers.values().next().value)
+        this.letGo(0)
+      }
     }))
     on(canvas, 'pointermove', byFinger(e => {
       const f = fingers.get(e.pointerId)
@@ -431,14 +447,17 @@ class Page {
       const was = fingers.size === 2 && apart(), [byX, byY] = [e.offsetX - f.x, e.offsetY - f.y];
       [f.x, f.y] = [e.offsetX, e.offsetY]
       const far = Math.hypot(f.x - f.fromX, f.y - f.fromY) > TAP
-      if (far && !went && most === 1 && !this.wantsMouse && this.drags) press(0)
+      const takesHold = most === 1 && !this.wantsMouse && this.drags
+      if (far && !went && takesHold) drag(f)
       went ||= far
-      if (most === 1) point(f.x, f.y, byX, byY)
+      if (most === 1 && !settles && (went || !takesHold)) point(f.x, f.y, byX, byY)
       else if (went && was) this.tell(WHEEL, { 2: [(apart() - was) / PINCH] })
     }))
     const lift = isTap => byFinger(e => {
+      const f = fingers.get(e.pointerId)
       if (!fingers.delete(e.pointerId) || fingers.size) return
       clearTimeout(hold)
+      settle(f)
       const button = most > 1 ? 2 : 0
       if (isTap && !went) press(button)
       this.letGo(button)
