@@ -34,8 +34,10 @@ pub fn Light.shining_on(at: math.Vec3, to: math.Vec3, wide: f32) -> Light {
     Light { at, way: to.sub(at).scale(1.0 / far), reach: far * 2.0, cone: (wide / far).atan() * 2.0 }
 }
 
-/// Puts a light somewhere. Of those that can be seen, the nearest [[LIGHTS]] shine.
-pub fn Scene.light(mut s: Scene, l: Light) { if l.reach > 0.0 { s.lights.push(Light { cone: l.cone.clamp(0.0, Light.WIDEST), ..l }) } }
+/// What is up in the picture that a cone has. It turns along with that and never jumps, but where that shines straight up.
+priv fn up_of(way: math.Vec3) -> math.Vec3 { math.Quat.from_rotation_arc(math.Vec3.NEG_Y, way).mul_vec3(math.Vec3.X) }
+/// Puts a light somewhere. Of those that can be seen, the nearest [[LIGHTS]] shine. One that is out takes the place of none.
+pub fn Scene.light(mut s: Scene, l: Light) { if l.reach > 0.0 && l.color != math.Vec3.ZERO { s.lights.push(Light { cone: l.cone.clamp(0.0, Light.WIDEST), ..l }) } }
 /// Lets bits hang in the light of a cone, as dust does: they drift along it as far as `far`, and go around its middle, by `turn` farther. `half`
 /// is as large as they get, half way.
 pub fn Scene.motes(mut s: Scene, l: Light, far: f32, tint: math.Vec4 = math.Vec4.ONE, turn: f32 = 0.0, count: u64 = 40, half: f32 = 0.05) {
@@ -177,7 +179,7 @@ priv fn Order.look_around(mut o: Order, s: Scene, view: Space, q: Quality) -> f3
         o.shades[i].beat = (s.time * BEATS + (l.at.x + l.at.z).abs() * 0.37).to_u64()
         let angle = spread.atan() * 2.0
         for k in 0..if l.cone > 0.0 { 1u64 } else { 6 } {
-            let (way, up) = if l.cone > 0.0 { (l.way, if l.way.y.abs() > 0.98 { math.Vec3.X } else { math.Vec3.Y }) } else { SIDES[k] }
+            let (way, up) = if l.cone > 0.0 { (l.way, up_of(l.way)) } else { SIDES[k] }
             let (middle, radius) = if l.cone > 0.0 { l.ball() } else { cone_ball(l.at, way, l.reach, CORNER) }
             if !view.holds(middle, radius) { continue }
             let c = Camera { eye: l.at, way, up, angle }
@@ -370,6 +372,28 @@ test "a cone has one picture and lights only what is in it, and what throws no s
     s.light(Light { at: math.Vec3.new(0.0, 5.0, -10.0), reach: 10.0, shadows: true })
     s.arrange(100, mut o)
     assert o.redraws.is_empty() && o.shades[0].pictures == [0xFFFFFFFF; 2]
+}
+
+test "the picture of a cone does not jump as that swings, wherever it goes" {
+    let was = up_of(math.Vec3.NEG_Y)
+    for n in 0..600u32 {
+        // Around and around, from straight down to nearly straight up.
+        let (a, b) = (n.to_f32() * 0.05, n.to_f32() * 0.005)
+        let way = math.Vec3.new(b.sin() * a.cos(), -b.cos(), b.sin() * a.sin())
+        let up = up_of(way)
+        assert up.dot(way).abs() < 0.001 && (up.length() - 1.0).abs() < 0.001 && up.distance(was) < 0.15
+        was = up
+    }
+    assert up_of(math.Vec3.Y).is_finite()
+}
+
+test "a light that is out or gets nowhere is none" {
+    let s = Scene {}
+    s.light(Light { at: math.Vec3.ZERO, color: math.Vec3.ZERO })
+    s.light(Light { at: math.Vec3.ZERO, reach: 0.0 })
+    assert s.lights.is_empty()
+    s.light(Light { at: math.Vec3.ZERO, color: math.Vec3.X })
+    assert s.lights.len() == 1
 }
 
 test "a light shines on a place as wide as it should, and its motes stay in it" {
