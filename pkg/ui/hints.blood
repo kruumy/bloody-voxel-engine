@@ -4,8 +4,10 @@ namespace bve.ui
 /// How a [[bubble]] looks if the game does not say: dark on light, as in a comic.
 pub const COMIC: Style = Style { text: math.Vec4 { x: 0.16, y: 0.1, z: 0.14, w: 1.0 }, panel: math.Vec4 { x: 1.0, y: 0.98, z: 0.92, w: 1.0 } }
 
-/// Something short that is said without anybody stopping for it, over a place in the picture. `much` is how much of it is there.
+/// Something short that is said without anybody stopping for it, over a place in the picture. `much` is how much of it is there. In a picture
+/// that is `w` wide it stays whole at the edges, and fades once the place itself is beyond them.
 pub fn bubble(mut ui: bve.render.Ui, x: f32, y: f32, k: f32, text: str, much: f32 = 1.0, w: f32 = std.f32.INFINITY, style: Style = COMIC) {
+    let much = much * (1.0 - (x - w).max(-x) / (20.0 * k)).clamp(0.0, 1.0)
     if much < 0.02 { return }
     let (wide, high) = (bve.render.text_width(k, text) + 14.0 * k, 16.0 * k)
     let middle = if w > wide { x.clamp(wide * 0.5, w - wide * 0.5) } else { x }

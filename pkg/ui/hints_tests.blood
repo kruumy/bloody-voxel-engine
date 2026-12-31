@@ -48,6 +48,15 @@ test "the button for whoever says something waits until the bubble is gone" {
     assert ui.count() > 0
 }
 
+test "a bubble is only there while the place that it is about is in the picture, or nearly" {
+    let ui = bve.render.Ui.new()
+    for (x, is_there) in [(0.0f32, true), (200.0, true), (-10.0, true), (210.0, true), (-21.0, false), (221.0, false)] {
+        ui.clear()
+        bubble(mut ui, x, 100.0, 1.0, "Psst!", 1.0, 200.0)
+        assert (ui.count() > 0) == is_there
+    }
+}
+
 test "a keycap is wider with what it does beside it" {
     let (cap, all) = (keycap_size(2.0, "E"), keycap_size(2.0, "E", "talk"))
     assert cap.y == 28.0 && all.y == cap.y && all.x == cap.x + bve.render.text_width(2.0, "talk") + 12.0
