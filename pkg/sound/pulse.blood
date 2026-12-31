@@ -40,10 +40,11 @@ struct SectionText { line: u64, name: str, bars: f64, meter: Option<f64> = .None
 struct ThenText { line: u64, to: str, condition: Vec<Token> = [], is_cut: bool }
 struct Then { to: u64, when: Option<Program>, is_cut: bool }
 
-/// When a song comes in after another.
+/// When one song gives way to another.
 @derive(Copy, Eq) pub enum When { Now, Beat, Bar }
-/// How a song comes and goes.
-@derive(Copy) struct Manners { when: When = .Bar, enter: f32 = 1.5, leave: f32 = 2.5, stays: bool = false }
+/// How a song comes and goes. `until` is when it lets the next one in, if it does not leave that to it.
+@derive(Copy) struct Manners { when: When = .Bar, enter: f32 = 1.5, until: Option<When> = .None, leave: f32 = 2.5, stays: bool = false }
+priv fn When.of(word: str) -> Option<When> { match word { "now" => .Some(.Now), "beat" => .Some(.Beat), "bar" => .Some(.Bar), _ => .None } }
 
 /// A file as it was read, before anything is made of it.
 struct Text {
@@ -432,19 +433,14 @@ priv fn Reader.command(mut r: Reader, words: [str], rest: str, shelf: Shelf, is_
             r.out.form = .Some((line, words[1..].to_vec()))
             r.block = .Nothing
         }
-        "enter" => {
-            for i in 1..words.len() {
-                match words[i].clone() {
-                    "beat" => r.out.manners.when = .Beat,
-                    "bar" => r.out.manners.when = .Bar,
-                    "now" => r.out.manners.when = .Now,
-                    _ => r.out.manners.enter = r.number(words[i], "how long it takes")?.max(0.0),
-                }
-            }
+        "enter" => for w in words[1..] {
+            if When.of(w) is .Some(x) { r.out.manners.when = x } else { r.out.manners.enter = r.number(w, "how long it takes")?.max(0.0) }
         }
         "leave" => {
-            if words.len() != 2 { fail r.miswritten(word) }
-            r.out.manners.leave = r.number(words[1], "how long it takes")?.max(0.0)
+            if words.len() < 2 { fail r.miswritten(word) }
+            for w in words[1..] {
+                if When.of(w) is .Some(x) { r.out.manners.until = .Some(x) } else { r.out.manners.leave = r.number(w, "how long it takes")?.max(0.0) }
+            }
         }
         "live" => r.out.manners.stays = true,
         _ => fail r.miswritten(word),

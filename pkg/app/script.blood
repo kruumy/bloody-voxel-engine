@@ -148,6 +148,7 @@ fn facts_of<G: Game>(g: Running<G>) -> Facts {
     let f = Facts {}
     g.game.facts(g.engine, mut f)
     f.word("song", if g.engine.sound.song_path().is_empty() { "none" } else { g.engine.sound.song_path() })
+    f.whether("song.changing", g.engine.sound.is_changing())
     if g.engine.sound.heard() is .Some(p) {
         f.word("song.section", p.place().0)
         f.number("song.beat", p.beat().to_f32())

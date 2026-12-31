@@ -164,6 +164,8 @@ pub fn Mixer.heard(m: Mixer) -> Option<view Performance> from { m } {
     if m.songs.is_empty() || m.songs[m.songs.len() - 1].by < 0.0 { return .None }
     .Some(m.songs[m.songs.len() - 1].of)
 }
+/// Whether one song is still giving way to another, or to none.
+pub fn Mixer.is_changing(m: Mixer) -> bool { m.songs.any({ s => s.by < 0.0 }) || (if m.songs.is_empty() { "" } else { m.songs[m.songs.len() - 1].path }) != m.wanted }
 /// Does something with the song that is heard, if there is one: has it go to a section at once, or play some voices only.
 pub fn Mixer.steer(mut m: Mixer, f: (mut Performance) -> ()) { if !m.songs.is_empty() { f(mut m.songs[m.songs.len() - 1].of) } }
 
@@ -186,9 +188,9 @@ priv fn Mixer.sing(mut m: Mixer) {
         i += 1
         let before = s.of.beat
         let (l, r) = s.of.block()
-        // Who has to go does so on a beat of its own.
+        // Who has to go does so on a beat of its own, or when it says itself.
         if i == last && s.by >= 0.0 {
-            let each = match when.when { .Now => 0.0, .Beat => 1.0, .Bar => s.of.meter() }
+            let each = match s.of.pulse.manners.until ?? when.when { .Now => 0.0, .Beat => 1.0, .Bar => s.of.meter() }
             // Each section begins with a bar, also if it has only that one.
             is_due = each == 0.0 || s.of.beat < before || (before / each).floor() != (s.of.beat / each).floor() || s.of.has_ended
         }
@@ -587,5 +589,18 @@ test "a sound that follows the game can be faster, and is changed while it is he
         let loud: f32 = 0.0
         for x in m.mix(4800) { loud = loud.max(x) }
         assert m.is_playing(on) && (loud > 0.2) == is_loud
+    }
+}
+
+test "a song that says when it leaves does not wait for what the next one asks for" {
+    for (leave, is_there) in [("leave 0.1", false), ("leave now 0.1", true)] {
+        let m = Mixer.new()
+        assert m.take("one.pulse", std.bytes.of_str("tempo 60\n$leave\nvoice a = sine(hz) * gate\nsection b 4\n  play a: A4:4")) == ""
+        assert m.take("two.pulse", std.bytes.of_str("tempo 60\nenter bar 0.1\nvoice a = sine(hz) * gate\nsection b 4\n  play a: A4:4")) == ""
+        m.song("one.pulse")
+        let _ = m.mix(24000)
+        m.song("two.pulse")
+        let _ = m.mix(9600)
+        assert (m.songs.len() == 1 && m.songs[0].path == "two.pulse") == is_there
     }
 }
