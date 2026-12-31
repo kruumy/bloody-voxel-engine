@@ -27,6 +27,7 @@ pub fn Sculpture.to_text(s: Sculpture, p: Palette) -> str {
             if far > 0.0001 { shapes.push("  ${short(a.x)} ${short(a.y)} ${short(a.z)}  ${short(far * 57.29578)}") }
             shapes.push("\n")
         }
+        if part.hang is .Some(h) { shapes.push(if h.long > 0 { "hang ${h.long} c${number_of(h.voxel, mut colors)}\n" } else { "hang\n" }) }
         part.grid.write_boxes(mut colors, mut shapes)
         write_cels(part.cels, mut colors, mut shapes)
     }
@@ -61,13 +62,15 @@ pub fn hex_of(color: u32) -> str {
     out
 }
 
+/// By which number its color is called, which it gets with its first use.
+priv fn number_of(voxel: u16, mut colors: Map<u16, u64>) -> u64 {
+    let number = colors.lookup(voxel) ?? colors.len() + 1
+    colors.insert(voxel, number)
+    number
+}
 /// A line for each box.
 priv fn Grid.write_boxes(g: Grid, mut colors: Map<u16, u64>, mut out: str) {
-    for b in g.boxes() {
-        let number = colors.lookup(b.voxel) ?? colors.len() + 1
-        colors.insert(b.voxel, number)
-        out.push("box ${b.text()}  c$number\n")
-    }
+    for b in g.boxes() { out.push("box ${b.text()}  c${number_of(b.voxel, mut colors)}\n") }
 }
 
 /// Voxels that are all the same.
