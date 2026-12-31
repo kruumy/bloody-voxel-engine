@@ -25,6 +25,16 @@
 +0 !tap ctrl+z
 +0 !until fault = -1 120
 
+// What others write can be undone as well, and nothing of it is lost with what was changed here before.
++0 !copy pkg/studio/songs/techno.pulse out/pulse/walk.pulse
++0 !until lines > 35 120
++0 !tap ctrl+z
++0 !until lines < 35 120
++5 !expect tempo > 199
++0 !tap ctrl+z
++0 !until tempo < 141 120
++5 !expect fault = -1
+
 // Where a line is can be given to an agent.
 +0 !tell choose 16
 +1 !tap c
@@ -36,3 +46,11 @@
 +0 !tap f1
 +30 !shot manual
 +0 !tap f1
+
+// Without a section left there is no song, and the one that was heard leaves.
++0 !tap space
++0 !until song.tempo > 1 120
++0 !copy pkg/studio/check/knock.pulse out/pulse/walk.pulse
++0 !until section = none 120
++0 !until song = none 600
++0 !expect fault = -1

@@ -133,7 +133,7 @@ priv fn words_in(line: str) -> Vec<str> { [w.clone() for w in without_note(line)
 /// The block that lines go to.
 @derive(Copy, Eq) priv enum Block { Nothing, Voice, Sound, Mix, Section }
 
-priv struct Reader { out: Text = Text {}, block: Block = .Nothing, line: u64 = 0 }
+priv struct Reader { out: Text = Text {}, block: Block = .Nothing, line: u64 = 0, used: Vec<str> = [] }
 priv fn Reader.wrong(r: Reader, message: str) -> PulseError { PulseError { line: r.line, message: message.clone() } }
 priv fn Reader.miswritten(r: Reader, name: str) -> PulseError {
     for w in WORDS { if w.is(name) { return r.wrong("it is written `${w.form}`") } }
@@ -170,7 +170,7 @@ priv fn equals_in(text: str) -> Option<u64> {
 }
 
 /// Reads lines. Those of a file that is used bring all but its song.
-priv fn Reader.read(mut r: Reader, text: str, shelf: Shelf, is_used: bool, depth: u64) fails { PulseError } {
+priv fn Reader.read(mut r: Reader, text: str, shelf: Shelf, is_used: bool) fails { PulseError } {
     let lines = text.lines()
     for i in 0..lines.len() {
         r.line = i + 1
@@ -197,7 +197,7 @@ priv fn Reader.read(mut r: Reader, text: str, shelf: Shelf, is_used: bool, depth
             if words[0] == "section" { r.block = .Section }
             continue
         }
-        r.command(words, rest, shelf, is_used, depth)?
+        r.command(words, rest, shelf, is_used)?
     }
 }
 /// NAME = EXPRESSION, in a block.
@@ -243,16 +243,18 @@ priv fn Reader.section(mut r: Reader, word: str) -> u64 fails { PulseError } {
     if !(r.block is .Section) { fail r.wrong("`$word` is only there in a `section`") }
     r.out.sections.len() - 1
 }
-priv fn Reader.command(mut r: Reader, words: [str], rest: str, shelf: Shelf, is_used: bool, depth: u64) fails { PulseError } {
+priv fn Reader.command(mut r: Reader, words: [str], rest: str, shelf: Shelf, is_used: bool) fails { PulseError } {
     let word = words[0].clone()
     let line = r.line
     match word {
         "use" => {
             if words.len() != 2 { fail r.miswritten(word) }
             let .Some(text) = shelf.texts.get_cloned_str(words[1]) else { fail r.wrong("`${words[1]}` was not read before this file, or could not be") }
-            if depth > 8 { fail r.wrong("files use each other in a circle") }
             r.block = .Nothing
-            r.read(text, shelf, true, depth + 1) catch { PulseError { message, line: at } => {
+            // Two that it uses may both use a third, which is there by the first.
+            if r.used.contains(words[1]) { return }
+            r.used.push(words[1].clone())
+            r.read(text, shelf, true) catch { PulseError { message, line: at } => {
                 r.line = line
                 fail r.wrong("in `${words[1]}`, line $at: $message")
             } }
@@ -278,7 +280,8 @@ priv fn Reader.command(mut r: Reader, words: [str], rest: str, shelf: Shelf, is_
             r.out.known.samples.push((r.name(words[1])?, Wave { samples: w.samples.clone(), is_stereo: w.is_stereo }))
         }
         "def" => {
-            let f = r.formula(rest)?
+            // One of another file can be written anew, as all that is from there.
+            let f = Formula { is_usual: is_used, ..r.formula(rest)? }
             if r.out.known.formulas.find_index({ x => x.name == f.name }) is .Some(k) {
                 if !r.out.known.formulas[k].is_usual { fail r.wrong("`${f.name}` is there already") }
                 r.out.known.formulas[k] = move f
@@ -491,7 +494,7 @@ pub fn pulse(text: str, shelf: Shelf = Shelf {}) -> Pulse fails { PulseError } {
         let f = r.formula(line[4..])?
         r.out.known.formulas.push(Formula { is_usual: true, ..f })
     }
-    r.read(text, shelf, false, 0)?
+    r.read(text, shelf, false)?
     let Reader { out: t, .. } = move r
     let p = Pulse { manners: t.manners }
     t.known.signals = [v.name.clone() for v in t.voices]

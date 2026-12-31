@@ -52,7 +52,7 @@ priv fn report(p: bve.sound.Pulse, path: str, want: Request) needs { bve.app.Sys
     if names.is_empty() { return }
     say("${names.len()} effects\n$head")
     let levels = std.tasks.par_map_dynamic(names, 1, |name: str| -> Level {
-        let t = Take.of(p, Request { sound: name.clone() }) catch { _ => return Level {} }
+        let t = Take.of(p, Request { sound: name.clone(), inputs: want.inputs.clone() }) catch { _ => return Level {} }
         t.level()
     })
     for k in 0..names.len() { say(levels[k].row(names[k])) }

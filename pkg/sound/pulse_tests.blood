@@ -199,3 +199,41 @@ test "a note that comes again is the same, and is forgotten while the song rests
     p.rest()
     assert p.kept_samples <= 48000
 }
+
+test "a slow wave bends all notes, also those that are kept" {
+    let p = Performance.new(pulse("tempo 60\ntune sine(0.25) * 12\nvoice a = sine(hz) * gate\nsection b 2\n  play a: A4:8")?)
+    let _ = p.render(0.9)
+    assert (pitch_of(p.render(0.2)) - 880.0).abs() < 20.0
+    let _ = p.render(1.8)
+    assert (pitch_of(p.render(0.2)) - 220.0).abs() < 20.0
+}
+
+test "the mix can have one side of a voice only" {
+    let text = "tempo 60\nvoice a = stereo(sine(hz) * 0.5, sine(hz * 2) * 0.25) * gate\nsection b 1\n  play a: A4:4\nmix\n  out = "
+    assert (loudest(heard("${text}left(a)", 0.5)?) - 0.5).abs() < 0.01 && (loudest(heard("${text}right(a)", 0.5)?) - 0.25).abs() < 0.01
+}
+
+test "a section of one bar can be cut, and a song that is over goes on where it is sent" {
+    let text = "input go 0 0\ntempo 240\nvoice a = sine(hz) * gate\nsection one 1\n  play a: A4\n  cut two if go > 0.5\n  then one\nsection two 1\n  play a: A5\nform one two end"
+    let p = Performance.new(pulse(text)?)
+    let _ = p.render(2.5)
+    assert p.place().0 == "one"
+    p.tell("go", 1.0)
+    let _ = p.render(1.0)
+    assert p.place().0 == "two"
+    let _ = p.render(3.0)
+    assert p.is_over && p.go("two") && loudest(p.render(0.2)) > 0.9
+}
+
+test "two files can use the same one, and a formula of theirs can be written anew" {
+    let shelf = Shelf {}
+    for (name, text) in [("a", "def loud(x) = x * 0.1"), ("b", "use a"), ("c", "use a\nvoice v = loud(sine(hz)) * gate")] { let _ = shelf.take(name, std.bytes.of_str(text))? }
+    let p = Performance.new(pulse("use b\nuse c\ndef loud(x) = x * 0.5\nsection s 1\n  play v: A4:4", shelf)?)
+    assert (loudest(p.render(0.5)) - 0.5).abs() < 0.01
+}
+
+test "a note of a chord that is far too high is told" {
+    for n in ["$$99999999999", "$$2147483647", "$$1..2000000000", "$$65"] {
+        assert (try pulse("chord Am A3 C4 E4\nvoice v = sine(hz)\nsection a 1\n  chords Am\n  play v: $n")) is .Err(_)
+    }
+}

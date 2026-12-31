@@ -41,14 +41,14 @@ fn words_from(first: u64) -> Vec<str> needs { std.sys.Env } {
 struct Take { samples: Vec<f32> = [], notes: Vec<bve.sound.Note> = [], voices: Vec<str> = [], sections: Vec<(f32, str)> = [], tempos: Vec<(f32, f32)> = [], most: u64 = 0 }
 fn Take.seconds(t: Take) -> f32 { t.samples.len().to_f32() / 2.0 / bve.sound.RATE.to_f32() }
 
-/// Plays it. Without `seconds` that is the form once, but not more than two minutes.
+/// Plays it. Without `seconds` that is the form once, but not more than two minutes. Inputs that go somewhere are there at its end.
 fn Take.of(p: bve.sound.Pulse, want: Request) -> Take fails { bve.app.Trouble } {
+    for x in want.inputs { if !p.inputs.any({ i => i.name == x.0 }) { fail bve.app.Trouble { message: "there is no input `${x.0}`" } } }
     if !want.sound.is_empty() || !p.is_song() {
         let name = if want.sound.is_empty() { p.sounds().get_cloned(0) ?? fail bve.app.Trouble { message: "there is nothing in it to be heard" } } else { want.sound }
-        let w = p.sound(name) ?? fail bve.app.Trouble { message: "there is no sound `$name`, only ${std.text.join(p.sounds(), ", ")}" }
+        let w = p.sound(name, want.inputs) ?? fail bve.app.Trouble { message: "there is no sound `$name`, only ${std.text.join(p.sounds(), ", ")}" }
         return Take { samples: w.both_sides() }
     }
-    for x in want.inputs { if !p.inputs.any({ i => i.name == x.0 }) { fail bve.app.Trouble { message: "there is no input `${x.0}`" } } }
     for x in want.alone { if !p.voices().contains(x) { fail bve.app.Trouble { message: "there is no voice `$x`, only ${std.text.join(p.voices(), ", ")}" } } }
     let (out, s) = (Take { voices: p.voices() }, bve.sound.Performance.new(p.clone()))
     if !want.from.is_empty() && !s.go(want.from) { fail bve.app.Trouble { message: "there is no section `${want.from}`, only ${std.text.join([x.0.clone() for x in p.sections()], ", ")}" } }
@@ -64,10 +64,13 @@ fn Take.of(p: bve.sound.Pulse, want: Request) -> Take fails { bve.app.Trouble } 
         if name != last || beat < before {
             if want.seconds == 0.0 && out.sections.len() >= turns { break }
             out.sections.push((at, name.clone()))
-            last = name
+            last = name.clone()
         }
         before = beat
-        if want.seconds > 0.0 { for (name, from, to) in want.inputs { s.tell(name, from + (to - from) * at / long) } }
+        // Without a length it is as far as it is in the form.
+        let whole = p.sections().find({ x => x.0 == name }) ?? (name, 1.0)
+        let through = if want.seconds > 0.0 { 0.0 } else { (out.sections.len().to_f32() - 1.0 + (beat / whole.1).to_f32()) / turns.to_f32() }
+        for (name, from, to) in want.inputs { s.tell(name, from + (to - from) * through.max(at / long).min(1.0)) }
         for x in s.render(0.05) { out.samples.push(x) }
         out.tempos.push((at, s.tempo))
         at = out.seconds()
@@ -200,4 +203,11 @@ test "words say how it is played" {
     let r = Request.of(["seconds=8", "alone=a,b", "danger=0..1", "from=verse"])?
     assert r.seconds == 8.0 && r.alone == ["a", "b"] && r.from == "verse" && r.inputs[0].2 == 1.0
     assert (try Request.of(["loud"])) is .Err(_) && (try Request.of(["loud=x"])) is .Err(_)
+}
+test "an effect hears what its inputs are, too" {
+    let p = bve.sound.pulse("input danger 0\nsound roar 1 loop = noise * danger")?
+    let quiet = Take.of(p, Request.of(["sound=roar"])?)?
+    let loud = Take.of(p, Request.of(["sound=roar", "danger=1"])?)?
+    assert quiet.level().loud < -90.0 && loud.level().loud > -20.0
+    assert (try Take.of(p, Request.of(["sound=roar", "fear=1"])?)) is .Err(_)
 }

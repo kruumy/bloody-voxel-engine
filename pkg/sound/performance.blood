@@ -46,9 +46,11 @@ pub struct Performance {
     priv leads: Vec<bool> = []
     /// The memory of notes that are over, for the next ones.
     priv spare: Vec<(u64, Vec<f32>)> = []
-    /// Where the mix takes each voice from, left and right, if it does.
-    priv into: Vec<Option<(u64, u64)>> = []
+    /// Where the mix takes each side of each voice from, if it does.
+    priv into: Vec<[Option<u64>; 2]> = []
     priv memory: Vec<f32> = []
+    /// What `tune` and `tempo` remember, and which section the latter is of.
+    priv tune_memory: Vec<f32> = [], priv tempo_memory: Vec<f32> = [], priv paced: u64 = 0
     /// What the inputs are, and where they go to.
     priv now: Vec<f32> = [], priv to: Vec<f32> = []
     /// Where it is: in the form, the section, in it in beats, the next of its notes, and in all.
@@ -76,11 +78,8 @@ pub fn Performance.new(move p: Pulse) -> Performance {
     let usual = [i.usual for i in p.inputs]
     let leads: Vec<bool> = Vec.filled(p.voices.len(), false)
     for x in p.sections { for v in 0..leads.len() { if x.notes.find_index({ n => n.voice == v }) is .Some(i) && x.notes[i].is_slur { leads[v] = true } } }
-    let into: Vec<Option<(u64, u64)>> = Vec.filled(p.voices.len(), .None)
-    for (t, r) in p.mix.told { if t is .Signal { n, side } {
-        let (l, other) = into[n] ?? (r, r)
-        into[n] = .Some(if side == 0 { (r, other) } else { (l, r) })
-    } }
+    let into: Vec<[Option<u64>; 2]> = Vec.filled(p.voices.len(), [.None, .None])
+    for (t, r) in p.mix.told { if t is .Signal { n, side } { into[n][side] = .Some(r) } }
     let out = Performance { leads, into, memory: Vec.filled(p.mix.memory, 0.0), now: usual.clone(), to: usual, pulse: move p }
     out.begin(0)
     out
@@ -101,6 +100,7 @@ fn Performance.follow(mut p: Performance, o: Performance) {
     for i in 0..o.pulse.inputs.len() { p.set(o.pulse.inputs[i].name, o.to[i]) }
     p.alone = o.alone.clone()
     p.repeats = o.repeats
+    p.tempo = o.tempo
     let (name, beat) = o.place()
     if !p.go(name) || beat >= p.pulse.sections[p.section].beats { return }
     p.beat = beat
@@ -127,6 +127,8 @@ priv fn Performance.enter(mut p: Performance, section: u64) {
 pub fn Performance.go(mut p: Performance, name: str) -> bool {
     let i = p.pulse.sections.find_index({ s => s.name == name }) ?? return false
     p.beat = 0.0
+    p.has_ended = false
+    p.is_over = false
     p.enter(i)
     for k in 0..p.pulse.form.len() { if p.pulse.form[k] == i {
         p.at = k
@@ -135,8 +137,8 @@ pub fn Performance.go(mut p: Performance, name: str) -> bool {
     true
 }
 
-/// What a number is now that is worked out for all of a block.
-priv fn Program.number(mut q: Program, inputs: [f32], beats: f64, beat: f64, meter: f64, tempo: f32, age: u64, luck: f32, mut none: Vec<f32>) -> f32 {
+/// What a number is now that is worked out for all of a block. What it remembers begins anew if `is_new`: else a slow wave in it goes on.
+priv fn Program.number(mut q: Program, inputs: [f32], beats: f64, beat: f64, meter: f64, tempo: f32, age: u64, luck: f32, mut memory: Vec<f32>, is_new: bool = true) -> f32 {
     if q.stays() { return q.regs[q.left].of[0][0] }
     for i in 0..inputs.len() { q.tell(.Input { n: i }, inputs[i]) }
     q.tell(.Beat, beats.to_f32())
@@ -144,10 +146,11 @@ priv fn Program.number(mut q: Program, inputs: [f32], beats: f64, beat: f64, met
     q.tell(.Tempo, tempo)
     q.tell(.Luck, luck)
     q.tell_time(age)
-    // Whatever has a memory begins anew each time, for a number has none.
-    none.clear()
-    for _ in 0..q.memory { none.push(0.0) }
-    q.run(mut none, true, 0)
+    if is_new {
+        memory.clear()
+        for _ in 0..q.memory { memory.push(0.0) }
+    }
+    q.run(mut memory, is_new, 0)
     q.regs[q.left].of[0][0]
 }
 priv fn chance_of(count: u32) -> f32 { hiss(count) * 0.5 + 0.5 }
@@ -420,10 +423,9 @@ priv fn Performance.play(mut p: Performance, i: u64, tune: f32) -> bool {
     while !p.takes[k].is_done && p.takes[k].made.to_f64() < end + 1.0 { p.work(k, p.takes[k].note + if is_own { tune } else { 0.0 }) }
     p.live[i].at = end
     p.live[i].gain = (x.gain - x.less).max(0.0)
-    if p.into[v] is .Some((l, r)) {
-        let by = -x.less.min(x.gain) / 64.0
-        for side in 0..2u64 {
-            let to = if side == 0 { l } else { r }
+    let by = -x.less.min(x.gain) / 64.0
+    for side in 0..2u64 {
+        if p.into[v][side] is .Some(to) {
             p.pulse.mix.regs[to].is_quiet = false
             p.pulse.mix.regs[to].is_even = false
             if rate == 1.0 { p.takes[k].add(mut p.pulse.mix.regs[to].of[0], side, from, x.at.to_u64(), x.gain, by) } else { p.takes[k].add_bent(mut p.pulse.mix.regs[to].of[0], side, from, x.at, rate, x.gain, by) }
@@ -450,19 +452,23 @@ priv fn Take.add(t: Take, mut out: [f32; 64], side: u64, from: u64, at: u64, gai
         j += n
     }
 }
-priv fn Take.sample(t: Take, side: u64, at: u64) -> f32 {
-    if at >= t.made { return 0.0 }
-    let j = at - t.gone
-    let row = j / 64 * t.wide + if t.wide == 2 { side } else { 0 }
-    t.samples[row * 64 + j % 64].to_f32() * t.loud[row]
-}
 /// The same, faster or slower.
 priv fn Take.add_bent(t: Take, mut out: [f32; 64], side: u64, from: u64, at: f64, rate: f64, gain: f32, by: f32) {
-    for i in from..64 {
+    let i = from
+    while i < 64 {
+        // A stretch of it as it is, and as much of the way through that as there is.
         let x = at + (i - from).to_f64() * rate
-        let j = x.to_u64()
-        let part = (x - j.to_f64()).to_f32()
-        out[i] += (t.sample(side, j) * (1.0 - part) + t.sample(side, j + 1) * part) * (gain + by * (i - from).to_f32())
+        let first = x.to_u64()
+        let plain: [f32; 64] = [0.0; 64]
+        t.add(mut plain, side, 0, first, 1.0, 0.0)
+        let (start, step) = ((x - first.to_f64()).to_f32(), rate.to_f32())
+        let n = std.num.min(64 - i, ((63.0 - start) / step).ceil().to_u64())
+        for k in 0..n {
+            let y = start + k.to_f32() * step
+            let j = std.num.min(y.to_u64(), 62)
+            out[i + k] += (plain[j] + (plain[j + 1] - plain[j]) * (y - j.to_f32())) * (gain + by * (i + k - from).to_f32())
+        }
+        i += n
     }
 }
 /// Forgets what was heard, of one that nobody else plays.
@@ -483,9 +489,10 @@ fn Performance.block(mut p: Performance) -> ([f32; 64], [f32; 64]) {
         let by = 1.0 - (-3.0 * BLOCK.to_f32() / (p.pulse.inputs[i].over.max(0.001) * RATE.to_f32())).exp()
         p.now[i] += (p.to[i] - p.now[i]) * by
     }
-    let meter = p.pulse.sections[p.section].meter
-    p.tempo = p.pulse.sections[p.section].tempo.number(p.now, p.beats, p.beat, meter, p.tempo, p.age, 0.0, mut none).clamp(1.0, 2000.0)
-    let tune = p.pulse.tune.number(p.now, p.beats, p.beat, meter, p.tempo, p.age, 0.0, mut none)
+    let (meter, is_new) = (p.pulse.sections[p.section].meter, p.age == 0 || p.is_moved)
+    p.tempo = p.pulse.sections[p.section].tempo.number(p.now, p.beats, p.beat, meter, p.tempo, p.age, 0.0, mut p.tempo_memory, is_new || p.paced != p.section).clamp(1.0, 2000.0)
+    p.paced = p.section
+    let tune = p.pulse.tune.number(p.now, p.beats, p.beat, meter, p.tempo, p.age, 0.0, mut p.tune_memory, is_new)
     // How many samples a beat has, and how many beats this block.
     let a_beat = RATE.to_f64() * 60.0 / p.tempo.to_f64()
     let (left, done) = (BLOCK.to_f64() / a_beat, 0.0f64)
@@ -495,7 +502,7 @@ fn Performance.block(mut p: Performance) -> ([f32; 64], [f32; 64]) {
             let meter = p.pulse.sections[p.section].meter
             // A bar may be a hair later than the block that comes to it.
             let bar = ((p.beat + left) / meter + 0.000001).floor()
-            if bar > (p.beat / meter + 0.000001).floor() && bar * meter < whole {
+            if bar > (p.beat / meter + 0.000001).floor() && bar * meter <= whole {
                 cut = p.says(true, mut none)
                 if cut is .Some(_) { whole = (bar * meter).min(p.beat + left) }
             }
@@ -522,10 +529,7 @@ fn Performance.block(mut p: Performance) -> ([f32; 64], [f32; 64]) {
     }
     p.beats += BLOCK.to_f64() / a_beat
 
-    for x in p.into { if x is .Some((l, r)) {
-        let _ = p.pulse.mix.regs[l].fill(0.0)
-        let _ = p.pulse.mix.regs[r].fill(0.0)
-    } }
+    for sides in p.into { for x in sides { if x is .Some(r) { let _ = p.pulse.mix.regs[r].fill(0.0) } } }
     let i: u64 = 0
     while i < p.live.len() {
         if p.live[i].wait >= BLOCK {
@@ -542,7 +546,7 @@ fn Performance.block(mut p: Performance) -> ([f32; 64], [f32; 64]) {
     p.pulse.mix.tell(.Through, p.through())
     p.pulse.mix.tell(.Tempo, p.tempo)
     p.pulse.mix.tell_time(p.age)
-    p.pulse.mix.run(mut p.memory, p.age == 0 || p.is_moved, 0)
+    p.pulse.mix.run(mut p.memory, is_new, 0)
     p.is_moved = false
     p.age += BLOCK
     let (l, r) = (p.pulse.mix.regs[p.pulse.mix.left].of[0], p.pulse.mix.regs[p.pulse.mix.right].of[0])
@@ -569,23 +573,30 @@ pub fn Performance.render(mut p: Performance, seconds: f32) -> Vec<f32> {
 /// An effect that is worked out while it is heard.
 struct Stream { effect: Effect, memory: Vec<f32>, age: u64 = 0 }
 fn Stream.new(e: Effect) -> Stream { Stream { effect: e.clone(), memory: Vec.filled(e.program.memory, 0.0) } }
-/// The next block of it.
+/// The next block of it. One that ends begins and ends without a click.
 fn Stream.block(mut s: Stream, inputs: [f32]) -> ([f32; 64], [f32; 64]) {
     let q = std.mem.replace(mut s.effect.program, Program {})
     for i in 0..inputs.len() { q.tell(.Input { n: i }, inputs[i]) }
     q.tell_time(s.age)
     q.run(mut s.memory, s.age == 0, 0)
-    s.age += BLOCK
     let out = (q.regs[q.left].of[0], q.regs[q.right].of[0])
+    if !s.effect.is_loop { for i in 0..BLOCK {
+        let t = (s.age + i).to_f32() / RATE.to_f32()
+        let much = (t * 900.0).min(1.0) * ((s.effect.long - t) * 300.0).clamp(0.0, 1.0)
+        out.0[i] *= much
+        out.1[i] *= much
+    } }
+    s.age += BLOCK
     s.effect.program = move q
     out
 }
-fn Stream.is_over(s: Stream) -> bool { !s.effect.is_loop && s.age.to_f32() >= s.effect.long * RATE.to_f32() }
+/// Whether all of it was heard, but for so many samples that are ready.
+fn Stream.is_over(s: Stream, ready: u64) -> bool { !s.effect.is_loop && (s.age - ready).to_f32() >= s.effect.long * RATE.to_f32() }
 
 /// How much of its length a loop needs once more, to run its end into its beginning.
 priv const SEAM: f32 = 0.25
-/// All of an effect, with its inputs as they usually are.
-pub fn Pulse.sound(p: Pulse, name: str) -> Option<Wave> {
+/// All of an effect. Its inputs are as they usually are, but for those that `told` has: what each is at the beginning and at the end.
+pub fn Pulse.sound(p: Pulse, name: str, told: [(str, f32, f32)] = []) -> Option<Wave> {
     let i = p.effects.find_index({ e => e.name == name }) ?? return .None
     let e = p.effects[i].clone()
     let n = (e.long * RATE.to_f32()).to_u64()
@@ -594,6 +605,10 @@ pub fn Pulse.sound(p: Pulse, name: str) -> Option<Wave> {
     let (s, inputs) = (Stream.new(e), [x.usual for x in p.inputs])
     let (left, right): (Vec<f32>, Vec<f32>) = ([], [])
     while left.len() < n + more {
+        for (input, from, to) in told {
+            let part = (left.len().to_f32() / n.to_f32().max(1.0)).min(1.0)
+            for i in 0..inputs.len() { if p.inputs[i].name == input { inputs[i] = from + (to - from) * part } }
+        }
         let (l, r) = s.block(inputs)
         for k in 0..BLOCK {
             left.push(l[k])
@@ -606,7 +621,7 @@ pub fn Pulse.sound(p: Pulse, name: str) -> Option<Wave> {
     for k in 0..n { for side in 0..2u64 { samples.push(sides[side][k]) } }
     .Some(Wave { samples, is_stereo })
 }
-/// Gives it its length, without a click at either end.
+/// Gives it its length, and runs the end of a loop into its beginning.
 priv fn ended(move s: Vec<f32>, n: u64, more: u64) -> Vec<f32> {
     for i in 0..more {
         let u = i.to_f32() / more.to_f32()
@@ -614,9 +629,6 @@ priv fn ended(move s: Vec<f32>, n: u64, more: u64) -> Vec<f32> {
     }
     s.truncate(n)
     if more > 0 { return s }
-    for i in 0..n {
-        let (t, left) = (i.to_f32() / RATE.to_f32(), (n - i).to_f32() / RATE.to_f32())
-        s[i] = (s[i] * (t * 900.0).min(1.0) * (left * 300.0).min(1.0)).clamp(-1.0, 1.0)
-    }
+    for i in 0..n { s[i] = s[i].clamp(-1.0, 1.0) }
     s
 }

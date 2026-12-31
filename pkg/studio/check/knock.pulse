@@ -1,0 +1,2 @@
+// No song at all, for the check of the window.
+sound knock 0.5 = knock(200)

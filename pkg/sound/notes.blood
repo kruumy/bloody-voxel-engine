@@ -242,16 +242,22 @@ priv fn Pen.ups(mut p: Pen) -> f32 fails { Unclear } {
     let x = p.number("a number of half tones")?
     if c == '-' { -x } else { x }
 }
+/// Which note of a chord. More than so many are octaves above all that can be heard.
+priv fn degree(text: str) -> i32 fails { Unclear } {
+    let n = std.num.parse_i64(text) catch { _ => fail Unclear { message: "it is written `$$2` or `$$2..4`, with numbers up to 64" } }
+    if n > 64 { fail Unclear { message: "`$$$n` is too high: 64 is the most" } }
+    n.to_i32()
+}
 priv fn Pen.pitches(mut p: Pen) -> Vec<Pitch> fails { Unclear } {
     if p.byte() == '$' {
         p.at += 1
         let from = p.run({ c => c >= '0' && c <= '9' })
         if from.is_empty() { return [.WholeChord] }
-        let first = (std.num.parse_i64(from) ?? 0).to_i32()
+        let first = degree(from)?
         if p.byte() != '.' { return [.OfChord { from: first, to: first }] }
         p.at += 2
         let to = p.run({ c => c >= '0' && c <= '9' })
-        return [.OfChord { from: first, to: (std.num.parse_i64(to) catch { _ => fail Unclear { message: "it is written `$$2..4`" } }).to_i32() }]
+        return [.OfChord { from: first, to: degree(to)? }]
     }
     let was = p.at
     let word = p.run({ c => is_wordy(c) })

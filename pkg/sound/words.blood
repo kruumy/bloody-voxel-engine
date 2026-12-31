@@ -131,6 +131,9 @@ def ramp(x, from, to) = clamp((x - from) / (to - from), 0, 1)
 def soft(x) = clamp(x, 0, 1) ^ 2 * (3 - 2 * clamp(x, 0, 1))
 def slide(from, to, seconds) = sine(from + (to - from) * t / seconds)
 def swell(seconds) = max(sin(t / seconds * pi), 0)
+def arc(from, long) = if(t > from, if(t < from + long, sin((t - from) / long * pi), 0), 0)
+def glide(from, to, after, long) = sine(from + (to - from) * clamp((t - after) / long, 0, 1))
+def thin(x, much) = x - pole(x, much)
 def tap(rate=400) = min(t * 4000, 1) * fade(rate)
 def bell(hz, rate) = sine(hz) * fade(rate) * 0.6 + sine(hz * 2.76) * fade(rate * 2.2) * 0.25 + sine(hz * 5.4) * fade(rate * 5) * 0.12
 def knock(hz) = sine(hz) * fade(38) * 0.7 + sine(hz * 2.4) * fade(60) * 0.4
