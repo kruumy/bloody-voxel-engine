@@ -1,10 +1,45 @@
 /// Notes as text: what stands after the colon of a `play`. [[NOTES]] has all that can be there.
 namespace bve.sound
 
-/// What sounds at once.
-@derive(Copy) enum Pitch { Hit, Fixed { note: f32 }, OfChord { from: i32, to: i32 }, WholeChord }
+/// What is played: a hit, a note, one or several of the chord that there is, or all of it.
+@derive(Copy, Eq) pub enum Pitch { Hit, Fixed { note: f32 }, OfChord { from: i32, to: i32 }, WholeChord }
+/// How much higher something is: so many half tones, and before that so many steps of the scale.
+@derive(Copy, Eq) pub struct Up { pub tones: f32 = 0.0, pub steps: i32 = 0 }
+priv fn Up.and(u: Up, o: Up) -> Up { Up { tones: u.tones + o.tones, steps: u.steps + o.steps } }
+/// One of the pitches that are written as one, how loud it is if it says so itself, and where it stands in the text.
+@derive(Copy) pub struct Tone { pub pitch: Pitch, pub up: Up = Up {}, pub vel: Option<f32> = .None, pub from: u64 = 0, pub to: u64 = 0 }
+/// Something that follows the pitches of a stroke, or `~` before them, and where it stands: its sign is `~`, `+` for how much higher it is,
+/// `:`, `=`, `!`, `^`, `?`, or `(` for a rhythm.
+@derive(Copy) pub struct Part { pub sign: u8, pub from: u64, pub to: u64 }
 /// What is written as one: its notes, and how much higher each is, where it begins and how long it is held, in beats.
-struct Stroke { at: f64, long: f64, held: Option<f64> = .None, what: Vec<(Pitch, f32)>, up: f32 = 0.0, vel: Option<f32> = .None, chance: f32 = 1.0, strum: Option<f32> = .None, is_slur: bool = false }
+pub struct Stroke {
+    pub at: f64, pub long: f64, pub held: Option<f64> = .None, pub what: Vec<Tone>, pub up: Up = Up {}, pub vel: Option<f32> = .None
+    /// How much louder it is than it says, by the groups that it is in.
+    pub much: f32 = 1.0
+    pub chance: f32 = 1.0, pub strum: Option<f32> = .None, pub is_slur: bool = false
+    /// Which round of the pattern it is there in, and after how many it is there again.
+    pub turn: Option<(u64, u64)> = .None
+    /// Which phrase it is written in, if it is not in the pattern itself, and where it stands there.
+    pub phrase: Option<u64> = .None
+    pub from: u64 = 0, pub to: u64 = 0, pub parts: Vec<Part> = []
+}
+
+/// What the words of a pattern are, one after the other.
+@derive(Copy, Eq) pub enum CellKind { Note, Group, Turns, Phrase, Rest, More, Bar, At }
+/// One of them: where it stands, also without its `*4`, how often it comes, and from which beat to which it goes.
+@derive(Copy) pub struct Cell { pub kind: CellKind, pub from: u64, pub to: u64, pub one: u64, pub times: u64 = 1, pub at: f64, pub until: f64 }
+
+/// Notes with a name, to be used like a group.
+struct Phrase { name: str, line: u64, step: f64, places: Vec<Piece> = [], notes: str }
+/// What notes can name, for whoever reads some.
+pub struct Book { chords: Vec<Chord> = [], phrases: Vec<Phrase> = [] }
+/// What came of reading notes: the strokes, the words they are of, and how many beats all of it takes.
+pub struct Written { pub strokes: Vec<Stroke>, pub cells: Vec<Cell>, pub long: f64 }
+pub fn Book.read(b: Book, text: str, step: f64, meter: f64) -> Written fails { Unclear } {
+    let p = Pen { text: text.clone(), step, meter, book: b }
+    let (strokes, long) = p.all()?
+    Written { strokes, cells: p.cells.clone(), long }
+}
 
 /// A chord: its bass, and its notes from below.
 struct Chord { name: str, bass: f32, notes: Vec<f32> }
@@ -40,7 +75,7 @@ pub fn name_of(note: f32) -> str {
     "${names[(n % 12).to_u64()]}${n / 12 - 1}"
 }
 /// A number of beats, such as `1.5` or `2/3`.
-fn beats_of(text: str) -> Option<f64> {
+pub fn beats_of(text: str) -> Option<f64> {
     let parts = text.split("/")
     let a = std.num.parse_f64(padded(parts[0])) ?? return .None
     if parts.len() == 1 { return .Some(a) }
@@ -50,7 +85,12 @@ fn beats_of(text: str) -> Option<f64> {
 priv fn padded(text: str) -> str { if text.starts_with(".") { "0$text" } else { text.clone() } }
 
 /// Reads notes one after the other.
-struct Pen { text: str, at: u64 = 0, step: f64, meter: f64, chords: view [Chord], is_inside: bool = false }
+struct Pen {
+    text: str, at: u64 = 0, step: f64, meter: f64, book: view Book, is_inside: bool = false
+    /// How many phrases it is in, and which is the last. The words are told of what is read first only.
+    depth: u64 = 0, phrase: Option<u64> = .None
+    cells: Vec<Cell> = []
+}
 
 priv fn Pen.byte(p: Pen) -> u8 { if p.at < p.text.len() { p.text.byte(p.at) } else { 0 } }
 priv fn Pen.skip(mut p: Pen) { while p.at < p.text.len() && p.byte() <= ' ' { p.at += 1 } }
@@ -71,30 +111,29 @@ priv fn Pen.beats(mut p: Pen, what: str) -> f64 fails { Unclear } {
     beats_of(text) ?? fail Unclear { message: "$what should be a number of beats, such as 1.5 or 1/3, not `$text`" }
 }
 
-/// All until the end, or until the `]` of this group: what there is and how many beats it takes.
-fn Pen.all(mut p: Pen) -> (Vec<Stroke>, f64) fails { Unclear } {
+/// All until the end, or until the `]` or `>` of this group: what there is and how many beats it takes.
+fn Pen.all(mut p: Pen, end: u8 = 0) -> (Vec<Stroke>, f64) fails { Unclear } {
     let (out, now): (Vec<Stroke>, f64) = ([], 0.0)
     loop {
         p.skip()
-        let c = p.byte()
-        if c == 0 {
-            if p.is_inside { fail Unclear { message: "there is a `[` without its `]`" } }
+        let (c, from, was) = (p.byte(), p.at, now)
+        if c == end {
+            if c != 0 { p.at += 1 }
             return (out, now)
         }
-        if c == ']' {
-            if !p.is_inside { fail Unclear { message: "there is a `]` without its `[`" } }
-            p.at += 1
-            return (out, now)
-        }
+        if c == 0 { fail Unclear { message: "there is a `[` without its `]`" } }
+        if c == ']' { fail Unclear { message: "there is a `]` without its `[`" } }
         if c == '|' {
             p.at += 1
             let bars = now / p.meter
             if !p.is_inside && (bars - bars.round()).abs() > 0.001 { fail Unclear { message: "a bar ends after ${plain_number((now - bars.floor() * p.meter).to_f32())} beats, and not ${plain_number(p.meter.to_f32())}: `${p.near()}`" } }
+            p.cell(.Bar, from, p.at, 1, was, now)
             continue
         }
         if c == '@' {
             p.at += 1
             now = p.beats("where it goes on")?
+            p.cell(.At, from, p.at, 1, was, now)
             continue
         }
         if c == '-' && (p.at + 1 >= p.text.len() || p.text.byte(p.at + 1) <= ' ' || p.text.byte(p.at + 1) == '|' || p.text.byte(p.at + 1) == ']') {
@@ -104,18 +143,20 @@ fn Pen.all(mut p: Pen) -> (Vec<Stroke>, f64) fails { Unclear } {
             let last = out.len() - 1
             out[last].long += p.step
             now += p.step
+            p.cell(.More, from, p.at, 1, was, now)
             continue
         }
-        let from = out.len()
-        let long = p.one(mut out, now)?
+        let first = out.len()
+        let (kind, long) = p.one(mut out, now)?
         now += long
+        let (one, times) = (p.at, 1u64)
         if p.byte() == '*' {
             p.at += 1
-            let times = p.number("how often")?.to_u64()
+            times = p.number("how often")?.to_u64()
             if times < 1 || times > 256 { fail Unclear { message: "something can come 256 times at most" } }
             let to = out.len()
             for k in 1..times {
-                for i in from..to {
+                for i in first..to {
                     let again = out[i].clone()
                     again.at += long * k.to_f64()
                     out.push(again)
@@ -124,9 +165,11 @@ fn Pen.all(mut p: Pen) -> (Vec<Stroke>, f64) fails { Unclear } {
             }
         }
         let after = p.byte()
-        if after > ' ' && after != '|' && after != ']' { fail Unclear { message: "`${p.near()}` cannot be understood" } }
+        if after > ' ' && after != '|' && after != ']' && after != end { fail Unclear { message: "`${p.near()}` cannot be understood" } }
+        p.cell(kind, from, one, times, was, now)
     }
 }
+priv fn Pen.cell(mut p: Pen, kind: CellKind, from: u64, one: u64, times: u64, at: f64, until: f64) { if !p.is_inside && p.depth == 0 { p.cells.push(Cell { kind, from, to: p.at, one, times, at, until }) } }
 /// What is written around here.
 priv fn Pen.near(p: Pen) -> str {
     let (from, to) = (p.at, p.at)
@@ -136,35 +179,98 @@ priv fn Pen.near(p: Pen) -> str {
     p.text[p.text.floor_char_boundary(from)..p.text.floor_char_boundary(to)].trim().clone()
 }
 
-/// One of them, with all that follows it. Answers after how many beats the next comes.
-priv fn Pen.one(mut p: Pen, mut out: Vec<Stroke>, now: f64) -> f64 fails { Unclear } {
+/// What stands in brackets, or a phrase, as many beats long as it says, or as `usual`: all that is in it, higher and louder by what follows it.
+priv fn Pen.put(mut p: Pen, mut out: Vec<Stroke>, move inside: Vec<Stroke>, whole: f64, now: f64, usual: f64) -> f64 fails { Unclear } {
+    let (up, long, much) = (p.ups()?, usual, 1.0f32)
+    loop {
+        match p.byte() {
+            ':' => {
+                p.at += 1
+                long = p.beats("how long it is")?
+            }
+            '!' => {
+                p.at += 1
+                much = p.number("how much louder it is")?
+            }
+            _ => break,
+        }
+    }
+    if whole <= 0.0 { fail Unclear { message: "there is nothing in `[]`" } }
+    let k = long / whole
+    for s in move inside {
+        let held: Option<f64> = if s.held is .Some(x) { .Some(x * k) } else { .None }
+        out.push(Stroke { at: now + s.at * k, long: s.long * k, held, up: s.up.and(up), much: s.much * much, ..s })
+    }
+    long
+}
+/// `<A B C>`: another one in each round.
+priv fn Pen.turns(mut p: Pen, mut out: Vec<Stroke>, now: f64) -> f64 fails { Unclear } {
+    let (all, long): (Vec<Vec<Stroke>>, Option<f64>) = ([], .None)
+    let was = p.is_inside
+    p.is_inside = true
+    loop {
+        p.skip()
+        if p.byte() == 0 { fail Unclear { message: "there is a `<` without its `>`" } }
+        if p.byte() == '>' {
+            p.at += 1
+            break
+        }
+        let one: Vec<Stroke> = []
+        let (_, own) = p.one(mut one, 0.0)?
+        if long is .Some(x) && (x - own).abs() > 0.0001 { fail Unclear { message: "all in `<>` take the same time, but `${p.near()}` does not" } }
+        long = .Some(own)
+        if one.any({ s => s.turn is .Some(_) }) { fail Unclear { message: "there can be no `<>` in another one" } }
+        all.push(move one)
+    }
+    p.is_inside = was
+    let whole = long ?? fail Unclear { message: "there is nothing in `<>`" }
+    let (inside, many): (Vec<Stroke>, u64) = ([], all.len())
+    for k in 0..many { for s in all[k] { inside.push(Stroke { turn: .Some((k, many)), ..s.clone() }) } }
+    p.put(mut out, move inside, whole, now, whole)?
+}
+/// The word that begins here, if it is the name of a phrase.
+priv fn Pen.phrase_here(p: Pen) -> Option<u64> {
+    let to = p.at
+    while to < p.text.len() && is_wordy(p.text.byte(to)) { to += 1 }
+    if to == p.at { return .None }
+    p.book.phrases.find_index({ x => x.name == p.text[p.at..to] })
+}
+
+/// One of them, with all that follows it. Answers what it is, and after how many beats the next comes.
+priv fn Pen.one(mut p: Pen, mut out: Vec<Stroke>, now: f64) -> (CellKind, f64) fails { Unclear } {
     let c = p.byte()
     if c == '[' {
         p.at += 1
         let was = p.is_inside
         p.is_inside = true
-        let (inside, whole) = p.all()?
+        let (inside, whole) = p.all(']')?
         p.is_inside = was
-        let up = p.ups()?
-        let long = if p.byte() == ':' { p.at += 1; p.beats("how long it is")? } else { p.step }
-        if whole <= 0.0 { fail Unclear { message: "there is nothing in `[]`" } }
-        let k = long / whole
-        for s in move inside {
-            let held: Option<f64> = if s.held is .Some(x) { .Some(x * k) } else { .None }
-            out.push(Stroke { at: now + s.at * k, long: s.long * k, held, up: s.up + up, ..s })
-        }
-        return long
+        let step = p.step
+        return (.Group, p.put(mut out, move inside, whole, now, step)?)
+    }
+    if c == '<' {
+        p.at += 1
+        return (.Turns, p.turns(mut out, now)?)
     }
     if c == '.' {
         p.at += 1
-        if p.byte() != ':' { return p.step }
+        if p.byte() != ':' { return (.Rest, p.step) }
         p.at += 1
-        return p.beats("how long it is")?
+        return (.Rest, p.beats("how long it is")?)
     }
-    let s = Stroke { at: now, long: p.step, what: [] }
+    if p.phrase_here() is .Some(i) {
+        let x = p.book.phrases[i].clone()
+        if p.depth > 7 { fail Unclear { message: "the phrase `${x.name}` is made of itself" } }
+        let pen = Pen { text: x.notes.clone(), step: x.step, meter: p.meter, book: p.book, depth: p.depth + 1, phrase: .Some(i) }
+        let (inside, whole) = pen.all() catch { Unclear { message } => fail Unclear { message: "in the phrase `${x.name}`: $message" } }
+        p.at += x.name.len()
+        return (.Phrase, p.put(mut out, move inside, whole, now, whole)?)
+    }
+    let s = Stroke { at: now, long: p.step, what: [], from: p.at, phrase: p.phrase }
     if c == '~' {
         p.at += 1
         s.is_slur = true
+        s.parts.push(Part { sign: '~', from: s.from, to: p.at })
     }
     if p.byte() == '(' {
         p.at += 1
@@ -175,13 +281,26 @@ priv fn Pen.one(mut p: Pen, mut out: Vec<Stroke>, now: f64) -> f64 fails { Uncle
                 break
             }
             if p.byte() == 0 { fail Unclear { message: "there is a `(` without its `)`" } }
-            let (all, up) = (p.pitches()?, p.ups()?)
-            for x in all { s.what.push((x, up)) }
+            let from = p.at
+            let (all, up, vel): (Vec<Pitch>, Up, Option<f32>) = (p.pitches()?, p.ups()?, .None)
+            if p.byte() == '!' {
+                p.at += 1
+                vel = .Some(p.number("how loud it is, from 0 to 1,")?)
+            }
+            for x in all { s.what.push(Tone { pitch: x, up, vel, from, to: p.at }) }
         }
-    } else { s.what = [(x, 0.0f32) for x in p.pitches()?] }
+    } else {
+        let from = p.at
+        s.what = [Tone { pitch: x, from, to: p.at } for x in p.pitches()?]
+        for t in mut s.what { t.to = p.at }
+    }
+    let from = p.at
     s.up = p.ups()?
+    if p.at > from { s.parts.push(Part { sign: '+', from, to: p.at }) }
+    let is_rhythm = false
     loop {
-        match p.byte() {
+        let (sign, from) = (p.byte(), p.at)
+        match sign {
             ':' => {
                 p.at += 1
                 s.long = p.beats("how long it is")?
@@ -205,17 +324,21 @@ priv fn Pen.one(mut p: Pen, mut out: Vec<Stroke>, now: f64) -> f64 fails { Uncle
                 p.at += 1
                 s.chance = p.number("how likely it is, from 0 to 1,")?
             }
-            '(' => return p.spread(mut out, s)?,
+            '(' => is_rhythm = true,
             _ => break,
         }
+        if is_rhythm { break }
+        s.parts.push(Part { sign, from, to: p.at })
     }
+    s.to = p.at
+    if is_rhythm { return (.Note, p.spread(mut out, s)?) }
     let long = s.long
     out.push(move s)
-    long
+    (.Note, long)
 }
 /// `(3,8)`: three of a stroke in eight steps, as evenly as can be, which is how many rhythms of the world go. A third number is from which
 /// step on.
-priv fn Pen.spread(mut p: Pen, mut out: Vec<Stroke>, s: Stroke) -> f64 fails { Unclear } {
+priv fn Pen.spread(mut p: Pen, mut out: Vec<Stroke>, move s: Stroke) -> f64 fails { Unclear } {
     p.at += 1
     let all: Vec<u64> = []
     loop {
@@ -229,18 +352,30 @@ priv fn Pen.spread(mut p: Pen, mut out: Vec<Stroke>, s: Stroke) -> f64 fails { U
     }
     if all.len() < 2 || all[1] < 1 || all[1] > 64 || all[0] > all[1] { fail Unclear { message: "it is written `x(3,8)`: 3 of 8 steps, which can be 64 at most" } }
     let (many, steps, from) = (all[0], all[1], if all.len() == 3 { all[2] } else { 0 })
+    s.parts.push(Part { sign: '(', from: s.to, to: p.at })
+    s.to = p.at
     for i in 0..steps {
         if (i + from) % steps * many % steps < many { out.push(Stroke { at: s.at + s.long * i.to_f64(), ..s.clone() }) }
     }
     s.long * steps.to_f64()
 }
-/// So many half tones up or down.
-priv fn Pen.ups(mut p: Pen) -> f32 fails { Unclear } {
+/// So many half tones up or down, and `>2` so many steps of the scale.
+priv fn Pen.ups(mut p: Pen) -> Up fails { Unclear } {
+    let out = Up {}
+    if p.byte() == '>' && p.at + 1 < p.text.len() && (p.text.byte(p.at + 1) == '-' || is_number(p.text.byte(p.at + 1))) {
+        p.at += 1
+        let is_down = p.byte() == '-'
+        if is_down { p.at += 1 }
+        let x = p.number("a number of steps")?.round().to_i32()
+        out.steps = if is_down { -x } else { x }
+    }
     let c = p.byte()
-    if c != '+' && c != '-' { return 0.0 }
-    p.at += 1
-    let x = p.number("a number of half tones")?
-    if c == '-' { -x } else { x }
+    if c == '+' || c == '-' {
+        p.at += 1
+        let x = p.number("a number of half tones")?
+        out.tones = if c == '-' { -x } else { x }
+    }
+    out
 }
 /// Which note of a chord. More than so many are octaves above all that can be heard.
 priv fn degree(text: str) -> i32 fails { Unclear } {
@@ -270,7 +405,7 @@ priv fn Pen.pitches(mut p: Pen) -> Vec<Pitch> fails { Unclear } {
         return [.Fixed { note: 69.0 + 12.0 * (hz / 440.0).ln() / 0.6931472 }]
     }
     // First, as `G7` is a chord to whoever names one so.
-    for c in p.chords { if c.name == word { return [.Fixed { note: x } for x in c.notes] } }
+    for c in p.book.chords { if c.name == word { return [.Fixed { note: x } for x in c.notes] } }
     if note_of(word) is .Some(note) { return [.Fixed { note }] }
     fail Unclear { message: "`${if word.is_empty() { p.near() } else { word }}` is no note, and no `chord`" }
 }
