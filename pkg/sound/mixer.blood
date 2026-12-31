@@ -30,17 +30,19 @@ pub const MUSIC: u64 = 1
 priv const BUSES: u64 = 8
 
 /// `one` is how far its two sides are made one, up to 1, if it is in stereo.
-@derive(Copy) priv struct Playing { voice: Voice, sound: u64, at: f64 = 0.0, how: How, left: f32, right: f32, rate: f32, one: f32, is_ending: bool = false }
+@derive(Copy) priv struct Playing { voice: Voice, sound: u64, take: u64 = 0, tuned: f32 = 1.0, at: f64 = 0.0, how: How, left: f32, right: f32, rate: f32, one: f32, is_ending: bool = false }
 
 /// What a sound is: samples, or an effect that follows the game and so is worked out while it is heard.
-priv enum Source { Still { wave: Wave }, Moving { effect: Effect, inputs: Vec<Input> } }
+priv enum Source { Still { takes: Vec<Wave> }, Moving { effect: Effect, inputs: Vec<Input> } }
+/// A sound, how it is to be played, which of its takes and of its notes was heard last, and until when it rests.
+priv struct Kept { of: Source, ways: Ways = Ways {}, take: u64 = 0, note: f32 = 0.0, until: u64 = 0 }
 /// One of those that is heard, with what of it was worked out already.
 priv struct Moving { voice: Voice, stream: Stream, inputs: Vec<Input>, ready: Vec<f32> = [] }
 /// A song that is heard, how loud it is by now, and where that goes with each block.
 priv struct Song { path: str, of: Performance, gain: f32 = 0.0, by: f32 = 0.0 }
 
 pub struct Mixer {
-    priv sounds: Vec<Source> = []
+    priv sounds: Vec<Kept> = []
     priv moving: Vec<Moving> = []
     /// Sounds that have names, and the file that each is from.
     priv named: Map<str, (Sound, str)> = Map.new()
@@ -57,6 +59,8 @@ pub struct Mixer {
     priv music: Vec<f32> = []
     priv playing: Vec<Playing> = []
     priv count: u64 = 0
+    /// How many samples were heard.
+    priv age: u64 = 0
     /// How many voices are heard at once at most.
     pub most: u64 = 64
     /// How many sounds were not heard to their end, as there were too many.
@@ -88,7 +92,7 @@ pub fn Mixer.new() -> Mixer { Mixer { ring: Vec.filled(RING, 0.0) } }
 pub fn Mixer.add(mut m: Mixer, move samples: Vec<f32>) -> Sound { m.add_wave(Wave { samples }) }
 /// Takes a sound that may be in stereo, as [[read_wav]] gives it.
 pub fn Mixer.add_wave(mut m: Mixer, move w: Wave) -> Sound {
-    m.sounds.push(.Still { wave: move w })
+    m.sounds.push(Kept { of: .Still { takes: [move w] } })
     Sound { index: m.sounds.len() - 1 }
 }
 
@@ -98,12 +102,12 @@ pub fn Mixer.take(mut m: Mixer, path: str, bytes: [u8]) -> str {
     let went = try m.shelf.take(path, bytes)
     if went is .Err(e) { return e.text() }
     let .Ok(.Some(p)) = went else {
-        if m.shelf.waves.get_view_str(path) is .Some(w) { return m.name(path, path, .Still { wave: Wave { samples: w.samples.clone(), is_stereo: w.is_stereo } }) }
+        if m.shelf.waves.get_view_str(path) is .Some(w) { return m.name(path, path, Kept { of: .Still { takes: [Wave { samples: w.samples.clone(), is_stereo: w.is_stereo }] } }) }
         return ""
     }
     for e in p.effects {
-        let of: Source = if e.follows { .Moving { effect: e.clone(), inputs: p.inputs.clone() } } else { .Still { wave: p.sound(e.name) ?? continue } }
-        let wrong = m.name(e.name, path, move of)
+        let of: Source = if e.follows { .Moving { effect: e.clone(), inputs: p.inputs.clone() } } else { .Still { takes: e.whole([x.usual for x in p.inputs], []) } }
+        let wrong = m.name(e.name, path, Kept { of: move of, ways: e.ways.clone() })
         if !wrong.is_empty() { return wrong }
     }
     if p.is_song() {
@@ -118,12 +122,16 @@ pub fn Mixer.take(mut m: Mixer, path: str, bytes: [u8]) -> str {
     m.pulses.insert(path.clone(), move p)
     ""
 }
-priv fn Mixer.name(mut m: Mixer, name: str, path: str, move of: Source) -> str {
+priv fn Mixer.name(mut m: Mixer, name: str, path: str, move of: Kept) -> str {
     if m.named.lookup_str(name) is .Some((s, from)) {
         if from != path { return "the sound `$name` is in $from already" }
         m.sounds[s.index] = move of
         // Whoever is heard with it goes on with the new one.
-        for i in 0..m.playing.len() { if m.playing[i].sound == s.index { m.begin(i) } }
+        for i in 0..m.playing.len() {
+            if m.playing[i].sound != s.index { continue }
+            m.playing[i].take %= m.sounds[s.index].ways.takes
+            m.begin(i)
+        }
         return ""
     }
     m.sounds.push(move of)
@@ -134,8 +142,8 @@ priv fn Mixer.name(mut m: Mixer, name: str, path: str, move of: Source) -> str {
 priv fn Mixer.begin(mut m: Mixer, i: u64) {
     let p = m.playing[i]
     if m.moving.find_index({ x => x.voice == p.voice }) is .Some(k) { let _ = try m.moving.swap_remove(k) }
-    if m.sounds[p.sound] is .Moving { effect, inputs } {
-        m.moving.push(Moving { voice: p.voice, stream: Stream.new(effect), inputs: inputs.clone() })
+    if m.sounds[p.sound].of is .Moving { effect, inputs } {
+        m.moving.push(Moving { voice: p.voice, stream: Stream.new(effect, p.take), inputs: inputs.clone() })
         m.playing[i].at = 0.0
     }
 }
@@ -257,7 +265,9 @@ priv fn Mixer.sides(m: Mixer, h: How) -> (f32, f32) {
     (a.cos() * gain, a.sin() * gain)
 }
 
+/// Plays a sound. One that rests is not heard, and one of somebody who makes another ends that.
 pub fn Mixer.play(mut m: Mixer, s: Sound, how: How = How {}) -> Voice {
+    if m.age < m.sounds[s.index].until { return Voice {} }
     while m.playing.len() >= m.most {
         // The one that is missed least has to go, or it is this one.
         let least: u64 = 0
@@ -271,9 +281,51 @@ pub fn Mixer.play(mut m: Mixer, s: Sound, how: How = How {}) -> Voice {
     let (left, right) = m.sides(how)
     // What goes on for long comes in softly.
     let start: f32 = if how.is_loop { 0.0 } else { 1.0 }
-    m.playing.push(Playing { voice, sound: s.index, how, left: left * start, right: right * start, rate: how.rate, one: how.oneness() })
+    m.count_out(s.index)
+    let by = m.sounds[s.index].ways.by.clone()
+    if !by.is_empty() { for i in 0..m.playing.len() { if m.sounds[m.playing[i].sound].ways.by == by { m.playing[i].is_ending = true } } }
+    let (take, tuned) = (m.sounds[s.index].take, m.tuning(s.index, how.rate))
+    m.playing.push(Playing { voice, sound: s.index, take, tuned, how: How { rate: how.rate * tuned, ..how }, left: left * start, right: right * start, rate: how.rate * tuned, one: how.oneness() })
     m.begin(m.playing.len() - 1)
     voice
+}
+
+/// Has the next take of a sound be another one than the last, and the sound rest.
+priv fn Mixer.count_out(mut m: Mixer, i: u64) {
+    let dice = hiss(m.count.to_u32()) * 0.5 + 0.5
+    let (n, rest) = (m.sounds[i].ways.takes, m.sounds[i].ways.rest)
+    if n > 1 { m.sounds[i].take = (m.sounds[i].take + 1 + std.num.min((dice * (n - 1).to_f32()).to_u64(), n - 2)) % n }
+    m.sounds[i].until = m.age + (rest * RATE.to_f32()).to_u64()
+}
+/// How much faster a sound has to be that is `tuned`, so that it is in tune with the song: at one of the notes that it can have, and not at
+/// the last one again. `rate` moves all that it can have.
+priv fn Mixer.tuning(mut m: Mixer, i: u64, rate: f32) -> f32 {
+    let (from, to) = m.sounds[i].ways.tuned ?? return 1.0
+    let up = half_tones_of(rate)
+    let all = m.notes_between(from + up, to + up)
+    let (last, dice) = (m.sounds[i].note, hiss(m.count.to_u32() + 77) * 0.5 + 0.5)
+    // From one note to another it goes by a step or two, as a tune does.
+    let near = [x for x in all if (x - last).abs() > 0.1 && (x - last).abs() < 7.5]
+    if to == from || near.is_empty() { near = [m.nearest(from + up)] }
+    let note = near[std.num.min((dice * near.len().to_f32()).to_u64(), near.len() - 1)]
+    m.sounds[i].note = note
+    half_tones(note - from - up)
+}
+/// The note that is in tune and nearest to another.
+priv fn Mixer.nearest(m: Mixer, note: f32) -> f32 {
+    let (best, least) = (note, 99.0f32)
+    for x in m.notes_between(note - 6.0, note + 6.0) {
+        if (x - note).abs() >= least { continue }
+        best = x
+        least = (x - note).abs()
+    }
+    best
+}
+/// The notes that are in tune: those of the song's chord, or of five that go with each other if there is none.
+priv fn Mixer.notes_between(m: Mixer, from: f32, to: f32) -> Vec<f32> {
+    let all = if m.heard() is .Some(p) { p.between(from, to) } else { [] }
+    if !all.is_empty() { return all }
+    [n.to_f32() for n in from.ceil().to_i32()..to.floor().to_i32() + 1 if [0i32, 2, 4, 7, 9].to_vec().contains((n % 12 + 12) % 12)]
 }
 
 /// Two sides are made one for a sound that comes from a place.
@@ -290,7 +342,13 @@ priv fn Mixer.drop_at(mut m: Mixer, i: u64) {
 priv fn Playing.weight(p: Playing) -> f32 { if p.is_ending { 0.0 } else if p.how.is_loop { 100.0 + p.how.gain } else { p.how.gain.abs() } }
 
 /// Changes how a voice sounds, smoothly.
-pub fn Mixer.change(mut m: Mixer, v: Voice, how: How) { for p in mut m.playing { if p.voice == v { p.how = how } } }
+///
+/// One that goes on and on, and is `tuned`, goes from note to note of the song meanwhile, and up them as it gets faster.
+pub fn Mixer.change(mut m: Mixer, v: Voice, how: How) {
+    let i = m.playing.find_index({ p => p.voice == v }) ?? return
+    if how.is_loop { if m.sounds[m.playing[i].sound].ways.tuned is .Some((from, _)) { m.playing[i].tuned = half_tones(m.nearest(from + half_tones_of(how.rate)) - from) / how.rate.max(0.01) } }
+    m.playing[i].how = How { rate: how.rate * m.playing[i].tuned, ..how }
+}
 /// Ends a voice, softly.
 pub fn Mixer.stop(mut m: Mixer, v: Voice) { for p in mut m.playing { if p.voice == v { p.is_ending = true } } }
 pub fn Mixer.is_playing(m: Mixer, v: Voice) -> bool {
@@ -306,7 +364,7 @@ pub fn Mixer.mix(mut m: Mixer, frames: u64) -> Vec<f32> {
     while k < m.playing.len() {
         let p = m.playing[k]
         let to = if p.is_ending { (0.0f32, 0.0f32) } else { m.sides(p.how) }
-        let is_over = if m.sounds[p.sound] is .Still(wave) { add_voice(mut p, wave, to, mut out) } else { m.add_moving(mut p, to, mut out) }
+        let is_over = if m.sounds[p.sound].of is .Still(takes) { add_voice(mut p, takes[p.take], to, mut out) } else { m.add_moving(mut p, to, mut out) }
         if is_over {
             m.drop_at(k)
         } else {
@@ -314,6 +372,7 @@ pub fn Mixer.mix(mut m: Mixer, frames: u64) -> Vec<f32> {
             k += 1
         }
     }
+    m.age += frames
     while m.music.len() < frames * 2 { m.sing() }
     let much = m.buses[MUSIC]
     let falls = (-4.0 * frames.to_f32() / RATE.to_f32()).exp()
@@ -417,7 +476,7 @@ priv fn add_voice(mut p: Playing, w: Wave, to: (f32, f32), mut out: [f32]) -> bo
 }
 
 /// Keeps loud sums within bounds without a crack.
-priv fn bent(x: f32) -> f32 {
+fn bent(x: f32) -> f32 {
     let a = x.abs()
     if a < 0.6 { return x }
     let y = 0.6 + 0.4 * (1.0 - 1.0 / (1.0 + (a - 0.6) * 2.5))
@@ -603,4 +662,51 @@ test "a song that says when it leaves does not wait for what the next one asks f
         let _ = m.mix(9600)
         assert (m.songs.len() == 1 && m.songs[0].path == "two.pulse") == is_there
     }
+}
+
+/// How fast each of the voices that are heard is.
+priv fn Mixer.rates(m: Mixer) -> Vec<f32> { [p.rate for p in m.playing] }
+
+test "a sound has takes, of which none is heard twice in a row" {
+    let m = Mixer.new()
+    assert m.take("a.pulse", std.bytes.of_str("sound step 0.1 takes=4 = sine(100 + luck * 900) * noise")) == ""
+    assert m.sounds[0].of is .Still(takes) && takes.len() == 4 && takes[0].samples[900] != takes[1].samples[900]
+    let (last, seen): (u64, Set<u64>) = (99, Set.new())
+    for _ in 0..40u64 {
+        let _ = m.play_named("step")
+        let take = m.playing[m.playing.len() - 1].take
+        assert take != last
+        last = take
+        seen.insert(take)
+    }
+    assert seen.len() == 4
+}
+
+test "a sound is played at a note of the song" {
+    let m = Mixer.new()
+    let song = "tempo 60\nchord F F3 A3 C4\nvoice a = sine(hz) * gate\nsection b 4\n  chords F\n  play a: $$1:4"
+    assert m.take("s.pulse", std.bytes.of_str(song)) == "" && m.take("a.pulse", std.bytes.of_str("sound one 1 tuned=C4 = sine(261.6)\nsound any 1 tuned=C4..C6 = sine(261.6)")) == ""
+    m.song("s.pulse")
+    let _ = m.mix(4800)
+    // It is asked for a D, and the next in the chord is a C.
+    let _ = m.play_named("one", How { rate: half_tones(1.6) })
+    assert (m.rates()[0] - 1.0).abs() < 0.001
+    let seen: Set<i32> = Set.new()
+    for _ in 0..40u64 {
+        let _ = m.play_named("any")
+        let up = m.rates()[m.playing.len() - 1].ln() / 0.6931472 * 12.0
+        assert [0i32, 5, 9].to_vec().contains(up.round().to_i32() % 12) && (up - up.round()).abs() < 0.01 && up > -0.1 && up < 24.1
+        seen.insert(up.round().to_i32())
+    }
+    assert seen.len() > 3
+}
+
+test "a sound rests, and who makes one ends the last" {
+    let m = Mixer.new()
+    assert m.take("a.pulse", std.bytes.of_str("sound oof 1 by=panda = sine(200)\nsound hup 1 rest=0.5 by=panda = sine(300)\nsound tick 1 = sine(400)")) == ""
+    let (oof, tick, hup) = (m.play_named("oof"), m.play_named("tick"), m.play_named("hup"))
+    let _ = m.mix(9600)
+    assert !m.is_playing(oof) && m.is_playing(tick) && m.is_playing(hup) && !m.is_playing(m.play_named("hup"))
+    let _ = m.mix(24000)
+    assert m.is_playing(m.play_named("hup"))
 }

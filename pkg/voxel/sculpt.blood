@@ -164,7 +164,7 @@ priv const ENOUGH: f32 = 0.25
 /// The voxels of a model, as blocks of the ground.
 priv fn Model.blocks(m: Model, mut palette: Palette) -> Vec<([i32; 3], u16)> {
     let out: Vec<([i32; 3], u16)> = []
-    m.shape.each_at_rest() { p, voxel => out.push((p, palette.adopt(m.palette.material(voxel)))) }
+    m.shape.each_at_rest() { p, voxel => out.push((p, palette.adopt(m.palette.material(voxel), m.palette.made_of(voxel)))) }
     out
 }
 /// The blocks that a finer model fills. They are clear, and of the color that it has the most of, for what asks the ground.
@@ -181,7 +181,7 @@ priv fn Model.filled(m: Model, scale: f32, mut palette: Palette) -> Vec<([i32; 3
     }
     let most: u64 = 0
     for i in 0..colors.len() { if colors[i] > colors[most] { most = i } }
-    let voxel = palette.adopt(Material { color: m.palette.material(most.to_u16()).color, kind: .Clear })
+    let voxel = palette.adopt(Material { color: m.palette.material(most.to_u16()).color, kind: .Clear }, m.palette.made_of(most.to_u16()))
     let out: Vec<([i32; 3], u16)> = []
     for i in 0..blocks.len() {
         let (x, y, z) = blocks.keys_view()[i]
@@ -446,17 +446,22 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             let what = w.word("a name")?
             let hex = w.word("a color")?
             let color = try { std.num.parse_u64_radix(hex, 16)?.to_u32() } catch { _ => fail w.fault("`$hex` is not a color such as 5DBB3F") }
-            let (m, sprouts): (Material, Vec<str>) = (Material { color }, [])
+            let (m, sprouts, made): (Material, Vec<str>, str) = (Material { color }, [], "")
             while w.has_more() {
                 let word = w.word("a kind")?
                 if word.starts_with("sprouts=") {
                     for x in word.split("=")[1].split("|") { sprouts.push(x.clone()) }
                     continue
                 }
+                if word.starts_with("made=") {
+                    made = word[5..].clone()
+                    continue
+                }
                 let wrong = m.learn(word)
                 if !wrong.is_empty() { fail w.fault(wrong) }
             }
             let n = palette.define(what, m)
+            palette.make(n, made)
             if sprouts.is_empty() { let _ = s.sprouts.remove(n) } else { s.sprouts.insert(n, Sprouts { names: move sprouts, line: w.line }) }
         }
         "seed" => s.noise = noise.Noise { seed: w.whole("a number")?.to_u32() },

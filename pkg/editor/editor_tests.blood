@@ -69,7 +69,7 @@ test "a move stays between those next to it" {
 
 test "a color of another kind keeps what that can have too" {
     let kind_of = [("color a FF0000 grows=drift sprouts=x  // sand", "solid", "leaf", "color a FF0000 leaf grows=drift sprouts=x  // sand"),
-        ("color a FF0000 leaf grows=drift", "leaf", "solid", "color a FF0000 grows=drift"), ("color a FF0000 grows=drift sprouts=x", "solid", "glow", "color a FF0000 glow sprouts=x"),
+        ("color a FF0000 leaf grows=drift", "leaf", "solid", "color a FF0000 grows=drift"), ("color a FF0000 grows=drift sprouts=x made=rock", "solid", "glow", "color a FF0000 glow sprouts=x made=rock"),
         ("color a FF0000 water dense=8", "water", "solid", "color a FF0000"), ("color a FF0000", "solid", "mist", "color a FF0000 mist")]
     for (text, kind, to, now) in kind_of { assert Line.of(text).kind() == kind && Line.of(text).with_kind(to).text == now }
 }
