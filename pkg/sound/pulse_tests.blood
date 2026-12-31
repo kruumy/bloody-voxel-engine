@@ -1,0 +1,170 @@
+namespace bve.sound
+
+/// What a text sounds like.
+priv fn heard(text: str, seconds: f32) -> Vec<f32> fails { PulseError } {
+    let p = Performance.new(pulse(text)?)
+    p.render(seconds)
+}
+/// What is wrong with a text, or nothing.
+priv fn wrong(text: str) -> str { match try pulse(text) { .Err(e) => e.text(), .Ok(_) => "" } }
+priv fn loudest(s: [f32]) -> f32 {
+    let out: f32 = 0.0
+    for x in s { out = out.max(x.abs()) }
+    out
+}
+/// How high a tone is, by how often it goes up through nothing on its left side.
+priv fn pitch_of(s: [f32]) -> f32 {
+    let n: f32 = 0.0
+    let i: u64 = 2
+    while i < s.len() {
+        if s[i - 2] < 0.0 && s[i] >= 0.0 { n += 1.0 }
+        i += 2
+    }
+    n / (s.len().to_f32() / 2.0 / RATE.to_f32())
+}
+
+test "all examples are right, and all that is listed is there" {
+    for w in WORDS { assert wrong(w.example.replace("use data/songs/band.pulse", "")) == "" }
+    for w in RULES { assert wrong(w.example) == "" }
+    for u in UNITS {
+        let given = [if x.1 is .Some(v) { "$v" } else { "0.5" } for x in u.takes()]
+        let name = u.form.split("(")[0]
+        assert wrong("voice a\n  out = $name(${std.text.join(given, ", ")}) * adsr(1, 1, 1, 1)\nsection b 1\n  play a: x") == ""
+    }
+    for (name, _) in NAMES { assert wrong("voice a = $name\nsection b 1\n  play a: x") == "" }
+}
+
+test "a voice plays its notes, as high and as long as they are" {
+    let s = heard("tempo 60\nvoice a = sine(hz) * gate\nsection b 1\n  play a hold=0.5: A4 A5 . .", 4.0)?
+    assert (pitch_of(s[2000..40000]) - 440.0).abs() < 5.0
+    assert loudest(s[50000..90000]) < 0.001
+    assert (pitch_of(s[98000..140000]) - 880.0).abs() < 5.0
+    assert loudest(s[200000..380000]) < 0.001
+}
+
+test "an input changes how loud, how fast and which part it is" {
+    let text = "input go 0 0.01\ntempo 60 + go * 60\nvoice a = sine(hz) * gate\nsection calm 1\n  play a: A4:4\n  then wild if go > 0.5\nsection wild 1\n  play a: A5:4\nform calm\nmix\n  out = a * (0.5 + go * 0.5)"
+    let p = Performance.new(pulse(text)?)
+    let s = p.render(1.0)
+    assert loudest(s) < 0.51 && p.tempo == 60.0 && p.place().0 == "calm"
+    p.tell("go", 1.0)
+    let _ = p.render(2.0)
+    assert loudest(p.render(0.2)) > 0.95 && (p.tempo - 120.0).abs() < 0.1 && p.place().0 == "wild"
+}
+
+test "a cut goes elsewhere at the next bar, and ends what was held" {
+    let text = "input danger 0 0\nvoice a = sine(hz) * adsr(1ms, 1, 1, 1ms)\nsection calm 8\n  play a: C4:32\n  cut storm if danger > 0.5\nsection storm 1\n  play a: .\n  then storm"
+    let p = Performance.new(pulse(text)?)
+    p.render(2.5)
+    assert p.place().0 == "calm" && p.notes() == 1
+    p.tell("danger", 1.0)
+    p.render(1.4)
+    assert p.place().0 == "calm"
+    p.render(0.2)
+    assert p.place().0 == "storm" && p.place().1 < 0.3
+    assert loudest(p.render(1.0)[9600..]) < 0.001
+}
+
+test "a game can ask for the notes of the chord that there is, and keep to the beat" {
+    let m = Mixer.new()
+    let wrong = m.take("a.pulse", std.bytes.of_str("chord C C2 / C4 E4 G4\nchord F F3 A3 C4\nvoice a = sine(hz) * 0.1\ntempo 90\nenter now\nsection b 2\n  chords C F\n  play a: $$1"))
+    assert wrong == "" && m.heard() is .None
+    m.song("a.pulse")
+    let b = Beat { tempo: 120.0, at: 7.2 }
+    for _ in 0..240 {
+        m.mix(400)
+        let was = b.at
+        b.follow(m, 1.0 / 120.0)
+        assert b.at > was
+    }
+    let p = m.heard() ?? return
+    assert p.tone(0) == .Some(36.0) && p.tone(1) == .Some(60.0) && p.tone(5) == .Some(76.0)
+    assert p.above(60.0) == .Some(64.0) && p.above(67.5) == .Some(72.0) && p.above(40.0) == .Some(43.0)
+    let off = b.at - p.beat()
+    assert b.tempo == 90.0 && (off - (off + 0.5).floor()).abs() < 0.05 && b.at > 10.0
+    for _ in 0..120 { m.mix(400) }
+    let q = m.heard() ?? return
+    assert q.tone(1) == .Some(53.0)
+}
+
+test "chords, groups and repeats become notes" {
+    let p = pulse("voice a = sine(hz) * gate\nchord Am A2 / A3 C4 E4\nchord F F3 A3 C4\nsection b 2\n  chords Am F\n  play a: $$0 $$ [x x]*2 | $$4 $$1..2+12 .:2")?
+    let n = [x.note for x in p.sections[0].notes]
+    assert n == [45.0, 57.0, 60.0, 64.0, 60.0, 60.0, 60.0, 60.0, 65.0, 65.0, 69.0]
+    assert p.sections[0].notes[5].at == 2.5 && p.sections[0].notes[8].at == 4.0
+}
+
+test "a chord is strummed, and a pedal holds what is played" {
+    let p = pulse("voice a = hz\nsection b 2\n  play a pedal=4: (C4 E4)^0.1 E4 x x!0.2=9 | (C4 E4)^-0.1")?
+    let n = p.sections[0].notes
+    assert n[0].late == 0.0 && n[1].late == 0.1 && n[1].note == 64.0 && n[0].held == 3.9 && n[2].held == 2.9 && n[4].held == 9.0
+    assert n[5].late == 0.1 && n[6].late == 0.0 && n[5].at == 4.0
+}
+
+test "a voice that is never played takes no time in the mix" {
+    let text = "voice a = hz\nvoice b = hz\nmix\n  out = a + chorus(low(b, 900), 0.5) * 2 + reverb(b, 2)\nsection s 1\n  play a: C4"
+    let (one, both) = (pulse(text)?, pulse("$text\n  play b: C4")?)
+    assert one.mix.ops.is_empty() && both.mix.ops.len() > 10
+}
+
+test "a voice says how it is usually played" {
+    let p = pulse("voice v vel=0.3 loose=0.01 = hz\nsection s 1\n  play v: C4 C4!0.5\n  play v vel=0.9 loose=0: E4")?
+    assert [(n.note, n.vel, n.loose) for n in p.sections[0].notes if n.at < 2.0] == [(60.0, 0.3, 0.01), (64.0, 0.9, 0.0), (60.0, 0.5, 0.01), (64.0, 0.9, 0.0)]
+}
+
+test "it plays in some bars only, by the chords of those" {
+    let p = pulse("chord a C2 / C4\nchord b D2 / D4\nvoice v = hz\nsection s 4\n  chords a b\n  play v bars=2..3: $$1:2\n  play v bars=4: . $$0")?
+    assert [(n.at, n.note) for n in p.sections[0].notes] == [(4.0, 62.0), (6.0, 62.0), (8.0, 60.0), (10.0, 60.0), (13.0, 38.0), (15.0, 38.0)]
+}
+
+test "what is wrong is told with its line" {
+    assert wrong("voice a = sine(hx)").starts_with("line 1: nothing is named `hx`")
+    assert wrong("voice a = sine()").contains("sine(hz, phase=0)")
+    assert wrong("voice a = b\n\nsection c 1\nplay a: x").starts_with("line 1")
+    assert wrong("voice a\n  out = b\n  b = out").contains("made of itself")
+    assert wrong("voice a = hz\nsection b 1\n  play a: C4 D4 E4 | F4").contains("3 beats, and not 4")
+    assert wrong("voice a = hz\nsection b 1\n  play a: C4 H4").contains("`H4` is no note")
+    assert wrong("voice a = hz\nsection b 1\n  play a: C4:5").contains("only 4")
+    assert wrong("jump 3").contains("no line begins with `jump`")
+    assert wrong("sound a 1 = hz").contains("only there in a voice")
+}
+
+test "a file has what is in another, and can write it anew" {
+    let shelf = Shelf {}
+    let _ = shelf.take("band.pulse", std.bytes.of_str("input night 0\nvoice a = sine(hz) * gate\nmix\n  a = a * 1\n  loud = 0.5\n  out = a * loud"))?
+    let p = Performance.new(pulse("use band.pulse\nmix\n  loud = 0.25\nsection b 1\n  play a: A4:4", shelf)?)
+    assert (loudest(p.render(0.5)) - 0.25).abs() < 0.01
+    let _ = shelf.take("more.pulse", std.bytes.of_str("use band.pulse\nmix\n  a = a * 0.5\n  loud = loud * 0.5"))?
+    let q = Performance.new(pulse("use more.pulse\nmix\n  a = a * 0.5\n  loud = loud * 2\nsection b 1\n  play a: A4:4", shelf)?)
+    assert (loudest(q.render(0.5)) - 0.125).abs() < 0.01
+    assert (try pulse("use other.pulse", shelf)) is .Err(_)
+}
+
+test "an effect is as long as it says, and a loop has no seam" {
+    let p = pulse("sound a 0.5 = sine(100)\nsound b 1 loop = noise\nsound c 0.5 = stereo(sine(100), 0)")?
+    assert p.sound("a") is .Some(w) && w.samples.len() == 24000 && !w.is_stereo && w.samples[0] == 0.0
+    assert p.sound("b") is .Some(w) && w.samples.len() == 48000
+    assert p.sound("c") is .Some(w) && w.samples.len() == 48000 && w.is_stereo && w.samples[101] == 0.0
+    assert p.sound("d") is .None
+}
+
+test "it always sounds the same" {
+    let text = "voice a = string(noise * fade(90), hz, 1) * adsr(1ms, 1, 1, 0.1)\nsection b 2\n  play a step=1/2 loose=0.02: C4 E4?0.5 G4 .\nmix\n  out = a + reverb(a, 2) * 0.3"
+    assert heard(text, 3.0)? == heard(text, 3.0)?
+}
+
+test "powers are as they should be" {
+    for i in 1..200 {
+        let x = i.to_f32() * 0.05
+        for y in [0.3f32, 0.7, 1.0, 2.5, -1.5] { assert (powered(x, y) / x.pow(y) - 1.0).abs() < 0.00002 }
+        assert (plain(.Half, x, 0.0, 0.0) / half_tones(x) - 1.0).abs() < 0.00001 && (plain(.Log, x, 0.0, 0.0) - x.ln()).abs() < 0.00001
+    }
+    assert powered(0.0, 2.0) == 0.0 && powered(-1.0, 2.0) == 0.0
+}
+
+test "no filter and no room ever runs away" {
+    for x in ["low(noise, 9000, 9)", "ladder(noise, 5000, 1.2)", "reverb(noise, 9, 2)", "string(noise, 55, 20, 0.1)", "delay(noise, 0.01, 2)", "ring(noise * 0.01, 50, 9)", "low(noise, 300 + sine(300) * 9000, 5)"] {
+        let s = pulse("sound a 4 = $x * 0.0001")?.sound("a") ?? Wave { samples: [9.0] }
+        assert loudest(s.samples) < 0.2
+    }
+}

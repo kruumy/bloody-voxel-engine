@@ -3,7 +3,7 @@ namespace flood
 
 pub fn setup() -> bve.app.Setup {
     // What falls off the island goes on for a while in the dark.
-    bve.app.Setup { title: "Flood", actions: hands.actions(), files: ["data/looks.json", "data/island.sculpt"], reach: bve.terrain.Reach { lowest: -3 } }
+    bve.app.Setup { title: "Flood", actions: hands.actions(), files: ["data/looks.json", "data/island.sculpt"], sounds: ["data/skull.pulse"], reach: bve.terrain.Reach { lowest: -3 } }
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {

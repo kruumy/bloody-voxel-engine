@@ -1,8 +1,7 @@
-/// The beat of music that a game plays note by note, so that what is seen can keep to it as well.
+/// The beat of the music, for what is seen to keep to it.
 ///
 /// ```text
-/// g.beat.tempo = 104.0
-/// g.beat.step(dt)
+/// g.beat.follow(e.sound, dt)              // With the song that is heard, or `step`, by itself.
 /// if g.beat.hit(4) is .Some(n) { ... }    // A sixteenth: the `n`th of them.
 /// if g.beat.hit() is .Some(_) { ... }     // A beat: something bounces.
 /// ```
@@ -18,6 +17,19 @@ namespace bve.sound
 pub fn Beat.step(mut b: Beat, dt: f32) {
     b.was = b.at
     b.at += (dt * b.tempo / 60.0).to_f64()
+}
+/// The same, but it keeps to the song that is heard: to its tempo, and to where its beats are. Without a song it goes on as it did.
+///
+/// It never jumps, not even from song to song, but is a little faster or slower until it is there.
+pub fn Beat.follow(mut b: Beat, m: Mixer, dt: f32) {
+    let .Some(p) = m.heard() else {
+        b.step(dt)
+        return
+    }
+    b.tempo = p.tempo
+    b.step(dt)
+    let off = p.beat() - b.at
+    b.at += (off - (off + 0.5).floor()) * (dt * b.tempo / 90.0).to_f64()
 }
 /// Which beat the last step came to, if it came to one: or which part, of so many to a beat.
 pub fn Beat.hit(b: Beat, parts: u64 = 1) -> Option<u64> {

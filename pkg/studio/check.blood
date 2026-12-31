@@ -1,0 +1,69 @@
+/// `pulse check` and `pulse render`.
+namespace bve.studio
+
+/// Louder than this it is bent on its way to the speaker, with other sounds on top.
+priv const LOUD: f32 = -1.0
+
+fn check() -> bool needs { bve.app.System } fails { bve.app.Trouble } {
+    let words = words_from(1)
+    let files = [w.clone() for w in words if w.ends_with(".pulse")]
+    if files.is_empty() { fail bve.app.Trouble { message: "`check` needs a `.pulse`" } }
+    let want = Request.of([w.clone() for w in words if !w.ends_with(".pulse")])?
+    let is_well = true
+    for path in files {
+        let went = try pulse_at(path)
+        if went is .Err(e) {
+            say(if e.message.starts_with(path) { e.message } else { "$path: ${e.message}" })
+            is_well = false
+            continue
+        }
+        let .Ok(p) = move went else { continue }
+        say("$path: ok")
+        for d in p.doubts { say("$path:${d.line}: ${d.message}") }
+        report(p, path, want)?
+    }
+    is_well
+}
+priv fn report(p: bve.sound.Pulse, path: str, want: Request) needs { bve.app.System } fails { bve.app.Trouble } {
+    let head = "                    loud    peak  <200hz  middle  >2.5khz   (loud and peak in decibels)"
+    if p.is_song() {
+        let since = std.sys.Clock.now()
+        let whole = Take.of(p, want)?
+        let took = (std.sys.Clock.now() - since).to_f64() / 1000000000.0
+        say("a song of ${p.sections().len()} sections, heard for ${bve.app.short(whole.seconds().round())} s: ${std.text.join([x.1.clone() for x in whole.sections], " ")}")
+        say("${whole.notes.len()} notes, ${whole.most} at once at most; it takes ${bve.app.short((took / whole.seconds().to_f64() * 100.0).to_f32())}% of the time of one core\n$head")
+        let heard = [i for i in 0..whole.voices.len() if whole.notes.any({ n => n.voice == i })]
+        let levels = std.tasks.par_map_dynamic(heard, 1, |i: u64| -> Level {
+            let own = Request { alone: [whole.voices[i].clone()], seconds: whole.seconds(), from: want.from.clone(), inputs: want.inputs.clone() }
+            let t = Take.of(p, own) catch { _ => return Level {} }
+            t.level()
+        })
+        let all = whole.level()
+        say(all.row("all"))
+        for k in 0..heard.len() {
+            say(levels[k].row(whole.voices[heard[k]]))
+            if levels[k].loud < -60.0 { say("$path: `${whole.voices[heard[k]]}` cannot be heard") }
+        }
+        let silent = [whole.voices[i].clone() for i in 0..whole.voices.len() if !heard.contains(i)]
+        if !silent.is_empty() { say("not played with these inputs: ${std.text.join(silent, ", ")}") }
+        if all.peak > LOUD { say("$path: it is too loud: at most it should be $LOUD decibels") }
+    }
+    let names = p.sounds()
+    if names.is_empty() { return }
+    say("${names.len()} effects\n$head")
+    let levels = std.tasks.par_map_dynamic(names, 1, |name: str| -> Level {
+        let t = Take.of(p, Request { sound: name.clone() }) catch { _ => return Level {} }
+        t.level()
+    })
+    for k in 0..names.len() { say(levels[k].row(names[k])) }
+}
+
+fn render() -> bool needs { bve.app.System } fails { bve.app.Trouble } {
+    let (path, out) = (std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "")
+    if !out.ends_with(".wav") { fail bve.app.Trouble { message: "`render` needs a `.pulse` and a name for the `.wav`" } }
+    let t = Take.of(pulse_at(path)?, Request.of(words_from(3))?)?
+    bve.app.write(out, bve.sound.wav(t.samples))?
+    let l = t.level()
+    say("$out: ${bve.app.short(t.seconds())} s, ${bve.app.short(l.loud)} decibels, ${bve.app.short(l.peak)} at the most")
+    true
+}

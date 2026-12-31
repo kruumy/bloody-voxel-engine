@@ -6,7 +6,9 @@
 - What a thing is to the game is a `mark` in its own `.sculpt`, so that it works wherever it is stamped. A world adds only what is that
   one's own: `stamp drum 8 1 4 up=30`.
 - Use plain `blood build ENTRY`: no wrappers, link scripts or custom layouts. Ask before going beyond Blood's defaults.
-- Tools have their GUI from `pkg/gui`: the inspector and the editor of `.sculpt` files, `pkg/editor`.
+- Make songs and effects as `.pulse`, with how a song follows the game in the file: the game only tells what goes on. `pulse help` lists all that
+  one can say: read it before you write one, and run `pulse check FILE` after each change.
+- Tools have their GUI from `pkg/gui`: the inspector, the editor of `.sculpt` files, `pkg/editor`, and that of `.pulse` files, `pkg/studio`.
 - `sculpt picture FILE OUT.png` shows a model without a window. `sculpt help` lists all that the program and a `.sculpt` can do: read it before you write one.
 - After each change to a world run `sculpt check FILE OUT.png`: it finds what you have put there that clips, is sunk, floats or juts out over an edge. Before you place something,
   `sculpt at` and `sculpt map` tell how high the ground is and where there is room.

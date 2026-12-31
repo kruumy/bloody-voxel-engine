@@ -1,0 +1,494 @@
+/// Expressions, of which everything in a `.pulse` is made: how an instrument sounds, how all of them are mixed, how fast a song is and when a
+/// part of it is played. Each becomes a [[Program]].
+namespace bve.sound
+
+/// What an expression is about, which decides on what it can name.
+@derive(Copy, Eq) enum Place { Note, Mix, Number }
+
+@derive(Eq) enum Token { Number { x: f32 }, Loud { x: f32 }, Name { text: str }, Sign { text: str } }
+
+/// What is wrong with an expression.
+struct Unclear { message: str }
+
+/// A formula with a name of its own, to be used like those that there are.
+struct Formula { name: str, takes: Vec<(str, Vec<Token>)>, is: Vec<Token>, is_usual: bool = false }
+
+/// All that an expression can name, but for what the engine has.
+struct Known { formulas: Vec<Formula> = [], inputs: Vec<str> = [], samples: Vec<(str, Wave)> = [], params: Vec<str> = [], signals: Vec<str> = [], silent: Vec<str> = [] }
+
+/// One side, or two.
+@derive(Copy) enum Value { One { r: u64 }, Two { l: u64, r: u64 } }
+fn Value.left(v: Value) -> u64 { match v { .One(r) => r, .Two { l, .. } => l } }
+fn Value.right(v: Value) -> u64 { match v { .One(r) => r, .Two { r, .. } => r } }
+
+/// Puts a program together.
+struct Builder {
+    p: Program = Program { regs: [[0.0; 64]] }
+    /// What is known of each register: that it is the same for a whole block, or always.
+    flat: Vec<bool> = [true]
+    fixed: Vec<Option<f32>> = [.Some(0.0)]
+    /// What a formula or `sum` was given.
+    names: Vec<(str, Value)> = []
+    place: Place
+    /// The lines of a block, in any order: each is made once something asks for it.
+    lines: Vec<(str, Vec<Token>)> = []
+    made: Vec<(str, Value)> = []
+    /// Those that are being made.
+    making: Vec<str> = []
+    /// What `prev` asked for, and where it is kept.
+    past: Vec<(str, Value, u64)> = []
+    depth: u64 = 0
+}
+
+/// The words of an expression, and where somebody is in them.
+struct Reading { all: Vec<Token>, at: u64 = 0 }
+
+priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' }
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+fn tokens(text: str) -> Vec<Token> fails { Unclear } {
+    let out: Vec<Token> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        let from = i
+        if c <= ' ' {
+            i += 1
+            continue
+        }
+        if is_letter(c) {
+            while i < text.len() && (is_letter(text.byte(i)) || is_digit(text.byte(i))) { i += 1 }
+            out.push(.Name { text: text[from..i].clone() })
+            continue
+        }
+        if is_digit(c) || (c == '.' && i + 1 < text.len() && is_digit(text.byte(i + 1))) {
+            while i < text.len() && (is_digit(text.byte(i)) || (text.byte(i) == '.' && !(i + 1 < text.len() && text.byte(i + 1) == '.'))) { i += 1 }
+            let x = (std.num.parse_f64(if c == '.' { "0${text[from..i]}" } else { text[from..i].clone() }) catch { _ => fail Unclear { message: "`${text[from..i]}` is no number" } }).to_f32()
+            let unit = i
+            while i < text.len() && is_letter(text.byte(i)) { i += 1 }
+            out.push(match text[unit..i].clone() {
+                "" | "s" | "hz" => .Number { x },
+                "ms" => .Number { x: x * 0.001 },
+                "k" | "khz" => .Number { x: x * 1000.0 },
+                "db" => .Loud { x },
+                _ => fail Unclear { message: "`${text[from..i]}` has a unit that is not known: there are s, ms, hz, k and db" },
+            })
+            continue
+        }
+        let two = if i + 1 < text.len() && c < 128 && text.byte(i + 1) < 128 { text[i..i + 2].clone() } else { "" }
+        if ["<=", ">=", "==", "!=", ".."].to_vec().contains(two) {
+            out.push(.Sign { text: two })
+            i += 2
+            continue
+        }
+        if c >= 128 || !"+-*/%^()<>,=".contains(text[i..i + 1]) { fail Unclear { message: "`${text[i..text.floor_char_boundary(i + 4)]}` cannot be understood" } }
+        out.push(.Sign { text: text[i..i + 1].clone() })
+        i += 1
+    }
+    out
+}
+
+priv fn Reading.is(r: Reading, sign: str) -> bool { r.at < r.all.len() && (if r.all[r.at] is .Sign(text) { text == sign } else if r.all[r.at] is .Name(text) { text == sign } else { false }) }
+priv fn Reading.takes(mut r: Reading, sign: str) -> bool {
+    let has = r.is(sign)
+    if has { r.at += 1 }
+    has
+}
+priv fn Reading.needs_sign(mut r: Reading, sign: str) fails { Unclear } { if !r.takes(sign) { fail Unclear { message: "there should be a `$sign` ${r.here()}" } } }
+priv fn Reading.here(r: Reading) -> str {
+    if r.at >= r.all.len() { return "at its end" }
+    match r.all[r.at] {
+        .Number(x) | .Loud(x) => "before `$x`",
+        .Name(text) | .Sign(text) => "before `$text`",
+    }
+}
+
+fn Builder.constant(mut b: Builder, x: f32) -> u64 {
+    for i in 0..b.fixed.len() { if b.fixed[i] == .Some(x) { return i } }
+    b.register(true, .Some(x))
+}
+priv fn Builder.register(mut b: Builder, is_flat: bool, fixed: Option<f32>) -> u64 {
+    b.p.regs.push([fixed ?? 0.0; 64])
+    b.flat.push(is_flat)
+    b.fixed.push(fixed)
+    b.p.regs.len() - 1
+}
+fn Builder.told(mut b: Builder, what: Told) -> u64 {
+    for (t, r) in b.p.told { if t == what { return r } }
+    let r = b.register(!(what is .Time | .Signal { .. }), .None)
+    b.p.told.push((what, r))
+    r
+}
+priv fn Builder.memory(mut b: Builder, room: u64) -> u64 {
+    b.p.memory += room
+    b.p.memory - room
+}
+
+/// How long the memory of a delay is, for so many seconds.
+priv fn ring_for(seconds: f32) -> u64 {
+    let n: u64 = 128
+    while n.to_f32() < seconds * RATE.to_f32() + 70.0 { n *= 2 }
+    n
+}
+
+/// What there is already, where nothing would come of a machine: the filter of a voice that is never played takes no time.
+priv fn Builder.shortcut(mut b: Builder, what: Do, of: [u64]) -> Option<u64> {
+    let zero = [b.fixed[r] == .Some(0.0) for r in of]
+    match what {
+        .Mul => if zero[0] || zero[1] { return .Some(b.constant(0.0)) },
+        .Add => if zero[0] { return .Some(of[1]) } else if zero[1] { return .Some(of[0]) },
+        .Sub => if zero[1] { return .Some(of[0]) },
+        .Low | .High | .Band | .Notch | .Peak | .Bass | .Treble | .Pole | .Ladder | .Ring | .Delay | .Allpass | .String => if zero[0] { return .Some(b.constant(0.0)) },
+        _ => {}
+    }
+    .None
+}
+/// Adds a machine, for one side.
+priv fn Builder.machine(mut b: Builder, what: Do, of: [u64]) -> u64 fails { Unclear } {
+    if b.shortcut(what, of) is .Some(r) { return r }
+    let six: [u64; 6] = [0; 6]
+    for i in 0..of.len() { six[i] = of[i] }
+    let (is_flat, is_fixed) = (of.all({ r => b.flat[r] }), of.all({ r => b.fixed[r] is .Some(_) }))
+    if !what.remembers() {
+        if is_fixed { return b.constant(plain(what, b.fixed[six[0]] ?? 0.0, b.fixed[six[1]] ?? 0.0, b.fixed[six[2]] ?? 0.0)) }
+        let out = b.register(is_flat, .None)
+        b.p.ops.push(Op { what, of: six, out, is_flat })
+        return out
+    }
+    let (room, extra): (u64, u64) = (4, 0)
+    match what {
+        .Low | .High | .Band | .Notch | .Peak | .Bass | .Treble => if of[1..].all({ r => b.flat[r] }) { extra = 1 },
+        .Delay => {
+            // If it is not known how long it can be, there is room for two seconds.
+            let most = b.fixed[of[1]] ?? 2.0
+            if most > 60.0 { fail Unclear { message: "a delay can be 60 seconds long at most" } }
+            room = ring_for(most) + 2
+        }
+        .Allpass => room = ring_for((b.fixed[of[1]] ?? 0.1).min(1.0)) + 1,
+        .String => room = 4096 + 2,
+        .Reverb => {
+            let .Some(size) = b.fixed[of[4]] else { fail Unclear { message: "the size of a `reverb` has to be a number that stays" } }
+            if !(size >= 0.05 && size <= 8.0) { fail Unclear { message: "the size of a `reverb` is from 0.05 to 8" } }
+            room = reverb_room(size)
+            extra = way_ring(size)
+        }
+        _ => {}
+    }
+    let at = b.memory(room)
+    let out = b.register(false, .None)
+    if what is .Reverb { let _ = b.register(false, .None) }
+    b.p.ops.push(Op { what, of: six, out, at, room, extra })
+    out
+}
+/// The same, for both sides if any of what goes into it has two.
+priv fn Builder.emit(mut b: Builder, what: Do, of: [Value]) -> Value fails { Unclear } {
+    let left = b.machine(what, [v.left() for v in of])?
+    if !of.any({ v => v is .Two { .. } }) { return .One { r: left } }
+    .Two { l: left, r: b.machine(what, [v.right() for v in of])? }
+}
+priv fn Builder.number(mut b: Builder, x: f32) -> Value { .One { r: b.constant(x) } }
+
+/// Whatever has the lowest rank is asked first.
+priv fn Builder.either(mut b: Builder, mut r: Reading, k: Known) -> Value fails { Unclear } {
+    let v = b.both(mut r, k)?
+    while r.takes("or") { v = b.emit(.Max, [v, b.both(mut r, k)?])? }
+    v
+}
+priv fn Builder.both(mut b: Builder, mut r: Reading, k: Known) -> Value fails { Unclear } {
+    let v = b.compared(mut r, k)?
+    while r.takes("and") { v = b.emit(.Min, [v, b.compared(mut r, k)?])? }
+    v
+}
+priv fn Builder.compared(mut b: Builder, mut r: Reading, k: Known) -> Value fails { Unclear } {
+    if r.takes("not") {
+        let v = b.compared(mut r, k)?
+        return b.emit(.Sub, [b.number(1.0), v])?
+    }
+    let v = b.sum(mut r, k)?
+    if r.takes("<") { return b.emit(.Less, [v, b.sum(mut r, k)?])? }
+    if r.takes("<=") { return b.emit(.Most, [v, b.sum(mut r, k)?])? }
+    if r.takes(">") { return b.emit(.Less, [b.sum(mut r, k)?, v])? }
+    if r.takes(">=") { return b.emit(.Most, [b.sum(mut r, k)?, v])? }
+    if r.takes("==") { return b.emit(.Same, [v, b.sum(mut r, k)?])? }
+    if r.takes("!=") {
+        let same = b.emit(.Same, [v, b.sum(mut r, k)?])?
+        return b.emit(.Sub, [b.number(1.0), same])?
+    }
+    v
+}
+priv fn Builder.sum(mut b: Builder, mut r: Reading, k: Known) -> Value fails { Unclear } {
+    let v = b.product(mut r, k)?
+    loop {
+        if r.takes("+") { v = b.emit(.Add, [v, b.product(mut r, k)?])? } else if r.takes("-") { v = b.emit(.Sub, [v, b.product(mut r, k)?])? } else { return v }
+    }
+}
+priv fn Builder.product(mut b: Builder, mut r: Reading, k: Known) -> Value fails { Unclear } {
+    let v = b.signed(mut r, k)?
+    loop {
+        if r.takes("*") { v = b.emit(.Mul, [v, b.signed(mut r, k)?])? } else if r.takes("/") { v = b.emit(.Div, [v, b.signed(mut r, k)?])? } else if r.takes("%") { v = b.emit(.Mod, [v, b.signed(mut r, k)?])? } else { return v }
+    }
+}
+priv fn Builder.signed(mut b: Builder, mut r: Reading, k: Known) -> Value fails { Unclear } {
+    if r.takes("-") {
+        // -6db is as quiet as that, and not the other way up.
+        if r.at < r.all.len() && r.all[r.at] is .Loud(x) {
+            r.at += 1
+            return b.number(plain(.Db, -x, 0.0, 0.0))
+        }
+        let v = b.signed(mut r, k)?
+        return b.emit(.Sub, [b.number(0.0), v])?
+    }
+    let _ = r.takes("+")
+    let v = b.single(mut r, k)?
+    if r.takes("^") { return b.emit(.Pow, [v, b.signed(mut r, k)?])? }
+    v
+}
+
+priv fn Builder.single(mut b: Builder, mut r: Reading, k: Known) -> Value fails { Unclear } {
+    if r.takes("(") {
+        let v = b.either(mut r, k)?
+        r.needs_sign(")")?
+        return v
+    }
+    if r.at >= r.all.len() { fail Unclear { message: "it ends where there should be a value" } }
+    let token = r.all[r.at].clone()
+    match token {
+        .Number(x) => {
+            r.at += 1
+            b.number(x)
+        }
+        .Loud(x) => {
+            r.at += 1
+            b.number(plain(.Db, x, 0.0, 0.0))
+        }
+        .Name(name) => {
+            r.at += 1
+            if r.takes("(") { b.call(name, mut r, k)? } else { b.named(name, k)? }
+        }
+        .Sign(text) => fail Unclear { message: "there should be a value before `$text`" },
+    }
+}
+
+/// What a line of the block is, if there is one of this name. In itself its name is that of a voice, if anything.
+fn Builder.line(mut b: Builder, name: str, k: Known) -> Option<Value> fails { Unclear } {
+    for (n, v) in b.made { if n == name { return .Some(v) } }
+    let at = b.lines.find_index({ x => x.0 == name }) ?? return .None
+    // In itself, and in what it was before it was written anew, a line's name is that of the voice.
+    if !b.making.is_empty() && b.making[b.making.len() - 1].split("'")[0] == name && k.signals.contains(name) { return .None }
+    if b.making.contains(name) {
+        fail Unclear { message: "`$name` is made of itself: `prev($name)` is what it was a moment ago" }
+    }
+    b.making.push(name.clone())
+    let (own, names) = (b.lines[at].1.clone(), std.mem.replace(mut b.names, []))
+    let v = b.whole(own, k)?
+    b.names = names
+    b.making.truncate(b.making.len() - 1)
+    b.made.push((name.clone(), v))
+    .Some(v)
+}
+
+/// What stands for itself.
+priv fn Builder.named(mut b: Builder, name: str, k: Known) -> Value fails { Unclear } {
+    for i in 0..b.names.len() {
+        let (own, v) = b.names[b.names.len() - 1 - i]
+        if own == name { return v }
+    }
+    if b.line(name, k)? is .Some(v) { return v }
+    if b.place is .Note {
+        for i in 0..k.params.len() { if k.params[i] == name { return .One { r: b.told(.Param { n: i }) } } }
+    }
+    if b.place is .Mix {
+        if k.silent.contains(name) { return b.number(0.0) }
+        for i in 0..k.signals.len() { if k.signals[i] == name { return .Two { l: b.told(.Signal { n: i, side: 0 }), r: b.told(.Signal { n: i, side: 1 }) } } }
+    }
+    for i in 0..k.inputs.len() { if k.inputs[i] == name { return .One { r: b.told(.Input { n: i }) } } }
+    let what: Option<Told> = match name {
+        "t" => .Some(.Time), "beat" => .Some(.Beat), "bar" => .Some(.Bar), "tempo" => .Some(.Tempo), "luck" => .Some(.Luck),
+        "hz" => .Some(.Hz), "note" => .Some(.Note), "vel" => .Some(.Velocity), "gate" => .Some(.Gate), "long" => .Some(.Long),
+        "pi" => return b.number(std.f32.PI),
+        "noise" => return b.emit(.Noise, [b.number(0.0)])?,
+        _ => .None,
+    }
+    let .Some(told) = what else {
+        if k.formulas.any({ f => f.name == name }) || UNITS.any({ u => u.is(name) }) { fail Unclear { message: "`$name` needs what it is about in brackets, as in `${form_of(name, k)}`" } }
+        fail Unclear { message: if b.place is .Mix { "nothing is named `$name`: there are the voices, the inputs, and the lines of the mix" } else { "nothing is named `$name`" } }
+    }
+    let is_of_note = told is .Hz | .Note | .Velocity | .Gate | .Long
+    if is_of_note && !(b.place is .Note) { fail Unclear { message: "`$name` is only there in a voice, where there is a note" } }
+    .One { r: b.told(told) }
+}
+
+/// What is used with brackets.
+priv fn Builder.call(mut b: Builder, name: str, mut r: Reading, k: Known) -> Value fails { Unclear } {
+    match name {
+        "sum" => return b.series(mut r, k)?,
+        "prev" => {
+            let .Some(.Name(what)) = r.all.get_cloned(r.at) else { fail Unclear { message: "`prev` takes the name of a line" } }
+            r.at += 1
+            r.needs_sign(")")?
+            for (n, v, _) in b.past { if n == what { return v } }
+            let (at, left, right) = (b.memory(BLOCK * 2), b.register(false, .None), b.register(false, .None))
+            b.p.ops.push(Op { what: .Past, of: [0; 6], out: left, at })
+            b.p.ops.push(Op { what: .Past, of: [0; 6], out: right, at: at + BLOCK })
+            let v = Value.Two { l: left, r: right }
+            b.past.push((what, v, at))
+            return v
+        }
+        "read" => {
+            let .Some(.Name(what)) = r.all.get_cloned(r.at) else { fail Unclear { message: "`read` takes the name of a sample first" } }
+            r.at += 1
+            let at = if r.takes(",") { b.either(mut r, k)? } else { b.named("t", k)? }
+            r.needs_sign(")")?
+            for (n, w) in k.samples {
+                if n != what { continue }
+                b.p.samples.push(w.clone())
+                let i = (b.p.samples.len() - 1) * 2
+                let (left, right) = (b.register(false, .None), b.register(false, .None))
+                b.p.ops.push(Op { what: .Read, of: [at.left(), 0, 0, 0, 0, 0], out: left, extra: i })
+                if !w.is_stereo { return .One { r: left } }
+                b.p.ops.push(Op { what: .Read, of: [at.right(), 0, 0, 0, 0, 0], out: right, extra: i + 1 })
+                return .Two { l: left, r: right }
+            }
+            fail Unclear { message: "there is no sample `$what`" }
+        }
+        _ => {}
+    }
+    let given: Vec<Value> = []
+    while !r.takes(")") {
+        if !given.is_empty() { r.needs_sign(",")? }
+        given.push(b.either(mut r, k)?)
+    }
+    for f in k.formulas { if f.name == name { return b.formula(f, given, k)? } }
+    for u in UNITS {
+        if !u.is(name) { continue }
+        let takes = u.takes()
+        if given.len() > takes.len() { fail Unclear { message: "that is too much for `${u.form}`" } }
+        for i in given.len()..takes.len() {
+            let .Some(x) = takes[i].1 else { fail Unclear { message: "`$name` is missing ${takes[i].0}: it is written `${u.form}`" } }
+            given.push(b.number(x))
+        }
+        return b.unit(name, given)?
+    }
+    fail Unclear { message: "there is no `$name`: `pulse help` lists all that there is" }
+}
+
+priv fn Builder.formula(mut b: Builder, f: Formula, given: [Value], k: Known) -> Value fails { Unclear } {
+    if given.len() > f.takes.len() { fail Unclear { message: "that is too much for `${f.form()}`" } }
+    if b.depth > 24 { fail Unclear { message: "`${f.name}` is made of itself" } }
+    b.depth += 1
+    let own: Vec<(str, Value)> = []
+    for i in 0..f.takes.len() {
+        let (name, usual) = f.takes[i]
+        if i < given.len() {
+            own.push((name.clone(), given[i]))
+            continue
+        }
+        if usual.is_empty() { fail Unclear { message: "`${f.name}` is missing $name: it is written `${f.form()}`" } }
+        own.push((name.clone(), b.whole(usual, k)?))
+    }
+    let was = std.mem.replace(mut b.names, move own)
+    let v = try b.whole(f.is, k)
+    b.names = was
+    b.depth -= 1
+    v?
+}
+fn Formula.form(f: Formula) -> str {
+    let all: Vec<str> = []
+    for (name, usual) in f.takes { all.push(if usual.is_empty() { name.clone() } else { "$name=${written(usual)}" }) }
+    "${f.name}(${std.text.join(all, ", ")})"
+}
+fn written(all: [Token]) -> str {
+    let out: str = ""
+    for t in all { match t {
+        .Number(x) => out.push("$x"),
+        .Loud(x) => out.push("${x}db"),
+        .Name(text) | .Sign(text) => out.push(text),
+    } }
+    out
+}
+
+/// `sum(n, 1, 8, ...)`: the same again and again, with another number each time.
+priv fn Builder.series(mut b: Builder, mut r: Reading, k: Known) -> Value fails { Unclear } {
+    let .Some(.Name(name)) = r.all.get_cloned(r.at) else { fail Unclear { message: "it is written `sum(n, 1, 8, ...)`" } }
+    r.at += 1
+    r.needs_sign(",")?
+    let from = b.either(mut r, k)?
+    r.needs_sign(",")?
+    let to = b.either(mut r, k)?
+    r.needs_sign(",")?
+    let (Option.Some(first), Option.Some(last)) = (b.fixed[from.left()], b.fixed[to.left()]) else { fail Unclear { message: "from where to where `sum` goes has to be known: numbers that stay" } }
+    if last - first > 64.0 { fail Unclear { message: "`sum` can add up 65 at most" } }
+    let (at, all, x) = (r.at, b.number(0.0), first)
+    if last < first { fail Unclear { message: "`sum` goes up" } }
+    while x <= last + 0.001 {
+        r.at = at
+        b.names.push((name.clone(), b.number(x)))
+        let v = try b.either(mut r, k)
+        b.names.truncate(b.names.len() - 1)
+        all = if x == first { v? } else { b.emit(.Add, [all, v?])? }
+        x += 1.0
+    }
+    r.needs_sign(")")?
+    all
+}
+
+priv fn Builder.unit(mut b: Builder, name: str, v: [Value]) -> Value fails { Unclear } {
+    let what: Do = match name {
+        "min" => .Min, "max" => .Max, "abs" => .Abs, "floor" => .Floor, "sqrt" => .Root, "exp" => .Exp, "log" => .Log, "sin" => .Sin, "cos" => .Cos, "tanh" => .Bend,
+        "db" => .Db, "half" => .Half, "hash" => .Hash, "if" => .Pick,
+        "phasor" => .Phasor, "sine" => .Sine, "saw" => .Saw, "square" => .Square, "tri" => .Tri, "noise" => .Noise,
+        "fade" => .Fade, "smooth" => .Smooth, "follow" => .Follow, "hold" => .Hold,
+        "low" => .Low, "high" => .High, "band" => .Band, "notch" => .Notch, "peak" => .Peak, "bass" => .Bass, "treble" => .Treble,
+        "pole" => .Pole, "ladder" => .Ladder, "ring" => .Ring, "delay" => .Delay, "allpass" => .Allpass, "string" => .String,
+        "adsr" => {
+            if !(b.place is .Note) { fail Unclear { message: "`adsr` is only there in a voice, where there is a note" } }
+            return b.emit(.Adsr, [v[0], v[1], v[2], v[3], .One { r: b.told(.Gate) }])?
+        }
+        "left" => return .One { r: v[0].left() },
+        "right" => return .One { r: v[0].right() },
+        "stereo" => return .Two { l: v[0].left(), r: v[1].right() },
+        "reverb" => {
+            if b.fixed[v[0].left()] == .Some(0.0) && b.fixed[v[0].right()] == .Some(0.0) { return b.number(0.0) }
+            let out = b.machine(.Reverb, [v[0].left(), v[0].right(), v[1].left(), v[3].left(), v[2].left()])?
+            return .Two { l: out, r: out + 1 }
+        }
+        _ => fail Unclear { message: "there is no `$name`" },
+    }
+    b.emit(what, v)?
+}
+
+/// All of an expression, to its end.
+fn Builder.whole(mut b: Builder, all: [Token], k: Known) -> Value fails { Unclear } {
+    let r = Reading { all: all.to_vec() }
+    let v = b.either(mut r, k)?
+    if r.at < r.all.len() { fail Unclear { message: "it cannot go on ${r.here()}" } }
+    v
+}
+/// Keeps what `prev` asked for, which is there by now.
+fn Builder.settle(mut b: Builder, k: Known) fails { Unclear } {
+    for (what, _, at) in b.past.clone() {
+        let .Some(v) = b.line(what, k)? else { fail Unclear { message: "`prev($what)` asks for a line that is not there" } }
+        b.p.ops.push(Op { what: .Keep, of: [v.left(), 0, 0, 0, 0, 0], out: 0, at })
+        b.p.ops.push(Op { what: .Keep, of: [v.right(), 0, 0, 0, 0, 0], out: 0, at: at + BLOCK })
+    }
+}
+/// The program, of which only that is left which is heard.
+fn Builder.done(move b: Builder, out: Value) -> Program {
+    let p = b.p.clone()
+    p.left = out.left()
+    p.right = out.right()
+    let used: Vec<bool> = Vec.filled(p.regs.len(), false)
+    used[p.left] = true
+    used[p.right] = true
+    let kept: Vec<Op> = []
+    for i in 0..p.ops.len() {
+        let o = p.ops[p.ops.len() - 1 - i]
+        let is_used = o.what is .Keep || used[o.out] || (o.what is .Reverb && used[o.out + 1])
+        if !is_used { continue }
+        for r in o.of { used[r] = true }
+        kept.push(o)
+    }
+    p.ops = [kept[kept.len() - 1 - i] for i in 0..kept.len()]
+    p.told = [x for x in p.told if used[x.1]]
+    p
+}

@@ -1,0 +1,5 @@
+// All that is to be heard: blood that falls, and bone that breaks.
+
+sound smash 0.7 = pole((noise * fade(9) + sine(62 - 60 * t) * fade(7)) * 0.8, 0.35)
+sound knock 0.25 = (sine(180) + noise * 0.3) * fade(26) * 0.7
+sound roar 3 loop = pole(noise * (0.8 + 0.2 * sine(1)), 0.09)

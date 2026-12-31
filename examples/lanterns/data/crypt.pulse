@@ -1,0 +1,10 @@
+// All that is to be heard in the crypt.
+
+// A candle: the crypt plays it higher for each of its fifteen notes.
+sound chime 2.4 = bell(220, 2.2) * 0.5
+sound clank 0.5 = (bell(640, 12) + noise * fade(60) * 0.4) * 0.6
+sound plop 0.5 = pole(slide(160, 420, 0.5) * fade(14) * 0.6 + noise * fade(9) * 0.5, 0.4)
+sound whoosh 0.5 = pole(noise * swell(0.5), 0.14)
+// Four tones that swell and fall, none with another.
+def slow(hz, rate) = sine(hz) * (0.6 + 0.4 * sine(rate))
+sound hum 8 loop = (slow(55, 0.125) + slow(82.5, 0.25) + slow(110.25, 0.125) + slow(164.875, 0.375)) * 0.12

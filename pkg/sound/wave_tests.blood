@@ -1,5 +1,7 @@
 namespace bve.sound
 
+priv fn sine(t: f32, hz: f32) -> f32 { (t * hz * std.f32.TAU).sin() }
+
 test "what was written is read again, with both of its sides" {
     let s: Vec<f32> = []
     for i in 0..100u64 { for side in [0.5f32, -0.25] { s.push(side * i.to_f32() / 100.0) } }

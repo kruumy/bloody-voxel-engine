@@ -129,7 +129,7 @@ priv fn survey_now(path: str) -> Survey needs { std.sys.Fs, std.sys.Stdio } fail
 
 /// Where a file is that a sculpture names.
 priv fn where_is(sculpt: str, file: str) -> str needs { std.sys.Fs } {
-    for place in places(sculpt, file) { if std.sys.Fs.exists(place) ?? false { return place.clone() } }
+    for place in bve.app.around(sculpt, file) { if std.sys.Fs.exists(place) ?? false { return place.clone() } }
     file.clone()
 }
 /// `sculpt check FILE [OUT.png] [all] [since=REV]`: 1 if anything does not fit, or cannot be read.

@@ -1,0 +1,18 @@
+/// `bve.studio`: makes, checks and shows `.pulse` files. It needs no game: `blood build bve.studio.main -o pulse`.
+Package {
+    name: "bve.studio"
+    deps: [
+        Dep { name: "bve.app", allow_ffi: true, caps: [.Stdio, .Env, .Fs, .Process, .Clock, .Scheduler] }
+        Dep { name: "bve.gui", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bve.input" }
+        Dep { name: "bve.inspect" }
+        Dep { name: "bve.platform", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bve.render", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bve.sound" }
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_types", caps: [.Env] }
+        Dep { name: "math", source: .Blood }
+    ]
+    caps: [.Stdio, .Env, .Fs, .Process, .Clock, .Scheduler]
+    ffi: Ffi {}
+}

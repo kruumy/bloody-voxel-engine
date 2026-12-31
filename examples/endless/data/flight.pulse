@@ -1,0 +1,6 @@
+// All that is to be heard: wind, wings, and a low chord by night.
+
+sound wings 0.3 = pole(noise * swell(0.3) ^ 2, 0.12)
+sound wind 4 loop = pole(noise * (0.75 + 0.25 * sine(0.5)), 0.05)
+def slow(hz, rate) = sine(hz) * (0.6 + 0.4 * sine(rate))
+sound choir 8 loop = (slow(55, 0.125) + slow(82.5, 0.25) + slow(110.25, 0.375) + slow(130.75, 0.125) + slow(164.875, 0.25)) * 0.12

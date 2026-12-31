@@ -16,6 +16,21 @@ priv fn is_about(form: str, word: str) -> bool {
 }
 priv fn entry(form: str, what: str) -> str { "$FORM$form\n${wrapped(what, WHAT)}" }
 
+/// All words of a language, each with its kind, how it is written and what it does, in a list for each kind.
+pub fn listed_by_kind(all: [(str, str, str)]) -> str {
+    let (out, kind, some): (Vec<str>, str, Vec<(str, str)>) = ([], "", [])
+    for (of, form, what) in all {
+        if of != kind {
+            if !some.is_empty() { out.push("$kind:\n${listed(some)}") }
+            kind = of.clone()
+            some = []
+        }
+        some.push((form.clone(), what.clone()))
+    }
+    if !some.is_empty() { out.push("$kind:\n${listed(some)}") }
+    std.text.join(out, "\n\n")
+}
+
 /// A text in lines that are not too wide, each after `before`. Those that it has stay.
 pub fn wrapped(text: str, before: str) -> str {
     let out: Vec<str> = []

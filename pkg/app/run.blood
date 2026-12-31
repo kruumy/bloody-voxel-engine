@@ -28,7 +28,7 @@ priv fn lament(s: Setup, trouble: str) -> u8 needs { System } {
     1
 }
 
-/// Reads the files again that are no longer as they are held, and those that stamp a model of them, and says how that went: first what
+/// Reads the files again that are no longer as they are held, and those that stamp a model or use a sound of them, and says how that went: first what
 /// is wrong. That is held as empty, so that it is tried again the next time, and a region of a world has no ground until it is right.
 /// `shade` takes the shader.
 fn reload<G: Game>(mut g: Running<G>, shade: [u8] -> str) -> str needs { std.sys.Fs } {
@@ -42,7 +42,7 @@ fn reload<G: Game>(mut g: Running<G>, shade: [u8] -> str) -> str needs { std.sys
             continue
         } }
         let is_same = if g.files.held.get_cloned_str(path) is .Some(was) { was == bytes } else { false }
-        let stamps = if path.ends_with(".sculpt") { named_in(std.text.from_utf8_lossy(bytes)) } else { [] }
+        let stamps = if path.ends_with(".sculpt") { named_in(std.text.from_utf8_lossy(bytes)) } else if path.ends_with(".pulse") { bve.sound.files_in(std.text.from_utf8_lossy(bytes)) } else { [] }
         if is_same && !stamps.any({ x => fresh.contains(x) }) { continue }
         // The world that names a region comes after it, and starts over with it.
         let wrong = if g.setup.shader is .Some(own) && own == path { shade(bytes) } else if regions.contains(path) { wrong_region(path, bytes, g.engine) } else { take_in(mut g.game, mut g.engine, g.setup, path, bytes) }
@@ -246,7 +246,8 @@ priv fn wait_until(time: u64) needs { std.sys.Clock } {
 priv fn left_out(r: bve.render.Renderer, e: Engine) -> str {
     let all: Vec<str> = []
     for (n, what) in [(r.shown.left_out, "things"), (r.shown.unlit, "lights"), (e.meshes.left_out(), "meshes"), (e.sound.left_out, "voices")] { if n > 0 { all.push("$n $what") } }
-    if all.is_empty() { "" } else { "  LEFT OUT: ${std.text.join(all, ", ")}" }
+    let unknown = if e.sound.unknown.is_empty() { "" } else { "  NO SOUND OF THIS NAME: ${std.text.join(e.sound.unknown, ", ")}" }
+    if all.is_empty() { unknown } else { "$unknown  LEFT OUT: ${std.text.join(all, ", ")}" }
 }
 
 /// So many frames make the world, and do not count for how long one takes.

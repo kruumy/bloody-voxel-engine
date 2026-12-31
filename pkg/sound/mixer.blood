@@ -32,14 +32,37 @@ priv const BUSES: u64 = 8
 /// `one` is how far its two sides are made one, up to 1, if it is in stereo.
 @derive(Copy) priv struct Playing { voice: Voice, sound: u64, at: f64 = 0.0, how: How, left: f32, right: f32, rate: f32, one: f32, is_ending: bool = false }
 
+/// What a sound is: samples, or an effect that follows the game and so is worked out while it is heard.
+priv enum Source { Still { wave: Wave }, Moving { effect: Effect, inputs: Vec<Input> } }
+/// One of those that is heard, with what of it was worked out already.
+priv struct Moving { voice: Voice, stream: Stream, inputs: Vec<Input>, ready: Vec<f32> = [] }
+/// A song that is heard, how loud it is by now, and where that goes with each block.
+priv struct Song { path: str, of: Performance, gain: f32 = 0.0, by: f32 = 0.0 }
+
 pub struct Mixer {
-    priv sounds: Vec<Wave> = []
+    priv sounds: Vec<Source> = []
+    priv moving: Vec<Moving> = []
+    /// Sounds that have names, and the file that each is from.
+    priv named: Map<str, (Sound, str)> = Map.new()
+    priv shelf: Shelf = Shelf {}
+    priv pulses: Map<str, Pulse> = Map.new()
+    /// The song that there is to be, those that are heard, of which the last is the one that stays, and those that go on later.
+    priv wanted: str = ""
+    priv songs: Vec<Song> = []
+    priv resting: Map<str, Performance> = Map.new()
+    priv told: Map<str, f32> = Map.new()
+    /// Whether the song stands still, and nothing is heard of it.
+    pub is_paused: bool = false
+    /// What of the songs is worked out, but not yet heard.
+    priv music: Vec<f32> = []
     priv playing: Vec<Playing> = []
     priv count: u64 = 0
     /// How many voices are heard at once at most.
     pub most: u64 = 64
     /// How many sounds were not heard to their end, as there were too many.
     pub left_out: u64 = 0
+    /// Names that sounds were played by, but none has.
+    pub unknown: Vec<str> = []
     /// Of everything.
     pub gain: f32 = 0.8
     priv buses: [f32; 8] = [1.0; 8]
@@ -63,9 +86,131 @@ pub fn Mixer.new() -> Mixer { Mixer { ring: Vec.filled(RING, 0.0) } }
 pub fn Mixer.add(mut m: Mixer, move samples: Vec<f32>) -> Sound { m.add_wave(Wave { samples }) }
 /// Takes a sound that may be in stereo, as [[read_wav]] gives it.
 pub fn Mixer.add_wave(mut m: Mixer, move w: Wave) -> Sound {
-    m.sounds.push(move w)
+    m.sounds.push(.Still { wave: move w })
     Sound { index: m.sounds.len() - 1 }
 }
+
+/// Takes in a file: a `.pulse`, whose effects are there by their names from then on and whose song can be played, or a `.wav`, which is a
+/// sound by its path. Those that others use come first. A file that was taken before is changed, also while it is heard. Answers what is wrong with it, or nothing.
+pub fn Mixer.take(mut m: Mixer, path: str, bytes: [u8]) -> str {
+    let went = try m.shelf.take(path, bytes)
+    if went is .Err(e) { return e.text() }
+    let .Ok(.Some(p)) = went else {
+        if m.shelf.waves.get_view_str(path) is .Some(w) { return m.name(path, path, .Still { wave: Wave { samples: w.samples.clone(), is_stereo: w.is_stereo } }) }
+        return ""
+    }
+    for e in p.effects {
+        let of: Source = if e.follows { .Moving { effect: e.clone(), inputs: p.inputs.clone() } } else { .Still { wave: p.sound(e.name) ?? continue } }
+        let wrong = m.name(e.name, path, move of)
+        if !wrong.is_empty() { return wrong }
+    }
+    if p.is_song() {
+        for s in mut m.songs {
+            if s.path != path { continue }
+            let anew = Performance.new(p.clone())
+            anew.follow(s.of)
+            s.of = move anew
+        }
+        let _ = m.resting.remove(path)
+    }
+    m.pulses.insert(path.clone(), move p)
+    ""
+}
+priv fn Mixer.name(mut m: Mixer, name: str, path: str, move of: Source) -> str {
+    if m.named.lookup_str(name) is .Some((s, from)) {
+        if from != path { return "the sound `$name` is in $from already" }
+        m.sounds[s.index] = move of
+        return ""
+    }
+    m.sounds.push(move of)
+    m.named.insert(name.clone(), (Sound { index: m.sounds.len() - 1 }, path.clone()))
+    ""
+}
+/// A sound by its name in a `.pulse`, or by the path of a `.wav`.
+pub fn Mixer.sound(m: Mixer, name: str) -> Option<Sound> { if m.named.lookup_str(name) is .Some((s, _)) { .Some(s) } else { .None } }
+/// Plays a sound by its name. If there is none of that name, nothing is heard, and [[Mixer.unknown]] has it.
+pub fn Mixer.play_named(mut m: Mixer, name: str, how: How = How {}) -> Voice {
+    if m.sound(name) is .Some(s) { return m.play(s, how) }
+    if !m.unknown.contains(name) { m.unknown.push(name.clone()) }
+    Voice {}
+}
+
+/// Tells all songs, and all sounds that follow the game, an input: now and those that come later. To be told each step what it is.
+pub fn Mixer.tell(mut m: Mixer, input: str, x: f32) {
+    m.told.insert(input.clone(), x)
+    for s in mut m.songs { s.of.tell(input, x) }
+}
+/// Which song there is to be, by its file, or `""` for none. It can be told each step. The one before leaves, and it comes in, as its file says.
+pub fn Mixer.song(mut m: Mixer, path: str) { if m.wanted != path { m.wanted = path.clone() } }
+/// The file of the song that there is to be, or `""`.
+pub fn Mixer.song_path(m: Mixer) -> str { m.wanted.clone() }
+/// The song that is heard, and is to stay.
+pub fn Mixer.heard(m: Mixer) -> Option<view Performance> from { m } {
+    if m.songs.is_empty() || m.songs[m.songs.len() - 1].by < 0.0 { return .None }
+    .Some(m.songs[m.songs.len() - 1].of)
+}
+/// Does something with the song that is heard, if there is one: has it go to a section at once, or play some voices only.
+pub fn Mixer.steer(mut m: Mixer, f: (mut Performance) -> ()) { if !m.songs.is_empty() { f(mut m.songs[m.songs.len() - 1].of) } }
+
+/// Works out the next block of the songs, and has them come and go.
+priv fn Mixer.sing(mut m: Mixer) {
+    let (left, right): ([f32; 64], [f32; 64]) = ([0.0; 64], [0.0; 64])
+    let is_due = true
+    if m.is_paused {
+        for _ in 0..BLOCK * 2 { m.music.push(0.0) }
+        return
+    }
+    let when = if m.pulses.get_view_str(m.wanted) is .Some(p) { p.manners } else { Manners { when: .Now } }
+    let last = m.songs.len()
+    let i: u64 = 0
+    for s in mut m.songs {
+        i += 1
+        let before = s.of.beat
+        let (l, r) = s.of.block()
+        // Who has to go does so on a beat of its own.
+        if i == last && s.by >= 0.0 {
+            let each = match when.when { .Now => 0.0, .Beat => 1.0, .Bar => s.of.meter() }
+            is_due = each == 0.0 || (before / each).floor() != (s.of.beat / each).floor() || s.of.is_over
+        }
+        for k in 0..BLOCK {
+            let g = (s.gain + s.by * k.to_f32() / BLOCK.to_f32()).clamp(0.0, 1.0)
+            left[k] += l[k] * g
+            right[k] += r[k] * g
+        }
+        s.gain = (s.gain + s.by).clamp(0.0, 1.0)
+    }
+    for k in 0..BLOCK {
+        m.music.push(left[k])
+        m.music.push(right[k])
+    }
+    let k: u64 = 0
+    while k < m.songs.len() {
+        if m.songs[k].by < 0.0 && m.songs[k].gain <= 0.0 {
+            let Song { path, of, .. } = m.songs.remove(k) ?? break
+            if of.pulse.manners.stays { m.resting.insert(path, move of) }
+        } else { k += 1 }
+    }
+    let now = if !m.songs.is_empty() && m.songs[m.songs.len() - 1].by >= 0.0 { m.songs[m.songs.len() - 1].path.clone() } else { "" }
+    if now == m.wanted || !is_due { return }
+    let a_block = BLOCK.to_f32() / RATE.to_f32()
+    let was_quiet = m.songs.is_empty()
+    for s in mut m.songs { if s.by >= 0.0 { s.by = -a_block / s.of.pulse.manners.leave.max(a_block) } }
+    // One that is still on its way out turns around.
+    if m.songs.find_index({ s => s.path == m.wanted }) is .Some(k) {
+        let again = m.songs.remove(k) ?? return
+        again.by = a_block / when.enter.max(a_block)
+        m.songs.push(move again)
+        return
+    }
+    let p = m.pulses.get_cloned_str(m.wanted) ?? return
+    if !p.is_song() { return }
+    let of = m.resting.remove(m.wanted) ?? Performance.new(move p)
+    for name in m.told.keys_view() { of.set(name, m.told.lookup_str(name) ?? 0.0) }
+    // Out of silence it begins as it is: there is nothing to blend with.
+    let enter = if was_quiet { a_block } else { when.enter.max(a_block) }
+    m.songs.push(Song { path: m.wanted.clone(), of: move of, by: a_block / enter })
+}
+
 
 /// How loud a bus is, from 0 to 1. It is as an ear hears it: half sounds like half.
 pub fn Mixer.set_loudness(mut m: Mixer, bus: u64, much: f32) { m.buses[bus] = much.max(0.0) * much.max(0.0) }
@@ -102,6 +247,7 @@ pub fn Mixer.play(mut m: Mixer, s: Sound, how: How = How {}) -> Voice {
     let (left, right) = m.sides(how)
     // What goes on for long comes in softly.
     let start: f32 = if how.is_loop { 0.0 } else { 1.0 }
+    if m.sounds[s.index] is .Moving { effect, inputs } { m.moving.push(Moving { voice, stream: Stream.new(effect), inputs: inputs.clone() }) }
     m.playing.push(Playing { voice, sound: s.index, how, left: left * start, right: right * start, rate: how.rate, one: how.oneness() })
     voice
 }
@@ -111,6 +257,7 @@ priv fn How.oneness(h: How) -> f32 { if h.at is .Some(_) { 1.0 } else { 0.0 } }
 
 /// The last one takes its place.
 priv fn Mixer.drop_at(mut m: Mixer, i: u64) {
+    if m.moving.find_index({ x => x.voice == m.playing[i].voice }) is .Some(k) { let _ = try m.moving.swap_remove(k) }
     let last = m.playing.pop() ?? return
     if i < m.playing.len() { m.playing[i] = last }
 }
@@ -135,7 +282,7 @@ pub fn Mixer.mix(mut m: Mixer, frames: u64) -> Vec<f32> {
     while k < m.playing.len() {
         let p = m.playing[k]
         let to = if p.is_ending { (0.0f32, 0.0f32) } else { m.sides(p.how) }
-        let is_over = add_voice(mut p, m.sounds[p.sound], to, mut out)
+        let is_over = if m.sounds[p.sound] is .Still(wave) { add_voice(mut p, wave, to, mut out) } else { m.add_moving(mut p, to, mut out) }
         if is_over {
             m.drop_at(k)
         } else {
@@ -143,6 +290,8 @@ pub fn Mixer.mix(mut m: Mixer, frames: u64) -> Vec<f32> {
             k += 1
         }
     }
+    while m.music.len() < frames * 2 { m.sing() }
+    let much = m.buses[MUSIC]
     let soft = 1.0 - m.dull.clamp(0.0, 0.97)
     for i in 0..frames {
         // The echo crosses over.
@@ -151,12 +300,43 @@ pub fn Mixer.mix(mut m: Mixer, frames: u64) -> Vec<f32> {
         m.ring[m.ring_at] = out[i * 2] + b * 0.45
         m.ring[m.ring_at + 1] = out[i * 2 + 1] + a * 0.45
         m.ring_at = (m.ring_at + 2) % RING
+        // Songs have rooms of their own.
+        l += m.music[i * 2] * much
+        r += m.music[i * 2 + 1] * much
         m.low_left += (l - m.low_left) * soft
         m.low_right += (r - m.low_right) * soft
         out[i * 2] = bent(m.low_left * m.gain)
         out[i * 2 + 1] = bent(m.low_right * m.gain)
     }
+    m.music = m.music[frames * 2..].to_vec()
     out
+}
+
+/// The same as [[add_voice]], for a sound that is worked out now.
+priv fn Mixer.add_moving(mut m: Mixer, mut p: Playing, to: (f32, f32), mut out: [f32]) -> bool {
+    let k = m.moving.find_index({ x => x.voice == p.voice }) ?? return true
+    let inputs = [m.told.lookup_str(x.name) ?? x.usual for x in m.moving[k].inputs]
+    while m.moving[k].ready.len() < out.len() {
+        let (l, r) = m.moving[k].stream.block(inputs)
+        for i in 0..BLOCK {
+            m.moving[k].ready.push(l[i])
+            m.moving[k].ready.push(r[i])
+        }
+    }
+    let one = p.how.oneness()
+    for i in 0..out.len() / 2 {
+        let (l, r) = (m.moving[k].ready[i * 2], m.moving[k].ready[i * 2 + 1])
+        let middle = (l + r) * 0.5
+        out[i * 2] += (l + (middle - l) * p.one) * p.left
+        out[i * 2 + 1] += (r + (middle - r) * p.one) * p.right
+        p.one += (one - p.one) * 0.0015
+        p.left += (to.0 - p.left) * 0.0015
+        p.right += (to.1 - p.right) * 0.0015
+    }
+    m.moving[k].ready = m.moving[k].ready[out.len()..].to_vec()
+    let is_over = m.moving[k].stream.is_over() || (p.is_ending && p.left + p.right < 0.001)
+    if is_over { let _ = try m.moving.swap_remove(k) }
+    is_over
 }
 
 /// Adds a voice, and says whether it is over.
@@ -296,4 +476,45 @@ test "when there are too many, the quietest goes" {
     let loud = m.play(s, How { gain: 0.9 })
     assert !m.is_playing(faint) && m.is_playing(on) && m.is_playing(loud) && m.left_out == 1
     assert !m.is_playing(m.play(s, How { gain: 0.2 })) && m.voices() == 2
+}
+
+test "sounds of a file have names, and one that uses an input follows the game" {
+    let m = Mixer.new()
+    let text = "input wind 0 0.01\nsound tick 0.1 = sine(500)\nsound storm 1 loop = sine(200) * wind"
+    assert m.take("a.pulse", std.bytes.of_str(text)) == "" && m.sound("tick") is .Some(_) && m.sound("tock") is .None
+    let v = m.play_named("storm", How { is_loop: true })
+    for x in m.mix(4800) { assert x == 0.0 }
+    m.tell("wind", 1.0)
+    let _ = m.mix(4800)
+    let loud: f32 = 0.0
+    for x in m.mix(4800) { loud = loud.max(x) }
+    assert loud > 0.3 && m.is_playing(v)
+    m.stop(v)
+    let _ = m.mix(9600)
+    assert m.voices() == 0 && m.moving.is_empty()
+    assert m.take("b.pulse", std.bytes.of_str(text)).contains("in a.pulse already")
+}
+
+test "a song waits for the bar of the one before, and goes on where it was if it is told to" {
+    let m = Mixer.new()
+    let one = "tempo 240\nenter bar 0.1\nleave 0.1\nvoice a = sine(hz) * gate\nsection b 8\n  play a: A4:4"
+    assert m.take("one.pulse", std.bytes.of_str("$one\nlive")) == "" && m.take("two.pulse", std.bytes.of_str(one)) == ""
+    assert m.heard() is .None
+    m.song("one.pulse")
+    // Half a bar.
+    let _ = m.mix(24000)
+    m.song("two.pulse")
+    let _ = m.mix(12000)
+    assert m.songs.len() == 1 && m.songs[0].path == "one.pulse"
+    let _ = m.mix(24000)
+    assert m.songs.len() == 1 && m.songs[0].path == "two.pulse" && m.resting.len() == 1
+    m.song("one.pulse")
+    let _ = m.mix(60000)
+    assert m.heard() is .Some(p) && p.beat() > 5.0
+    // It is changed while it is heard, and does not begin anew.
+    assert m.take("one.pulse", std.bytes.of_str(one.replace("A4", "A3"))) == ""
+    assert m.heard() is .Some(p) && p.place().1 > 1.0
+    m.song("")
+    let _ = m.mix(96000)
+    assert m.songs.is_empty()
 }

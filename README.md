@@ -40,7 +40,8 @@ examples/lanterns/run             # or `play examples/lanterns/check.track`, or 
   rooms that `Room.all` finds in the marks of a sculpture, that camera stands in the corner of the one that somebody is in. It goes there
   through a `Passage`: the world stands still while the picture gets dark and is another one. `Visit` is a camera that flies to a place and
   finds where it can be seen from.
-- `bve.sound`: makes sounds or reads WAV files, also in stereo, mixes them, on buses and from places in the world, and keeps the beat of music.
+- `bve.sound`: plays songs and effects that are written as text and follow the game, or WAV files, also in stereo. It mixes them, on buses and
+  from places in the world, and keeps the beat of music.
 - `bve.ui`: menus for pads, keys and the mouse: pages, sliders, switches, and rows to bind buttons with. Also what somebody says, with
   answers to choose from, in a box that the game draws (`Talk`), and what points to a place in the world (`Pointer`).
 - `bve.platform`: what the system has to give: the window, the whole screen, the mouse, pads, and speakers.
@@ -50,6 +51,7 @@ examples/lanterns/run             # or `play examples/lanterns/check.track`, or 
 - `bve.app`: runs a game, in a window or from a script, keeps what is saved, and has the inspector.
 - `bve.inspect`: goes through all that a game is, by name: what the inspector and scripts see it with.
 - `bve.editor`: a program of its own, to edit a `.sculpt` in: see below.
+- `bve.studio`: another one, to hear and edit a `.pulse` in: see [Sound](#sound).
 
 ## Systems
 
@@ -161,7 +163,8 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
 | `.json` | numbers of the game, saved games, and the buttons that a player has bound | `pkg/app/game.blood` |
 | `.json` | looks | `pkg/render/look.blood` |
 | `.wgsl` | what the game adds to the shaders | `Renderer.take_shader` in `pkg/render/renderer.blood` |
-| `.wav` | a sound | `pkg/sound/wave.blood` |
+| `.pulse` | songs, instruments and effects as text | `pkg/sound/words.blood` |
+| `.wav` | a recording | `pkg/sound/wave.blood` |
 | `.track` | a script: what to press at which step, and what to look at | `pkg/app/script.blood` |
 
 ### Models
@@ -198,6 +201,54 @@ blood build bve.editor.main -o sculpt --release
 - **In a browser** it runs too, on the [website](https://kruumy.github.io/bloody-voxel-engine/play/editor/): `?open=URL` opens a sculpture from
   elsewhere. Chrome and Edge let it hold a file on the disk, and then it watches that as well. Others keep a copy, and download it.
 - **C** copies where the chosen line is, as `lantern.sculpt:12`, to tell an agent about it. `F1` lists all keys.
+
+### Sound
+
+Songs and effects are `.pulse` files: text again, which a person and an agent can both edit. The engine makes the sound of it while the game
+is played, so a song is not a recording but follows whatever the game tells it.
+
+```text
+input danger 0 0.5                    // the game tells it with `sound.tell("danger", 1.0)`
+tempo 100 + danger * 40
+chord Am A2 / A3 C4 E4
+
+voice pluck = string(noise * fade(300), hz, 1.5) * adsr(1ms, 1, 1, 0.2) * vel
+voice drum = slide(140, 50, 0.15) * fade(14) * vel
+mix
+  out = pluck + drum * ramp(danger, 0.3, 0.7) + reverb(pluck, 1.5) * 0.2
+
+section walk 4
+  chords Am
+  play pluck step=1/2: $1 $2 $3 $2    // notes of the chord
+  cut run if danger > 0.5             // goes there at the next bar
+section run 4
+  chords Am
+  play pluck step=1/4: $1 $2 $3 $4
+  play drum: x x!0.6
+  cut walk if danger < 0.3
+
+sound jump 0.2 = slide(300, 700, 0.2) * fade(12) * 0.5
+```
+
+- **Nothing is built in but the mathematics**: an instrument, an effect and a mix are formulas of waves, noise, filters, echoes and strings, or
+  use recordings with `sample`. Any number in them can follow an input.
+- **A game** names its files in `Setup.sounds`. Then `sound.song("data/walk.pulse")` plays a song, and goes over from the one before,
+  `sound.play_named("jump", How { … })` plays an effect, and `sound.tell` tells an input. `Performance.above` gives notes of the chord that is
+  heard, so that what the player does can be in tune with it.
+
+`bve.studio` is the program for them. What is changed in its window is in the file at once, and what an agent writes there is heard at once,
+while the song goes on:
+
+```sh
+blood build bve.studio.main -o pulse --release
+./pulse data/walk.pulse                       # plays and edits it; without a file it lists all that are here
+./pulse check data/walk.pulse                 # what is wrong with it, and how loud and how bright each part is, for an agent
+./pulse picture data/walk.pulse out.png       # its notes, or how it sounds
+./pulse render data/walk.pulse out.wav        # a recording of it
+./pulse help                                  # all that a `.pulse` can say: tell your agent to begin here
+```
+
+A slider stands for each input, a click on a note chooses its line, and `C` copies where a line is, as `walk.pulse:16`, to tell an agent about it.
 
 ### Asking about a world
 
