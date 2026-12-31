@@ -10,6 +10,8 @@ namespace bve.motion
 pub fn way_of(yaw: f32) -> math.Vec3 { math.Vec3.new(-yaw.sin(), 0.0, -yaw.cos()) }
 /// The way of a heading that also looks up, or down below 0.
 pub fn look_of(yaw: f32, pitch: f32) -> math.Vec3 { way_of(yaw).scale(pitch.cos()).add(math.Vec3.new(0.0, pitch.sin(), 0.0)) }
+/// To the right of a level way, and as long as that is.
+@inline pub fn right_of(v: math.Vec3) -> math.Vec3 { math.Vec3.new(-v.z, 0.0, v.x) }
 /// The heading of a way.
 pub fn yaw_of(v: math.Vec3) -> f32 { std.f32.atan2(-v.x, -v.z) }
 /// Turns a level way toward another, by at most so many radians, and keeps its length.
