@@ -1,7 +1,7 @@
 /// What a voxel can be made of, and how a file says so.
 namespace bve.voxel
 
-/// How a material is drawn, and whether bodies stop at it.
+/// How a material is drawn, and whether bodies stop at it: they do unless it says otherwise, but see also [[Material.is_soft]].
 @derive(Copy, Eq, Show) pub enum Kind {
     Solid,
     /// Solid, and gives light of its own.
@@ -30,6 +30,10 @@ pub fn Kind.words() -> Vec<str> {
 }
 /// Whether it can go on up what stands on it: see [[Grows]].
 pub fn Kind.can_grow(k: Kind) -> bool { k is .Solid | .Leaf }
+/// Whether bodies can go into it although it hides what is in it.
+pub fn Kind.can_be_soft(k: Kind) -> bool { k is .Solid | .Leaf }
+/// How a file says that they do.
+priv const SOFT: str = "solid=off"
 pub fn Kind.word(k: Kind) -> str {
     for (name, own) in KINDS { if own == k { return name.clone() } }
     ""
@@ -98,6 +102,9 @@ pub fn Liquid.next(l: Liquid, run: u32) -> u32 {
     /// `0xRRGGBB`, in sRGB.
     pub color: u32
     pub kind: Kind = .Solid
+    /// Whether bodies go into it, as into a treetop, hay or deep snow, although it hides what is in it. What that is like is up to the game:
+    /// [[Grid.buried]] says how much of a body is in there. Only matters if it is solid or a leaf.
+    pub is_soft: bool = false
     /// Only matters if it is solid or a leaf.
     pub grows: Grows = .Dust
     /// Only matters if it is one.
@@ -108,8 +115,10 @@ pub fn Liquid.next(l: Liquid, run: u32) -> u32 {
 pub fn Material.words(m: Material) -> str {
     let out = m.kind.word()
     if !(m.kind is .Water) {
-        if m.grows != .Dust && m.kind.can_grow() { out.push("${if out.is_empty() { "" } else { " " }}grows=${m.grows.word()}") }
-        return out
+        let more: Vec<str> = if out.is_empty() { [] } else { [out] }
+        if m.is_soft && m.kind.can_be_soft() { more.push(SOFT.clone()) }
+        if m.grows != .Dust && m.kind.can_grow() { more.push("grows=${m.grows.word()}") }
+        return std.text.join(more, " ")
     }
     let usual = Liquid {}
     for i in 0..NUMBERS.len() { if m.liquid.number(i) != usual.number(i) { out.push(" ${NUMBERS[i]}=${plain(m.liquid.number(i))}") } }
@@ -126,6 +135,12 @@ pub fn Material.learn(mut m: Material, word: str) -> str {
         return ""
     }
     let (key, value) = (word[..at].clone(), word[at + 1..].clone())
+    if key == "solid" {
+        if !m.kind.can_be_soft() { return "only what is solid or a leaf can have `$SOFT`, and bodies go through all else" }
+        if word != SOFT { return "`solid` can only be `off`" }
+        m.is_soft = true
+        return ""
+    }
     if key == "grows" {
         if !m.kind.can_grow() { return "only what is solid or a leaf `grows`" }
         for (name, g) in GROWS {
@@ -177,6 +192,19 @@ test "ground says how it grows, and is written as it is read" {
     assert m.learn("grows=dust") == "" && m.words() == ""
     let water = Material { color: 1, kind: .Water }
     assert m.learn("grows=wild") != "" && water.learn("grows=drift") != ""
+}
+
+test "what is soft is written as it is read, and is a color of its own" {
+    let (hay, leaf) = (Material { color: 1 }, Material { color: 1, kind: .Leaf })
+    assert hay.learn("solid=off") == "" && hay.words() == "solid=off" && leaf.learn("solid=off") == "" && leaf.words() == "leaf solid=off"
+    assert leaf.learn("grows=drift") == "" && leaf.words() == "leaf solid=off grows=drift" && leaf != Material { is_soft: false, ..leaf }
+    for (kind, word) in [(Kind.Glow, "solid=off"), (.Water, "solid=off"), (.Mist, "solid=off"), (.Leaf, "solid=on")] {
+        let m = Material { color: 1, kind }
+        assert m.learn(word) != ""
+    }
+    // A kind that is never soft leaves it out.
+    leaf.kind = .Mist
+    assert leaf.words() == "mist"
 }
 
 test "a liquid goes as far as it can reach, and always sinks" {

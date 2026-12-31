@@ -222,7 +222,7 @@ impl bve.app.Game for Crypt {
 
 priv const AMBER: math.Vec3 = math.Vec3 { x: 1.0, y: 0.5, z: 0.17 }
 /// A light that is never quite still.
-priv fn flicker(t: f32) -> f32 { 0.9 + 0.06 * (t * 11.0).sin() + 0.04 * (t * 23.7).sin() }
+priv fn flicker(t: f32) -> f32 { 0.9 + 0.1 * bve.render.flicker(t) }
 
 /// A censer that swings on its chain, and all shadows of the nave with it.
 priv fn draw_censer(mut s: bve.render.Scene, from: math.Vec3, t: f32) {

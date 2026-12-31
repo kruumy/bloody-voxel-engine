@@ -46,7 +46,7 @@ examples/lanterns/run             # or `play examples/lanterns/check.track`, or 
   leaves its liquid. A `Bow` is the way of what is thrown. An `Egg` is the body of somebody large, and tells who is hidden behind it. `Hoop`s hang
   along a course, and tell when and where somebody went through. A `Film` keeps what could be seen of somebody, as a short text.
 - `bve.sound`: plays songs and effects that are written as text and follow the game, or WAV files, also in stereo. It mixes them, on buses and
-  from places in the world, and keeps the beat of music.
+  from places in the world, and keeps the beat of music. `Loops` are those that go on for as long as something does, such as a slide.
 - `bve.ui`: menus for pads, keys and the mouse: pages, sliders, switches, and rows to bind buttons with. Also what somebody says, with
   answers to choose from, in a box that the game draws (`Talk`), or by the way in a bubble (`Remark`), what points to a place
   in the world (`Pointer`), and things in a row in the world to choose from (`Shelf`).
@@ -130,10 +130,15 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
   is another, with its own way to look and to flow, and there can be any number side by side: `bve.voxel.Liquid` has all that a line
   can say. `Look.water_dense`, `water_mirror` and `water_foam` go over all of them. For a style of its own a game has `own_swell`, `own_tilt`, `own_foam` and
   `own_liquid` in its shader, where `m.own` tells the liquids apart: see `Renderer.take_shader`, and `examples/brews`.
+- **Soft ground**, such as leaves, hay or deep snow: `solid=off` after a color has bodies go into it. `Terrain.buried` tells how much of one is in
+  there, so that the game can hold it as it likes, and `Terrain.surface` where it begins, which `Terrain.ground` goes past. A camera
+  that follows goes in as well: with `Scene.hollow` whatever sways, as leaves do, opens around who is in there, and is stirred by it.
+  `Terrain.covers` tells what is hidden all the same.
 - **Lamps**: `Scene.light` puts a `bve.render.Light` into a frame, which shines all around, or in a `cone`. There can be 128 near the
   camera. Those with `shadows` throw some: a cone takes one picture for that, and a light all around up to six, of which only those
   are drawn that show something new. `Quality.lamp_pictures` is how many there can be: with 768 all of the 128 have shadows to every
-  side. `Quality.lamp_shadows` is how exact they are, which can be 256 at most for so many.
+  side. `Quality.lamp_shadows` is how exact they are, which can be 256 at most for so many. `Light.shining_on` makes a cone that lights
+  a place, and `bve.render.flicker` has any light come and go as a fire does.
 - **Shadows** are smooth, or made of `Look.shadow_squares` along each side of a block. `Look.shadow_reach` says how far they go, and
   `Look.with_shadows` takes that nearer or farther, for a setting of the player. `Quality.shadows` is how exact they are: smooth
   ones are just so, and squares take no more of it than they need, unless `Quality.shadow_fit` is 0.

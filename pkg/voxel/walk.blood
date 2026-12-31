@@ -2,6 +2,8 @@
 namespace bve.voxel
 
 @inline priv fn is_solid(g: Grid, p: Palette, x: i32, y: i32, z: i32) -> bool { p.is_solid(g.at(x, y, z)) }
+/// The same, or with `soft` whether it is there at all but for what can be seen through.
+@inline priv fn Palette.holds(p: Palette, voxel: u16, soft: bool) -> bool { if soft { p.hides(voxel) } else { p.is_solid(voxel) } }
 
 /// Where a ray met a voxel.
 @derive(Copy, bve.inspect.Inspect) pub struct Hit {
@@ -15,7 +17,10 @@ namespace bve.voxel
 }
 
 /// Follows a ray to the first voxel that bodies stop at. `way` has length 1.
-pub fn Grid.cast(g: Grid, p: Palette, from: math.Vec3, way: math.Vec3, reach: f32) -> Option<Hit> {
+pub fn Grid.cast(g: Grid, p: Palette, from: math.Vec3, way: math.Vec3, reach: f32) -> Option<Hit> { g.follow(p, from, way, reach, false) }
+/// The same for eyes: to the first voxel that hides what is behind it, although bodies may go into that.
+pub fn Grid.look(g: Grid, p: Palette, from: math.Vec3, way: math.Vec3, reach: f32) -> Option<Hit> { g.follow(p, from, way, reach, true) }
+priv fn Grid.follow(g: Grid, p: Palette, from: math.Vec3, way: math.Vec3, reach: f32, soft: bool) -> Option<Hit> {
     let (f, w): ([f32; 3], [f32; 3]) = ([from.x, from.y, from.z], [way.x, way.y, way.z])
     let cell: [i32; 3] = [floor_of(f[0]), floor_of(f[1]), floor_of(f[2])]
     let step: [i32; 3] = [0, 0, 0]
@@ -33,7 +38,7 @@ pub fn Grid.cast(g: Grid, p: Palette, from: math.Vec3, way: math.Vec3, reach: f3
     let normal = way.neg()
     while far <= reach {
         let voxel = g.at(cell[0], cell[1], cell[2])
-        if p.is_solid(voxel) { return .Some(Hit { at: from.add(way.scale(far)), far, normal, cell, voxel }) }
+        if p.holds(voxel, soft) { return .Some(Hit { at: from.add(way.scale(far)), far, normal, cell, voxel }) }
         let k: u64 = if next[0] < next[1] && next[0] < next[2] { 0 } else { if next[1] < next[2] { 1 } else { 2 } }
         far = next[k]
         next[k] += every[k]
@@ -54,13 +59,13 @@ pub fn Grid.cast(g: Grid, p: Palette, from: math.Vec3, way: math.Vec3, reach: f3
 }
 
 /// The top of a column within reach of `y`: the highest one to stand on.
-priv fn column_top(g: Grid, p: Palette, x: i32, z: i32, y: f32, up: f32, down: f32) -> Option<i32> {
+priv fn column_top(g: Grid, p: Palette, x: i32, z: i32, y: f32, up: f32, down: f32, soft: bool) -> Option<i32> {
     let high = floor_of(y + up - 0.001)
-    if is_solid(g, p, x, high, z) { return .None }
+    if p.holds(g.at(x, high, z), soft) { return .None }
     let j = high - 1
     let low = floor_of(y - down) - 1
     while j >= low {
-        if is_solid(g, p, x, j, z) { return .Some(j + 1) }
+        if p.holds(g.at(x, j, z), soft) { return .Some(j + 1) }
         j -= 1
     }
     .None
@@ -68,16 +73,19 @@ priv fn column_top(g: Grid, p: Palette, x: i32, z: i32, y: f32, up: f32, down: f
 
 /// The ground around some feet, no more than `up` above them and `down` below. Steps of one voxel are ramps here, so that
 /// running over them is smooth; higher ones are walls and ledges.
-pub fn Grid.ground(g: Grid, p: Palette, feet: math.Vec3, up: f32, down: f32) -> Option<Ground> {
+pub fn Grid.ground(g: Grid, p: Palette, feet: math.Vec3, up: f32, down: f32) -> Option<Ground> { g.floor(p, feet, up, down, false) }
+/// The same where what is soft is ground too, as it is to somebody light or fast.
+pub fn Grid.surface(g: Grid, p: Palette, feet: math.Vec3, up: f32, down: f32) -> Option<Ground> { g.floor(p, feet, up, down, true) }
+priv fn Grid.floor(g: Grid, p: Palette, feet: math.Vec3, up: f32, down: f32, soft: bool) -> Option<Ground> {
     let (cx, cz) = (floor_of(feet.x), floor_of(feet.z))
-    let .Some(own) = column_top(g, p, cx, cz, feet.y, up, down) else { return .None }
+    let .Some(own) = column_top(g, p, cx, cz, feet.y, up, down, soft) else { return .None }
     // Between the middles of the four nearest columns the height goes from one to the other.
     let (x0, z0) = (floor_of(feet.x - 0.5), floor_of(feet.z - 0.5))
     let (tx, tz) = (feet.x - 0.5 - x0.to_f32(), feet.z - 0.5 - z0.to_f32())
     let h: [f32; 4] = [0.0; 4]
     for i in 0..4 {
         let (x, z) = (x0 + (i & 1).to_i32(), z0 + (i >> 1).to_i32())
-        let top = column_top(g, p, x, z, own.to_f32(), 1.01, 1.0) ?? own
+        let top = column_top(g, p, x, z, own.to_f32(), 1.01, 1.0, soft) ?? own
         h[i] = top.to_f32()
     }
     let near = h[0].lerp(h[1], tx)
@@ -94,14 +102,14 @@ pub fn Grid.ground(g: Grid, p: Palette, feet: math.Vec3, up: f32, down: f32) -> 
 /// voxel that way. It is what a long slope is like, however it is made of steps.
 pub fn Grid.slope(g: Grid, p: Palette, feet: math.Vec3, reach: i32) -> math.Vec2 {
     let (cx, cz) = (floor_of(feet.x), floor_of(feet.z))
-    let .Some(own) = column_top(g, p, cx, cz, feet.y, 1.5, 1.5) else { return math.Vec2.ZERO }
+    let .Some(own) = column_top(g, p, cx, cz, feet.y, 1.5, 1.5, false) else { return math.Vec2.ZERO }
     let out: [f32; 4] = [0.0; 4]
     for d in 0..4 {
         let (dx, dz): (i32, i32) = match d { 0 => (-1, 0), 1 => (1, 0), 2 => (0, -1), _ => (0, 1) }
         let y = own
         // Steps are followed one by one, so that a wall or an edge ends the slope instead of making it steep.
         for i in 1i32..reach + 1 {
-            let .Some(top) = column_top(g, p, cx + dx * i, cz + dz * i, y.to_f32(), 1.01, 1.0) else { break }
+            let .Some(top) = column_top(g, p, cx + dx * i, cz + dz * i, y.to_f32(), 1.01, 1.0, false) else { break }
             y = top
         }
         out[d] = (y - own).to_f32() / reach.to_f32()
@@ -116,6 +124,21 @@ pub fn Grid.slope(g: Grid, p: Palette, feet: math.Vec3, reach: i32) -> math.Vec2
     /// How high a step it climbs without a jump.
     pub step: f32 = 1.05
 }
+
+/// How much of a body is in what is soft, from 0 to 1.
+pub fn Grid.buried(g: Grid, p: Palette, b: Body, at: math.Vec3) -> f32 {
+    let sum: f32 = 0.0
+    for y in floor_of(at.y)..floor_of(at.y + b.height) + 1 {
+        for z in floor_of(at.z - b.radius)..floor_of(at.z + b.radius) + 1 {
+            for x in floor_of(at.x - b.radius)..floor_of(at.x + b.radius) + 1 {
+                if p.is_soft(g.at(x, y, z)) { sum += shared(x, at.x - b.radius, at.x + b.radius) * shared(y, at.y, at.y + b.height) * shared(z, at.z - b.radius, at.z + b.radius) }
+            }
+        }
+    }
+    (sum / (4.0 * b.radius * b.radius * b.height)).min(1.0)
+}
+/// How much of the voxel `n` is between two places along an axis.
+@inline priv fn shared(n: i32, low: f32, high: f32) -> f32 { (high.min(n.to_f32() + 1.0) - low.max(n.to_f32())).max(0.0) }
 
 /// What a body touched on its way.
 @derive(Copy, bve.inspect.Inspect) pub struct Touch {
