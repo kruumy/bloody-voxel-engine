@@ -27,14 +27,17 @@ namespace bve.render
     pub beam: f32 = 0.0
 }
 pub const Light.WIDEST: f32 = 2.4
-/// A light with a cone that shines on a place, as far as that, and is so wide there from its middle to its edge.
+/// A light with a cone that shines on a place, and is so wide there from its middle to its edge. It gets as far again behind that, as a light
+/// is gone at the end of its reach.
 pub fn Light.shining_on(at: math.Vec3, to: math.Vec3, wide: f32) -> Light {
     let far = at.distance(to).max(0.001)
-    Light { at, way: to.sub(at).scale(1.0 / far), reach: far, cone: (wide / far).atan() * 2.0 }
+    Light { at, way: to.sub(at).scale(1.0 / far), reach: far * 2.0, cone: (wide / far).atan() * 2.0 }
 }
 
-/// Puts a light somewhere. Of those that can be seen, the nearest [[LIGHTS]] shine.
-pub fn Scene.light(mut s: Scene, l: Light) { if l.reach > 0.0 { s.lights.push(Light { cone: l.cone.clamp(0.0, Light.WIDEST), ..l }) } }
+/// What is up in the picture that a cone has. It turns along with that and never jumps, but where that shines straight up.
+priv fn up_of(way: math.Vec3) -> math.Vec3 { math.Quat.from_rotation_arc(math.Vec3.NEG_Y, way).mul_vec3(math.Vec3.X) }
+/// Puts a light somewhere. Of those that can be seen, the nearest [[LIGHTS]] shine. One that is out takes the place of none.
+pub fn Scene.light(mut s: Scene, l: Light) { if l.reach > 0.0 && l.color != math.Vec3.ZERO { s.lights.push(Light { cone: l.cone.clamp(0.0, Light.WIDEST), ..l }) } }
 /// Lets bits hang in the light of a cone, as dust does: they drift along it as far as `far`, and go around its middle, by `turn` farther. `half`
 /// is as large as they get, half way.
 pub fn Scene.motes(mut s: Scene, l: Light, far: f32, tint: math.Vec4 = math.Vec4.ONE, turn: f32 = 0.0, count: u64 = 40, half: f32 = 0.05) {
@@ -51,12 +54,14 @@ pub fn Scene.motes(mut s: Scene, l: Light, far: f32, tint: math.Vec4 = math.Vec4
     }
 }
 
+/// How a fire comes and goes, from -1 to 1: `own` has each do so by itself. Give it a faster clock for a livelier one.
+pub fn flicker(clock: f32, own: f32 = 0.0) -> f32 { (clock * 11.0 + own).sin() * (clock * 7.3 + own * 0.3).sin() }
+
 /// The light of a model that stands there, whose voxels are as large as the place says.
 pub fn Scene.shine(mut s: Scene, l: bve.voxel.Lamp, on: math.Transform) {
     let at = on.transform_point3(l.at)
     // No two of them flicker as one.
-    let own = (at.x + at.z) * 1.7
-    let much = l.power * (1.0 + l.flicker * (s.time * 11.0 + own).sin() * (s.time * 7.3 + own * 0.3).sin())
+    let much = l.power * (1.0 + l.flicker * flicker(s.time, (at.x + at.z) * 1.7))
     s.light(Light { at, color: linear(l.color).scale(much), reach: l.reach * on.x_axis.length(), shadows: l.shadows })
 }
 
@@ -174,7 +179,7 @@ priv fn Order.look_around(mut o: Order, s: Scene, view: Space, q: Quality) -> f3
         o.shades[i].beat = (s.time * BEATS + (l.at.x + l.at.z).abs() * 0.37).to_u64()
         let angle = spread.atan() * 2.0
         for k in 0..if l.cone > 0.0 { 1u64 } else { 6 } {
-            let (way, up) = if l.cone > 0.0 { (l.way, if l.way.y.abs() > 0.98 { math.Vec3.X } else { math.Vec3.Y }) } else { SIDES[k] }
+            let (way, up) = if l.cone > 0.0 { (l.way, up_of(l.way)) } else { SIDES[k] }
             let (middle, radius) = if l.cone > 0.0 { l.ball() } else { cone_ball(l.at, way, l.reach, CORNER) }
             if !view.holds(middle, radius) { continue }
             let c = Camera { eye: l.at, way, up, angle }
@@ -369,14 +374,49 @@ test "a cone has one picture and lights only what is in it, and what throws no s
     assert o.redraws.is_empty() && o.shades[0].pictures == [0xFFFFFFFF; 2]
 }
 
+test "the picture of a cone does not jump as that swings, wherever it goes" {
+    let was = up_of(math.Vec3.NEG_Y)
+    for n in 0..600u32 {
+        // Around and around, from straight down to nearly straight up.
+        let (a, b) = (n.to_f32() * 0.05, n.to_f32() * 0.005)
+        let way = math.Vec3.new(b.sin() * a.cos(), -b.cos(), b.sin() * a.sin())
+        let up = up_of(way)
+        assert up.dot(way).abs() < 0.001 && (up.length() - 1.0).abs() < 0.001 && up.distance(was) < 0.15
+        was = up
+    }
+    assert up_of(math.Vec3.Y).is_finite()
+}
+
+test "a light that is out or gets nowhere is none" {
+    let s = Scene {}
+    s.light(Light { at: math.Vec3.ZERO, color: math.Vec3.ZERO })
+    s.light(Light { at: math.Vec3.ZERO, reach: 0.0 })
+    assert s.lights.is_empty()
+    s.light(Light { at: math.Vec3.ZERO, color: math.Vec3.X })
+    assert s.lights.len() == 1
+}
+
 test "a light shines on a place as wide as it should, and its motes stay in it" {
     for to in [math.Vec3.new(3.0, -8.0, 1.0), math.Vec3.new(9.0, 0.2, 0.0)] {
         let l = Light.shining_on(math.Vec3.ZERO, to, 4.0)
-        assert l.way.dot(to.normalize_or_zero()) > 0.9999 && (l.reach - to.length()).abs() < 0.001 && ((l.cone * 0.5).tan() * l.reach - 4.0).abs() < 0.001
+        assert l.way.dot(to.normalize_or_zero()) > 0.9999 && l.reach > to.length() * 1.5 && ((l.cone * 0.5).tan() * to.length() - 4.0).abs() < 0.001
         let s = Scene { time: 3.0 }
-        s.motes(l, l.reach)
-        assert s.things.len() == 40 && s.things.all { t => !t.paint.casts && t.middle.length() <= l.reach * 1.2 && t.middle.normalize_or_zero().dot(l.way) > (l.cone * 0.5).cos() - 0.001 }
+        s.motes(l, to.length())
+        assert s.things.len() == 40 && s.things.all { t => !t.paint.casts && t.middle.length() <= to.length() * 1.2 && t.middle.normalize_or_zero().dot(l.way) > (l.cone * 0.5).cos() - 0.001 }
     }
+}
+
+test "a flicker stays within its bounds, and that of each fire is its own" {
+    let (least, most, apart): (f32, f32, f32) = (0.0, 0.0, 0.0)
+    for n in 0..2000u32 {
+        let clock = n.to_f32() * 0.01
+        let much = flicker(clock)
+        assert much.abs() <= 1.0
+        least = least.min(much)
+        most = most.max(much)
+        apart = apart.max((much - flicker(clock, 1.7)).abs())
+    }
+    assert least < -0.9 && most > 0.9 && apart > 1.0
 }
 
 test "the nearest lamps have shadows, and those of the next are weaker the nearer it is to having none" {

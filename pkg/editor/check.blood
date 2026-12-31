@@ -258,7 +258,8 @@ priv fn at_place() -> u8 needs { bve.app.System } fails { bve.app.Trouble } {
     if runs.is_empty() { say("nothing is at ${p[0]} ${p[1]}") }
     for r in runs {
         if above != r.top + 1 && s.palette.is_solid(r.voxel) { say("y ${r.top + 1}: a thing would stand here${if above == std.i32.MAX { "" } else { ", with ${above - r.top - 1} free above it" }}") }
-        above = r.bottom
+        // A thing goes into what is soft, down to what is below it.
+        if !s.palette.is_soft(r.voxel) { above = r.bottom }
         let within = if r.within == r.by { "" } else { ", from `${s.line(r.within.to_u64())}` :${r.within}" }
         let (name, kind) = (s.palette.name_of(r.voxel), s.palette.material(r.voxel).words())
         // A finer model has blocks that nobody sees in its place.

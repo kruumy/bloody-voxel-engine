@@ -44,7 +44,7 @@ const TONED: bgpu_types.TextureFormat = .Rgba8Unorm
 priv const SHADOWS: u64 = 3 + LAMP_PICTURES
 /// Where the way of each is that they are drawn from, and up to the lights, which follow.
 priv const SHADOWS_AT: u64 = 128
-priv const PLAIN_SIZE: u64 = 608 + SHADOWS * 64
+priv const PLAIN_SIZE: u64 = 640 + SHADOWS * 64
 priv const WORLD_SIZE: u64 = PLAIN_SIZE + LIGHTS * 64
 /// How far apart what a pass is told has to be.
 priv const WHICH_STEP: u64 = 256
@@ -172,7 +172,7 @@ priv struct Shadows { width: u32, height: u32, all: bgpu.TextureView, views: Vec
 priv const WIDEST: u32 = 8192
 
 /// The pipelines that a shader of the game has a part in.
-@derive(Copy) priv struct Worldly { shadow: bgpu.RenderPipeline, wipe: bgpu.RenderPipeline, solid: bgpu.RenderPipeline, water: bgpu.RenderPipeline, puff: bgpu.RenderPipeline, beam: bgpu.RenderPipeline, sky: bgpu.RenderPipeline, tone: bgpu.RenderPipeline }
+@derive(Copy) priv struct Worldly { shadow: bgpu.RenderPipeline, wipe: bgpu.RenderPipeline, solid: bgpu.RenderPipeline, hollow: bgpu.RenderPipeline, water: bgpu.RenderPipeline, puff: bgpu.RenderPipeline, beam: bgpu.RenderPipeline, sky: bgpu.RenderPipeline, tone: bgpu.RenderPipeline }
 
 pub struct Renderer {
     priv faces: Grown
@@ -350,7 +350,7 @@ priv fn over_all() -> bgpu_types.DepthStencilState { bgpu_types.DepthStencilStat
 /// `text` is the shader of the game.
 priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_layout: bgpu.BindGroupLayout, shadow_layout: bgpu.BindGroupLayout, water_layout: bgpu.BindGroupLayout, beam_layout: bgpu.BindGroupLayout, tone_layout: bgpu.BindGroupLayout, text: str) -> Worldly needs { Gpu } {
     let own = "${with_usual(text)}\n${if has_corners(d) { INDEXED } else { PLAIN }}"
-    let shadow_module_code = "$COMMON$own$FACES$SHADOW"
+    let shadow_module_code = "$COMMON$own$FACES$HOLLOW$SHADOW"
     let shadow_module = d.create_shader_module(label: "shadow", source: .Wgsl(shadow_module_code))
     let to_shadow = bgpu_types.DepthStencilState { format: DEPTH, depth_write_enabled: .Some(true), depth_compare: .Some(.Less) }
     to_shadow.bias = bgpu_types.DepthBiasState { constant: 2, slope_scale: 2.0 }
@@ -366,15 +366,12 @@ priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_l
         vertex: .{ module: d.create_shader_module(label: "wipe", source: .Wgsl(WIPE)), entry_point: "vs" }, depth_stencil: .Some(over_all()),
     )
 
-    let module_code = "$COMMON$own$FACES$SOLID$WATER$BEAM"
+    let module_code = "$COMMON$own$FACES$HOLLOW$SOLID$WATER$BEAM"
     let module = d.create_shader_module(label: "voxels", source: .Wgsl(module_code))
     let layout = d.create_pipeline_layout(bind_group_layouts: [.Some(world_layout), .Some(shadow_layout)])
     // Depth goes from 1 near the eye to 0 without end, which keeps it exact far away.
-    let solid = d.create_render_pipeline(
-        label: "solid", layout: .Some(layout), vertex: .{ module: module, entry_point: "vs" },
-        fragment: .Some(.{ module: module, entry_point: "fs", targets: [.Some(.{ format: LIGHT })] }),
-        primitive: .{ cull_mode: .Some(.Back) }, depth_stencil: .Some(.{ format: DEPTH, depth_write_enabled: .Some(true), depth_compare: .Some(.Greater) }),
-    )
+    // What can leave out a pixel is slower to draw, so only that does which has to.
+    let (solid, hollow) = (solid_pipeline(d, "solid", layout, module, "fs"), solid_pipeline(d, "hollow", layout, module, "fs_hollow"))
     // Alpha has the outlines, so water and dust leave it alone.
     let over = bgpu_types.BlendState { color: .{ src_factor: .SrcAlpha, dst_factor: .OneMinusSrcAlpha, operation: .Add }, alpha: .{ src_factor: .Zero, dst_factor: .One, operation: .Add } }
     // It has all that is behind it in its own color.
@@ -403,7 +400,16 @@ priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_l
         fragment: .Some(.{ module: sky_module, entry_point: "fs", targets: [.Some(.{ format: LIGHT })] }),
         depth_stencil: .Some(.{ format: DEPTH, depth_write_enabled: .Some(false), depth_compare: .Some(.GreaterEqual) }),
     )
-    Worldly { shadow, wipe, solid, water, puff, beam, sky, tone: cover(d, "tone", "$COMMON$own$COVER$TONE", "fs", [.Some(world_layout), .Some(tone_layout)], TONED, .None) }
+    Worldly { shadow, wipe, solid, hollow, water, puff, beam, sky, tone: cover(d, "tone", "$COMMON$own$COVER$TONE", "fs", [.Some(world_layout), .Some(tone_layout)], TONED, .None) }
+}
+
+/// Makes a pipeline for what hides all that is behind it.
+priv fn solid_pipeline(d: bgpu.Device, name: view str, layout: bgpu.PipelineLayout, module: bgpu.ShaderModule, entry: str) -> bgpu.RenderPipeline needs { Gpu } {
+    d.create_render_pipeline(
+        label: name.to_owned(), layout: .Some(layout), vertex: .{ module: module, entry_point: "vs" },
+        fragment: .Some(.{ module: module, entry_point: entry.clone(), targets: [.Some(.{ format: LIGHT })] }),
+        primitive: .{ cull_mode: .Some(.Back) }, depth_stencil: .Some(.{ format: DEPTH, depth_write_enabled: .Some(true), depth_compare: .Some(.Greater) }),
+    )
 }
 
 /// Takes in a shader of the game's own, in place of the one before, and answers what is wrong with it, or nothing. Until then it
@@ -686,6 +692,9 @@ priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec
     push_vec(mut out, l.stars, l.stars_river, l.stars_fall, 0.0)
     let turn = math.Quat.from_axis_angle(l.stars_pole, l.stars_turn)
     push_vec(mut out, turn.x, turn.y, turn.z, turn.w)
+    let h = s.hollow ?? Hollow { at: math.Vec3.ZERO, wide: 0.0 }
+    push_vec(mut out, h.at.x, h.at.y, h.at.z, h.wide)
+    push_vec(mut out, h.push, h.shake, h.reach, h.flare)
     for i in 0..r.order.lights.len() { push_lamp(mut out, r.order.lights[i], r.order.shades[i]) }
     out
 }
@@ -802,6 +811,8 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
     pass.set_bind_group(1, r.shadow_group)
     pass.set_pipeline(r.worldly.solid)
     r.draw_pass(mut pass, SOLID_PASS)
+    pass.set_pipeline(r.worldly.hollow)
+    r.draw_pass(mut pass, HOLLOW_PASS)
     pass.set_pipeline(r.worldly.sky)
     pass.draw(0..3)
     pass.end(mut e)

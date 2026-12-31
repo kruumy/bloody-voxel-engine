@@ -74,7 +74,7 @@ pub const Camera.USUAL: f32 = 1.0
 pub fn Camera.looking_at(eye: math.Vec3, at: math.Vec3, angle: f32 = 0.9) -> Camera { Camera { eye, way: at.sub(eye).normalize_or_zero(), angle } }
 
 /// So far on the way to another one, from 0 to 1.
-pub fn Camera.toward(c: Camera, to: Camera, u: f32) -> Camera { Camera { eye: c.eye.lerp(to.eye, u), way: c.way.lerp(to.way, u).normalize_or_zero(), angle: c.angle.lerp(to.angle, u), ..c } }
+pub fn Camera.toward(c: Camera, to: Camera, u: f32) -> Camera { Camera { eye: c.eye.lerp(to.eye, u), way: c.way.lerp(to.way, u).normalize_or_zero(), up: c.up.lerp(to.up, u).normalize_or_zero(), angle: c.angle.lerp(to.angle, u) } }
 
 /// Small voxels along each side of a block, which the surface of a liquid is made of.
 pub const SMALL: i32 = 4
@@ -131,6 +131,7 @@ pub struct Scene {
     /// The liquid that the eye is in, if it is in one.
     pub under: Option<bve.voxel.Material> = .None
     pub drop_shadow: Option<DropShadow> = .None
+    pub hollow: Option<Hollow> = .None
     priv things: Vec<Thing> = []
     priv lights: Vec<Light> = []
     /// See [[Scene.soil]].
@@ -163,6 +164,7 @@ pub fn Scene.clear(mut s: Scene) {
     s.ripples = .None
     s.under = .None
     s.drop_shadow = .None
+    s.hollow = .None
     s.ui.clear()
 }
 /// Takes in what the ground is around a thing, for its [[Growth]]: the materials of so many blocks along x from the lowest corner on, row by row
@@ -405,16 +407,17 @@ priv fn Sight.reaches(v: Sight, middle: math.Vec3, radius: f32) -> bool {
 
 const OBJECT_SIZE: u64 = 112
 
-/// The pictures that a scene is drawn into: three for the sun, and then what is solid, liquids and dust.
+/// The pictures that a scene is drawn into: three for the sun, and then what is solid, liquids, dust, and what is solid but for a [[Hollow]] in it.
 const SOLID_PASS: u64 = 3
 const WATER_PASS: u64 = 4
 const DUST_PASS: u64 = 5
-const PASSES: u64 = 6
+const HOLLOW_PASS: u64 = 6
+const PASSES: u64 = 7
 /// What of a scene the GPU gets to know: the things, of which there can be room for more than `count`, and what of them is drawn in
 /// each pass.
 struct Order {
     objects: Vec<u8> = []
-    draws: [Vec<bgpu_types.DrawIndexedIndirectArgs>; 6] = [[], [], [], [], [], []]
+    draws: [Vec<bgpu_types.DrawIndexedIndirectArgs>; 7] = [[], [], [], [], [], [], []]
     lights: Vec<Light> = []
     balls: Balls = Balls {}
     shades: Vec<Shade> = []
@@ -480,7 +483,8 @@ priv fn Order.fill(mut o: Order, s: Scene, sight: Sight, most: u64) {
         for k in 0..3u64 { if shades[k] { put_solid(mut o.draws[k], t, object, lit) } }
         if !is_seen { continue }
         o.seen += 1
-        put_solid(mut o.draws[SOLID_PASS], t, object, toward(s.camera.eye.sub(t.middle), m.half.scale(t.radius / m.radius.max(0.001)).add(math.Vec3.splat(radius - t.radius + SOFT))))
+        let is_open = if s.hollow is .Some(h) { m.sways && t.paint.is_ground && h.meets(s.camera.eye, t.middle, radius) } else { false }
+        put_solid(mut o.draws[if is_open { HOLLOW_PASS } else { SOLID_PASS }], t, object, toward(s.camera.eye.sub(t.middle), m.half.scale(t.radius / m.radius.max(0.001)).add(math.Vec3.splat(radius - t.radius + SOFT))))
         put(mut o.draws[WATER_PASS], m.first + m.solid, m.water, object)
         put(mut o.draws[DUST_PASS], m.first, m.soft, object)
     }
