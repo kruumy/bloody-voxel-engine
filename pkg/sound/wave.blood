@@ -4,6 +4,19 @@ namespace bve.sound
 /// Samples from -1 to 1 at [[RATE]]: of one channel, or left, right, left, right if it is stereo.
 pub struct Wave { pub samples: Vec<f32>, pub is_stereo: bool = false }
 
+/// How loud its loudest twentieth of a second is.
+pub fn Wave.loudest(w: Wave) -> f32 {
+    let (most, each) = (0.0f32, RATE.to_u64() / 20 * if w.is_stereo { 2 } else { 1 })
+    let at: u64 = 0
+    while at < w.samples.len() {
+        let sum: f32 = 0.0
+        for i in at..std.num.min(at + each, w.samples.len()) { sum += w.samples[i] * w.samples[i] }
+        most = most.max((sum / each.to_f32()).sqrt())
+        at += each / 4
+    }
+    most
+}
+
 /// Reads a WAV file for [[Mixer.add_wave]]: whole numbers of 8 to 32 bits or 32-bit floats, at any rate. Two channels stay two; of
 /// more it is what they have in common. It is strict: a file that was cut short, or that is wrong about how long it or a part of it is,
 /// is refused. Some programs write such files, mostly into a pipe: saving the sound again with another one helps.

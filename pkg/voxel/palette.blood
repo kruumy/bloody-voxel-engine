@@ -8,6 +8,8 @@ pub const AIR: u16 = 0
 pub struct Palette {
     priv materials: Vec<Material>
     priv numbers: Map<str, u16>
+    /// What some of them are made of, for whoever wants to know: how a step on them sounds, say.
+    priv made: Map<u16, str> = Map.new()
 }
 
 pub fn Palette.new() -> Palette { Palette { materials: [Material { color: 0 }], numbers: Map.new() } }
@@ -34,8 +36,16 @@ pub fn Palette.find(p: Palette, name: str) -> Option<u16> { p.numbers.lookup_str
 @inline pub fn Palette.material(p: Palette, voxel: u16) -> Material { p.materials[voxel.to_u64()] }
 pub fn Palette.len(p: Palette) -> u64 { p.materials.len() }
 
+/// What a voxel is made of, or nothing if its color does not say.
+pub fn Palette.made_of(p: Palette, voxel: u16) -> str { p.made.get_cloned(voxel) ?? "" }
+fn Palette.make(mut p: Palette, voxel: u16, of: str) { if of.is_empty() { let _ = p.made.remove(voxel) } else { p.made.insert(voxel, of.clone()) } }
+
 /// The number of a material that needs no name, as those of a model have none.
-fn Palette.adopt(mut p: Palette, m: Material) -> u16 { p.define("${m.color} ${if m.words().is_empty() { "solid" } else { m.words() }}", m) }
+fn Palette.adopt(mut p: Palette, m: Material, made: str = "") -> u16 {
+    let n = p.define("${m.color} ${if m.words().is_empty() { "solid" } else { m.words() }}${if made.is_empty() { "" } else { " made=$made" }}", m)
+    p.make(n, made)
+    n
+}
 
 /// Takes in all materials of another palette, and gives the numbers that they have here. One that is another here by the same name gets a
 /// name with `by` before it.
@@ -46,6 +56,7 @@ pub fn Palette.join(mut p: Palette, from: Palette, by: str) -> Vec<u16> {
         let m = from.materials[n]
         if p.find(name) is .Some(own) && p.material(own) != m { name = "$by $name" }
         out[n] = p.define(name, m)
+        if !from.made_of(n.to_u16()).is_empty() { p.make(out[n], from.made_of(n.to_u16())) }
     }
     out
 }

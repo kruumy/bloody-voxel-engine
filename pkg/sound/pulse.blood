@@ -33,7 +33,7 @@ pub struct Input {
 const PARAMS: u64 = 8
 
 struct VoiceText { line: u64, name: str, most: u64 = 16, slide: f32 = 0.05, params: Vec<(str, f32)> = [], usual: Vec<(str, str)> = [], lines: Vec<Line> = [], is_used: bool = false }
-struct SoundText { line: u64, name: str, long: f32, is_loop: bool, lines: Vec<Line> = [], is_used: bool = false }
+struct SoundText { line: u64, name: str, long: f32, is_loop: bool, ways: Ways = Ways {}, lines: Vec<Line> = [], is_used: bool = false }
 struct Play { line: u64, voice: str, keys: Vec<(str, str)>, notes: str }
 struct SectionText { line: u64, name: str, bars: f64, meter: Option<f64> = .None, tempo: Option<Line> = .None, key: f32 = 0.0, chords: Option<(u64, str)> = .None, plays: Vec<Play> = [], thens: Vec<ThenText> = [] }
 /// Where a section goes on, if it is so: at its end, or at the next bar for a `cut`.
@@ -65,7 +65,20 @@ struct Text {
 /// An instrument, ready to be played.
 struct Instrument { name: str, program: Program, most: u64, slide: f32, params: [f32; 8] }
 /// An effect. It `follows` the game if it uses an input, and is then worked out while it is heard.
-struct Effect { name: str, program: Program, long: f32, is_loop: bool, follows: bool }
+struct Effect { name: str, program: Program, long: f32, is_loop: bool, follows: bool, ways: Ways = Ways {} }
+/// How an effect is to be played, whoever plays it.
+struct Ways {
+    /// How many of it there are, each a little another one.
+    takes: u64 = 1
+    /// The note that it is made at, and from there on up which of the song it is played at.
+    tuned: Option<(f32, f32)> = .None
+    /// How loud its loudest moment is, or as loud as it comes.
+    loud: Option<f32> = .None
+    /// So many seconds have to pass until it is heard again.
+    rest: f32 = 0.0
+    /// Who makes it, and so can make no other sound at the same time.
+    by: str = ""
+}
 /// A note of a section: where it begins in beats, and how much later, in seconds.
 @derive(Copy) pub struct Note { pub at: f64, pub held: f64, pub voice: u64, pub note: f32, pub vel: f32, pub line: u64, chance: f32, late: f32, loose: f32, is_slur: bool, only: Option<u64>, params: [f32; 8] }
 struct Section {
@@ -145,6 +158,7 @@ priv fn Reader.number(r: Reader, text: str, what: str) -> f32 fails { PulseError
     let t = r.tokens(text)?
     let (k, i): (f32, u64) = if t.len() == 2 && t[0] is .Sign(sign) && sign == "-" { (-1.0, 1) } else { (1.0, 0) }
     if t.len() == i + 1 && t[i] is .Number(x) { return x * k }
+    if t.len() == i + 1 && t[i] is .Loud(x) { return (x * k * 0.11512925).exp() }
     fail r.wrong("$what should be a number, not `$text`")
 }
 priv fn is_name(text: str) -> bool {
@@ -340,9 +354,9 @@ priv fn Reader.command(mut r: Reader, words: [str], rest: str, shelf: Shelf, is_
         "sound" => {
             let (head, one) = r.head(rest)?
             let w = words_in(head)
-            let is_loop = w.len() == 3 && w[2] == "loop"
-            if w.len() != 2 && !is_loop { fail r.miswritten(word) }
-            let s = SoundText { line, name: r.name(w[0])?, long: r.number(w[1], "how long it is")?, is_loop, is_used }
+            if w.len() < 2 { fail r.miswritten(word) }
+            let s = SoundText { line, name: r.name(w[0])?, long: r.number(w[1], "how long it is")?, is_loop: w.contains("loop"), is_used }
+            for x in w[2..] { if x != "loop" { r.way(x, mut s.ways)? } }
             if !(s.long > 0.0 && s.long <= 120.0) { fail r.wrong("a sound can be 120 seconds long at most") }
             if r.out.sounds.find_index({ x => x.name == s.name }) is .Some(k) {
                 if !r.out.sounds[k].is_used { fail r.wrong("the sound `${s.name}` is there already") }
@@ -446,6 +460,30 @@ priv fn Reader.command(mut r: Reader, words: [str], rest: str, shelf: Shelf, is_
         _ => fail r.miswritten(word),
     }
 }
+/// KEY=VALUE, of a sound.
+priv fn Reader.way(r: Reader, word: str, mut ways: Ways) fails { PulseError } {
+    let at = equals_in(word) ?? fail r.miswritten("sound")
+    let value = word[at + 1..].clone()
+    match word[..at] {
+        "takes" => {
+            let n = r.number(value, "how many takes there are")?
+            if !(n >= 1.0 && n <= 16.0) || n != n.floor() { fail r.wrong("a sound can have 1 to 16 takes") }
+            ways.takes = n.to_u64()
+        }
+        "tuned" => {
+            let ends = [note_of(x) ?? fail r.wrong("`tuned` takes the note that it is made at, as `tuned=C4`, or `C4..G5` if it can be any of the song from there on up") for x in value.split("..")]
+            if ends.len() > 2 || ends[ends.len() - 1] < ends[0] { fail r.wrong("`tuned` goes from the note that it is made at up to a higher one, as `C4..G5`") }
+            ways.tuned = .Some((ends[0], ends[ends.len() - 1]))
+        }
+        "loud" => {
+            ways.loud = .Some(r.number(value, "how loud it is")?)
+            if !(ways.loud is .Some(x) && x > 0.0 && x <= 1.0) { fail r.wrong("`loud` is how loud it is at its loudest, as `loud=-18db`") }
+        }
+        "rest" => ways.rest = r.number(value, "how many seconds it rests")?.max(0.0),
+        "by" => ways.by = r.name(value)?,
+        _ => fail r.wrong("a sound has no `${word[..at]}`: it can have takes, tuned, loud, rest and by"),
+    }
+}
 /// What is before a `=` that stands alone, and the expression after it, if there is one.
 priv fn Reader.head(r: Reader, rest: str) -> (str, Option<str>) fails { PulseError } {
     if (try rest.find(" = ")).ok() is .Some(at) { return (rest[..at].clone(), .Some(rest[at + 3..].clone())) }
@@ -483,6 +521,19 @@ priv fn made(lines: [Line], k: Known, place: Place, at: u64) -> Program fails { 
 }
 priv fn number_of(l: Line, k: Known) -> Program fails { PulseError } { made([Line { line: l.line, name: "out", is: l.is.clone() }], k, .Number, l.line)? }
 
+/// What its expressions `read`.
+priv fn Text.read(t: Text) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in t.known.formulas { read_in(f.is, mut out) }
+    for s in t.sounds { for l in s.lines { read_in(l.is, mut out) } }
+    for v in t.voices { for l in v.lines { read_in(l.is, mut out) } }
+    for l in t.mix { read_in(l.is, mut out) }
+    out
+}
+priv fn read_in(is: [Token], mut out: Vec<str>) {
+    for i in 2..is.len() { if is[i - 2] is .Name(word) && word == "read" && is[i] is .Name(what) { out.push(what.clone()) } }
+}
+
 /// Makes a [[Pulse]] of a text. `shelf` has the files that it can use.
 pub fn pulse(text: str, shelf: Shelf = Shelf {}) -> Pulse fails { PulseError } {
     let r = Reader {}
@@ -494,20 +545,28 @@ pub fn pulse(text: str, shelf: Shelf = Shelf {}) -> Pulse fails { PulseError } {
     let Reader { out: t, .. } = move r
     let p = Pulse { manners: t.manners }
     t.known.signals = [v.name.clone() for v in t.voices]
+    // Effects come first, as whatever is after them can `read` them.
+    let is_read = t.read()
+    let usual = [i.usual for i in t.inputs]
+    for s in t.sounds {
+        // Those of another file are there by that.
+        if s.is_used && !is_read.contains(s.name) { continue }
+        let program = made(s.lines, t.known, .Number, s.line) catch { PulseError { line, message } => fail PulseError { line: if s.is_used { 0 } else { line }, message: if s.is_used { "in the sound `${s.name}` of another file: $message" } else { message } } }
+        let follows = program.told.any({ x => x.0 is .Input { .. } })
+        if follows && s.ways.loud is .Some(_) { fail PulseError { line: s.line, message: "a sound that uses an input is as loud as that makes it: `loud` is for others" } }
+        let e = Effect { name: s.name.clone(), program, long: s.long, is_loop: s.is_loop, follows, ways: s.ways.clone() }
+        if is_read.contains(s.name) {
+            let all = e.whole(usual, [])
+            t.known.samples.push((s.name.clone(), all.remove(0) ?? continue))
+        }
+        if !s.is_used { p.effects.push(move e) }
+    }
     for v in t.voices {
         t.known.params = [x.0.clone() for x in v.params]
         let usual: [f32; 8] = [0.0; 8]
         for i in 0..v.params.len() { usual[i] = v.params[i].1 }
         let program = made(v.lines, t.known, .Note, v.line) catch { PulseError { line, message } => fail PulseError { line: if v.is_used { 0 } else { line }, message: if v.is_used { "in the voice `${v.name}` of another file: $message" } else { message } } }
         p.voices.push(Instrument { name: v.name.clone(), program, most: v.most, slide: v.slide, params: usual })
-    }
-    t.known.params = []
-    for s in t.sounds {
-        // Those of another file are there by that.
-        if s.is_used { continue }
-        let program = made(s.lines, t.known, .Number, s.line)?
-        let follows = program.told.any({ x => x.0 is .Input { .. } })
-        p.effects.push(Effect { name: s.name.clone(), program, long: s.long, is_loop: s.is_loop, follows })
     }
     for i in t.inputs { p.inputs.push(Input { name: i.name.clone(), usual: i.usual, over: i.over, most: i.most }) }
     if t.sections.is_empty() { return p }

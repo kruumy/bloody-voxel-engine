@@ -162,10 +162,11 @@ test "a file has what is in another, and can write it anew" {
 
 test "an effect is as long as it says, and a loop has no seam" {
     let p = pulse("sound a 0.5 = sine(100)\nsound b 1 loop = noise\nsound c 0.5 = stereo(sine(100), 0)")?
-    assert p.sound("a") is .Some(w) && w.samples.len() == 24000 && !w.is_stereo && w.samples[0] == 0.0
-    assert p.sound("b") is .Some(w) && w.samples.len() == 48000
-    assert p.sound("c") is .Some(w) && w.samples.len() == 48000 && w.is_stereo && w.samples[101] == 0.0
-    assert p.sound("d") is .None
+    let (a, b, c) = (p.sound("a"), p.sound("b"), p.sound("c"))
+    assert a.len() == 1 && a[0].samples.len() == 24000 && !a[0].is_stereo && a[0].samples[0] == 0.0
+    assert b[0].samples.len() == 48000
+    assert c[0].samples.len() == 48000 && c[0].is_stereo && c[0].samples[101] == 0.0
+    assert p.sound("d").is_empty()
 }
 
 test "it always sounds the same" {
@@ -184,8 +185,8 @@ test "powers are as they should be" {
 
 test "no filter and no room ever runs away" {
     for x in ["low(noise, 9000, 9)", "ladder(noise, 5000, 1.2)", "reverb(noise, 9, 2)", "string(noise, 55, 20, 0.1)", "delay(noise, 0.01, 2)", "ring(noise * 0.01, 50, 9)", "low(noise, 300 + sine(300) * 9000, 5)"] {
-        let s = pulse("sound a 4 = $x * 0.0001")?.sound("a") ?? Wave { samples: [9.0] }
-        assert loudest(s.samples) < 0.2
+        let s = pulse("sound a 4 = $x * 0.0001")?.sound("a")
+        assert loudest(s[0].samples) < 0.2
     }
 }
 
@@ -236,4 +237,28 @@ test "a note of a chord that is far too high is told" {
     for n in ["$$99999999999", "$$2147483647", "$$1..2000000000", "$$65"] {
         assert (try pulse("chord Am A3 C4 E4\nvoice v = sine(hz)\nsection a 1\n  chords Am\n  play v: $n")) is .Err(_)
     }
+}
+
+test "an effect and a voice can read an effect that is above them, backwards too" {
+    let p = pulse("sound tok 0.5 = sine(200) * (1 - t * 2)\nsound kot 0.5 = read(tok, 0.5 - t)\nvoice v = read(tok) * vel\nsection s 1\n  play v: x")?
+    let (tok, kot) = (p.sound("tok"), p.sound("kot"))
+    for i in 5000..20000u64 { assert (tok[0].samples[i] - kot[0].samples[24000 - i]).abs() < 0.01 }
+    let song = Performance.new(move p)
+    assert loudest(song.render(0.2)) > 0.5
+    // It has to be there by then.
+    assert (try pulse("sound a 1 = read(b)\nsound b 1 = sine(200)")) is .Err(_)
+}
+
+test "what a sound cannot be is told" {
+    for x in ["takes=0", "takes=2.5", "takes=99", "tuned=H", "tuned=C5..C4", "loud=0", "loud=3", "often=2", "rest", "twice"] { assert (try pulse("sound a 1 $x = sine(200)")) is .Err(_) }
+    let p = pulse("sound a 1 loop takes=3 tuned=C4..G5 rest=2 by=cat = sine(200)")?
+    assert p.sound("a").len() == 3 && p.sound("b").is_empty()
+}
+
+test "a sound is as loud as it says, and never cut" {
+    for much in ["0.001", "0.4", "90"] {
+        let w = pulse("sound a 1 takes=2 loud=-20db = noise * fade(9) * $much")?.sound("a")
+        assert (w[0].loudest().max(w[1].loudest()) - 0.1).abs() < 0.005 && loudest(w[0].samples) < 1.0
+    }
+    assert (try pulse("input x 1\nsound a 1 loud=-20db = noise * x")) is .Err(_)
 }

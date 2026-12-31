@@ -37,8 +37,8 @@ fn words_from(first: u64) -> Vec<str> needs { std.sys.Env } {
     out
 }
 
-/// What was heard, left, right, left, right, and how it came to be.
-struct Take { samples: Vec<f32> = [], notes: Vec<bve.sound.Note> = [], voices: Vec<str> = [], sections: Vec<(f32, str)> = [], tempos: Vec<(f32, f32)> = [], most: u64 = 0 }
+/// What was heard, left, right, left, right, and how it came to be. `loud` is how loud an effect is at its loudest.
+struct Take { samples: Vec<f32> = [], notes: Vec<bve.sound.Note> = [], voices: Vec<str> = [], sections: Vec<(f32, str)> = [], tempos: Vec<(f32, f32)> = [], most: u64 = 0, loud: f32 = 0.0 }
 fn Take.seconds(t: Take) -> f32 { t.samples.len().to_f32() / 2.0 / bve.sound.RATE.to_f32() }
 
 /// Plays it. Without `seconds` that is the form once, but not more than two minutes. Inputs that go somewhere are there at its end.
@@ -46,8 +46,14 @@ fn Take.of(p: bve.sound.Pulse, want: Request) -> Take fails { bve.app.Trouble } 
     for x in want.inputs { if !p.inputs.any({ i => i.name == x.0 }) { fail bve.app.Trouble { message: "there is no input `${x.0}`" } } }
     if !want.sound.is_empty() || !p.is_song() {
         let name = if want.sound.is_empty() { p.sounds().get_cloned(0) ?? fail bve.app.Trouble { message: "there is nothing in it to be heard" } } else { want.sound }
-        let w = p.sound(name, want.inputs) ?? fail bve.app.Trouble { message: "there is no sound `$name`, only ${std.text.join(p.sounds(), ", ")}" }
-        return Take { samples: w.both_sides() }
+        if !p.sounds().contains(name) { fail bve.app.Trouble { message: "there is no sound `$name`, only ${std.text.join(p.sounds(), ", ")}" } }
+        // Of several takes all are heard, one after the other.
+        let out = Take {}
+        for w in p.sound(name, want.inputs) {
+            out.loud = out.loud.max(w.loudest())
+            for x in w.both_sides() { out.samples.push(x) }
+        }
+        return out
     }
     for x in want.alone { if !p.voices().contains(x) { fail bve.app.Trouble { message: "there is no voice `$x`, only ${std.text.join(p.voices(), ", ")}" } } }
     let (out, s) = (Take { voices: p.voices() }, bve.sound.Performance.new(p.clone()))
@@ -100,7 +106,7 @@ fn Take.level(t: Take) -> Level {
         parts[2] += c * c
     }
     let all = (parts[0] + parts[1] + parts[2]).max(0.0000001)
-    Level { loud: decibels((sum / t.samples.len().to_f32()).sqrt()), peak: decibels(peak), low: parts[0] / all, middle: parts[1] / all, high: parts[2] / all }
+    Level { loud: decibels(if t.loud > 0.0 { t.loud } else { (sum / t.samples.len().to_f32()).sqrt() }), peak: decibels(peak), low: parts[0] / all, middle: parts[1] / all, high: parts[2] / all }
 }
 priv fn tenth(x: f32) -> str { if x < -90.0 { "-" } else { bve.app.short((x * 10.0).round() / 10.0) } }
 /// As a row of a table.

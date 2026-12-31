@@ -213,6 +213,16 @@ pub fn Performance.above(p: Performance, note: f32) -> Option<f32> {
     .Some(least)
 }
 
+/// All notes from one to another that have a name of that chord.
+fn Performance.between(p: Performance, from: f32, to: f32) -> Vec<f32> {
+    let (out, at): (Vec<f32>, f32) = ([], p.above(from - 0.5) ?? return [])
+    while at <= to + 0.01 {
+        out.push(at)
+        at = p.above(at) ?? break
+    }
+    out
+}
+
 /// Begins a note, or has the last one of its voice slide there.
 priv fn Performance.strike(mut p: Performance, n: Note, wait: f64, a_beat: f64, mut none: Vec<f32>) {
     p.count += 1
@@ -571,14 +581,19 @@ pub fn Performance.render(mut p: Performance, seconds: f32) -> Vec<f32> {
 }
 
 /// An effect that is worked out while it is heard.
-struct Stream { effect: Effect, memory: Vec<f32>, age: u64 = 0 }
-fn Stream.new(e: Effect) -> Stream { Stream { effect: e.clone(), memory: Vec.filled(e.program.memory, 0.0) } }
+struct Stream { effect: Effect, memory: Vec<f32>, take: u64 = 0, age: u64 = 0 }
+fn Stream.new(e: Effect, take: u64 = 0) -> Stream {
+    let s = Stream { effect: e.clone(), memory: Vec.filled(e.program.memory, 0.0), take }
+    // As unlike each other as they can be.
+    s.effect.program.tell(.Luck, (take.to_f32() + 0.5) / e.ways.takes.to_f32())
+    s
+}
 /// The next block of it. One that ends begins and ends without a click.
 fn Stream.block(mut s: Stream, inputs: [f32]) -> ([f32; 64], [f32; 64]) {
     let q = std.mem.replace(mut s.effect.program, Program {})
     for i in 0..inputs.len() { q.tell(.Input { n: i }, inputs[i]) }
     q.tell_time(s.age)
-    q.run(mut s.memory, s.age == 0, 0)
+    q.run(mut s.memory, s.age == 0, s.take.to_u32() * 977)
     let out = (q.regs[q.left].of[0], q.regs[q.right].of[0])
     if !s.effect.is_loop { for i in 0..BLOCK {
         let t = (s.age + i).to_f32() / RATE.to_f32()
@@ -595,31 +610,44 @@ fn Stream.is_over(s: Stream, ready: u64) -> bool { !s.effect.is_loop && (s.age -
 
 /// How much of its length a loop needs once more, to run its end into its beginning.
 priv const SEAM: f32 = 0.25
-/// All of an effect. Its inputs are as they usually are, but for those that `told` has: what each is at the beginning and at the end.
-pub fn Pulse.sound(p: Pulse, name: str, told: [(str, f32, f32)] = []) -> Option<Wave> {
-    let i = p.effects.find_index({ e => e.name == name }) ?? return .None
-    let e = p.effects[i].clone()
+/// All of an effect, once for each of its takes, or nothing if there is none of that name. Its inputs are as they usually are, but for those
+/// that `told` has: what each is at the beginning and at the end.
+pub fn Pulse.sound(p: Pulse, name: str, told: [(str, f32, f32)] = []) -> Vec<Wave> {
+    let i = p.effects.find_index({ e => e.name == name }) ?? return []
+    let goes: Vec<(u64, f32, f32)> = []
+    for (input, from, to) in told { if p.inputs.find_index({ x => x.name == input }) is .Some(k) { goes.push((k, from, to)) } }
+    p.effects[i].whole([x.usual for x in p.inputs], goes)
+}
+/// The same, of an effect: `goes` has the number of an input, and from where to where it goes.
+fn Effect.whole(e: Effect, usual: [f32], goes: [(u64, f32, f32)]) -> Vec<Wave> {
+    let out = [e.one(usual, goes, k) for k in 0..e.ways.takes]
+    // Takes stay as loud as they are beside each other.
+    let most: f32 = 0.0
+    for w in out { most = most.max(w.loudest()) }
+    let gain = if e.ways.loud is .Some(x) && most > 0.0 { x / most } else { 1.0 }
+    for w in mut out { for i in 0..w.samples.len() { w.samples[i] = if e.ways.loud is .None { w.samples[i].clamp(-1.0, 1.0) } else { bent(w.samples[i] * gain) } } }
+    out
+}
+priv fn Effect.one(e: Effect, usual: [f32], goes: [(u64, f32, f32)], take: u64) -> Wave {
     let n = (e.long * RATE.to_f32()).to_u64()
     let more = if e.is_loop { (n.to_f32() * SEAM).to_u64() } else { 0 }
     let is_stereo = e.program.left != e.program.right
-    let (s, inputs) = (Stream.new(e), [x.usual for x in p.inputs])
+    let (s, inputs) = (Stream.new(e, take), usual.to_vec())
     let (left, right): (Vec<f32>, Vec<f32>) = ([], [])
     while left.len() < n + more {
-        for (input, from, to) in told {
-            let part = (left.len().to_f32() / n.to_f32().max(1.0)).min(1.0)
-            for i in 0..inputs.len() { if p.inputs[i].name == input { inputs[i] = from + (to - from) * part } }
-        }
+        let part = (left.len().to_f32() / n.to_f32().max(1.0)).min(1.0)
+        for (i, from, to) in goes { inputs[i] = from + (to - from) * part }
         let (l, r) = s.block(inputs)
         for k in 0..BLOCK {
             left.push(l[k])
             if is_stereo { right.push(r[k]) }
         }
     }
-    let sides = if is_stereo { [ended(move left, n, more), ended(move right, n, more)] } else { [ended(move left, n, more), []] }
-    if !is_stereo { return .Some(Wave { samples: sides[0].clone() }) }
+    if !is_stereo { return Wave { samples: ended(move left, n, more) } }
+    let sides = [ended(move left, n, more), ended(move right, n, more)]
     let samples: Vec<f32> = Vec.with_capacity(n * 2)
     for k in 0..n { for side in 0..2u64 { samples.push(sides[side][k]) } }
-    .Some(Wave { samples, is_stereo })
+    Wave { samples, is_stereo }
 }
 /// Gives it its length, and runs the end of a loop into its beginning.
 priv fn ended(move s: Vec<f32>, n: u64, more: u64) -> Vec<f32> {
@@ -628,7 +656,5 @@ priv fn ended(move s: Vec<f32>, n: u64, more: u64) -> Vec<f32> {
         s[i] = s[i] * u + s[n + i] * (1.0 - u)
     }
     s.truncate(n)
-    if more > 0 { return s }
-    for i in 0..n { s[i] = s[i].clamp(-1.0, 1.0) }
     s
 }

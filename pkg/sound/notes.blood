@@ -279,6 +279,8 @@ fn plain_number(x: f32) -> str { if x == x.round() { "${x.to_i32()}" } else { "$
 
 /// How fast to play a sound for it to be so many half tones higher.
 pub fn half_tones(x: f32) -> f32 { (x / 12.0 * 0.6931472).exp() }
+/// How many half tones higher something is that is so much faster.
+pub fn half_tones_of(rate: f32) -> f32 { rate.max(0.01).ln() / 0.6931472 * 12.0 }
 /// Noise: always the same for the same number, and not at all like that of the next.
 @overflow(wrap) pub fn hiss(i: u32) -> f32 {
     let x = i * 0x9E3779B1

@@ -126,7 +126,7 @@ fn Line.kind(l: Line) -> str { if l.len() > 3 && l.plain() > 3 { l.word(3) } els
 fn Line.with_kind(l: Line, kind: str) -> Line {
     let (m, words): (bve.voxel.Material, Vec<str>) = (bve.voxel.Material { color: 0 }, [])
     if kind != "solid" && m.learn(kind).is_empty() { words.push(kind.clone()) }
-    for i in l.plain()..l.len() { if l.word(i).starts_with("sprouts=") || m.learn(l.word(i)).is_empty() { words.push(l.word(i)) } }
+    for i in l.plain()..l.len() { if l.word(i).starts_with("sprouts=") || l.word(i).starts_with("made=") || m.learn(l.word(i)).is_empty() { words.push(l.word(i)) } }
     let bare = l.cut(3)
     if words.is_empty() { bare } else { bare.with(3, std.text.join(words, " ")) }
 }

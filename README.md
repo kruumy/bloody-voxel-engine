@@ -235,6 +235,10 @@ sound jump 0.2 = slide(300, 700, 0.2) * fade(12) * 0.5
 - **A game** names its files in `Setup.sounds`. Then `sound.song("data/walk.pulse")` plays a song, and goes over from the one before,
   `sound.play_named("jump", How { … })` plays an effect, and `sound.tell` tells an input. `Performance.above` gives notes of the chord that is
   heard, so that what the player does can be in tune with it.
+- **An effect** says in its line how it is to be played, so that the game does not have to: `sound step 0.2 takes=4 tuned=C4..C5 loud=-26db` has four
+  that are a little unlike each other, is heard at notes of the song, and as loud as that. One with `rest` does not nag, and of those `by` the same
+  one there is one at a time. `read(step, 0.2 - t)` in another plays it backwards: what is broken can be made of what is whole.
+- **The ground** says what it is made of, for steps on it: `color plank A9743F made=wood` in a `.sculpt`, and `palette.made_of(voxel)` in the game.
 
 `bve.studio` is the program for them. What is changed in its window is in the file at once, and what an agent writes there is heard at once,
 while the song goes on:

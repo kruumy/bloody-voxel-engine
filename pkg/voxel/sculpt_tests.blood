@@ -447,3 +447,10 @@ test "a light belongs to its part, and comes along with a model that is a part o
         assert (try sculpt("color a FF8000\n$line", mut p)) is .Err(e) && e.message.contains(what)
     }
 }
+
+test "a color says what it is made of, also in another palette" {
+    let (own, all) = (Palette.new(), Palette.new())
+    let _ = sculpt("color plank A9743F made=wood\ncolor bare 404040\nbox 0 0 0 1 1 1 plank", mut own, [])?
+    let to = all.join(own, "x")
+    assert own.made_of(1) == "wood" && own.made_of(2) == "" && all.made_of(to[1]) == "wood"
+}
