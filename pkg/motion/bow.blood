@@ -1,0 +1,23 @@
+/// What is thrown: it goes from one place to another in a bow, and is there after a time that was known when it set out.
+namespace bve.motion
+
+/// `high` is how far its middle is above the straight way, `long` how many seconds it takes, and `time` how many of these have passed.
+@derive(Copy, bve.inspect.Inspect) pub struct Bow { pub from: math.Vec3, pub to: math.Vec3, pub high: f32, pub long: f32, pub time: f32 = 0.0 }
+/// Where it is so long after it set out. It stays where it comes down.
+pub fn Bow.at(b: Bow, time: f32) -> math.Vec3 {
+    let u = (time / b.long).clamp(0.0, 1.0)
+    b.from.lerp(b.to, u).add(math.Vec3.new(0.0, 4.0 * b.high * u * (1.0 - u), 0.0))
+}
+/// Goes on, and answers where it is then.
+pub fn Bow.step(mut b: Bow, dt: f32) -> math.Vec3 {
+    b.time += dt
+    b.at(b.time)
+}
+/// How long it is until it comes down.
+pub fn Bow.left(b: Bow) -> f32 { b.long - b.time }
+
+test "what is thrown goes up, and comes down where and when it should" {
+    let b = Bow { from: math.Vec3.ZERO, to: math.Vec3.new(4.0, 2.0, 0.0), high: 3.0, long: 2.0 }
+    assert b.step(1.0) == math.Vec3.new(2.0, 4.0, 0.0) && b.left() == 1.0
+    assert b.step(1.5) == b.to && b.left() < 0.0 && b.at(-1.0) == b.from
+}

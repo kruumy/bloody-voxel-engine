@@ -247,7 +247,7 @@ priv fn draw_wisp(mut s: bve.render.Scene, t: f32, i: u64) {
 /// A cold light goes by outside, and looks in through the rose.
 priv fn draw_beam(mut s: bve.render.Scene, t: f32) {
     let at = math.Vec3.new((t * 0.4).sin() * 22.0, 46.0 + (t * 0.27).sin() * 6.0, -78.0)
-    s.light(bve.render.Light { at, color: math.Vec3.new(0.85, 0.9, 1.0).scale(17.0), reach: 150.0, cone: 0.5, way: math.Vec3.new(0.0, 25.0, -35.0).sub(at).normalize_or_zero(), shadows: true, clear: 1.0 })
+    s.light(bve.render.Light { at, color: math.Vec3.new(0.85, 0.9, 1.0).scale(17.0), reach: 150.0, cone: 0.5, way: math.Vec3.new(0.0, 25.0, -35.0).sub(at).normalize_or_zero(), shadows: true, clear: 1.0, beam: 0.002 })
 }
 
 priv fn draw_lantern(mut s: bve.render.Scene, l: Lantern, between: f32, t: f32) {

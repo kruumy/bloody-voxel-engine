@@ -34,14 +34,15 @@ examples/lanterns/run             # or `play examples/lanterns/check.track`, or 
   `Front` is a model as a little flat picture, for menus.
 - `bve.terrain`: ground to walk on, which can go on without an end and be seen from afar: pieces of it are made and meshed on other threads.
   Liquids flow over it: they fall, run on, and find a new way when it changes, with currents, and waves of whatever moves in them.
-- `bve.render`: a voxel renderer with shadows, soft light, lamps, outlines, bloom, wind and water, text, a shadow that tells where
-  somebody would land, and hooks for shaders of the game.
+- `bve.render`: a voxel renderer with shadows, soft light, lamps, beams of light in the air, outlines, bloom, wind and water, text, a
+  shadow that tells where somebody would land, and hooks for shaders of the game.
 - `bve.input`: actions that are bound to pads, keys and the mouse alike, that players can bind anew, and tracks that play them.
 - `bve.motion`: springs, paths, rigs of voxel parts, bits that fly about, and a camera that follows and never goes into a wall. With the
   rooms that `Room.all` finds in the marks of a sculpture, that camera stands in the corner of the one that somebody is in. It goes there
   through a `Passage`: the world stands still while the picture gets dark and is another one. `Visit` is a camera that flies to a place and
   finds where it can be seen from. What a rig wears is a model of its own, with parts named as those of the rig that they go with
-  (`Rig.worn_on`).
+  (`Rig.worn_on`). A `Cord` hangs between two places, slack or tight, and may lie on water. A `Swimmer` goes where it wants to and never leaves
+  its liquid. A `Bow` is the way of what is thrown. An `Egg` is the body of somebody large, and tells who is hidden behind it.
 - `bve.sound`: plays songs and effects that are written as text and follow the game, or WAV files, also in stereo. It mixes them, on buses and
   from places in the world, and keeps the beat of music.
 - `bve.ui`: menus for pads, keys and the mouse: pages, sliders, switches, and rows to bind buttons with. Also what somebody says, with
