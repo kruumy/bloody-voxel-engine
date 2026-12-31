@@ -28,10 +28,11 @@ priv fn Sculpture.seen(s: Sculpture, p: Palette, only: Option<[str]>) -> Vec<See
     // Parents come first.
     let places: Vec<math.Vec3> = []
     for x in s.parts {
-        let at = if x.parent is .Some(k) { places[k].add(x.joint) } else { x.joint }
+        let at = if x.parent is .Some(k) { places[k].add(x.rests()) } else { x.rests() }
         places.push(at)
         if only is .Some(names) && !names.any({ n => n == x.name }) { continue }
         see(mut all, x.grid, at, p)
+        see(mut all, x.cord(), at, p)
     }
     all
 }
