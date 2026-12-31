@@ -264,11 +264,9 @@ priv fn joint(on: math.Transform, at: [f32; 3], turn: f32) -> math.Transform {
 }
 
 /// What is heard of it: see `data/flight.pulse`.
-priv struct Sounds { wind: Option<bve.sound.Voice> = .None, choir: Option<bve.sound.Voice> = .None }
+priv struct Sounds { loops: bve.sound.Loops = bve.sound.Loops {} }
 priv fn Sounds.flap(s: Sounds, mut m: bve.sound.Mixer, much: f32) { let _ = m.play_named("wings", bve.sound.How { gain: 0.35 + much * 0.4, rate: 0.8 + much * 0.4 }) }
 priv fn Sounds.step(mut s: Sounds, mut m: bve.sound.Mixer, much: f32, night: f32) {
-    let wind = bve.sound.How { gain: 0.2 + much * much * 0.9, rate: 0.7 + much * 0.7, is_loop: true }
-    let choir = bve.sound.How { gain: 0.25 + bve.motion.smooth(night * 2.0 + 0.5) * 0.45, is_loop: true, bus: bve.sound.MUSIC }
-    if s.wind is .Some(v) { m.change(v, wind) } else { s.wind = .Some(m.play_named("wind", wind)) }
-    if s.choir is .Some(v) { m.change(v, choir) } else { s.choir = .Some(m.play_named("choir", choir)) }
+    s.loops.play(mut m, "wind", bve.sound.How { gain: 0.2 + much * much * 0.9, rate: 0.7 + much * 0.7 }, bve.app.DT)
+    s.loops.play(mut m, "choir", bve.sound.How { gain: 0.25 + bve.motion.smooth(night * 2.0 + 0.5) * 0.45, bus: bve.sound.MUSIC }, bve.app.DT)
 }
