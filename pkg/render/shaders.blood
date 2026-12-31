@@ -214,6 +214,13 @@ struct Seen {
     @location(6) local: vec3<f32>,
 };
 
+// Which way a side of an object looks. It stands on that side also if the object is stretched aslant, or mirrored.
+fn turned(o: Object, n: vec3<f32>) -> vec3<f32> {
+    let across = cross(o.row1.xyz, o.row2.xyz);
+    let way = vec3<f32>(dot(across, n), dot(cross(o.row2.xyz, o.row0.xyz), n), dot(cross(o.row0.xyz, o.row1.xyz), n));
+    return normalize(select(way, -way, dot(o.row0.xyz, across) < 0.0));
+}
+
 @vertex fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Seen {
     let c = corner_of(vertex);
     let o = objects[instance];
@@ -222,7 +229,7 @@ struct Seen {
     out.clip = w.view_proj * vec4<f32>(out.at, 1.0);
     out.uv = c.uv;
     out.light = c.light;
-    out.normal = normalize(vec3<f32>(dot(o.row0.xyz, c.normal), dot(o.row1.xyz, c.normal), dot(o.row2.xyz, c.normal)));
+    out.normal = turned(o, c.normal);
     out.look = vec2<u32>(c.look, c.kind);
     out.instance = instance;
     out.local = c.local - c.normal * 0.5;
