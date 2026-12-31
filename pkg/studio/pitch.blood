@@ -1,0 +1,130 @@
+/// Where a note can go when it is dragged up and down, and how that is written: `$2` stays a note of the chord if it can.
+namespace bve.studio
+
+/// What a dragged note keeps to.
+@derive(Copy, Eq) enum Snap { Chord, Scale, Any }
+
+/// What there is around a note: how much higher its line is, the chord, of which the first note is the bass, and the scale, all as they
+/// are heard. `key` is how much of that is the section's, which chords have already.
+struct Ground { key: f32 = 0.0, up: f32 = 0.0, chord: Vec<f32> = [], scale: Option<bve.sound.Scale> = .None }
+
+/// The same chord note an octave or several away counts as well.
+priv fn is_of(chord: [f32], note: f32) -> bool { chord.any({ x => ((note - x) / 12.0 - ((note - x) / 12.0).round()).abs() < 0.005 }) }
+/// Whether a note may stay there. Without a chord its scale decides, and without that every half tone is right.
+fn Ground.takes(g: Ground, snap: Snap, note: f32) -> bool {
+    if snap is .Chord && !g.chord.is_empty() { return is_of(g.chord, note) }
+    if !(snap is .Any) && g.scale is .Some(s) { return s.has(note) }
+    true
+}
+/// So many places higher, of those that a note may be at.
+fn Ground.climbed(g: Ground, snap: Snap, note: f32, by: i32) -> f32 {
+    let (at, left, way) = (note, by.abs(), if by < 0 { -1.0f32 } else { 1.0 })
+    // What is between two half tones goes to the next one first.
+    for _ in 0..240 {
+        if left == 0 { break }
+        at += way
+        if g.takes(snap, at) { left -= 1 }
+    }
+    at
+}
+/// How many places it is from one note to where one is pulled, to the nearest.
+fn Ground.places(g: Ground, snap: Snap, from: f32, to: f32) -> i32 {
+    let way: i32 = if to < from { -1 } else { 1 }
+    let (best, n): (i32, i32) = (0, 0)
+    loop {
+        let next = g.climbed(snap, from, n + way)
+        if (next - to).abs() >= (g.climbed(snap, from, n) - to).abs() - 0.001 || n.abs() > 127 { break }
+        n += way
+        best = n
+    }
+    best
+}
+
+/// A note of the chord as it is written, `$2` or `$3-12`, or nothing if it is none of it.
+priv fn degree_text(chord: [f32], note: f32) -> Option<str> {
+    if chord.len() < 2 { return .None }
+    let many = chord.len() - 1
+    for n in 1..many * 3 + 1 { if (chord[1 + (n - 1) % many] + ((n - 1) / many * 12).to_f32() - note).abs() < 0.02 { return .Some("$$$n") } }
+    for (up, text) in [(0.0f32, ""), (12.0, "+12"), (-12.0, "-12")] { if (chord[0] + up - note).abs() < 0.02 { return .Some("$$0$text") } }
+    for down in [12u64, 24] { for n in 1..many + 1 { if (chord[n] - down.to_f32() - note).abs() < 0.02 { return .Some("$$$n-$down") } } }
+    .None
+}
+priv fn note_text(note: f32) -> str { if (note - note.round()).abs() < 0.02 { bve.sound.name_of(note) } else { "${bve.gui.short(440.0 * bve.sound.half_tones(note - 69.0))}hz" } }
+
+/// A stroke of which one pitch is another: `now` is what it is, and `to` what it should be.
+/// `group` is how much higher what is around it makes it.
+fn Word.pitched(w: Word, slot: u64, g: Ground, group: bve.sound.Up, now: f32, to: f32) -> str {
+    let all = w.slots()
+    if slot >= all.len() || now == to { return w.text.clone() }
+    let (from, end) = all[slot]
+    let k = w.is.what.find_index({ t => t.from == from }) ?? 0
+    let (t, text) = (w.is.what[k], w.text[from..end].clone())
+    // What stands behind the pitch itself, if it is one of several.
+    let own: u64 = 0
+    while own < text.len() && !(own > 0 && "+->!".contains(text[own..own + 1])) { own += 1 }
+    let behind = text[own..].clone()
+    let many = w.is.what.filter { x => x.from == from }.len()
+    let is_alone = all.len() == 1 && (w.text.find("(") ?? 9999) > from
+    // The rest of what is heard: `to` without it is what has to be written.
+    let more = g.up + group.tones + w.is.up.tones + t.up.tones
+    let has_steps = group.steps + w.is.up.steps + t.up.steps != 0
+    let whole: Option<(i32, i32)> = match t.pitch { .WholeChord => .Some((1i32, g.chord.len().to_i32() - 1)), .OfChord { from, to } => if to > from { .Some((from, to)) } else { .None }, _ => .None }
+    if whole is .Some((a, b)) && g.takes(.Chord, to - more) && !has_steps && g.chord.len() > 1 {
+        // All of it goes up by as many notes of the chord: another inversion.
+        let (round, places) = (g.chord.len().to_i32() - 1, g.places(.Chord, now, to))
+        let (a, b, down) = (a + places, b + places, 0i32)
+        while a < 1 {
+            a += round
+            b += round
+            down += 12
+        }
+        let new = if a == 1 && b == round { "$$" } else { "$$$a..$b" }
+        if !is_alone { return put_in(w.text, from, end, "$new${ups_text(0, t.up.tones - down.to_f32())}${volume(behind)}") }
+        // What is behind it is changed first, so that this stays where it is.
+        return put_in(if down == 0 { w.text.clone() } else { w.with('+', ups_text(0, w.is.up.tones - down.to_f32())) }, from, from + own, new)
+    }
+    if t.pitch is .Hit || whole is .Some(_) || many > 1 || has_steps {
+        let by = to - now
+        if is_alone { return w.with('+', ups_text(w.is.up.steps, w.is.up.tones + by)) }
+        return put_in(w.text, from + own, end, "${ups_text(t.up.steps, t.up.tones + by)}${volume(behind)}")
+    }
+    let is_chord = t.pitch is .OfChord { .. }
+    if is_chord {
+        if degree_text(g.chord, to - more) is .Some(new) && !new.contains("-") && !new.contains("+") { return put_in(w.text, from, from + own, new) }
+        // Without what is behind it there may be a shorter way to say it.
+        let least = to - g.up - group.tones - if is_alone { 0.0 } else { w.is.up.tones }
+        if degree_text(g.chord, least) is .Some(new) {
+            let bare = if is_alone { w.with('+', "") } else { w.text.clone() }
+            return put_in(bare, from, end, "$new${volume(behind)}")
+        }
+    }
+    put_in(w.text, from, from + own, note_text(to - more - g.key))
+}
+/// What a pitch in brackets says of how loud it is.
+priv fn volume(behind: str) -> str { if (try behind.find("!")).ok() is .Some(at) { behind[at..].clone() } else { "" } }
+
+test "a note goes along its chord, its scale, or anywhere" {
+    let g = Ground { chord: [45.0, 57.0, 60.0, 64.0], scale: bve.sound.Scale.of("A", "minor") }
+    assert g.climbed(.Chord, 57.0, 1) == 60.0 && g.climbed(.Chord, 57.0, -1) == 52.0 && g.climbed(.Scale, 57.0, 2) == 60.0 && g.climbed(.Any, 57.0, 2) == 59.0
+    assert g.places(.Chord, 57.0, 61.0) == 1 && g.places(.Chord, 57.0, 58.0) == 0 && g.places(.Chord, 57.0, 63.0) == 2 && g.places(.Scale, 60.0, 56.6) == -2
+}
+
+priv fn pitch_of(text: str, slot: u64, to: f32, g: Ground = Ground { chord: [45.0, 57.0, 60.0, 64.0] }) -> str fails { bve.sound.PulseError } {
+    let s = Score { of: bve.sound.pulse("voice v = hz\nsection s 1\n  play v: x")?.patterns("s")[0].clone(), book: bve.sound.pulse("chord Am A2 / A3 C4 E4")?.book, meter: 4.0 }
+    let w = s.word(text) ?? return ""
+    let k = w.is.what.find_index({ t => t.from == w.slots()[slot].0 }) ?? 0
+    let t = w.is.what[k]
+    let more = g.up + w.is.up.tones + t.up.tones
+    let now = match t.pitch { .Hit => 60.0f32, .Fixed(note) => note + g.key, .OfChord { from, .. } => g.chord[1 + (from.to_u64() - 1) % 3] + ((from - 1) / 3 * 12).to_f32(), .WholeChord => g.chord[1] } + more
+    w.pitched(slot, g, bve.sound.Up {}, now, to)
+}
+test "a pitch is written as it was, if it can be" {
+    assert pitch_of("C4:2!0.5", 0, 62.0)? == "D4:2!0.5" && pitch_of("C4+12", 0, 74.0)? == "D4+12" && pitch_of("~C4", 0, 61.0)? == "~C#4"
+    // One of the chord stays one, and is a note of its own if there is no such one.
+    assert pitch_of("$$1!0.4", 0, 60.0)? == "$$2!0.4" && pitch_of("$$1", 0, 69.0)? == "$$4" && pitch_of("$$1", 0, 58.0)? == "Bb3" && pitch_of("$$1", 0, 52.0)? == "$$3-12" && pitch_of("$$2+12", 0, 60.0)? == "$$2"
+    assert pitch_of("(C4 E4!0.3 G4)^0.1", 1, 65.0)? == "(C4 F4!0.3 G4)^0.1" && pitch_of("($$1 $$2+12!0.3)", 1, 64.0)? == "($$1 $$3!0.3)"
+    // All of a chord goes to its next inversion.
+    assert pitch_of("$$!0.5:2", 0, 60.0)? == "$$2..4!0.5:2" && pitch_of("$$:2", 0, 52.0)? == "$$3..5-12:2" && pitch_of("$$2..3", 0, 57.0)? == "$$1..2"
+    assert pitch_of("Am:2", 0, 59.0)? == "Am+2:2" && pitch_of("x!0.4", 0, 62.0)? == "x+2!0.4" && pitch_of("$$", 0, 58.0)? == "$$+1"
+    assert pitch_of("C4", 0, 64.0, Ground { key: 2.0, up: -12.0 })? == "D5"
+}

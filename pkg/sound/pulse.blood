@@ -754,6 +754,7 @@ pub fn pulse(text: str, shelf: Shelf = Shelf {}) -> Pulse fails { PulseError } {
         p.voices.push(Instrument { name: v.name.clone(), program, most: v.most, slide: v.slide, params: usual })
     }
     for i in t.inputs { p.inputs.push(Input { name: i.name.clone(), usual: i.usual, over: i.over, most: i.most }) }
+    p.book = Book { chords: t.book.chords.clone(), phrases: t.book.phrases.clone() }
     if t.sections.is_empty() { return p }
 
     if t.mix.is_empty() {
@@ -773,7 +774,6 @@ pub fn pulse(text: str, shelf: Shelf = Shelf {}) -> Pulse fails { PulseError } {
     p.mix = made(t.mix, t.known, .Mix, t.mix[0].line)?
     p.tune = number_of(t.tune ?? Line { line: 0, name: "tune", is: [.Number { x: 0.0 }] }, t.known)?
     for s in t.sections { p.sections.push(p.section(t, s)?) }
-    p.book = Book { chords: t.book.chords.clone(), phrases: t.book.phrases.clone() }
     for name in t.known.silent { p.body = std.hash.wymix(p.body ^ std.hash.fnv1a(std.bytes.of_str(name)), 0x9E3779B97F4A7C15) }
     p.arrange(t)?
     for i in 0..p.voices.len() {
