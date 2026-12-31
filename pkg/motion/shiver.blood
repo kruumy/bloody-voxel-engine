@@ -1,0 +1,35 @@
+/// What runs off along a path both ways once something hits it there, as along a pole that somebody lands on, or a rope. It is to a [[Path]]
+/// what a [[Ripple]] is to the ground.
+namespace bve.motion
+
+@derive(Copy, bve.inspect.Inspect) pub struct Shiver {
+    /// Which path it is on, for whoever has several, and how far along that it was hit.
+    pub path: u64 = 0
+    pub at: f32
+    /// How far it has come each way, and gets.
+    pub far: f32 = 0.0
+    pub most: f32
+    pub pace: f32
+    /// How far it throws the path up at first.
+    pub high: f32 = 0.0
+    /// Goes over the color of the path where it is, as far as `w` says.
+    pub tint: math.Vec4 = math.Vec4.ZERO
+    pub glow: f32 = 0.0
+}
+/// How far ahead of its top it begins, and how far behind that it ends.
+priv const EARLY: f32 = 1.5
+priv const LATE: f32 = 6.0
+
+pub fn Shiver.step(mut s: Shiver, dt: f32) { s.far += s.pace * dt }
+pub fn Shiver.is_over(s: Shiver) -> bool { s.far >= s.most }
+/// How much of it there is so far along its path, from 0 to 1.
+pub fn Shiver.much(s: Shiver, along: f32) -> f32 { (1.0 - s.far / s.most).max(0.0) * crest((along - s.at).abs() - s.far, EARLY, LATE.min(s.far + 0.5)) }
+
+test "a shiver runs both ways from where it began, gets weaker, and is over" {
+    let s = Shiver { at: 20.0, most: 40.0, pace: 50.0 }
+    assert s.much(20.0) == 1.0 && s.much(30.0) == 0.0
+    for _ in 0..20 { s.step(0.01) }
+    assert (s.much(30.0) - 0.75).abs() < 0.01 && (s.much(10.0) - s.much(30.0)).abs() < 0.001 && s.much(20.0) < 0.01 && s.much(33.0) == 0.0
+    for _ in 0..60 { s.step(0.01) }
+    assert s.is_over() && s.much(20.0 + s.far) == 0.0
+}

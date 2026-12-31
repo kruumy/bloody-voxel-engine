@@ -67,11 +67,14 @@ pub fn Ripple.draw(r: Ripple, mut s: bve.render.Scene, t: bve.terrain.Terrain) {
     }
 }
 
-@derive(Copy) priv struct Trace { at: math.Vec3, half: f32, color: math.Vec3, left: f32, life: f32 }
+/// A piece of a line: `from` is where that was before.
+@derive(Copy) priv struct Trace { from: math.Vec3, at: math.Vec3, half: f32, paint: bve.render.Paint, left: f32, life: f32, line: u64 }
 
 @derive(bve.inspect.Inspect) pub struct Bits {
     pub all: Vec<Bit> = []
     pub ripples: Vec<Ripple> = []
+    /// Whoever draws the paths asks these how they are.
+    pub shivers: Vec<Shiver> = []
     /// No more than so many at once.
     pub most: u64 = 1400
     priv traces: Vec<Trace> = []
@@ -126,17 +129,23 @@ pub fn Bits.gust(mut b: Bits, at: math.Vec3, count: u64, most: f32, color: math.
 /// Steam from a place.
 pub fn Bits.steam(mut b: Bits, at: math.Vec3, count: u64, wild: f32, color: math.Vec3 = math.Vec3.ONE) { b.spray(count, at, math.Vec3.new(0.0, 2.5, 0.0), wild, Bit { color, size: 0.34, left: 0.8, weight: -0.08, drag: 4.0 }) }
 
-/// Draws a line behind something, through all the places it is told of. `half` is half of how wide it is, and `life` how long it stays.
-pub fn Bits.trace(mut b: Bits, at: math.Vec3, half: f32, life: f32, color: math.Vec3) {
-    // Every other step is enough.
-    if b.traces.len() > 0 && b.traces[b.traces.len() - 1].left > life - b.dt * 1.5 { return }
-    b.traces.push(Trace { at, half, color, left: life, life })
+/// Draws a line behind something, through all the places it is told of. `half` is half of how wide it is, and `life` how long it stays. There can be
+/// several at once, such as one behind each end of a stick, which `line` tells apart.
+pub fn Bits.trace(mut b: Bits, at: math.Vec3, half: f32, life: f32, color: math.Vec3, glow: f32 = 0.0, line: u64 = 0) {
+    let from = at
+    for x in b.traces {
+        // What was let go of and taken up again is not one line.
+        if x.line == line { from = if x.at.distance_sq(at) > 9.0 { at } else { x.at } }
+    }
+    b.traces.push(Trace { from, at, half, paint: bve.render.Paint { tint: color.extend(1.0), glow }, left: life, life, line })
 }
 
 pub fn Bits.step(mut b: Bits, t: bve.terrain.Terrain, dt: f32) {
     b.dt = dt
     for r in mut b.ripples { r.step(dt) }
     b.ripples = b.ripples.filter { r => !r.is_over() }
+    for x in mut b.shivers { x.step(dt) }
+    b.shivers = b.shivers.filter { x => !x.is_over() }
     for x in mut b.traces { x.left -= dt }
     b.traces = b.traces.filter { x => x.left > 0.0 }
     for x in mut b.all {
@@ -178,12 +187,7 @@ priv fn is_filled(t: bve.terrain.Terrain, at: math.Vec3) -> bool { t.palette.is_
 
 pub fn Bits.draw(b: Bits, mut s: bve.render.Scene, t: bve.terrain.Terrain, between: f32) {
     for r in b.ripples { r.draw(mut s, t) }
-    for i in 1..b.traces.len() {
-        let (from, to) = (b.traces[i - 1], b.traces[i])
-        // What was let go of and taken up again is not one line.
-        if from.at.distance_sq(to.at) > 9.0 { continue }
-        s.line(from.at, to.at, to.half * to.left / to.life, bve.render.Paint { tint: to.color.extend(1.0) })
-    }
+    for x in b.traces { s.line(x.from, x.at, x.half * x.left / x.life, x.paint) }
     for x in b.all {
         let u = x.left / x.life
         let at = x.at.sub(x.speed.scale((1.0 - between) * b.dt))
@@ -234,4 +238,15 @@ test "what falls turns without a jump, and lies flat on the ground" {
         assert (x.at.y - x.half()).abs() < 0.01
         assert (x.angle - x.flat()).abs() < 0.03
     }
+}
+
+test "two lines at once stay apart, and one that was let go of begins anew" {
+    let (t, b) = (bve.terrain.Terrain.new(), Bits {})
+    for i in 0..4u64 {
+        for line in 0..2u64 { b.trace(math.Vec3.new(i.to_f32() * 0.5, line.to_f32(), 0.0), 0.02, 1.0, math.Vec3.ONE, 0.0, line) }
+        for _ in 0..2 { b.step(t, 0.01) }
+    }
+    assert b.traces.len() == 8 && b.traces.all { x => x.from.y == x.at.y && x.at.x - x.from.x <= 0.5 }
+    b.trace(math.Vec3.new(9.0, 0.0, 0.0), 0.02, 1.0, math.Vec3.ONE)
+    assert b.traces[8].from == b.traces[8].at
 }
