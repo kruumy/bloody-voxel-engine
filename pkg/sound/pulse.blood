@@ -146,7 +146,7 @@ fn without_note(line: str) -> str {
 priv fn words_in(line: str) -> Vec<str> { [w.clone() for w in without_note(line).replace("\t", " ").split(" ") if !w.is_empty()] }
 
 /// The block that lines go to.
-@derive(Copy, Eq) priv enum Block { Nothing, Voice, Sound, Mix, Section }
+@derive(Copy, Eq) priv enum Block { Nothing, Voice, Sound, Mix, Section, Curve, Picture }
 
 priv struct Reader { out: Text = Text {}, block: Block = .Nothing, line: u64 = 0, used: Vec<str> = [] }
 priv fn Reader.wrong(r: Reader, message: str) -> PulseError { PulseError { line: r.line, message: message.clone() } }
@@ -193,7 +193,16 @@ priv fn Reader.read(mut r: Reader, text: str, shelf: Shelf, is_used: bool) fails
         let line = without_note(lines[i])
         if line.is_empty() { continue }
         if line.starts_with("|") {
-            if !(r.block is .Section) { fail r.wrong("a line that begins with `|` goes on with a `play`") }
+            if r.block is .Curve {
+                r.points(line[1..])?
+                continue
+            }
+            if r.block is .Picture {
+                let i = r.out.known.pictures.len() - 1
+                r.out.known.pictures[i].1.draw(line[1..].trim()) catch { Unclear { message } => fail r.wrong(message) }
+                continue
+            }
+            if !(r.block is .Section) { fail r.wrong("a line that begins with `|` goes on with a `play`, a `curve` or a `picture`") }
             if is_used { continue }
             let at = r.out.sections.len() - 1
             if r.out.sections[at].plays.is_empty() { fail r.wrong("a line that begins with `|` goes on with a `play`, but there is none above it") }
@@ -254,6 +263,18 @@ priv fn Reader.expression(mut r: Reader, line: str, is_used: bool) fails { Pulse
     }
 }
 
+/// X:Y, again and again, for the curve that is being drawn.
+priv fn Reader.points(mut r: Reader, text: str) fails { PulseError } {
+    let i = r.out.known.curves.len() - 1
+    for w in words_in(text) {
+        let ends = w.split(":")
+        if ends.len() != 2 { fail r.miswritten("curve") }
+        let (x, y) = (r.number(ends[0], "where a point is")?, r.number(ends[1], "how high a point is")?)
+        let all = r.out.known.curves[i].1.points.view_of()
+        if !all.is_empty() && all[all.len() - 1].0 >= x { fail r.wrong("the points of a curve go from left to right, but `$w` does not") }
+        r.out.known.curves[i].1.points.push((x, y))
+    }
+}
 /// Where a condition begins, and all after it.
 priv fn Reader.section(mut r: Reader, word: str) -> u64 fails { PulseError } {
     if !(r.block is .Section) { fail r.wrong("`$word` is only there in a `section`") }
@@ -294,6 +315,33 @@ priv fn Reader.command(mut r: Reader, words: [str], rest: str, shelf: Shelf, is_
             if words.len() != 3 { fail r.miswritten(word) }
             let .Some(w) = shelf.waves.get_view_str(words[2]) else { fail r.wrong("`${words[2]}` was not read before this file, or could not be") }
             r.out.known.samples.push((r.name(words[1])?, Wave { samples: w.samples.clone(), is_stereo: w.is_stereo }))
+        }
+        "curve" => {
+            if words.len() < 3 { fail r.miswritten(word) }
+            let name = r.name(words[1])?
+            r.out.known.curves.retain({ c => c.0 != name })
+            r.out.known.curves.push((name, Curve {}))
+            r.block = .Curve
+            r.points(rest[words[1].len()..])?
+        }
+        "picture" => {
+            if words.len() < 2 { fail r.miswritten(word) }
+            let (name, p) = (r.name(words[1])?, Picture {})
+            for w in words[2..] {
+                let at = equals_in(w) ?? fail r.miswritten(word)
+                let x = r.number(w[at + 1..], "what comes after `=`")?
+                match w[..at] {
+                    "every" => p.every = x,
+                    "low" => p.low = x,
+                    "high" => p.high = x,
+                    "step" => p.step = x,
+                    _ => fail r.miswritten(word),
+                }
+            }
+            if !(p.every >= 0.001 && p.low >= 20.0 && p.high > p.low && p.high <= 24000.0 && p.step > 0.0 && p.step <= 2.6) { fail r.wrong("a picture has `every` from 1ms on, `low` and `high` from 20hz to 24k, and a `step` up to 2.6 decibels") }
+            r.out.known.pictures.retain({ x => x.0 != name })
+            r.out.known.pictures.push((name, p))
+            r.block = .Picture
         }
         "def" => {
             // One of another file can be written anew, as all that is from there.

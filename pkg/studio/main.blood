@@ -11,6 +11,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
             "check" => try check(),
             "render" => try render(),
             "picture" => try picture(),
+            "trace" => try trace(),
+            "compare" => try compare(),
             "play" | "watch" | "record" | "pack" => return bve.app.run_dev(Window.new(""), setup()),
             _ => return bve.app.run(Window.new(first), setup()),
         }

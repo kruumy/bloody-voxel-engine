@@ -269,3 +269,44 @@ test "a sound is as loud as it says, and never cut" {
     }
     assert (try pulse("input x 1\nsound a 1 loud=-20db = noise * x")) is .Err(_)
 }
+
+test "a curve follows what jumps to and fro within a block" {
+    let p = pulse("curve half -1:-0.5 1:0.5\nsound a 0.1 = read(half, square(1500))\nsound b 0.1 = square(1500) * 0.5")?
+    let (a, b) = (p.sound("a", [])[0].both_sides(), p.sound("b", [])[0].both_sides())
+    for i in 0..a.len() { assert (a[i] - b[i]).abs() < 0.001 }
+}
+test "a picture is painted at another time on each side" {
+    let p = pulse("picture p every=100ms low=500 high=8k\n  | z.\n  | z.\nsound a 0.4 = paint(noise, p, stereo(t, t + 1)) * 0.3")?
+    let (x, left, right) = (p.sound("a", [])[0].both_sides(), 0.0f32, 0.0f32)
+    for i in 0..x.len() / 2 {
+        left += x[i * 2].abs()
+        right += x[i * 2 + 1].abs()
+    }
+    assert left > 10.0 && right < left * 0.01
+}
+test "a curve is read between its points, and stays beyond them" {
+    let p = pulse("curve up 0:1 0.5:3\n  | 1:2\nsound a 1 = read(up, t * 4 - 1) / 4\nsound b 1 = read(up, 0.25) / 4 + sine(0)")?
+    let (a, b) = (p.sound("a")[0].samples.clone(), p.sound("b")[0].samples.clone())
+    assert (a[9000] - 0.25).abs() < 0.001 && (a[18000] - 0.75).abs() < 0.001 && (a[40000] - 0.5).abs() < 0.001 && (b[24000] - 0.5).abs() < 0.001
+    assert (try pulse("curve up 1:1 0:3")) is .Err(_) && (try pulse("curve up 1")) is .Err(_)
+}
+
+test "what is painted has only what is drawn, and when" {
+    let text = "picture p every=100ms low=500 high=8k\n  | zz....\n  | zz....\n  | ....zz\n  | ....zz\n  | ....zz\n"
+    let p = pulse("${text}sound high 0.6 = paint(sine(6k), p)\nsound low 0.6 = paint(sine(700), p)")?
+    let (high, low) = (p.sound("high")[0].samples.clone(), p.sound("low")[0].samples.clone())
+    assert (loudest(high[1000..4000]) - 1.0).abs() < 0.1 && loudest(high[21000..27000]) < 0.01
+    assert loudest(low[1000..4000]) < 0.03 && (loudest(low[20000..24000]) - 1.0).abs() < 0.1
+    // What is struck is heard at once.
+    let hit = pulse("${text}sound hit 0.1 = paint(t < 0.0001, p)")?.sound("hit")[0].samples.clone()
+    assert loudest(hit[0..48]) > loudest(hit[48..2000]) * 2.0
+    for x in ["  | zz\n  | z", "  | zZ", "  |", "step=9\n  | z"] { assert (try pulse("picture q $x\nsound a 1 = paint(noise, q)")) is .Err(_) }
+}
+
+test "a voice never plays the note of another that is held for longer" {
+    // The second voice, held for one beat, and the first, held for two.
+    let p = Performance.new(pulse("tempo 60\nvoice a = sine(200) * gate\nvoice b = sine(200) * 0.1 * gate\nsection s 1\n  play a hold=1: x:2 .:2\n  play b hold=1: .:2 x:1 .")?)
+    assert loudest(p.render(1.9)) > 0.9
+    let _ = p.render(0.2)
+    assert loudest(p.render(0.8)) < 0.2
+}

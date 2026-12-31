@@ -12,7 +12,7 @@ const BLOCK: u64 = 64
     Fade, Adsr, Smooth, Follow, Hold,
     Low, High, Band, Notch, Peak, Bass, Treble, Pole, Ladder, Ring,
     Delay, Allpass, String, Reverb,
-    Read, Past, Keep, Blend,
+    Read, Look, Paint, Past, Keep, Blend,
 }
 fn Do.remembers(d: Do) -> bool { !(d is .Add | .Sub | .Mul | .Div | .Mod | .Pow | .Min | .Max | .Less | .Most | .Same | .Pick | .Abs | .Floor | .Root | .Exp | .Log | .Sin | .Cos | .Bend | .Db | .Half | .Hash) }
 
@@ -54,7 +54,7 @@ struct Program {
     memory: u64 = 0
     /// Where what comes out is, left and right.
     left: u64 = 0, right: u64 = 0
-    samples: Vec<Wave> = []
+    samples: Vec<Wave> = [], curves: Vec<Curve> = [], paints: Vec<Paint> = []
     /// What a machine writes into before it is changed for what was there.
     spare: Wire = Wire.new(0.0)
 }
@@ -177,13 +177,13 @@ fn Program.run(mut p: Program, mut s: Vec<f32>, is_new: bool, seed: u32) {
             regs[o.out + 1].of[0] = right
             regs[o.out + 1].is_quiet = false
             regs[o.out + 1].is_even = false
-        } else {
+        } else if o.what is .Look { p.curves[o.extra].run(mut spare.of[0], regs[o.of[0]].view()) } else if o.what is .Paint { p.paints[o.extra].run(mut spare.of[0], regs[o.of[0]].view(), regs[o.of[1]].view(), mut s, o.at) } else {
             worked(o, mut spare.of[0], regs[o.of[0]].view(), regs[o.of[1]].view(), regs[o.of[2]].view(), regs[o.of[3]].view()[0], regs[o.of[4]].view()[0], p.samples, mut s, is_new, seed)
         }
         // It only writes into its memory.
         if o.what is .Keep { continue }
         spare.is_even = false
-        spare.is_quiet = match o.what { .Fade | .Adsr | .Smooth | .Follow | .Past => is_nothing(spare.view()), _ => false }
+        spare.is_quiet = match o.what { .Fade | .Adsr | .Smooth | .Follow | .Paint | .Past => is_nothing(spare.view()), _ => false }
         spare = std.mem.replace(mut regs[o.out], move spare)
         // How long nothing went in and nothing came out.
         if o.rest > 0 { s[o.rest] = if regs[o.of[0]].is_quiet && is_faint(regs[o.out].view()) { s[o.rest] + 64.0 } else { 0.0 } }

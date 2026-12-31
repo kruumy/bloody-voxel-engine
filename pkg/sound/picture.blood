@@ -1,0 +1,166 @@
+/// What is drawn in a `.pulse`: curves, and pictures of what a sound is made of.
+namespace bve.sound
+
+/// Points from left to right, and straight lines between them.
+struct Curve { points: Vec<(f32, f32)> = [] }
+/// How high it is at `x`. Beyond its ends it stays as it is there.
+fn Curve.at(c: Curve, x: f32) -> f32 {
+    let (from, to) = (0u64, c.points.len())
+    while from < to {
+        let half = (from + to) / 2
+        if c.points[half].0 <= x { from = half + 1 } else { to = half }
+    }
+    if from == 0 { return c.points[0].1 }
+    if from == c.points.len() { return c.points[from - 1].1 }
+    let ((a, y), (b, z)) = (c.points[from - 1], c.points[from])
+    y + (z - y) * (x - a) / (b - a)
+}
+
+fn Curve.run(c: Curve, mut y: [f32; 64], x: [f32; 64]) {
+    for i in 0..64u64 { y[i] = if i > 0 && x[i] == x[i - 1] { y[i - 1] } else { c.at(x[i]) } }
+}
+
+/// A sound as it is drawn: a row for each pitch, the highest first, and a column for each moment. `z` is as loud as what is painted with it,
+/// each letter and then each digit before it is a `step` quieter, and `.` is nothing.
+struct Picture { every: f32 = 0.01, low: f32 = 100.0, high: f32 = 12000.0, step: f32 = STEP, rows: Vec<str> = [] }
+/// How many decibels are between two letters, if a picture does not say it.
+priv const STEP: f32 = 2.0
+/// Quieter than any letter, in decibels.
+priv const NOTHING: f32 = -96.0
+/// How loud a letter is, in decibels.
+priv fn Picture.level(p: Picture, c: u8) -> Option<f32> {
+    if c == '.' { return .Some(NOTHING) }
+    let n: i32 = if c >= '0' && c <= '9' { c.to_i32() - 48 } else if c >= 'a' && c <= 'z' { c.to_i32() - 87 } else { return .None }
+    .Some((n - 35).to_f32() * p.step)
+}
+/// The letter for so many decibels, 0 or below, in a picture that does not say its `step`.
+pub fn letter_of(level: f32) -> str {
+    let n = std.num.min(35 + (level / STEP).round().to_i32(), 35)
+    if n < 0 { "." } else { "0123456789abcdefghijklmnopqrstuvwxyz"[n.to_u64()..n.to_u64() + 1].clone() }
+}
+/// Adds a row, or tells what is wrong with it.
+fn Picture.draw(mut p: Picture, row: str) fails { Unclear } {
+    if row.is_empty() { fail Unclear { message: "there is nothing after `|`" } }
+    if !p.rows.is_empty() && p.rows[0].len() != row.len() { fail Unclear { message: "this row has ${row.len()} letters, and the one above it ${p.rows[0].len()}" } }
+    for i in 0..row.len() { if p.level(row.byte(i)) is .None { fail Unclear { message: "a picture is drawn with `.`, `0` to `9` and `a` to `z`" } } }
+    p.rows.push(row.clone())
+}
+
+/// How long the echo is that a filter makes of a single sample.
+const TAPS: u64 = 512
+/// A picture made into filters, one for each column: what each makes of a single sample, all in one row.
+struct Paint { every: f32, columns: u64, taps: Vec<f32> }
+fn Picture.paint(p: Picture) -> Paint {
+    let columns = p.rows[0].len()
+    let out = Paint { every: p.every, columns, taps: Vec.with_capacity(columns * TAPS) }
+    for i in 0..columns {
+        // The lowest first, as pitches are counted.
+        let levels = [p.level(p.rows[p.rows.len() - 1 - r].byte(i)) ?? NOTHING for r in 0..p.rows.len()]
+        for x in prompt(levels, p.low, p.high) { out.taps.push(x) }
+    }
+    out
+}
+/// The filter that is as loud as this at each pitch, and that answers as soon as it can: so what is struck stays struck.
+priv fn prompt(levels: [f32], low: f32, high: f32) -> Vec<f32> {
+    if levels.all({ x => x <= NOTHING }) { return Vec.filled(TAPS, 0.0) }
+    let n = TAPS * 2
+    let (re, im): (Vec<f32>, Vec<f32>) = (Vec.filled(n, 0.0), Vec.filled(n, 0.0))
+    // Above and below the picture there is nothing. One of a single row is the same everywhere.
+    let (last, all): (f32, Vec<f32>) = ((levels.len() - 1).to_f32(), [NOTHING])
+    for x in levels { all.push(x) }
+    all.push(NOTHING)
+    for k in 0..=n / 2 {
+        let hz = std.num.max(k, 1).to_f32() * RATE.to_f32() / n.to_f32()
+        let at = if last == 0.0 { 0.0 } else { ((hz / low).ln() / (high / low).ln() * last).clamp(-1.0, last + 1.0) + 1.0 }
+        let row = std.num.min(at.to_u64(), levels.len())
+        let x = if last == 0.0 { levels[0] } else { all[row] + (all[row + 1] - all[row]) * (at - row.to_f32()) }
+        re[k] = x * 0.11512925
+        re[(n - k) % n] = re[k]
+    }
+    // By way of its cepstrum, of which only what comes after its beginning is kept.
+    fourier(mut re, mut im)
+    for k in 0..n {
+        re[k] = if k == 0 || k == n / 2 { re[k] } else if k < n / 2 { re[k] * 2.0 } else { 0.0 } / n.to_f32()
+        im[k] = 0.0
+    }
+    fourier(mut re, mut im)
+    for k in 0..n {
+        let much = re[k].exp()
+        re[k] = much * im[k].cos()
+        im[k] = 0.0 - much * im[k].sin()
+    }
+    fourier(mut re, mut im)
+    let fades = TAPS / 4
+    [re[k] / n.to_f32() * if k + fades < TAPS { 1.0 } else { 0.5 + 0.5 * ((k + fades - TAPS).to_f32() / fades.to_f32() * std.f32.PI).cos() } for k in 0..TAPS]
+}
+/// The filter at a time counted in columns, which is between two of them. Answers whether there is one.
+priv fn Paint.at(p: Paint, column: f32, mut taps: [f32; 512]) -> bool {
+    if p.columns > 1 && !(column >= 0.0 && column < p.columns.to_f32()) { return false }
+    let one = if p.columns == 1 { 0u64 } else { column.to_u64() }
+    let part = if p.columns == 1 { 0.0 } else { column - one.to_f32() }
+    let (a, is_last) = (p.taps[one * TAPS..one * TAPS + TAPS], one + 1 >= p.columns)
+    if is_last { for k in 0..512u64 { taps[k] = a[k] * (1.0 - part) } } else {
+        let b = p.taps[one * TAPS + TAPS..one * TAPS + TAPS * 2]
+        for k in 0..512u64 { taps[k] = a[k] * (1.0 - part) + b[k] * part }
+    }
+    true
+}
+/// Paints a block of `x`. Its memory is what came before, as far back as a filter hears.
+fn Paint.run(p: Paint, mut y: [f32; 64], x: [f32; 64], seconds: [f32; 64], mut s: Vec<f32>, at: u64) {
+    let heard: [f32; 576] = [0.0; 576]
+    for k in 0..512u64 { heard[k] = s[at + k] }
+    for k in 0..64u64 { heard[512 + k] = x[k] }
+    for k in 0..512u64 { s[at + k] = heard[64 + k] }
+    y = [0.0; 64]
+    let ends: [f32; 2] = [seconds[0] / p.every, (seconds[63] + (seconds[63] - seconds[0]) / 63.0) / p.every]
+    let is_still = p.columns == 1 || ends[0] == ends[1]
+    let taps: [f32; 512] = [0.0; 512]
+    // From how it is when the block begins to how it is when it ends.
+    for end in 0..if is_still { 1u64 } else { 2 } {
+        if !p.at(ends[end], mut taps) { continue }
+        let sum: [f32; 64] = [0.0; 64]
+        for k in 0..512u64 {
+            let (much, from) = (taps[k], heard[512 - k..576 - k])
+            for i in 0..64u64 { sum[i] += from[i] * much }
+        }
+        if is_still { y = sum } else if end == 0 { for i in 0..64u64 { y[i] = sum[i] * (1.0 - i.to_f32() / 64.0) } } else { for i in 0..64u64 { y[i] += sum[i] * i.to_f32() / 64.0 } }
+    }
+}
+
+/// The Fourier transform, in place, of as many numbers as a power of two is.
+pub fn fourier(mut re: [f32], mut im: [f32]) {
+    let (n, j) = (re.len(), 0u64)
+    for i in 1..n {
+        let bit = n / 2
+        while j & bit != 0 {
+            j ^= bit
+            bit /= 2
+        }
+        j ^= bit
+        if i < j {
+            let (a, b) = (re[i], im[i])
+            re[i] = re[j]
+            im[i] = im[j]
+            re[j] = a
+            im[j] = b
+        }
+    }
+    let long: u64 = 2
+    while long <= n {
+        let by = -std.f32.TAU / long.to_f32()
+        for k in 0..long / 2 {
+            let (c, s) = ((by * k.to_f32()).cos(), (by * k.to_f32()).sin())
+            let i = k
+            while i < n {
+                let o = i + long / 2
+                let (x, y) = (re[o] * c - im[o] * s, re[o] * s + im[o] * c)
+                re[o] = re[i] - x
+                im[o] = im[i] - y
+                re[i] += x
+                im[i] += y
+                i += long
+            }
+        }
+        long *= 2
+    }
+}

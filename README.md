@@ -252,6 +252,9 @@ blood build bve.studio.main -o pulse --release
 ./pulse help                                  # all that a `.pulse` can say: tell your agent to begin here
 ```
 
+A song that was made elsewhere can become one: `pulse trace` finds its instruments in its stems and `pulse compare` tells how close they are.
+[docs/from-recording.md](docs/from-recording.md) tells how, step by step.
+
 `pkg/studio/songs` has ten short songs in as many styles, from techno and metal to jazz and an orchestra, to begin from or to learn from. In a
 browser it runs too, on the [website](https://kruumy.github.io/bloody-voxel-engine/play/studio/), where `?open=URL` opens a song from elsewhere.
 

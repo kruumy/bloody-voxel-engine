@@ -1,7 +1,7 @@
 /// `pulse help`: all that the program can do, and all that a `.pulse` can say, so that an agent needs to read nothing else.
 namespace bve.studio
 
-const USES: [(str, str); 6] = [
+const USES: [(str, str); 8] = [
     ("FILE", "plays it in a window, and has it change at once when another program writes into it"),
     ("check FILE ... [WORD ...]", "finds what is wrong, with its line, and tells how loud each voice and each effect is and whether it is low or high. The exit status is 1 if something is wrong"),
     ("render FILE OUT.wav [WORD ...]", "makes a recording. These words say of what:
@@ -11,6 +11,21 @@ alone=lead,bass: only these voices
 sound=jump: this effect, and not the song
 danger=1: what an input is; danger=0..1 goes from one to the other meanwhile"),
     ("picture FILE OUT.png [WORD ...]", "draws which notes there are, how loud it is and what it is made of, for whoever cannot hear it; with the same words. FILE can be a `.wav` too, to compare with"),
+    ("trace WHAT FILE.wav [WORD ...]", "writes the lines of a `.pulse` that sound like a recording. WHAT it is:
+hits: when something begins, how loud it is, and which notes are in it
+tone: one pitch that falls or rises quickly, such as a kick or a tom
+tones: an instrument that plays the notes of a `.pulse`: `notes=SONG.pulse voice=NAME` say which, and there is nothing else to say
+noise: a hat, a snare, a clap, wind: anything without a pitch
+voice: somebody who sings or speaks, or whatever else is one note at a time that changes its color
+These words say how:
+from=1.5 seconds=0.4: which part of it
+name=hat: what it is called
+every=5ms: how long a column of the picture is
+low=200 high=12000 rows=28: which pitches the picture has. For a `tone` it leaves out what is above `high`
+pitch=80..500: how low and how high a voice can be
+tempo=140: `hits` tells beats of that
+side=left: only one side of it"),
+    ("compare A B [WORD ...]", "how alike two are, each a `.wav` or a `.pulse`, which pitches are too loud, and when they are least alike. The words are those of `render`"),
     ("help [WORD]", "lists this; or only what is about a WORD, such as `play` or `reverb`, with an example"),
     ("play|watch|record SCRIPT", "for scripts, as every program of the engine has them: `help scripts` lists all that these can use"),
 ]
@@ -18,7 +33,8 @@ const STEPS: str = "To make a song:
   ./pulse check SONG.pulse                         # is it right, and is anything too loud, or not to be heard?
   ./pulse picture SONG.pulse OUT.png seconds=20    # does it look as it should sound?
   ./pulse render SONG.pulse OUT.wav danger=0..1    # for somebody to listen to
-  ./pulse SONG.pulse                               # or for them to listen while you write"
+  ./pulse SONG.pulse                               # or for them to listen while you write
+To make one of a recording, `docs/from-recording.md` tells how, with `trace` and `compare`."
 
 /// `pulse help [WORD]`: 1 if nothing has this name.
 fn help(word: str) -> u8 needs { std.sys.Stdio } {

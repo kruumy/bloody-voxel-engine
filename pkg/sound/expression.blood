@@ -14,7 +14,7 @@ struct Unclear { message: str }
 struct Formula { name: str, takes: Vec<(str, Vec<Token>)>, is: Vec<Token>, is_usual: bool = false }
 
 /// All that an expression can name, but for what the engine has.
-struct Known { formulas: Vec<Formula> = [], inputs: Vec<str> = [], samples: Vec<(str, Wave)> = [], params: Vec<str> = [], signals: Vec<str> = [], silent: Vec<str> = [] }
+struct Known { formulas: Vec<Formula> = [], inputs: Vec<str> = [], samples: Vec<(str, Wave)> = [], curves: Vec<(str, Curve)> = [], pictures: Vec<(str, Picture)> = [], params: Vec<str> = [], signals: Vec<str> = [], silent: Vec<str> = [] }
 
 /// One side, or two.
 @derive(Copy) enum Value { One { r: u64 }, Two { l: u64, r: u64 } }
@@ -344,6 +344,12 @@ priv fn Builder.call(mut b: Builder, name: str, mut r: Reading, k: Known) -> Val
             r.at += 1
             let at = if r.takes(",") { b.either(mut r, k)? } else { b.named("t", k)? }
             r.needs_sign(")")?
+            for (n, c) in k.curves {
+                if n != what { continue }
+                b.p.curves.push(c.clone())
+                if at is .One(x) { return .One { r: b.look(c, x) } }
+                return .Two { l: b.look(c, at.left()), r: b.look(c, at.right()) }
+            }
             for (n, w) in k.samples {
                 if n != what { continue }
                 b.p.samples.push(w.clone())
@@ -354,7 +360,20 @@ priv fn Builder.call(mut b: Builder, name: str, mut r: Reading, k: Known) -> Val
                 b.p.ops.push(Op { what: .Read, of: [at.right(), 0, 0, 0, 0, 0], out: right, extra: i + 1 })
                 return .Two { l: left, r: right }
             }
-            fail Unclear { message: "there is no sample `$what`" }
+            fail Unclear { message: "there is no sample and no curve `$what`" }
+        }
+        "paint" => {
+            let x = b.either(mut r, k)?
+            r.needs_sign(",")?
+            let .Some(.Name(what)) = r.all.get_cloned(r.at) else { fail Unclear { message: "`paint` takes the name of a picture second" } }
+            r.at += 1
+            let at = if r.takes(",") { b.either(mut r, k)? } else { b.named("t", k)? }
+            r.needs_sign(")")?
+            let i = k.pictures.find_index({ p => p.0 == what }) ?? fail Unclear { message: "there is no picture `$what`" }
+            if k.pictures[i].1.rows.is_empty() { fail Unclear { message: "nothing is drawn in `$what`: its rows begin with `|`" } }
+            b.p.paints.push(k.pictures[i].1.paint())
+            if x is .One(x) && at is .One(at) { return .One { r: b.painted(x, at) } }
+            return .Two { l: b.painted(x.left(), at.left()), r: b.painted(x.right(), at.right()) }
         }
         _ => {}
     }
@@ -375,6 +394,21 @@ priv fn Builder.call(mut b: Builder, name: str, mut r: Reading, k: Known) -> Val
         return b.unit(name, given)?
     }
     fail Unclear { message: "there is no `$name`: `pulse help` lists all that there is" }
+}
+
+/// Reads the last curve, for one side.
+priv fn Builder.look(mut b: Builder, c: Curve, x: u64) -> u64 {
+    if b.fixed[x] is .Some(much) { return b.constant(c.at(much)) }
+    let out = b.register(false, .None)
+    b.p.ops.push(Op { what: .Look, of: [x, 0, 0, 0, 0, 0], out, extra: b.p.curves.len() - 1 })
+    out
+}
+/// Paints with the last picture, for one side.
+priv fn Builder.painted(mut b: Builder, x: u64, at: u64) -> u64 {
+    if b.fixed[x] == .Some(0.0) { return x }
+    let (out, memory) = (b.register(false, .None), b.memory(TAPS))
+    b.p.ops.push(Op { what: .Paint, of: [x, at, 0, 0, 0, 0], out, at: memory, extra: b.p.paints.len() - 1 })
+    out
 }
 
 priv fn Builder.formula(mut b: Builder, f: Formula, given: [Value], k: Known) -> Value fails { Unclear } {

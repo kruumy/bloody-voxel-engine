@@ -1,0 +1,573 @@
+/// `pulse trace` and `pulse compare`: from a recording to a `.pulse` that sounds like it.
+namespace bve.studio
+
+/// A recording, or a part of it, and how it is to be looked at.
+priv struct Trace {
+    name: str = "traced", left: Vec<f32> = [], right: Vec<f32> = []
+    every: f32 = 0.005, low: f32 = 100.0, high: f32 = 16000.0, rows: u64 = 28
+    /// How low and how high a voice can be, and in how many beats a minute hits are told.
+    deepest: f32 = 80.0, highest: f32 = 500.0, tempo: f32 = 60.0
+}
+priv const RATE: f32 = 48000.0
+
+/// Reads the words after so many arguments: `from=1.5 seconds=0.4 low=200`.
+priv fn traced(path: str, first: u64) -> Trace needs { bve.app.System } fails { bve.app.Trouble } {
+    let t = Trace {}
+    let (from, long, side): (f32, f32, str) = (0.0, 600.0, "")
+    for word in words_from(first) {
+        let (name, value) = halves(word, "trace")?
+        if name == "name" || name == "side" {
+            if name == "name" { t.name = value } else { side = value }
+            continue
+        }
+        let ends = ends_of(word, value)?
+        match name {
+            "from" => from = ends[0].max(0.0),
+            "seconds" => long = ends[0].max(0.01),
+            // As exact as it is written.
+            "every" => t.every = (ends[0].clamp(0.001, 0.1) * 10000.0).round() / 10000.0,
+            "low" => t.low = ends[0].clamp(20.0, 10000.0),
+            "high" => t.high = ends[0].clamp(100.0, 20000.0),
+            "rows" => t.rows = ends[0].clamp(2.0, 64.0).to_u64(),
+            "pitch" => {
+                t.deepest = ends[0].clamp(40.0, 1000.0)
+                t.highest = ends[ends.len() - 1].clamp(50.0, 2000.0)
+            }
+            "tempo" => t.tempo = ends[0].clamp(20.0, 400.0),
+            _ => fail bve.app.Trouble { message: "there is no `$name`: see `pulse help trace`" },
+        }
+    }
+    if t.high <= t.low || t.highest <= t.deepest { fail bve.app.Trouble { message: "what is high has to be higher than what is low" } }
+    let all = recording(path)?
+    let frames = all.len() / 2
+    let begin = std.num.min((from * RATE).round().to_u64(), frames)
+    for i in begin..std.num.min(begin + (long * RATE).round().to_u64(), frames) {
+        let (l, r) = (all[i * 2], all[i * 2 + 1])
+        t.left.push(if side == "right" { r } else { l })
+        t.right.push(if side == "left" { l } else { r })
+    }
+    if t.left.is_empty() { fail bve.app.Trouble { message: "there is nothing in that part of `$path`" } }
+    t
+}
+priv fn recording(path: str) -> Vec<f32> needs { bve.app.System } fails { bve.app.Trouble } {
+    let bytes = std.sys.Fs.read(path) catch { _ => fail bve.app.Trouble { message: "`$path` cannot be read" } }
+    (bve.sound.read_wav(bytes) catch { e => fail bve.app.Trouble { message: "$path: ${e.message}" } }).both_sides()
+}
+priv fn Trace.seconds(t: Trace) -> f32 { t.left.len().to_f32() / RATE }
+priv fn Trace.middle(t: Trace) -> Vec<f32> { [(t.left[i] + t.right[i]) * 0.5 for i in 0..t.left.len()] }
+priv fn Trace.columns(t: Trace) -> u64 { std.num.max((t.seconds() / t.every).ceil().to_u64(), 1) }
+priv fn power(x: [f32]) -> f32 {
+    let sum: f32 = 0.0
+    for y in x { sum += y * y }
+    sum / std.num.max(x.len(), 1).to_f32()
+}
+
+fn trace() -> bool needs { bve.app.System } fails { bve.app.Trouble } {
+    let (what, path) = (std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "")
+    if !path.ends_with(".wav") { fail bve.app.Trouble { message: "it is written `pulse trace hits|tone|tones|noise|voice FILE.wav`: see `pulse help trace`" } }
+    if what == "tones" {
+        say(tones(path)?)
+        return true
+    }
+    let t = traced(path, 3)?
+    say(match what {
+        "hits" => t.hits(),
+        "tone" => t.tone()?,
+        "noise" => t.noise()?,
+        "voice" => t.voice()?,
+        _ => fail bve.app.Trouble { message: "`trace` finds hits, tone, tones, noise or voice, and not `$what`" },
+    })
+    true
+}
+
+/// How much there is of each frequency around a moment, as powers.
+priv fn around(x: [f32], at: i64, window: u64) -> Vec<f32> {
+    let (re, im): (Vec<f32>, Vec<f32>) = (Vec.filled(window, 0.0), Vec.filled(window, 0.0))
+    for k in 0..window {
+        let i = at - (window / 2).to_i64() + k.to_i64()
+        if i >= 0 && i < x.len().to_i64() { re[k] = x[i.to_u64()] * (0.5 - 0.5 * (k.to_f32() / window.to_f32() * std.f32.TAU).cos()) }
+    }
+    bve.sound.fourier(mut re, mut im)
+    let much = 4.0 / (window.to_f32() * window.to_f32())
+    [(re[k] * re[k] + im[k] * im[k]) * much for k in 0..=window / 2]
+}
+/// The mean of what is between two places, which can be within one bin.
+priv fn mean(all: [f32], from: f32, to: f32) -> f32 {
+    let (sum, last) = (0.0f32, all.len() - 1)
+    let k = (from + 0.5).max(0.0).to_u64()
+    while k <= last && k.to_f32() - 0.5 < to {
+        sum += all[k] * ((k.to_f32() + 0.5).min(to) - (k.to_f32() - 0.5).max(from)).max(0.0)
+        k += 1
+    }
+    sum / (to - from)
+}
+priv fn quiet(x: f32) -> f32 { decibels(x.sqrt()) }
+priv fn power_of(level: f32) -> f32 { (level * 0.23025851).exp() }
+
+/// When something begins, how loud it is, and which notes are in it.
+priv fn Trace.hits(t: Trace) -> str {
+    let (x, each) = (t.middle(), 240u64)
+    let loud: Vec<f32> = [quiet(power(x[i * each..std.num.min(i * each + each, x.len())])) for i in 0..x.len() / each]
+    let most: f32 = -99.0
+    for l in loud { most = most.max(l) }
+    let out: Vec<str> = ["   beat  second  loud  what is in it: notes, by how many hundredths of a half tone they are off, and how loud"]
+    let last: Option<u64> = .None
+    for i in 0..loud.len() {
+        let before: f32 = if i == 0 { -99.0 } else { 99.0 }
+        for k in std.num.max(i, 4) - 4..i { before = before.min(loud[k]) }
+        if loud[i] < most - 36.0 || loud[i] - before < 6.0 || (last is .Some(k) && i - k < 14) { continue }
+        last = .Some(i)
+        let (peak, at) = (0.0f32, i * each)
+        for k in i..std.num.min(i + 20, loud.len()) { peak = if k == i { loud[k] } else { peak.max(loud[k]) } }
+        let s = at.to_f32() / RATE
+        out.push("${column(s * t.tempo / 60.0, 7)} ${column(s, 7)} ${column(peak, 5)}  ${t.notes_at(x, at)}")
+    }
+    std.text.join(out, "\n")
+}
+priv fn column(x: f32, wide: u64) -> str {
+    let n = (x.abs() * 100.0).round().to_u64()
+    let text = "${if x < 0.0 { "-" } else { "" }}${n / 100}.${if n % 100 < 10 { "0" } else { "" }}${n % 100}"
+    while text.len() < wide { text = " $text" }
+    text
+}
+priv fn note_name(hz: f32) -> str {
+    let note = 69.0 + bve.sound.half_tones_of(hz / 440.0)
+    let off = ((note - note.round()) * 100.0).round().to_i32()
+    "${bve.sound.name_of(note)}${if off < 0 { "$off" } else { "+$off" }}"
+}
+priv fn Trace.notes_at(t: Trace, x: [f32], at: u64) -> str {
+    let window: u64 = 16384
+    // A little after it began, where it is what it is, and only as much as there is before the next.
+    let from = std.num.min(at + 960, x.len())
+    let part: Vec<f32> = [x[i] for i in from..std.num.min(from + 8192, x.len())]
+    let (all, each) = (around(part, (part.len() / 2).to_i64(), window), RATE / window.to_f32())
+    let (found, most): (Vec<(f32, f32)>, f32) = ([], 0.0)
+    for k in 2..all.len() - 2 {
+        let hz = k.to_f32() * each
+        if hz < 30.0 || hz > 4000.0 || !(all[k] > all[k - 1] && all[k] >= all[k + 1] && all[k] > all[k - 2] && all[k] > all[k + 2]) { continue }
+        let (a, b, c) = (quiet(all[k - 1]), quiet(all[k]), quiet(all[k + 1]))
+        found.push((hz + each * 0.5 * (a - c) / (a - 2.0 * b + c).min(-0.0001), all[k]))
+        most = most.max(all[k])
+    }
+    let clear = [p for p in found if p.1 > most * 0.004]
+    if clear.len() > 24 { return "noise" }
+    std.text.join(["${note_name(hz)}:${quiet(p / most).round().to_i32()}" for (hz, p) in clear], " ")
+}
+
+/// Something with one pitch that falls or rises quickly, as a kick: how long each half of its waves takes, and how high it goes.
+priv fn Trace.tone(t: Trace) -> str fails { bve.app.Trouble } {
+    let x = t.middle()
+    // Without what is higher, forwards and backwards so that nothing comes later.
+    let by = 1.0 - (-std.f32.TAU * t.high / RATE).exp()
+    for _ in 0..2u64 {
+        for way in 0..2u64 {
+            let y: f32 = 0.0
+            for k in 0..x.len() {
+                let i = if way == 0 { k } else { x.len() - 1 - k }
+                y += (x[i] - y) * by
+                x[i] = y
+            }
+        }
+    }
+    let most: f32 = 0.0
+    for y in x { most = most.max(y.abs()) }
+    let (crossings, peaks): (Vec<f32>, Vec<f32>) = ([], [])
+    let peak: f32 = 0.0
+    for i in 1..x.len() {
+        peak = peak.max(x[i].abs())
+        if (x[i] > 0.0) == (x[i - 1] > 0.0) { continue }
+        // What is next to nothing has no pitch.
+        if peak > most * 0.004 || crossings.is_empty() {
+            crossings.push((i.to_f32() - x[i] / (x[i] - x[i - 1])) / RATE)
+            peaks.push(peak)
+        }
+        peak = 0.0
+    }
+    let (pitches, louds, last_ms): (Vec<str>, Vec<str>, str) = ([], [], "")
+    for i in 1..crossings.len() {
+        // The half waves above nothing can be longer than those below it, which is not heard as another pitch.
+        let (first, last) = (std.num.max(i, 2) - 2, std.num.min(i + 1, crossings.len() - 1))
+        let long = (crossings[i] - crossings[i - 1] + (crossings[last] - crossings[first]) / (last - first).to_f32()) * 0.5
+        let at = (crossings[i] + crossings[i - 1]) * 0.5
+        if 0.5 / long > t.high { continue }
+        let ms = tenths(at * 1000.0)
+        // A curve has one point at a time.
+        if ms == last_ms { continue }
+        last_ms = ms.clone()
+        pitches.push("${ms}ms:${tenths(0.5 / long)}")
+        // As loud as it was before what is higher was taken away.
+        let much = 1.0 + (0.5 / long / t.high) * (0.5 / long / t.high)
+        louds.push("${ms}ms:${bve.app.short((peaks[i] * much * much * 1000.0).round() / 1000.0)}")
+    }
+    if pitches.is_empty() { fail bve.app.Trouble { message: "there is no pitch below ${bve.app.short(t.high)} hz in that part" } }
+    let end = crossings[crossings.len() - 1] + 0.004
+    "${in_lines("curve ${t.name}_hz", pitches)}\n${in_lines("curve ${t.name}_loud", louds)} ${tenths(end * 1000.0)}ms:0\nvoice ${t.name} vel=1 = sine(read(${t.name}_hz)) * read(${t.name}_loud) * vel"
+}
+/// A long row of points, in lines that can be read.
+priv fn in_lines(head: str, all: [str]) -> str {
+    let (out, line): (str, str) = ("", head.clone())
+    for x in all {
+        if line.len() + x.len() > 150 {
+            out.push("$line\n")
+            line = "  |"
+        }
+        line.push(" $x")
+    }
+    "$out$line"
+}
+
+/// So many overtones are looked for.
+priv const OVERTONES: u64 = 8
+/// Overtones as close as this, in hz, are taken for one.
+priv const CLOSE: f32 = 8.0
+/// The instrument that plays the notes of a `.pulse` in a recording: how strong each of its overtones is, and what its filter leaves of each pitch on
+/// either side.
+priv fn tones(path: str) -> str needs { bve.app.System } fails { bve.app.Trouble } {
+    let (song, voice): (str, str) = ("", "")
+    for word in words_from(3) { if word.starts_with("notes=") { song = word[6..].clone() } else if word.starts_with("voice=") { voice = word[6..].clone() } else { fail bve.app.Trouble { message: "`trace tones` takes notes=SONG.pulse and voice=NAME, and not `$word`" } } }
+    if song.is_empty() || voice.is_empty() { fail bve.app.Trouble { message: "`trace tones` needs notes=SONG.pulse and voice=NAME: which notes are played" } }
+    let all = recording(path)?
+    let frames = all.len() / 2
+    let played = Take.of(pulse_at(song)?, Request { alone: [voice.clone()], seconds: frames.to_f32() / RATE })?.notes
+    if played.is_empty() { fail bve.app.Trouble { message: "`$voice` plays nothing in `$song`" } }
+    let one = [side_of(all, 0, frames), side_of(all, 1, frames)]
+    instrument(one, played, voice)
+}
+priv fn instrument(sides: [Vec<f32>], played: [bve.sound.Note], voice: str) -> str {
+    let hz: Vec<f32> = []
+    for n in played { for k in 1..=OVERTONES {
+        let one = hz_of(n.note) * k.to_f32()
+        if one < 16000.0 && !hz.any({ x => (x - one).abs() < CLOSE }) { hz.push(one) }
+    } }
+    hz.sort_by({ (a: f32, b: f32) -> std.Ordering => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    // What each moment at which notes begin has of each of these, and which overtones could be it: how loud they are played, and which it is.
+    let (parts, seen): (Vec<Part>, Vec<f64>) = ([], [])
+    for n in played {
+        if seen.contains(n.at) { continue }
+        seen.push(n.at)
+        let together = [m for m in played if m.at == n.at]
+        let long: f64 = n.held
+        for m in together { long = std.num.min(long, m.held) }
+        let from = ((n.at + 0.01) * 48000.0).to_u64()
+        let to = std.num.min(((n.at + std.num.max(long, 0.05)) * 48000.0).to_u64(), sides[0].len())
+        if to < from + 1000 { continue }
+        for i in 0..hz.len() {
+            let of: Vec<(u64, f32)> = []
+            for m in together { for k in 1..=OVERTONES { if (hz_of(m.note) * k.to_f32() - hz[i]).abs() < CLOSE { of.push((k - 1, m.vel * m.vel)) } } }
+            if !of.is_empty() { parts.push(Part { row: i, of, left: strength(sides[0][from..to], hz[i]), right: strength(sides[1][from..to], hz[i]) }) }
+        }
+    }
+    // Two rows of numbers of which each part is the product: each is mended in turn by what the other leaves wrong.
+    let (wave, left, right): (Vec<f32>, Vec<f32>, Vec<f32>) = ([1.0 / ((k + 1) * (k + 1)).to_f32() for k in 0..OVERTONES], Vec.filled(hz.len(), 0.01), Vec.filled(hz.len(), 0.01))
+    for _ in 0..60u64 {
+        for i in 0..hz.len() {
+            let (want_left, want_right, has) = (0.0f32, 0.0f32, 0.0000000001f32)
+            for p in parts { if p.row == i {
+                want_left += p.left
+                want_right += p.right
+                for (k, vel) in p.of { has += wave[k] * vel }
+            } }
+            left[i] = want_left / has
+            right[i] = want_right / has
+        }
+        for k in 0..OVERTONES {
+            let (want, has) = (0.0f32, 0.0000000001f32)
+            for p in parts {
+                let (own, sum) = (0.0f32, 0.0f32)
+                for (j, vel) in p.of {
+                    sum += wave[j] * vel
+                    if j == k { own += wave[j] * vel }
+                }
+                // Each counts by how loud it is, and not by its square, or only the loudest would.
+                let all = (left[p.row] + right[p.row]).max(0.0000000001)
+                want += (p.left + p.right) / all.sqrt() * own / sum.max(0.0000000001)
+                has += own * all.sqrt()
+            }
+            wave[k] *= want / has
+        }
+    }
+    let first = wave[0].max(0.0000000001)
+    "${in_lines("curve ${voice}_wave", ["${k + 1}:${tenths(quiet(wave[k] / first).max(-90.0))}db" for k in 0..OVERTONES])}\n${in_lines("curve ${voice}_left", ["${bve.app.short(hz[i].round())}:${tenths(quiet(left[i] * first).max(-90.0))}db" for i in 0..hz.len()])}\n${in_lines("curve ${voice}_right", ["${bve.app.short(hz[i].round())}:${tenths(quiet(right[i] * first).max(-90.0))}db" for i in 0..hz.len()])}\nvoice $voice vel=1\n  tone = sum(n, 1, $OVERTONES, sine(hz * n, hash(n + note * 11)) * read(${voice}_wave, n) * stereo(read(${voice}_left, hz * n), read(${voice}_right, hz * n)))\n  out = tone * adsr(1ms, 1, 1, 100ms) * vel"
+}
+priv struct Part { row: u64, of: Vec<(u64, f32)>, left: f32, right: f32 }
+priv fn hz_of(note: f32) -> f32 { 440.0 * bve.sound.half_tones(note - 69.0) }
+/// How high a sine of this pitch in it goes, squared.
+priv fn strength(x: [f32], hz: f32) -> f32 {
+    let (re, im, n) = (0.0f32, 0.0f32, x.len().to_f32())
+    for i in 0..x.len() {
+        let (turns, hann) = (i.to_f64() * hz.to_f64() / 48000.0, 1.0 - (i.to_f32() / n * std.f32.TAU).cos())
+        let at = (turns - turns.floor()).to_f32() * std.f32.TAU
+        re += x[i] * at.cos() * hann
+        im += x[i] * at.sin() * hann
+    }
+    (re * re + im * im) * 4.0 / (n * n)
+}
+
+/// How strong each row is at each moment, in decibels: column by column, the lowest row first. With a pitch only what is near its overtones,
+/// or only what is between them.
+priv fn Trace.levels(t: Trace, x: [Vec<f32>], window: u64, pitch: [f32] = [], is_between: bool = false) -> Vec<f32> needs { std.tasks.Tasks } {
+    let ratio = (t.high / t.low).ln() / (t.rows - 1).to_f32()
+    let each = std.tasks.par_map_dynamic([c for c in 0..t.columns()], 4, |c: u64| -> Vec<f32> {
+        let all: Vec<f32> = Vec.filled(window / 2 + 1, 0.0)
+        for one in x {
+            let part = around(one, (c.to_f32() * t.every * RATE).to_i64(), window)
+            for k in 0..part.len() { all[k] += part[k] / x.len().to_f32() }
+        }
+        let per_hz = window.to_f32() / RATE
+        [{
+            let hz = t.low * (ratio * r.to_f32()).exp()
+            if pitch.is_empty() { quiet(mean(all, hz * (-ratio * 0.5).exp() * per_hz, hz * (ratio * 0.5).exp() * per_hz)) } else {
+                // Wide enough that there is an overtone in it.
+                let half = (hz * ratio * 0.5).max(pitch[c] * 0.5)
+                let (sum, n) = (0.0f32, 0.0f32)
+                for k in ((hz - half).max(0.0) * per_hz).round().to_u64()..=std.num.min(((hz + half) * per_hz).round().to_u64(), window / 2) {
+                    let turns = k.to_f32() / per_hz / pitch[c]
+                    if ((turns - turns.round()).abs() > 0.3) != is_between { continue }
+                    sum += all[k]
+                    n += 1.0
+                }
+                quiet(sum / n.max(1.0))
+            }
+        } for r in 0..t.rows]
+    })
+    let out: Vec<f32> = []
+    for column in each { for l in column { out.push(l) } }
+    out
+}
+/// A picture as it is written, of which the loudest letter is `most`.
+priv fn Trace.drawn(t: Trace, name: str, levels: [f32], most: f32) -> str {
+    let out = "picture $name every=${tenths(t.every * 1000.0)}ms low=${bve.app.short(t.low.round())} high=${bve.app.short(t.high.round())}"
+    for r in 0..t.rows {
+        out.push("\n  | ")
+        for c in 0..levels.len() / t.rows { out.push(bve.sound.letter_of(levels[c * t.rows + t.rows - 1 - r] - most)) }
+    }
+    out
+}
+priv fn loudest_of(levels: [f32]) -> f32 {
+    let most: f32 = -99.0
+    for l in levels { most = most.max(l) }
+    most
+}
+/// What a text sounds like that has a voice of this name.
+priv fn Trace.heard(t: Trace, text: str) -> Vec<f32> fails { bve.app.Trouble } {
+    let whole = "$text\ntempo 60\nsection only 64\n  play ${t.name}: x:${t.seconds() + 0.1}"
+    let p = bve.sound.pulse(whole) catch { e => fail bve.app.Trouble { message: e.text() } }
+    let s = Take.of(p, Request { seconds: t.seconds() })?.samples
+    [(s[i * 2] + s[i * 2 + 1]) * 0.5 for i in 0..std.num.min(s.len() / 2, t.left.len())]
+}
+priv fn Trace.window(t: Trace) -> u64 { if t.every < 0.004 { 256 } else if t.every < 0.008 { 512 } else { 1024 } }
+/// How often it listens to what it made, and mends that.
+priv const TURNS: u64 = 5
+/// Closer to what it should be, by as much as it was wrong. What is too quiet to matter stays where it is.
+priv fn mended(mut own: Vec<f32>, want: [f32], got: [f32]) {
+    let least = loudest_of(want) - 66.0
+    for i in 0..own.len() { own[i] = if want[i] < least { -99.0 } else { (own[i] + (want[i] - got[i]).clamp(-12.0, 12.0) * 0.8).min(40.0) } }
+}
+
+/// Something without a pitch: noise, painted.
+priv fn Trace.noise(t: Trace) -> str needs { std.tasks.Tasks } fails { bve.app.Trouble } {
+    let (middle, window) = (t.middle(), t.window())
+    let sides = [(t.left[i] - t.right[i]) * 0.5 for i in 0..t.left.len()]
+    let wide = ((power(sides) / power(middle).max(0.0000000001)).sqrt() * 10.0).round() / 10.0
+    let want = t.levels([middle], window)
+    // White noise is as loud at each pitch.
+    let own = [x + 20.0 for x in want]
+    for _ in 0..TURNS {
+        // What several noises have in common.
+        let all: Vec<Vec<f32>> = []
+        for k in 0..6u64 { all.push(t.heard(t.noise_text(own, wide, k * 2 + 1))?) }
+        mended(mut own, want, t.levels(all, window))
+    }
+    t.noise_text(own, wide, 1)
+}
+priv fn Trace.noise_text(t: Trace, own: [f32], wide: f32, first: u64) -> str {
+    let most = loudest_of(own)
+    let noise = if wide > 0.05 { "width(stereo(noise($first), noise(${first + 1})), ${tenths(wide.min(2.0))})" } else { "noise($first)" }
+    "${t.drawn(t.name, own, most)}\nvoice ${t.name} vel=1 = paint($noise, ${t.name}) * ${tenths(most)}db * vel"
+}
+
+/// How high a voice is at each moment: the way through all moments along which it is most like itself one wave later.
+priv fn Trace.pitches(t: Trace, x: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
+    let (count, columns) = (160u64, t.columns())
+    let ratio = (t.highest / t.deepest).ln() / (count - 1).to_f32()
+    let hz = [t.deepest * (ratio * k.to_f32()).exp() for k in 0..count]
+    let half = (RATE / t.deepest * 1.5).max(600.0).to_i64()
+    let alike = std.tasks.par_map_dynamic([c for c in 0..columns], 4, |c: u64| -> Vec<f32> {
+        let at = (c.to_f32() * t.every * RATE).to_i64()
+        [{
+            let far = RATE / one
+            let (whole, part) = (far.to_i64(), far - far.floor())
+            let (both, a, b) = (0.0f32, 0.000001f32, 0.000001f32)
+            let i = std.num.max(at - half, 0)
+            while i < at + half && i + whole + 1 < x.len().to_i64() {
+                let (u, v) = (x[i.to_u64()], x[(i + whole).to_u64()] * (1.0 - part) + x[(i + whole + 1).to_u64()] * part)
+                both += u * v
+                a += u * u
+                b += v * v
+                i += 1
+            }
+            // An octave too low is as much alike.
+            both / (a * b).sqrt() + 0.04 * (one / t.deepest).ln()
+        } for one in hz]
+    })
+    let (best, from): (Vec<f32>, Vec<Vec<u64>>) = (alike[0].clone(), [])
+    for c in 1..columns {
+        let (next, came): (Vec<f32>, Vec<u64>) = ([], [])
+        for k in 0..count {
+            let (most, way) = (-999.0f32, k)
+            for j in std.num.max(k, 12) - 12..std.num.min(k + 13, count) {
+                let y = best[j] - 0.03 * (j.to_f32() - k.to_f32()).abs()
+                if y > most {
+                    most = y
+                    way = j
+                }
+            }
+            next.push(most + alike[c][k])
+            came.push(way)
+        }
+        best = move next
+        from.push(move came)
+    }
+    let k: u64 = 0
+    for j in 0..count { if best[j] > best[k] { k = j } }
+    let out: Vec<f32> = [hz[k]]
+    for c in 1..columns {
+        k = from[columns - 1 - c][k]
+        out.push(hz[k])
+    }
+    [out[columns - 1 - c] for c in 0..columns]
+}
+/// Somebody who sings or speaks: a wave with all overtones for the voice and noise for the breath, each painted.
+priv fn Trace.voice(t: Trace) -> str needs { std.tasks.Tasks } fails { bve.app.Trouble } {
+    let x = t.middle()
+    let pitch = t.pitches(x)
+    let window: u64 = if t.deepest < 160.0 { 2048 } else { 1024 }
+    let (want, want_breath) = (t.levels([x.clone()], window, pitch), t.levels([x.clone()], window, pitch, true))
+    let points = ["${tenths(c.to_f32() * t.every * 1000.0)}ms:${bve.app.short(pitch[c].round())}" for c in 0..pitch.len()]
+    let (own, breath) = ([l + 10.0 for l in want], [l + 20.0 for l in want_breath])
+    for _ in 0..TURNS {
+        let all: Vec<Vec<f32>> = []
+        for k in 0..4u64 { all.push(t.heard(t.voice_text(points, own, breath, k + 1))?) }
+        let (got, got_breath) = (t.levels(all, window, pitch), t.levels(all, window, pitch, true))
+        // Where there is as much between the overtones as at them, there is only breath.
+        for i in 0..own.len() { if want[i] < want_breath[i] + 2.0 { own[i] -= 6.0 } else { own[i] += (want[i] - got[i]).clamp(-9.0, 9.0) * 0.7 } }
+        mended(mut breath, want_breath, got_breath)
+    }
+    let least = loudest_of(want) - 60.0
+    for i in 0..own.len() { if want[i] < least { own[i] = -99.0 } }
+    t.voice_text(points, own, breath, 1)
+}
+priv fn Trace.voice_text(t: Trace, points: [str], own: [f32], breath: [f32], first: u64) -> str {
+    let (a, b) = (loudest_of(own), loudest_of(breath))
+    "${in_lines("curve ${t.name}_hz", points)}\n${t.drawn("${t.name}_voice", own, a)}\n${t.drawn("${t.name}_breath", breath, b)}\nvoice ${t.name} vel=1\n  sung = paint(saw(read(${t.name}_hz)), ${t.name}_voice) * ${tenths(a)}db\n  breath = paint(noise($first), ${t.name}_breath) * ${tenths(b)}db\n  out = (sung + breath) * vel"
+}
+
+/// `pulse compare A B`: how alike two are, and where they are not.
+fn compare() -> bool needs { bve.app.System } fails { bve.app.Trouble } {
+    let (one, two) = (std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "")
+    if one.is_empty() || two.is_empty() { fail bve.app.Trouble { message: "`compare` needs two files, each a `.wav` or a `.pulse`" } }
+    let words = words_from(3)
+    let both: Vec<Vec<f32>> = []
+    for path in [one, two] {
+        both.push(if path.ends_with(".wav") { recording(path)? } else { Take.of(pulse_at(path)?, Request.of(words)?)?.samples.clone() })
+    }
+    let frames = std.num.min(both[0].len(), both[1].len()) / 2
+    if frames < 480 { fail bve.app.Trouble { message: "there is too little to compare" } }
+    let long = [x.len().to_f32() / 2.0 / RATE for x in both]
+    // What is made from a `.pulse` is always a little longer than asked for.
+    if (long[0] - long[1]).abs() > 0.1 { say("only as much as both have is compared: the first is ${tenths(long[0])} s long, and the second ${tenths(long[1])}") }
+    say(Likeness.of(both[0], both[1], frames).told())
+    true
+}
+priv fn side_of(x: [f32], side: u64, frames: u64) -> Vec<f32> { [x[i * 2 + side] for i in 0..frames] }
+priv const BANDS: u64 = 40
+/// Two recordings as they are heard: how strong each of so many pitches is at each moment. `much` is 1 if they are the same, and `off` how many decibels
+/// they are apart on average. What is far quieter than the loudest, `least`, does not count.
+priv struct Likeness { of: Trace, x: Vec<f32>, y: Vec<f32>, least: f32, much: f32, off: f32 }
+priv fn Likeness.of(a: [f32], b: [f32], frames: u64) -> Likeness needs { std.tasks.Tasks } {
+    let t = Trace { left: Vec.filled(frames, 0.0), every: 0.02, low: 40.0, high: 16000.0, rows: BANDS }
+    let (x, y) = (t.levels([side_of(a, 0, frames), side_of(a, 1, frames)], 2048), t.levels([side_of(b, 0, frames), side_of(b, 1, frames)], 2048))
+    // Only what can be heard next to the loudest counts.
+    let least = loudest_of(x).max(loudest_of(y)) - 60.0
+    let (n, sum_x, sum_y, off) = (x.len().to_f32(), 0.0f32, 0.0f32, 0.0f32)
+    for i in 0..x.len() {
+        sum_x += x[i].max(least) / n
+        sum_y += y[i].max(least) / n
+        off += (x[i].max(least) - y[i].max(least)).abs() / n
+    }
+    let (xy, xx, yy) = (0.000001f32, 0.000001f32, 0.000001f32)
+    for i in 0..x.len() {
+        let (u, v) = (x[i].max(least) - sum_x, y[i].max(least) - sum_y)
+        xy += u * v
+        xx += u * u
+        yy += v * v
+    }
+    Likeness { of: t, x, y, least, much: xy / (xx * yy).sqrt(), off }
+}
+priv fn Likeness.told(l: Likeness) -> str {
+    let columns = l.x.len() / BANDS
+    let out: Vec<str> = ["alike: ${column(l.much * 100.0, 0)}%, and ${column(l.off, 0)} decibels off on average", "", "     hz    first   second   second is louder by"]
+    for g in 0..BANDS / 4 {
+        let (p, q) = (0.0f32, 0.0f32)
+        for c in 0..columns { for r in g * 4..g * 4 + 4 {
+            p += power_of(l.x[c * BANDS + r])
+            q += power_of(l.y[c * BANDS + r])
+        } }
+        let hz = l.of.low * ((l.of.high / l.of.low).ln() / (BANDS - 1).to_f32() * (g.to_f32() * 4.0 + 1.5)).exp()
+        let (u, v) = (quiet(p / columns.to_f32()), quiet(q / columns.to_f32()))
+        out.push("${column(hz.round(), 8)} ${column(u, 8)} ${column(v, 8)} ${column(v - u, 8)}")
+    }
+    let worst: Vec<(f32, f32)> = []
+    for c in 0..columns {
+        let much: f32 = 0.0
+        for r in 0..BANDS { much += (l.x[c * BANDS + r].max(l.least) - l.y[c * BANDS + r].max(l.least)).abs() / BANDS.to_f32() }
+        worst.push((much, c.to_f32() * l.of.every))
+    }
+    worst.sort_by({ (a: (f32, f32), b: (f32, f32)) -> std.Ordering => if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else { .Equal } })
+    out.push("\nleast alike at: ${std.text.join(["${column(worst[i].1, 0)} s (${column(worst[i].0, 0)} db)" for i in 0..std.num.min(5, worst.len())], ", ")}")
+    std.text.join(out, "\n")
+}
+
+priv fn trace_of(text: str, name: str, seconds: f32) -> Trace fails { bve.app.Trouble } {
+    let t = Trace { name: name.clone(), left: Vec.filled((seconds * RATE).to_u64(), 0.0) }
+    let x = t.heard(text)?
+    Trace { left: x.clone(), right: x, ..t }
+}
+test "hits are told with their beats and notes" {
+    let t = trace_of("voice a = (sine(440) + sine(660)) * 0.3 * fade(4, 0.5)", "a", 1.0)?
+    let lines = Trace { tempo: 120.0, ..t }.hits().lines()
+    assert lines.len() == 2 && lines[1].contains(" 1.0") && lines[1].contains("A4+0") && lines[1].contains("E5+2")
+}
+test "what was traced sounds like what it was traced from" {
+    provide { std.tasks.PoolTasks } {
+        for (what, text) in [("tone", "voice a = sine(50 + 200 * fade(30)) * fade(8) * 0.8"), ("noise", "voice a = band(noise(9), 3k) * fade(20)"), ("voice", "voice a = low(saw(200 + 30 * t), 1.5k) * 0.3 + high(noise(9), 5k) * 0.02")] {
+            let t = trace_of(text, "a", 0.3)?
+            if what == "voice" { t.every = 0.01 }
+            let again = t.heard(match what { "tone" => t.tone()?, "noise" => t.noise()?, _ => t.voice()? })?
+            let (a, b): (Vec<f32>, Vec<f32>) = ([], [])
+            for i in 0..again.len() * 2 {
+                a.push(t.left[i / 2])
+                b.push(again[i / 2])
+            }
+            assert Likeness.of(a, b, again.len()).much > 0.93
+        }
+    }
+}
+test "what is traced of a tone can be read, and silence has none" {
+    let t = trace_of("voice a = sine(60) * 0.8 * fade(8) + noise(3) * fade(200) * 0.5", "a", 0.2)?
+    t.heard(t.tone()?)?
+    assert (try Trace { left: Vec.filled(4800, 0.0), right: Vec.filled(4800, 0.0) }.tone()) is .Err(_)
+}
+test "silence is like silence" {
+    let still: Vec<f32> = Vec.filled(9600, 0.0)
+    provide { std.tasks.PoolTasks } { assert Likeness.of(still, still, 4800).much > 0.99 }
+}
+test "an instrument is found by the notes that it plays" {
+    let text = "voice a vel=1 = (sine(hz) * 0.4 + sine(hz * 2) * 0.1) * stereo(1, 0.5) * gate\ntempo 60\nsection b 1\n  play a step=1/2: C4 E4 (C4 G4) A4 C5 B4 D4 F4"
+    let t = Take.of(bve.sound.pulse(text)?, Request { seconds: 4.0 })?
+    let frames = t.samples.len() / 2
+    let again = instrument([side_of(t.samples, 0, frames), side_of(t.samples, 1, frames)], t.notes, "a")
+    assert again.contains(" 1:0db 2:-12")
+    let heard = Take.of(bve.sound.pulse("$again\n${text[text.find("tempo")?..]}")?, Request { seconds: 4.0 })?
+    provide { std.tasks.PoolTasks } { assert Likeness.of(t.samples, heard.samples, frames).much > 0.93 }
+}

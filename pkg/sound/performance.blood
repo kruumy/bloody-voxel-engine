@@ -274,7 +274,8 @@ priv fn Performance.take_for(mut p: Performance, n: Note, held: u64, luck: f32) 
     let step: u64 = 1
     while step * 64 < held { step *= 2 }
     let about = std.num.max(held / step * step, BLOCK)
-    let key = std.hash.wymix(std.hash.wymix(v + 1, about) ^ n.note.to_bits().to_u64(), n.vel.to_bits().to_u64() + 1)
+    // Both are small numbers, of which others have the same product: twice the voice and half as long would be the same note.
+    let key = std.hash.wymix(std.hash.wymix(v ^ 0xA0761D6478BD642F, about ^ 0xE7037ED1A0B428DB) ^ n.note.to_bits().to_u64(), n.vel.to_bits().to_u64() + 1)
     for x in n.params { key = std.hash.wymix(key ^ x.to_bits().to_u64(), 0x9E3779B97F4A7C15) }
     let variety = if p.pulse.voices[v].program.is_varied() { VARIETY } else { 1 }
     for which in 0..variety {
