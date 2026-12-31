@@ -30,7 +30,7 @@ pub const WORDS: [Word; 23] = [
     Word { kind: "Songs", form: "cut SECTION if CONDITION", what: "goes there at the next bar already, and what is held ends: for what the music cannot wait for", example: "input danger 0\nvoice hum = sine(hz) * adsr(9ms, 1, 1, 0.1)\nsection calm 8\n  play hum: C4 E4\n  cut storm if danger > 0.5\nsection storm 1\n  play hum: C4 C4\n  then calm if danger < 0.5\n  then storm" },
     Word { kind: "Songs", form: "form SECTIONS ...", what: "the sections of a song in order: all of them as they are written if it does not say. After the last it begins again, or where `loop` stands in between; with `end` last it is over", example: "voice hum = sine(hz) * adsr(9ms, 1, 1, 0.1)\nsection a 1\n  play hum: C4 E4\nsection b 1\n  play hum: G4:4\nform a loop a b" },
     Word { kind: "Songs", form: "enter [beat|bar|now] [SECONDS]", what: "how it comes in after another song: on the next beat or bar of that, and from quiet to loud in so many seconds. `bar 1.5` if it does not say", example: "enter beat 0.2" },
-    Word { kind: "Songs", form: "leave SECONDS", what: "how long it takes to be quiet when it has to go, or 2.5", example: "leave 1" },
+    Word { kind: "Songs", form: "leave [beat|bar|now] SECONDS", what: "how long it takes to be quiet when it has to go, or 2.5. With `now`, `beat` or `bar` it does not wait for what the next one asks for", example: "leave beat 0.5" },
     Word { kind: "Songs", form: "live", what: "it goes on where it was left when the game comes back to it, and not from the beginning", example: "live" },
 ]
 
