@@ -19,6 +19,12 @@ pub fn Path.through(p: [math.Vec3], pieces: u64 = 6) -> Path {
     Path { points: out }
 }
 
+/// The place on the straight way from one place to another that is nearest to this one.
+pub fn nearest_between(from: math.Vec3, to: math.Vec3, p: math.Vec3) -> math.Vec3 {
+    let d = to.sub(from)
+    from.add(d.scale((p.sub(from).dot(d) / d.length_sq().max(1.0e-9)).clamp(0.0, 1.0)))
+}
+
 /// Where it is after so far, and which way it goes there. Before its start and after its end it stays where these are.
 pub fn Path.at(r: Path, far: f32) -> (math.Vec3, math.Vec3) {
     let left = far
@@ -39,15 +45,14 @@ pub fn Path.length(r: Path) -> f32 {
 pub fn Path.nearest(r: Path, q: math.Vec3) -> (f32, f32) {
     let (best, far, sum): (f32, f32, f32) = (std.f32.INFINITY, 0.0, 0.0)
     for i in 1..r.points.len() {
-        let (a, d) = (r.points[i - 1], r.points[i].sub(r.points[i - 1]))
-        let n = d.length()
-        let along = (q.sub(a).dot(d) / n).clamp(0.0, n)
-        let away = a.add(d.scale(along / n)).distance(q)
+        let (a, b) = (r.points[i - 1], r.points[i])
+        let at = nearest_between(a, b, q)
+        let away = at.distance(q)
         if away < best {
             best = away
-            far = sum + along
+            far = sum + a.distance(at)
         }
-        sum += n
+        sum += a.distance(b)
     }
     (far, best)
 }
@@ -58,4 +63,7 @@ test "a path goes through its points" {
     let (far, away) = p.nearest(math.Vec3.new(4.0, 1.0, 0.0))
     assert (away - 1.0).abs() < 0.001 && p.at(far).0.distance(math.Vec3.new(4.0, 0.0, 0.0)) < 0.001
     assert p.at(999.0).0 == math.Vec3.new(4.0, 0.0, 4.0) && p.at(-1.0).0 == math.Vec3.ZERO
+    // One that stands still for a moment has a nearest place too.
+    let still = Path { points: [math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.X] }
+    assert still.nearest(math.Vec3.new(1.0, 2.0, 0.0)) == (1.0, 2.0)
 }
