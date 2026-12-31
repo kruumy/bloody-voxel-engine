@@ -53,3 +53,17 @@ test "a head stops at the ceiling, and a step is no wall" {
     let low = math.Vec3.new(0.0, 0.0, 0.0)
     assert g.move_body(p, PANDA, mut low, math.Vec3.new(1.5, 0.0, 0.0)).wall is .None
 }
+
+test "a body goes into what is soft, which holds it no more than the air, hides it, and has a top" {
+    let (g, p) = scene("color hay D9B84A solid=off\ncolor leaf 4F9139 leaf solid=off\nbox -5 -1 -5 10 1 10 a\nbox -5 0 -5 10 3 5 hay\nbox -5 0 0 10 3 5 leaf")
+    for z in [-2.0f32, 2.0] {
+        let (at, over) = (math.Vec3.new(0.0, 0.0, z), math.Vec3.new(0.0, 5.0, z))
+        assert g.move_body(p, PANDA, mut at, math.Vec3.new(3.0, 0.0, 0.0)).wall is .None && at.x == 3.0
+        assert g.ground(p, over, 1.0, 9.0) is .Some(x) && x.y == 0.0
+        assert g.surface(p, over, 1.0, 9.0) is .Some(x) && x.y == 3.0
+        assert g.cast(p, over, math.Vec3.NEG_Y, 9.0) is .Some(h) && h.far == 5.0 && g.look(p, over, math.Vec3.NEG_Y, 9.0) is .Some(h) && h.far == 2.0
+        assert g.buried(p, PANDA, over) == 0.0 && g.buried(p, PANDA, at) > 0.999 && (g.buried(p, PANDA, math.Vec3.new(0.0, 1.8, z)) - 0.5).abs() < 0.001
+    }
+    // Half of it, at the edge.
+    assert (g.buried(p, PANDA, math.Vec3.new(5.0, 0.0, 2.0)) - 0.5).abs() < 0.001
+}

@@ -35,7 +35,7 @@ pub fn Sculpture.to_text(s: Sculpture, p: Palette) -> str {
     for i in 0..colors.len() {
         let m = p.material(colors.keys_view()[i])
         out.push("color c${i + 1} ${hex_of(m.color)}")
-        if !(m.kind is .Solid) { out.push(" ${m.words()}") }
+        if !m.words().is_empty() { out.push(" ${m.words()}") }
         out.push("\n")
     }
     "$out\n$shapes"

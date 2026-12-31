@@ -70,7 +70,7 @@ fn Inspector.point<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: Runni
     if !t.gui.is_over(outside) { return }
     let c = s.camera
     let way = c.ray(t.gui.x, t.gui.y, t.gui.width, t.gui.height)
-    let ground = g.engine.terrain.cast(c.eye, way, 600.0)
+    let ground = g.engine.terrain.look(c.eye, way, 600.0)
     let called = if ground is .Some(hit) { g.engine.terrain.palette.name_of(hit.voxel) } else { "" }
     let thing = s.cast(c.eye, way, if ground is .Some(hit) { hit.far } else { 600.0 })
     let (at, size, said): (math.Vec3, f32, str) = if thing is .Some(m) {
