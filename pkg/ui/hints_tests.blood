@@ -56,6 +56,28 @@ test "whoever comes by is greeted once until they have been away, unless that wa
     // They are gone before it is over.
     r.greet("Hello!", 0.5, false, true)
     assert !r.is_said() && !r.is_known
+    // They find out by themselves.
+    r.greet("Hello!", 0.5, true, false)
+    r.is_known = true
+    r.greet("Hello!", 0.5, true, false)
+    assert !r.is_said()
+}
+
+test "what is said by the way is no greeting, and is not cut short by one" {
+    let r = Remark {}
+    r.say("Ouch!", 0.5)
+    r.greet("Hello!", 0.5, true, false)
+    r.greet("Hello!", 0.5, false, true)
+    assert r.is_said() && r.text == "Ouch!"
+    r.step(1.0)
+    assert !r.is_said() && !r.is_known
+    r.greet("Hello!", 0.5, true, false)
+    assert r.is_said() && r.text == "Hello!"
+    // Nor does it count as one that is interrupted.
+    r.say("Ouch!", 0.5)
+    r.step(1.0)
+    r.greet("Hello!", 0.5, true, false)
+    assert r.is_said() && r.text == "Hello!"
 }
 
 test "the button for whoever says something waits until the bubble is gone" {
