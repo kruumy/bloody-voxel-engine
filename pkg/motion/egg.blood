@@ -1,0 +1,28 @@
+/// Something round that stands upright, for whoever is too large to be a point: a boss, a boulder, a snowman.
+namespace bve.motion
+
+/// Its middle, and how far it goes from there to the sides, and up and down.
+@derive(Copy) pub struct Egg { pub at: math.Vec3, pub wide: f32, pub high: f32 }
+
+/// Where a place is as seen by the egg, for which it is a ball with a radius of 1.
+priv fn Egg.within(e: Egg, p: math.Vec3) -> math.Vec3 { math.Vec3.new((p.x - e.at.x) / e.wide, (p.y - e.at.y) / e.high, (p.z - e.at.z) / e.wide) }
+
+pub fn Egg.holds(e: Egg, p: math.Vec3) -> bool { e.within(p).length_sq() < 1.0 }
+
+/// Whether it is in the way from one place to another, or around the second. Whoever is in it already can look out.
+pub fn Egg.hides(e: Egg, from: math.Vec3, to: math.Vec3) -> bool {
+    let a = e.within(from)
+    let d = e.within(to).sub(a)
+    a.length_sq() >= 1.0 && a.add(d.scale((-a.dot(d) / d.length_sq().max(1.0e-9)).clamp(0.0, 1.0))).length_sq() < 1.0
+}
+
+test "an egg hides what is behind it and in it, and nothing beside it, before it, or from whoever is in it" {
+    let e = Egg { at: math.Vec3.new(0.0, 4.0, 0.0), wide: 6.0, high: 4.0 }
+    assert e.holds(math.Vec3.new(5.5, 4.0, 0.0)) && e.holds(math.Vec3.new(0.0, 0.5, 0.0)) && !e.holds(math.Vec3.new(0.0, 9.0, 0.0)) && !e.holds(math.Vec3.new(5.0, 7.0, 0.0))
+    let eye = math.Vec3.new(0.0, 5.0, 20.0)
+    for (to, is_hidden) in [
+        (math.Vec3.new(0.0, 1.0, -12.0), true), (math.Vec3.new(0.0, 4.0, 1.0), true), (math.Vec3.new(5.0, 4.0, -3.0), true),
+        (math.Vec3.new(0.0, 1.0, 8.0), false), (math.Vec3.new(12.0, 1.0, -3.0), false), (math.Vec3.new(0.0, 14.0, -6.0), false), (math.Vec3.new(0.0, 5.0, 30.0), false), (eye, false),
+    ] { assert e.hides(eye, to) == is_hidden }
+    assert !e.hides(e.at, math.Vec3.new(0.0, 1.0, -12.0))
+}
