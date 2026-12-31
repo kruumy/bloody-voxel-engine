@@ -36,9 +36,21 @@ priv fn is_free(g: Grid, p: Palette, c: Pillar, low: i32, high: i32) -> bool {
 priv fn is_edge(g: Grid, p: Palette, b: Body, a: Arms, c: Pillar, before: Pillar, top: i32) -> bool {
     is_solid(g, p, c.x, top - 1, c.z) && is_free(g, p, c, top, top + b.height.ceil().to_i32()) && is_free(g, p, before, floor_of(top.to_f32() - a.hang), top + 1)
 }
+/// Whether it goes on far enough to be more than a twig or a post: three in a row along the edge, or two by two.
+priv fn is_broad(g: Grid, p: Palette, c: Pillar, n: math.Vec3, top: i32) -> bool {
+    let (x, z) = (n.x.to_i32(), n.z.to_i32())
+    let is_deep = is_solid(g, p, c.x - x, top - 1, c.z - z)
+    let in_row: u64 = 1
+    for side in [-1i32, 1] { for k in 1i32..3 {
+        if !is_solid(g, p, c.x + z * side * k, top - 1, c.z + x * side * k) { break }
+        in_row += 1
+    } }
+    in_row > 2 || in_row == 2 && is_deep
+}
 priv fn ledge_on(g: Grid, c: Pillar, at: math.Vec3, normal: math.Vec3) -> Ledge { Ledge { at, normal, voxel: g.at(c.x, floor_of(at.y - 0.5), c.z) } }
 
 /// The edge that a body at `feet` can take hold of toward `way`, which has length 1: the highest of the nearest wall.
+/// Twigs and posts are none.
 pub fn Grid.ledge(g: Grid, p: Palette, b: Body, a: Arms, feet: math.Vec3, way: math.Vec3) -> Option<Ledge> {
     let (best, found): (f32, Option<Ledge>) = (SQUARE, .None)
     for n in [math.Vec3.X, math.Vec3.NEG_X, math.Vec3.Z, math.Vec3.NEG_Z] {
@@ -69,7 +81,7 @@ priv fn Grid.edge_before(g: Grid, p: Palette, b: Body, a: Arms, feet: math.Vec3,
         if feet.sub(at).dot(n) > b.radius + a.reach { return .None }
         let (low, top) = ((feet.y + a.low).ceil().to_i32(), floor_of(feet.y + a.high))
         while top >= low {
-            if is_edge(g, p, b, a, c, before, top) { return .Some(ledge_on(g, c, math.Vec3.new(at.x, top.to_f32(), at.z), n)) }
+            if is_edge(g, p, b, a, c, before, top) && is_broad(g, p, c, n, top) { return .Some(ledge_on(g, c, math.Vec3.new(at.x, top.to_f32(), at.z), n)) }
             top -= 1
         }
         if !is_free(g, p, c, floor_of(feet.y + b.step), floor_of(feet.y + b.height)) { return .None }

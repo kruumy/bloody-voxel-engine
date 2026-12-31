@@ -24,6 +24,11 @@ test "nobody hangs from what is built over, or with something at their feet" {
     assert !holds(g, p, math.Vec3.new(-0.5, 2.6, 2.5), math.Vec3.X) && holds(g, p, math.Vec3.new(-0.5, 2.6, 5.0), math.Vec3.X) && !holds(g, p, math.Vec3.new(-0.5, 2.6, 7.5), math.Vec3.X)
 }
 
+test "a twig and a post are no edges, but a narrow wall is" {
+    let (g, p) = scene("box 0 0 0 1 4 1 a\nbox 0 3 4 2 1 1 a\nbox 0 0 8 1 4 3 a\nbox 0 0 14 2 4 2 a")
+    for (z, is_edge) in [(0.5f32, false), (4.5, false), (8.5, true), (9.5, true), (14.5, true)] { assert holds(g, p, math.Vec3.new(-0.5, 2.6, z), math.Vec3.X) == is_edge }
+}
+
 /// Goes along an edge until it ends or that is how far it went.
 priv fn went(g: Grid, p: Palette, from: Ledge, far: f32, by: f32) -> (Ledge, f32) {
     let (l, gone) = (from, 0.0f32)
