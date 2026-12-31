@@ -15,6 +15,16 @@ pub fn Egg.hides(e: Egg, from: math.Vec3, to: math.Vec3) -> bool {
     a.length_sq() >= 1.0 && nearest_between(a, e.within(to), math.Vec3.ZERO).length_sq() < 1.0
 }
 
+/// How far it is from a place to its skin, straight toward another. Nothing for whoever is in it already, and all the way if that does not get there.
+pub fn Egg.far(e: Egg, from: math.Vec3, to: math.Vec3) -> f32 {
+    let (a, d) = (e.within(from), e.within(to).sub(e.within(from)))
+    let (much, half, over) = (d.length_sq().max(1.0e-9), a.dot(d), a.length_sq() - 1.0)
+    if over <= 0.0 { return 0.0 }
+    let root = half * half - much * over
+    let part = if root < 0.0 || half > 0.0 { 1.0 } else { ((-half - root.sqrt()) / much).min(1.0) }
+    from.distance(to) * part
+}
+
 test "an egg hides what is behind it and in it, and nothing beside it, before it, or from whoever is in it" {
     let e = Egg { at: math.Vec3.new(0.0, 4.0, 0.0), wide: 6.0, high: 4.0 }
     assert e.holds(math.Vec3.new(5.5, 4.0, 0.0)) && e.holds(math.Vec3.new(0.0, 0.5, 0.0)) && !e.holds(math.Vec3.new(0.0, 9.0, 0.0)) && !e.holds(math.Vec3.new(5.0, 7.0, 0.0))
@@ -24,4 +34,13 @@ test "an egg hides what is behind it and in it, and nothing beside it, before it
         (math.Vec3.new(0.0, 1.0, 8.0), false), (math.Vec3.new(12.0, 1.0, -3.0), false), (math.Vec3.new(0.0, 14.0, -6.0), false), (math.Vec3.new(0.0, 5.0, 30.0), false), (eye, false),
     ] { assert e.hides(eye, to) == is_hidden }
     assert !e.hides(e.at, math.Vec3.new(0.0, 1.0, -12.0))
+}
+
+test "it is as far to an egg as to its skin, from the side, from above and from within" {
+    let e = Egg { at: math.Vec3.new(0.0, 4.0, 0.0), wide: 6.0, high: 3.0 }
+    for (from, to, far) in [
+        (math.Vec3.new(0.0, 4.0, 20.0), e.at, 14.0f32), (math.Vec3.new(-10.0, 4.0, 0.0), math.Vec3.new(10.0, 4.0, 0.0), 4.0), (math.Vec3.new(0.0, 19.0, 0.0), e.at, 12.0),
+        (math.Vec3.new(1.0, 5.0, 1.0), math.Vec3.new(0.0, 4.0, 20.0), 0.0), (math.Vec3.new(0.0, 4.0, 20.0), math.Vec3.new(0.0, 4.0, 15.0), 5.0),
+        (math.Vec3.new(0.0, 4.0, 20.0), math.Vec3.new(0.0, 4.0, 30.0), 10.0), (math.Vec3.new(0.0, 14.0, 20.0), math.Vec3.new(0.0, 14.0, -20.0), 40.0),
+    ] { assert (e.far(from, to) - far).abs() < 0.001 }
 }
