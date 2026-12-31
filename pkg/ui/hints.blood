@@ -29,18 +29,35 @@ priv const LINGERS: f32 = 0.3
     /// How long it still stays, and how much of the bubble is there.
     pub left: f32 = 0.0
     pub much: f32 = 0.0
+    /// Whether whoever came by knows it by now, and is not to be told again: see [[Remark.greet]]. A game sets it for who has found out.
+    pub is_known: bool = false
+    /// Whether what it says is that, and nothing that came up by the way.
+    greets: bool = false
 }
 pub fn Remark.say(mut r: Remark, text: str, seconds: f32) {
     r.text = text.clone()
     r.left = seconds
+    r.greets = false
 }
 /// Goes on calling whoever is near, on each step that they are, without a flicker. What is said just then is not cut short by it.
 pub fn Remark.call(mut r: Remark, text: str) { if r.text == text { r.left = r.left.max(LINGERS) } else if !r.is_said() { r.say(text, LINGERS) } }
+/// Says something to whoever comes by, for so many seconds and once until they have been away. It is for each step: `is_near` is whether they
+/// can be told now, and `is_away` whether they are gone. If it is cut short they are told again. Whatever else is said is left alone.
+pub fn Remark.greet(mut r: Remark, text: str, seconds: f32, is_near: bool, is_away: bool) {
+    r.is_known = r.is_known && !is_away
+    if is_away || r.is_known {
+        if r.greets { r.hush() }
+    } else if is_near && !r.is_said() {
+        r.say(text, seconds)
+        r.greets = true
+    }
+}
 /// Lets the bubble go, whatever was still to be read.
 pub fn Remark.hush(mut r: Remark) { r.left = 0.0 }
 /// Whether there is still something to be read.
 pub fn Remark.is_said(r: Remark) -> bool { r.left > 0.0 }
 pub fn Remark.step(mut r: Remark, dt: f32) {
+    if r.greets && r.is_said() && r.left <= dt { r.is_known = true }
     r.left = (r.left - dt).max(0.0)
     r.much = bve.motion.ease(r.much, if r.is_said() { 1.0 } else { 0.0 }, 12.0, dt)
 }

@@ -280,7 +280,7 @@ priv fn draw_boat(mut s: bve.render.Scene, b: Boat, between: f32) {
 }
 
 /// What is heard of it: see `data/skull.pulse`. The more blood falls, the more it roars.
-priv struct Sounds { roar: Option<bve.sound.Voice> = .None, much: f32 = 0.0, turn: u32 = 0 }
+priv struct Sounds { loops: bve.sound.Loops = bve.sound.Loops {}, much: f32 = 0.0, turn: u32 = 0 }
 priv fn Sounds.smash(mut s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3) {
     s.turn = (s.turn + 1) % 5
     let _ = m.play_named("smash", bve.sound.How { rate: 0.8 + s.turn.to_f32() * 0.09, at: .Some(at), reach: 140.0 })
@@ -288,6 +288,5 @@ priv fn Sounds.smash(mut s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3) {
 priv fn Sounds.knock(s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3) { let _ = m.play_named("knock", bve.sound.How { at: .Some(at), reach: 140.0 }) }
 priv fn Sounds.step(mut s: Sounds, mut m: bve.sound.Mixer, falls: f32) {
     s.much = bve.motion.ease(s.much, (falls / 90.0).min(1.0), 1.5, bve.app.DT)
-    let how = bve.sound.How { gain: 0.12 + s.much * 0.8, rate: 0.75 + s.much * 0.3, is_loop: true }
-    if s.roar is .Some(v) { m.change(v, how) } else { s.roar = .Some(m.play_named("roar", how)) }
+    s.loops.play(mut m, "roar", bve.sound.How { gain: 0.12 + s.much * 0.8, rate: 0.75 + s.much * 0.3 }, bve.app.DT)
 }

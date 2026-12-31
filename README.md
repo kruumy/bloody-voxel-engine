@@ -41,11 +41,12 @@ examples/lanterns/run             # or `play examples/lanterns/check.track`, or 
   rooms that `Room.all` finds in the marks of a sculpture, that camera stands in the corner of the one that somebody is in. It goes there
   through a `Passage`: the world stands still while the picture gets dark and is another one. `Visit` is a camera that flies to a place and
   finds where it can be seen from. What a rig wears is a model of its own, with parts named as those of the rig that they go with
-  (`Rig.worn_on`). A `Cord` hangs between two places, slack or tight, and may lie on water. A `Swimmer` goes where it wants to and never leaves
-  its liquid. A `Bow` is the way of what is thrown. An `Egg` is the body of somebody large, and tells who is hidden behind it. A `Shiver` runs
-  off along a path both ways, as along a pole that somebody lands on.
+  (`Rig.worn_on`). A `Cord` hangs between two places, slack or tight, and may lie on water, or from one with something heavy at its end. A
+  `Sway` has the parts of a model that `hang` in its `.sculpt` swing with all that it does. A `Swimmer` goes where it wants to and never
+  leaves its liquid. A `Bow` is the way of what is thrown. An `Egg` is the body of somebody large, and tells who is hidden behind it. A
+  `Shiver` runs off along a path both ways, as along a pole that somebody lands on.
 - `bve.sound`: plays songs and effects that are written as text and follow the game, or WAV files, also in stereo. It mixes them, on buses and
-  from places in the world, and keeps the beat of music.
+  from places in the world, and keeps the beat of music. `Loops` are those that go on for as long as something does, such as a slide.
 - `bve.ui`: menus for pads, keys and the mouse: pages, sliders, switches, and rows to bind buttons with. Also what somebody says, with
   answers to choose from, in a box that the game draws (`Talk`), or by the way in a bubble (`Remark`), what points to a place
   in the world (`Pointer`), and things in a row in the world to choose from (`Shelf`).
@@ -341,6 +342,7 @@ What belongs to a model can move in its file, and needs no code:
 | `frame N`, and then its voxels | other voxels from a frame on: a flame, or eyes that shut |
 | `morph N`, and then its voxels | the same shapes with other numbers, and all frames on the way there: a mouth that opens |
 | `move N X Y Z [AX AY AZ DEGREES]` | a part that goes from place to place, and turns |
+| `hang [LONG MAT]` | a part that hangs by its own weight, from its joint or on a cord, and swings with a `bve.motion.Sway` |
 | `loop N [RATE]` | when it begins again, and how many frames there are in a second |
 | `snap on` | it goes from voxel to voxel, and turns all at once, not evenly from one `move` to the next |
 
