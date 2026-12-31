@@ -47,6 +47,14 @@ fn Palette.adopt(mut p: Palette, m: Material, made: str = "") -> u16 {
     n
 }
 
+/// The number here of a material of another palette. `known` has those that were asked for before.
+fn Palette.adopt_from(mut p: Palette, from: Palette, voxel: u16, mut known: Map<u16, u16>) -> u16 {
+    if known.lookup(voxel) is .Some(n) { return n }
+    let n = p.adopt(from.material(voxel), from.made_of(voxel))
+    known.insert(voxel, n)
+    n
+}
+
 /// Takes in all materials of another palette, and gives the numbers that they have here. One that is another here by the same name gets a
 /// name with `by` before it.
 pub fn Palette.join(mut p: Palette, from: Palette, by: str) -> Vec<u16> {

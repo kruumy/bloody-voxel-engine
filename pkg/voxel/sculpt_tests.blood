@@ -453,4 +453,8 @@ test "a color says what it is made of, also in another palette" {
     let _ = sculpt("color plank A9743F made=wood\ncolor bare 404040\nbox 0 0 0 1 1 1 plank", mut own, [])?
     let to = all.join(own, "x")
     assert own.made_of(1) == "wood" && own.made_of(2) == "" && all.made_of(to[1]) == "wood"
+    let (m, p) = (Models {}, Palette.new())
+    m.take("deck.sculpt", std.bytes.of_str("color plank A9743F made=wood\nbox 0 0 0 2 1 1 plank"))?
+    let _ = sculpt("model deck deck.sculpt\npart raft - 0 0 0 deck", mut p, m.all)?
+    assert p.made_of(1) == "wood"
 }

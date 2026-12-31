@@ -163,8 +163,8 @@ priv const ENOUGH: f32 = 0.25
 
 /// The voxels of a model, as blocks of the ground.
 priv fn Model.blocks(m: Model, mut palette: Palette) -> Vec<([i32; 3], u16)> {
-    let out: Vec<([i32; 3], u16)> = []
-    m.shape.each_at_rest() { p, voxel => out.push((p, palette.adopt(m.palette.material(voxel), m.palette.made_of(voxel)))) }
+    let (out, known): (Vec<([i32; 3], u16)>, Map<u16, u16>) = ([], Map.new())
+    m.shape.each_at_rest() { p, voxel => out.push((p, palette.adopt_from(m.palette, voxel, mut known))) }
     out
 }
 /// The blocks that a finer model fills. They are clear, and of the color that it has the most of, for what asks the ground.
@@ -888,7 +888,8 @@ priv fn Sculptor.take(mut s: Sculptor, grid: Grid, cels: [Cel], from: Palette, m
 }
 priv fn Sculptor.take_grid(mut s: Sculptor, grid: Grid, from: Palette, mut palette: Palette) {
     if s.is_traced && s.trace.hidden.contains(s.line) { return }
-    grid.each() { p, voxel => s.put_once(Frame {}, .Put, p[0], p[1], p[2], [palette.adopt(from.material(voxel))]) }
+    let known: Map<u16, u16> = Map.new()
+    grid.each() { p, voxel => s.put_once(Frame {}, .Put, p[0], p[1], p[2], [palette.adopt_from(from, voxel, mut known)]) }
 }
 
 // What is traced has the same parts and frames.

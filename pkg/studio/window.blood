@@ -301,7 +301,7 @@ priv fn Window.show_side(mut w: Window, mut m: bve.sound.Mixer, notes: [bve.soun
     let i: u64 = 0
     while i < sounds.len() {
         let row = body.cut_top(24.0, 2.0)
-        for k in 0..2u64 { if i + k < sounds.len() && w.gui.button(row.share(k, 2, 4.0), sounds[i + k]) { let _ = m.play_named(sounds[i + k]) } }
+        for k in 0..2u64 { if i + k < sounds.len() && w.gui.button(row.share(k, 2, 4.0), sounds[i + k]) { let _ = m.play_named(sounds[i + k], bve.sound.How { is_asked: true }) } }
         i += 2
     }
     w.gui.look_through(.None)
