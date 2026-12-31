@@ -30,3 +30,19 @@ test "loops of one name are told apart, and all are hushed at once" {
     l.play(mut m, "hum", How {}, 1.0 / 60.0)
     assert m.voices() == 1
 }
+
+test "a loop fades where it was, and as high as it was, wherever it is said to be by then" {
+    let (l, m) = (Loops {}, Mixer.new())
+    assert m.take("a.pulse", std.bytes.of_str("sound fall 1 loop = noise * 0.5")) == ""
+    m.listen(math.Vec3.ZERO, math.Vec3.NEG_Z)
+    // It is as loud as can be, but too far away to be heard.
+    let far = How { at: .Some(math.Vec3.new(30.0, 0.0, 0.0)), rate: 2.0 }
+    for _ in 0..60u64 { l.play(mut m, "fall", far, 1.0 / 60.0) }
+    let _ = m.mix(4800)
+    // What it came from is gone, and has no place any more.
+    for _ in 0..30u64 {
+        l.play(mut m, "fall", How { gain: 0.0, at: .Some(math.Vec3.ZERO) }, 1.0 / 60.0)
+        assert l.gain("fall") > 0.0 && l.all[0].how.rate == 2.0
+        for x in m.mix(800) { assert x == 0.0 }
+    }
+}

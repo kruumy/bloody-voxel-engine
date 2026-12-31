@@ -14,26 +14,32 @@ priv const DOWN: f32 = 6.0
 /// What is quieter than this is not heard.
 priv const FAINT: f32 = 0.001
 
-struct Going { name: str, which: u64, voice: Voice, gain: f32 }
+/// `how` is how it sounds by now.
+struct Going { name: str, which: u64, voice: Voice, how: How }
 pub struct Loops { all: Vec<Going> = [] }
 
 /// Tells how a sound is to go on, by its name: to be told as long as it may be heard, also that its `gain` is 0. `dt` is how long ago that was.
 /// Of those with one name, `which` tells one from another, such as the wind at each ear.
+///
+/// One whose `gain` is 0 fades as it was, and where it was: nothing else of `how` counts then, as what it came from may be gone.
+/// One that another sound of the same `by` ended stays quiet until it was 0 for a while, or the two would end each other again and again.
 pub fn Loops.play(mut l: Loops, mut m: Mixer, name: str, how: How, dt: f32, which: u64 = 0) {
-    let i = l.find(name, which) ?? l.all.len()
+    let (i, is_faint) = (l.find(name, which) ?? l.all.len(), how.gain < FAINT)
     if i == l.all.len() {
-        if how.gain < FAINT { return }
-        l.all.push(Going { name: name.clone(), which, voice: m.play_named(name, How { gain: 0.0, is_loop: true, ..how }), gain: 0.0 })
+        if is_faint { return }
+        let now = How { gain: 0.0, is_loop: true, ..how }
+        l.all.push(Going { name: name.clone(), which, voice: m.play_named(name, now), how: now })
     }
-    let (voice, was) = (l.all[i].voice, l.all[i].gain)
-    let gain = how.gain + (was - how.gain) * (-dt * if how.gain < was { DOWN } else { UP }).exp()
-    if gain < FAINT && how.gain < FAINT {
+    let (voice, was) = (l.all[i].voice, l.all[i].how)
+    let gain = how.gain + (was.gain - how.gain) * (-dt * if how.gain < was.gain { DOWN } else { UP }).exp()
+    if is_faint && gain < FAINT {
         m.stop(voice)
         let _ = try l.all.remove(i)
         return
     }
-    l.all[i].gain = gain
-    m.change(voice, How { gain, is_loop: true, ..how })
+    let now = How { gain, is_loop: true, ..(if is_faint { was } else { how }) }
+    l.all[i].how = now
+    m.change(voice, now)
 }
 priv fn Loops.find(l: Loops, name: str, which: u64) -> Option<u64> { l.all.find_index({ x => x.name == name && x.which == which }) }
 /// Ends all of them at once, but without a click. Those that are played again begin anew.
@@ -42,4 +48,4 @@ pub fn Loops.hush(mut l: Loops, mut m: Mixer) {
     l.all.clear()
 }
 /// How loud one of them is by now.
-pub fn Loops.gain(l: Loops, name: str, which: u64 = 0) -> f32 { if l.find(name, which) is .Some(i) { l.all[i].gain } else { 0.0 } }
+pub fn Loops.gain(l: Loops, name: str, which: u64 = 0) -> f32 { if l.find(name, which) is .Some(i) { l.all[i].how.gain } else { 0.0 } }
