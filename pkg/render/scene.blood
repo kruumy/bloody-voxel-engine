@@ -49,6 +49,8 @@ pub fn Mesh.is_empty(m: Mesh) -> bool { m.count() == 0 }
     pub seed: f32 = 0.0
     /// Whether it throws a shadow.
     pub casts: bool = true
+    /// Whether it is seen itself, and not only its shadow.
+    pub shows: bool = true
     /// Farther than this from the eye it is left out. 0 is no limit.
     pub far: f32 = 0.0
     /// Whether it is a piece of the ground: its voxels differ by where they are in the world.
@@ -450,7 +452,7 @@ priv fn Order.fill(mut o: Order, s: Scene, sight: Sight, most: u64) {
         let t = s.things[i]
         if s.is_too_far(t) { continue }
         let radius = s.radius_of(t)
-        let is_seen = sight.view.holds(t.middle, radius)
+        let is_seen = t.paint.shows && sight.view.holds(t.middle, radius)
         let shades = [false; 3]
         let is_needed = is_seen || has_wanted && o.wanted[i] != 0
         if t.paint.casts && t.mesh.solid > 0 {
@@ -605,6 +607,14 @@ test "nothing that throws a shadow into the picture is left out" {
         // And what is behind it is.
         assert held < 100
     }
+}
+
+test "what does not show still throws its shadow" {
+    let (s, o) = (Scene {}, Order {})
+    s.cube(math.Transform.from_translation(math.Vec3.new(0.0, 0.0, -10.0)), Paint { shows: false })
+    s.light(Light { at: math.Vec3.new(0.0, 3.0, -10.0), shadows: true })
+    s.arrange(100, mut o)
+    assert o.seen == 0 && o.draws[SOLID_PASS].is_empty() && o.draws[0].len() == 1 && o.redraws.len() == 1
 }
 
 test "of the ground only the sides that can be seen are drawn" {

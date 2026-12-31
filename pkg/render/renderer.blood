@@ -115,6 +115,9 @@ priv fn Grown.fit(mut r: Grown, d: bgpu.Device, size: u64, keeps: bool) -> bool 
     pub edges: Edges = .Smooth
     /// Whether liquids mirror what stands around them, and not only the sky.
     pub mirrors: bool = true
+    /// How often a pixel looks into the light of a lamp with a [[Light.beam]]: the fewer, the coarser are the shadows in it. With 0 no light is
+    /// seen in the air.
+    pub beams: u32 = 16
 }
 
 /// How wide the pictures of lamps are, and how many there can be.
@@ -159,6 +162,7 @@ pub fn Quality.shadow_width(q: Quality, l: Look, width: f32, height: f32) -> u32
     of_blooms: [bgpu.BindGroup; 7]
     tone: bgpu.BindGroup
     smooth: bgpu.BindGroup
+    beam: bgpu.BindGroup
 }
 
 /// Pictures of how far away things are, one above another.
@@ -168,7 +172,7 @@ priv struct Shadows { width: u32, height: u32, all: bgpu.TextureView, views: Vec
 priv const WIDEST: u32 = 8192
 
 /// The pipelines that a shader of the game has a part in.
-@derive(Copy) priv struct Worldly { shadow: bgpu.RenderPipeline, wipe: bgpu.RenderPipeline, solid: bgpu.RenderPipeline, water: bgpu.RenderPipeline, puff: bgpu.RenderPipeline, sky: bgpu.RenderPipeline, tone: bgpu.RenderPipeline }
+@derive(Copy) priv struct Worldly { shadow: bgpu.RenderPipeline, wipe: bgpu.RenderPipeline, solid: bgpu.RenderPipeline, water: bgpu.RenderPipeline, puff: bgpu.RenderPipeline, beam: bgpu.RenderPipeline, sky: bgpu.RenderPipeline, tone: bgpu.RenderPipeline }
 
 pub struct Renderer {
     priv faces: Grown
@@ -202,6 +206,7 @@ pub struct Renderer {
     priv picture_layout: bgpu.BindGroupLayout
     priv tone_layout: bgpu.BindGroupLayout
     priv water_layout: bgpu.BindGroupLayout
+    priv beam_layout: bgpu.BindGroupLayout
     priv ripples: bgpu.Buffer
     /// The liquids of the store, and how many of them it has.
     priv liquids: Grown
@@ -289,6 +294,7 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
         .{ binding: 2, visibility: fragment, ty: storage() },
         .{ binding: 3, visibility: fragment, ty: storage() },
     ])
+    let beam_layout = d.create_bind_group_layout(label: "beam", entries: [.{ binding: 4, visibility: fragment, ty: .Texture { sample_type: .Float { filterable: false }, view_dimension: .D2, multisampled: false } }])
     let liquids = new_grown(d, "liquids", 64 * LIQUID_SIZE)
     let ripples = d.create_buffer(label: "ripples", size: RIPPLES_SIZE, usage: bgpu_types.BufferUsages.STORAGE | writes)
     let bloom_code = "$COVER$BLOOM"
@@ -321,13 +327,13 @@ pub fn Renderer.new(d: bgpu.Device, width: u32, height: u32, format: bgpu_types.
     Renderer {
         faces, objects, soils, corners: if has_corners(d) { .Some(new_corners(d)) } else { .None },
         draws: if has_corners(d) && d.features().contains(bgpu_types.Features.INDIRECT_FIRST_INSTANCE) { .Some(new_grown(d, "draws", 4096 * DRAW_SIZE, bgpu_types.BufferUsages.INDIRECT)) } else { .None }, world, marks, marks_size, dots, sides, world_layout, world_group: world_group(d, world_layout, world, faces, objects, soils),
-        which_layout, which: which_group(d, which_layout), shadow_layout, shadow_group: shadow_group(d, shadow_layout, shadows, lamps, shadow_sampler), shadow_sampler, shadows: move shadows, lamps: move lamps, flat_layout, flat_group: flat_group(d, flat_layout, marks, marks_size, sides, dots), picture_layout, tone_layout, water_layout, ripples, liquids, smooth_sampler,
-        flat_pipeline, behind_pipeline, worldly: make_worldly(d, world_layout, which_layout, shadow_layout, water_layout, tone_layout, ""),
+        which_layout, which: which_group(d, which_layout), shadow_layout, shadow_group: shadow_group(d, shadow_layout, shadows, lamps, shadow_sampler), shadow_sampler, shadows: move shadows, lamps: move lamps, flat_layout, flat_group: flat_group(d, flat_layout, marks, marks_size, sides, dots), picture_layout, tone_layout, water_layout, beam_layout, ripples, liquids, smooth_sampler,
+        flat_pipeline, behind_pipeline, worldly: make_worldly(d, world_layout, which_layout, shadow_layout, water_layout, beam_layout, tone_layout, ""),
         bright_pipeline: cover(d, "bright", "$COMMON$COVER$BRIGHT", "fs", [.Some(world_layout), .Some(picture_layout)], LIGHT, .None),
         down_pipeline: cover(d, "down", bloom_code, "fs_down", [.Some(picture_layout)], LIGHT, .None),
         up_pipeline: cover(d, "up", bloom_code, "fs_up", [.Some(picture_layout)], LIGHT, .Some(.{ color: share, alpha: share })),
         last_pipelines: [cover(d, "smooth", last_code, "fs", [.Some(picture_layout)], format, .None), cover(d, "plain", last_code, "fs_plain", [.Some(picture_layout)], format, .None), cover(d, "squares", last_code, "fs_squares", [.Some(picture_layout)], format, .None)],
-        targets: make_targets(d, drawn_width, drawn_height, picture_layout, tone_layout, water_layout, ripples, liquids, smooth_sampler), width, height, quality, watch: Watch.new(d),
+        targets: make_targets(d, drawn_width, drawn_height, picture_layout, tone_layout, water_layout, beam_layout, ripples, liquids, smooth_sampler), width, height, quality, watch: Watch.new(d),
     }
 }
 
@@ -342,7 +348,7 @@ priv fn with_usual(text: str) -> str {
 priv fn over_all() -> bgpu_types.DepthStencilState { bgpu_types.DepthStencilState { format: DEPTH, depth_write_enabled: .Some(true), depth_compare: .Some(.Always) } }
 
 /// `text` is the shader of the game.
-priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_layout: bgpu.BindGroupLayout, shadow_layout: bgpu.BindGroupLayout, water_layout: bgpu.BindGroupLayout, tone_layout: bgpu.BindGroupLayout, text: str) -> Worldly needs { Gpu } {
+priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_layout: bgpu.BindGroupLayout, shadow_layout: bgpu.BindGroupLayout, water_layout: bgpu.BindGroupLayout, beam_layout: bgpu.BindGroupLayout, tone_layout: bgpu.BindGroupLayout, text: str) -> Worldly needs { Gpu } {
     let own = "${with_usual(text)}\n${if has_corners(d) { INDEXED } else { PLAIN }}"
     let shadow_module_code = "$COMMON$own$FACES$SHADOW"
     let shadow_module = d.create_shader_module(label: "shadow", source: .Wgsl(shadow_module_code))
@@ -360,7 +366,7 @@ priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_l
         vertex: .{ module: d.create_shader_module(label: "wipe", source: .Wgsl(WIPE)), entry_point: "vs" }, depth_stencil: .Some(over_all()),
     )
 
-    let module_code = "$COMMON$own$FACES$SOLID$WATER"
+    let module_code = "$COMMON$own$FACES$SOLID$WATER$BEAM"
     let module = d.create_shader_module(label: "voxels", source: .Wgsl(module_code))
     let layout = d.create_pipeline_layout(bind_group_layouts: [.Some(world_layout), .Some(shadow_layout)])
     // Depth goes from 1 near the eye to 0 without end, which keeps it exact far away.
@@ -383,6 +389,13 @@ priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_l
         fragment: .Some(.{ module: module, entry_point: "fs_puff", targets: [.Some(.{ format: LIGHT, blend: .Some(over) })] }),
         primitive: .{ cull_mode: .Some(.Back) }, depth_stencil: .Some(.{ format: DEPTH, depth_write_enabled: .Some(false), depth_compare: .Some(.Greater) }),
     )
+    // It is added to all that is there, and ends at that by itself: it reads the depth, and so cannot have it checked.
+    let more = bgpu_types.BlendComponent { src_factor: .One, dst_factor: .One, operation: .Add }
+    let beam = d.create_render_pipeline(
+        label: "beam", layout: .Some(d.create_pipeline_layout(bind_group_layouts: [.Some(world_layout), .Some(shadow_layout), .Some(beam_layout)])), vertex: .{ module: module, entry_point: "vs_beam" },
+        fragment: .Some(.{ module: module, entry_point: "fs_beam", targets: [.Some(.{ format: LIGHT, blend: .Some(.{ color: more, alpha: more }), write_mask: 7 })] }),
+        primitive: .{ topology: .TriangleStrip, cull_mode: .Some(.Front) },
+    )
     let sky_module_code = "$COMMON$own$COVER$SKY"
     let sky_module = d.create_shader_module(label: "sky", source: .Wgsl(sky_module_code))
     let sky = d.create_render_pipeline(
@@ -390,7 +403,7 @@ priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_l
         fragment: .Some(.{ module: sky_module, entry_point: "fs", targets: [.Some(.{ format: LIGHT })] }),
         depth_stencil: .Some(.{ format: DEPTH, depth_write_enabled: .Some(false), depth_compare: .Some(.GreaterEqual) }),
     )
-    Worldly { shadow, wipe, solid, water, puff, sky, tone: cover(d, "tone", "$COMMON$own$COVER$TONE", "fs", [.Some(world_layout), .Some(tone_layout)], TONED, .None) }
+    Worldly { shadow, wipe, solid, water, puff, beam, sky, tone: cover(d, "tone", "$COMMON$own$COVER$TONE", "fs", [.Some(world_layout), .Some(tone_layout)], TONED, .None) }
 }
 
 /// Takes in a shader of the game's own, in place of the one before, and answers what is wrong with it, or nothing. Until then it
@@ -452,10 +465,10 @@ pub fn Renderer.take_shader(mut r: Renderer, d: bgpu.Device, text: str) -> str n
     }
     // It may be right, but not do for what it is asked for.
     let scope = d.push_error_scope(.Validation)
-    let next = make_worldly(d, r.world_layout, r.which_layout, r.shadow_layout, r.water_layout, r.tone_layout, text)
+    let next = make_worldly(d, r.world_layout, r.which_layout, r.shadow_layout, r.water_layout, r.beam_layout, r.tone_layout, text)
     let wrong = scope.pop(d)
     let gone = if wrong is .None { std.mem.replace(mut r.worldly, next) } else { next }
-    for p in [gone.shadow, gone.wipe, gone.solid, gone.water, gone.puff, gone.sky, gone.tone] { d.drop(p) }
+    for p in [gone.shadow, gone.wipe, gone.solid, gone.water, gone.puff, gone.beam, gone.sky, gone.tone] { d.drop(p) }
     if wrong is .Some(e) { e.message } else { "" }
 }
 
@@ -545,7 +558,7 @@ priv fn water_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, behind: bgpu.T
     ])
 }
 
-priv fn make_targets(d: bgpu.Device, width: u32, height: u32, picture_layout: bgpu.BindGroupLayout, tone_layout: bgpu.BindGroupLayout, water_layout: bgpu.BindGroupLayout, ripples: bgpu.Buffer, liquids: Grown, s: bgpu.Sampler) -> Targets needs { Gpu } {
+priv fn make_targets(d: bgpu.Device, width: u32, height: u32, picture_layout: bgpu.BindGroupLayout, tone_layout: bgpu.BindGroupLayout, water_layout: bgpu.BindGroupLayout, beam_layout: bgpu.BindGroupLayout, ripples: bgpu.Buffer, liquids: Grown, s: bgpu.Sampler) -> Targets needs { Gpu } {
     let (light, depth) = (render_view(d, width, height, LIGHT), render_view(d, width, height, DEPTH))
     let (behind, behind_depth) = (render_view(d, width, height, LIGHT), render_view(d, width, height, DEPTH))
     let water = water_group(d, water_layout, behind, behind_depth, ripples, liquids)
@@ -561,7 +574,8 @@ priv fn make_targets(d: bgpu.Device, width: u32, height: u32, picture_layout: bg
         .{ binding: 0, resource: .TextureView(light) }, .{ binding: 1, resource: .TextureView(blooms[0]) },
         .{ binding: 2, resource: .TextureView(depth) }, .{ binding: 3, resource: .Sampler(s) },
     ])
-    Targets { light, depth, behind, behind_depth, water, toned, blooms, of_light, of_blooms, tone, smooth: picture_group(d, picture_layout, toned, s) }
+    let beam = d.create_bind_group(layout: beam_layout, entries: [.{ binding: 4, resource: .TextureView(depth) }])
+    Targets { light, depth, behind, behind_depth, water, toned, blooms, of_light, of_blooms, tone, smooth: picture_group(d, picture_layout, toned, s), beam }
 }
 
 /// To be called when what it draws on has another size.
@@ -583,11 +597,12 @@ priv fn Renderer.retarget(mut r: Renderer, d: bgpu.Device) needs { Gpu } {
     d.drop(t.of_light)
     d.drop(t.tone)
     d.drop(t.smooth)
+    d.drop(t.beam)
     d.drop(t.light)
     d.drop(t.depth)
     d.drop(t.toned)
     let (width, height) = r.drawn()
-    r.targets = make_targets(d, width, height, r.picture_layout, r.tone_layout, r.water_layout, r.ripples, r.liquids, r.smooth_sampler)
+    r.targets = make_targets(d, width, height, r.picture_layout, r.tone_layout, r.water_layout, r.beam_layout, r.ripples, r.liquids, r.smooth_sampler)
 }
 
 /// How many pixels the world is drawn with, each way.
@@ -651,7 +666,7 @@ priv fn Renderer.world_bytes(r: Renderer, s: Scene, suns: [math.Mat4; 3]) -> Vec
     push_vec(mut out, l.outline_color.x, l.outline_color.y, l.outline_color.z, l.outline_width)
     push_vec(mut out, l.wind.x, l.wind.y, l.wind.z, r.quality.lamp_sizes().0.to_f32())
     push_vec(mut out, l.water_dense, l.water_mirror, l.water_foam, if r.quality.mirrors { 1.0 } else { 0.0 })
-    push_vec(mut out, l.bloom_from, l.bloom_full, 0.0, 0.0)
+    push_vec(mut out, l.bloom_from, l.bloom_full, r.quality.beams.to_f32(), 0.0)
     push_vec(mut out, l.own.x, l.own.y, l.own.z, l.own.w)
     if s.ripples is .Some(p) { push_vec(mut out, p.x.to_f32(), p.z.to_f32(), 1.0, 0.0) } else { push_vec(mut out, 0.0, 0.0, 0.0, 0.0) }
     if s.under is .Some(m) {
@@ -802,8 +817,9 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
         behind.draw(0..3)
         behind.end(mut e)
     }
+    let beams = if r.quality.beams == 0 { [] } else { [k for k in 0..r.order.lights.len() if r.order.lights[k].beam > 0.0] }
     let over = e.begin_render_pass(
-        label: "water and dust", timestamp_writes: stamps(watch, 1, false, true), color_attachments: [.Some(.{ view: t.light, ops: .{ load: .Load } })],
+        label: "water and dust", timestamp_writes: stamps(watch, 1, false, beams.is_empty()), color_attachments: [.Some(.{ view: t.light, ops: .{ load: .Load } })],
         depth_stencil_attachment: .Some(.{ view: t.depth, depth_ops: .Some(.{ load: .Load }) }),
     )
     over.set_bind_group(0, r.world_group)
@@ -816,6 +832,15 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
     over.set_pipeline(r.worldly.puff)
     r.draw_pass(mut over, DUST_PASS)
     over.end(mut e)
+    if !beams.is_empty() {
+        let pass = e.begin_render_pass(label: "beams", timestamp_writes: stamps(watch, 1, false, true), color_attachments: [.Some(.{ view: t.light, ops: .{ load: .Load } })])
+        pass.set_pipeline(r.worldly.beam)
+        pass.set_bind_group(0, r.world_group)
+        pass.set_bind_group(1, r.shadow_group)
+        pass.set_bind_group(2, t.beam)
+        for k in beams { pass.draw(0..14, k..k + 1) }
+        pass.end(mut e)
+    }
 
     cover_pass(mut e, t.blooms[0], CLEAR, r.bright_pipeline, [r.world_group, t.of_light], stamps(watch, 2, true, false))
     for i in 1..BLOOMS { cover_pass(mut e, t.blooms[i], CLEAR, r.down_pipeline, [t.of_blooms[i - 1]], .None) }

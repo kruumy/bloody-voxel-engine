@@ -33,8 +33,8 @@ examples/lanterns/run             # or `play examples/lanterns/check.track`, or 
 - `bve.voxel`: chunks, materials, greedy meshing, worlds and models sculpted from text, models from MagicaVoxel, rays and collision.
 - `bve.terrain`: ground to walk on, which can go on without an end and be seen from afar: pieces of it are made and meshed on other threads.
   Liquids flow over it: they fall, run on, and find a new way when it changes, with currents, and waves of whatever moves in them.
-- `bve.render`: a voxel renderer with shadows, soft light, lamps, outlines, bloom, wind and water, text, a shadow that tells where
-  somebody would land, and hooks for shaders of the game.
+- `bve.render`: a voxel renderer with shadows, soft light, lamps, beams of light in the air, outlines, bloom, wind and water, text, a
+  shadow that tells where somebody would land, and hooks for shaders of the game.
 - `bve.input`: actions that are bound to pads, keys and the mouse alike, that players can bind anew, and tracks that play them.
 - `bve.motion`: springs, paths, rigs of voxel parts, bits that fly about, and a camera that follows and never goes into a wall. With the
   rooms that `Room.all` finds in the marks of a sculpture, that camera stands in the corner of the one that somebody is in. It goes there

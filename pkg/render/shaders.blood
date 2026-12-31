@@ -6,7 +6,7 @@ const COMMON: str = "
 const NEAR = 0.08;
 struct Lamp {
     at: vec4<f32>,       // and its reach
-    color: vec4<f32>,    // and nothing
+    color: vec4<f32>,    // and how much of it is seen in the air
     way: vec4<f32>,      // along its cone, so long that with the last it goes from 0 at the edge to 1 where all of the light is
     pictures: vec2<u32>, // which one each of its six sides has, 10 bits each, and three in each number: 1023 is none
     shade: vec2<f32>,    // how much of its shadows there is, and how wide a pixel of a picture is at a distance of 1
@@ -30,7 +30,7 @@ struct World {
     line: vec4<f32>,       // the color of outlines, and how wide they are
     wind: vec4<f32>,       // and how many pixels a picture of a lamp is wide
     water: vec4<f32>,      // how dense, how much of a mirror, foam, and whether more than the sky is in that mirror
-    bright: vec4<f32>,     // from where to where it glows, and nothing
+    bright: vec4<f32>,     // from where to where it glows, how often a pixel looks into a beam, and nothing
     own: vec4<f32>,        // for the shader of the game
     pool: vec4<f32>,       // the lowest corner of the ripples, in small voxels, whether there are any, and nothing
     under: vec4<f32>,      // the color of the liquid that the eye is in, and how dense that is
@@ -269,6 +269,29 @@ fn sunlight(place: vec3<f32>, n: vec3<f32>, far: f32, many: f32) -> f32 {
 fn to_linear(c: vec3<f32>) -> vec3<f32> { return pow(c, vec3<f32>(2.2)); }
 fn color_of(look: u32) -> vec3<f32> { return to_linear(vec3<f32>(f32(look >> 24u), f32((look >> 16u) & 255u), f32((look >> 8u) & 255u)) / 255.0); }
 
+// Where the picture of a lamp shows what is so far from it: the place in all of the pictures, and how deep it is there. `z` is less than
+// 0 if nothing on that side throws a shadow.
+fn lamp_place(k: u32, to: vec3<f32>) -> vec3<f32> {
+    let a = abs(to);
+    var side = select(4u, 5u, to.z < 0.0);
+    if (a.x >= a.y && a.x >= a.z) { side = select(0u, 1u, to.x < 0.0); } else if (a.y >= a.z) { side = select(2u, 3u, to.y < 0.0); }
+    let i = (w.lamps[k].pictures[side / 3u] >> (side % 3u * 10u)) & 1023u;
+    if (i == 1023u) { return vec3<f32>(-1.0); }
+    let p = w.shadow_proj[i + 3u] * vec4<f32>(w.lamps[k].at.xyz + to, 1.0);
+    let size = textureDimensions(lamp_shadows);
+    let row = size.x / u32(w.wind.w);
+    return vec3<f32>((vec2<f32>(f32(i % row), f32(i / row)) + p.xy / p.w * vec2<f32>(0.5, -0.5) + 0.5) * w.wind.w / vec2<f32>(size), p.z / p.w);
+}
+
+// How much of its light there is at a place that is so far from it, before anything is in the way.
+fn lamp_reach(k: u32, to: vec3<f32>) -> f32 {
+    let long = length(to);
+    let u = min(long / w.lamps[k].at.w, 1.0);
+    let way = w.lamps[k].way;
+    let cone = clamp(way.w + dot(to, way.xyz) / max(long, 0.001), 0.0, 1.0);
+    return (1.0 - u * u) * (1.0 - u * u) * cone * cone;
+}
+
 // How much of the light of a lamp comes to a place.
 fn lamp_shadow(k: u32, place: vec3<f32>, n: vec3<f32>, far: f32, many: f32) -> f32 {
     let shade = w.lamps[k].shade;
@@ -280,18 +303,9 @@ fn lamp_shadow(k: u32, place: vec3<f32>, n: vec3<f32>, far: f32, many: f32) -> f
     let off = abs(at - middle);
     // So far off the surface that it does not shade itself, as wide as pixels are there.
     at += n * (0.02 + 1.5 * shade.y * max(off.x, max(off.y, off.z)));
-    let to = at - middle;
-    let a = abs(to);
-    var side = select(4u, 5u, to.z < 0.0);
-    if (a.x >= a.y && a.x >= a.z) { side = select(0u, 1u, to.x < 0.0); } else if (a.y >= a.z) { side = select(2u, 3u, to.y < 0.0); }
-    let i = (w.lamps[k].pictures[side / 3u] >> (side % 3u * 10u)) & 1023u;
-    if (i == 1023u) { return 1.0; }
-    let p = w.shadow_proj[i + 3u] * vec4<f32>(at, 1.0);
-    let size = textureDimensions(lamp_shadows);
-    let texel = 1.0 / vec2<f32>(size);
-    let row = size.x / u32(w.wind.w);
-    let uv = (vec2<f32>(f32(i % row), f32(i / row)) + p.xy / p.w * vec2<f32>(0.5, -0.5) + 0.5) * w.wind.w * texel;
-    return mix(1.0, shone_on(lamp_shadows, uv, 0, p.z / p.w, texel, hard), much);
+    let p = lamp_place(k, at - middle);
+    if (p.z < 0.0) { return 1.0; }
+    return mix(1.0, shone_on(lamp_shadows, p.xy, 0, p.z, 1.0 / vec2<f32>(textureDimensions(lamp_shadows)), hard), much);
 }
 
 // The light of all lamps that reach a thing.
@@ -302,14 +316,9 @@ fn lamplight(at: vec3<f32>, n: vec3<f32>, far: f32, many: f32, which: vec4<u32>)
         while (left != 0u) {
             let k = i * 32u + firstTrailingBit(left);
             left &= left - 1u;
-            let lamp = w.lamps[k].at;
-            let to = lamp.xyz - at;
-            let long = length(to);
-            let u = min(long / lamp.w, 1.0);
-            let way = w.lamps[k].way;
-            let cone = clamp(way.w - dot(to, way.xyz) / max(long, 0.001), 0.0, 1.0);
+            let to = w.lamps[k].at.xyz - at;
             // A little of it comes around corners.
-            let much = (1.0 - u * u) * (1.0 - u * u) * cone * cone * max(dot(n, to) / max(long, 0.001) * 0.85 + 0.15, 0.0);
+            let much = lamp_reach(k, -to) * max(dot(n, to) / max(length(to), 0.001) * 0.85 + 0.15, 0.0);
             if (much > 0.0) { sum += w.lamps[k].color.rgb * much * lamp_shadow(k, at, n, far, many); }
         }
     }
@@ -590,6 +599,98 @@ fn mirrored(from_: vec3<f32>, way: vec3<f32>) -> vec4<f32> {
     let light = lit(vec3<f32>(1.0), v.at, n, 1.0, far, w.edges.w, o.lights, drop_sun(drop));
     let out = own_liquid(m, Shine(back, thick, light, veil, image, edge_on, glint, tone, foam));
     return vec4<f32>(hazy(drop_on(out, drop), v.at, far), 0.0);
+}
+"
+
+/// The light of lamps on its way through the air: see [[Light.beam]]. The back of a box around it is drawn, so that it is there for an eye
+/// in the middle of it too, and each pixel then goes along its ray from where that comes into the light to where it leaves it.
+const BEAM: str = "
+// Behind those of liquids, which are in the same module.
+@group(2) @binding(4) var beam_depth: texture_2d<f32>;
+
+struct Lit { @builtin(position) clip: vec4<f32>, @location(0) at: vec3<f32>, @location(1) @interpolate(flat) lamp: u32 };
+
+// The cosine of half its angle, or -1 if it shines all around.
+fn cone_of(k: u32) -> f32 {
+    let way = w.lamps[k].way;
+    let long = length(way.xyz);
+    return select(-1.0, -way.w / long, long > 0.0);
+}
+
+@vertex fn vs_beam(@builtin(vertex_index) i: u32, @builtin(instance_index) k: u32) -> Lit {
+    // All sides of a box as one strip.
+    let c = vec3<f32>((vec3<u32>(0x287au, 0x02afu, 0x31e3u) >> vec3<u32>(i)) & vec3<u32>(1u));
+    let lamp = w.lamps[k].at;
+    let edge = cone_of(k);
+    var out: Lit;
+    out.lamp = k;
+    out.at = lamp.xyz + (c * 2.0 - 1.0) * lamp.w;
+    if (edge > 0.0) {
+        // It begins at the light as a point.
+        let way = normalize(w.lamps[k].way.xyz);
+        let side = normalize(cross(way, select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(way.y) > 0.9)));
+        let wide = sqrt(1.0 - edge * edge) / edge;
+        out.at = lamp.xyz + (way + (side * (c.x * 2.0 - 1.0) + cross(side, way) * (c.y * 2.0 - 1.0)) * wide) * c.z * lamp.w;
+    }
+    out.clip = w.view_proj * vec4<f32>(out.at, 1.0);
+    return out;
+}
+
+// From where to where a ray is within the reach of a lamp and in its cone.
+fn along_beam(k: u32, way: vec3<f32>) -> vec2<f32> {
+    let lamp = w.lamps[k].at;
+    let from_ = w.eye.xyz - lamp.xyz;
+    let b = dot(from_, way);
+    let inside = b * b - dot(from_, from_) + lamp.w * lamp.w;
+    if (inside <= 0.0) { return vec2<f32>(0.0); }
+    var out = vec2<f32>(-b - sqrt(inside), -b + sqrt(inside));
+    let edge = cone_of(k);
+    if (edge <= 0.0) { return out; }
+    // Where it meets the cone, which here goes both ways from the light.
+    let middle = normalize(w.lamps[k].way.xyz);
+    let ahead = dot(way, middle);
+    let deep = dot(from_, middle);
+    let e = edge * edge;
+    var p = ahead * ahead - e;
+    if (abs(p) < 1e-5) { p = 1e-5; }
+    let q = ahead * deep - e * b;
+    let meets = q * q - p * (deep * deep - e * dot(from_, from_));
+    if (meets <= 0.0) { return vec2<f32>(0.0); }
+    let near = (-q - sign(p) * sqrt(meets)) / p;
+    let far = (-q + sign(p) * sqrt(meets)) / p;
+    // Across it, or along it: then it stays in there on one side.
+    if (p < 0.0) {
+        if (deep + ahead * (near + far) * 0.5 <= 0.0) { return vec2<f32>(0.0); }
+        out = vec2<f32>(max(out.x, near), min(out.y, far));
+    } else if (ahead > 0.0) { out.x = max(out.x, far); } else { out.y = min(out.y, near); }
+    return out;
+}
+
+@fragment fn fs_beam(v: Lit) -> @location(0) vec4<f32> {
+    let k = v.lamp;
+    let long = distance(v.at, w.eye.xyz);
+    let way = (v.at - w.eye.xyz) / long;
+    let span = along_beam(k, way);
+    // No farther than to what can be seen there.
+    let end = min(span.y, far_of(textureLoad(beam_depth, vec2<i32>(v.clip.xy), 0).r) / far_of(v.clip.z) * long);
+    let from_ = max(span.x, 0.0);
+    if (end <= from_) { discard; }
+    let much = w.lamps[k].shade.x * (1.0 - smoothstep(w.splits.z * 0.8, w.splits.z, from_));
+    let step = (end - from_) / w.bright.z;
+    // Each pixel begins a little elsewhere than those around it: together they see all shadows.
+    let first = fract(52.9829189 * fract(dot(floor(v.clip.xy), vec2<f32>(0.06711056, 0.00583715))));
+    var sum = 0.0;
+    for (var i = 0.0; i < w.bright.z; i += 1.0) {
+        let to = w.eye.xyz + way * (from_ + (i + first) * step) - w.lamps[k].at.xyz;
+        var light = lamp_reach(k, to);
+        if (much > 0.0 && light > 0.0) {
+            let p = lamp_place(k, to);
+            if (p.z >= 0.0) { light *= mix(1.0, textureSampleCompareLevel(lamp_shadows, shadow_sampler, p.xy, 0, p.z), much); }
+        }
+        sum += light;
+    }
+    let air = exp(-pow(from_ * w.sky_low.w, 1.5));
+    return vec4<f32>(w.lamps[k].color.rgb * w.lamps[k].color.w * sum * step * air, 0.0);
 }
 "
 

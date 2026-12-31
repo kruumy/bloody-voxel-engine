@@ -22,6 +22,9 @@ namespace bve.render
     pub shadows: bool = false
     /// What is nearer to it than this throws no shadow, such as the glass of a lamp.
     pub clear: f32 = 0.1
+    /// How much of it is seen in the air, as in dust or mist: every block of the way through its light adds so much of that. What throws a
+    /// shadow in it does so in the air too. 0 is clear air.
+    pub beam: f32 = 0.0
 }
 pub const Light.WIDEST: f32 = 2.4
 
@@ -287,7 +290,7 @@ priv fn Order.give(mut o: Order, x: Side, picture: u64) {
 /// A light as the shader wants it.
 fn push_lamp(mut out: Vec<u8>, l: Light, shade: Shade) {
     push_vec(mut out, l.at.x, l.at.y, l.at.z, l.reach)
-    push_vec(mut out, l.color.x, l.color.y, l.color.z, 0.0)
+    push_vec(mut out, l.color.x, l.color.y, l.color.z, l.beam)
     if l.cone > 0.0 {
         let edge = (l.cone * 0.5).cos()
         let k = 1.0 / ((l.cone * 0.5 * (1.0 - l.soft.clamp(0.0, 1.0))).cos() - edge).max(0.0001)
