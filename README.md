@@ -43,6 +43,7 @@ examples/lanterns/run             # or `play examples/lanterns/check.track`, or 
   finds where it can be seen from. What a rig wears is a model of its own, with parts named as those of the rig that they go with
   (`Rig.worn_on`). A `Cord` hangs between two places, slack or tight, and may lie on water. A `Swimmer` goes where it wants to and never leaves
   its liquid. A `Bow` is the way of what is thrown. An `Egg` is the body of somebody large, and tells who is hidden behind it.
+  `Hoop`s hang along a course, and tell when and where somebody went through. A `Film` keeps what could be seen of somebody, as a short text.
 - `bve.sound`: plays songs and effects that are written as text and follow the game, or WAV files, also in stereo. It mixes them, on buses and
   from places in the world, and keeps the beat of music.
 - `bve.ui`: menus for pads, keys and the mouse: pages, sliders, switches, and rows to bind buttons with. Also what somebody says, with
