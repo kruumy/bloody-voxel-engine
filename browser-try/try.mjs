@@ -13,9 +13,9 @@ createServer(async (q, r) => {
 setTimeout(() => { console.log('it hangs'); process.exit(4) }, 330000).unref()
 const sleep = ms => new Promise(f => setTimeout(f, ms))
 const recipes = [
-  ['--use-angle=gl', '--enable-features=Vulkan', '--use-vulkan=native', '--disable-vulkan-surface', '--use-webgpu-adapter=default'],
-  ['--use-angle=vulkan', '--enable-features=Vulkan', '--use-vulkan=native', '--disable-vulkan-surface'],
   ['--use-angle=vulkan', '--enable-features=Vulkan', '--disable-vulkan-surface'],
+  ['--use-angle=vulkan', '--enable-features=Vulkan', '--use-vulkan=native', '--disable-vulkan-surface', '--disable-gpu-sandbox'],
+  ['--use-gl=angle', '--use-angle=swiftshader-webgl', '--enable-features=Vulkan', '--disable-vulkan-surface', '--use-webgpu-adapter=swiftshader', '--force-high-performance-gpu'],
 ]
 const recipe = recipes[process.argv[4] ?? 0]
 console.log('RECIPE', ...recipe)
@@ -60,7 +60,7 @@ await say('Page.navigate', { url: 'http://localhost:4478/walk.pulse' }); await s
 console.log('adapter', await js(`navigator.gpu?.requestAdapter().then(a => a ? JSON.stringify([a.info.vendor, a.info.architecture, a.info.description]) : 'none')`))
 console.log('gpu', await (async () => { await go('', 5000); return thrown })())
 await shot('start')
-if (thrown) { chrome.kill(); process.exit(3) }
+if (thrown || (await js(`navigator.gpu.requestAdapter().then(a => !!a)`)) !== true) { chrome.kill(); process.exit(3) }
 await go('?open=walk.pulse')
 await click(1100, 700)
 console.log('loud', await loud(), await pace())
