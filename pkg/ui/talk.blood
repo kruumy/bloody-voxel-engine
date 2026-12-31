@@ -47,11 +47,12 @@ priv fn Talk.page(t: Talk) -> str { if t.at < t.pages.len() { t.pages[t.at].clon
 pub fn Talk.is_told(t: Talk) -> bool { t.seen >= t.page().len().to_f32() }
 /// Whether it waits for an answer.
 pub fn Talk.is_asking(t: Talk) -> bool { t.menu.is_open() }
-/// The lines of the page as far as they are written, for dots of this size and a box that is so wide inside. A word is in its line
-/// from its first letter on.
-pub fn Talk.lines(t: Talk, dot: f32, wide: f32) -> Vec<str> {
-    let (out, left): (Vec<str>, u64) = ([], t.seen.to_u64())
-    for line in bve.render.wrapped(t.page(), dot, wide) {
+/// The lines of the page as far as they are written, for dots of this size and a box that is so wide inside: see [[written]].
+pub fn Talk.lines(t: Talk, dot: f32, wide: f32) -> Vec<str> { written(t.page(), t.seen.to_u64(), dot, wide) }
+/// The lines of any text of which so many letters are written yet. Each word is in its line from its first letter on.
+pub fn written(text: str, letters: u64, dot: f32, wide: f32) -> Vec<str> {
+    let (out, left): (Vec<str>, u64) = ([], letters)
+    for line in bve.render.wrapped(text, dot, wide) {
         out.push(line[0..line.floor_char_boundary(std.num.min(left, line.len()))].clone())
         left = left.saturating_sub(line.len() + 1)
     }

@@ -350,7 +350,7 @@ fn cues() -> Vec<(str, str)> { [("!${c.0}", c.1.clone()) for c in CUES] }
 /// Lists all that a script can use in this game.
 fn help<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, mut tools: T) needs { System } fails { Trouble } {
     print("Each line of a script is `STEP ACTION VALUE` or `STEP !CUE ...`. There are $STEPS steps in a second, and `+STEP` counts from the line above.\n\nCues:\n${listed(cues())}")
-    print("\nActions, which are 0 until they are changed:\n  ${std.text.join(g.engine.actions.names, "\n  ")}\n\nWritten like actions, as recordings have them:\n  picture.aspect\n      how much wider the picture is than high, for the steps of the game\n  pad.last\n      1 if a pad was touched last\n\nOrders, for `!tell`:\n  ${std.text.join(g.game.orders(), "\n  ")}\n\nFacts, and what they are after the first step:")
+    print("\nActions, which are 0 until they are changed:\n  ${std.text.join(g.engine.actions.names, "\n  ")}\n\nWritten like actions, as recordings have them:\n  picture.aspect\n      how much wider the picture is than high, for the steps of the game\n  picture.high\n      how many pixels high it is\n  pad.last\n      1 if a pad was touched last\n\nOrders, for `!tell`:\n  ${std.text.join(g.game.orders(), "\n  ")}\n\nFacts, and what they are after the first step:")
     advance(mut g, l, mut Cost {})?
     for line in facts_of(g).to_text().lines() { print("  $line") }
     print("\nState, which `!state PATH` shows all of, such as `!state engine.look`:")

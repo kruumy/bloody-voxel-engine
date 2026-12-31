@@ -1,0 +1,82 @@
+/// A model as a little picture: seen straight from the front, with a dot for each of its voxels. For icons, and for whoever is drawn flat but wears
+/// what is a model.
+namespace bve.voxel
+
+pub struct Front {
+    /// The lowest place that is in it, to the right as seen from there and up, in voxels of the model.
+    pub from: [i32; 2] = [0, 0]
+    pub wide: u64 = 0
+    pub tall: u64 = 0
+    /// From the upper left on, and `.None` where there is nothing.
+    pub dots: Vec<Option<u32>> = []
+}
+
+/// How light a dot is with nothing over it or to its left, and how dark with nothing below it or to its right.
+priv const LIT: f32 = 1.16
+priv const SHADED: f32 = 0.8
+
+priv struct Seen { x: i32, y: i32, z: i32, color: u32 }
+
+priv fn see(mut all: Vec<Seen>, grid: Grid, by: math.Vec3, p: Palette) {
+    let (x, y, z) = (by.x.round().to_i32(), by.y.round().to_i32(), by.z.round().to_i32())
+    grid.each() { at, voxel => if p.is_shown(voxel) { all.push(Seen { x: at[0] + x, y: at[1] + y, z: at[2] + z, color: p.material(voxel).color }) } }
+}
+/// Sees it from where z is less, as it is at the start, with every part of it in its place.
+pub fn Sculpture.front(s: Sculpture, p: Palette) -> Front {
+    let all: Vec<Seen> = []
+    see(mut all, s.grid, math.Vec3.ZERO, p)
+    // Parents come first.
+    let places: Vec<math.Vec3> = []
+    for x in s.parts {
+        let at = if x.parent is .Some(k) { places[k].add(x.joint) } else { x.joint }
+        places.push(at)
+        see(mut all, x.grid, at, p)
+    }
+    if all.is_empty() { return Front {} }
+    let (low, high) = ([all[0].x, all[0].y], [all[0].x, all[0].y])
+    for v in all {
+        low = [std.num.min(low[0], v.x), std.num.min(low[1], v.y)]
+        high = [std.num.max(high[0], v.x), std.num.max(high[1], v.y)]
+    }
+    let (wide, tall) = ((high[0] - low[0] + 1).to_u64(), (high[1] - low[1] + 1).to_u64())
+    let (dots, depths): (Vec<Option<u32>>, Vec<i32>) = (Vec.filled(wide * tall, .None), Vec.filled(wide * tall, std.i32.MAX))
+    for v in all {
+        // Whoever looks along z has x to their left.
+        let i = (high[1] - v.y).to_u64() * wide + (high[0] - v.x).to_u64()
+        if v.z >= depths[i] { continue }
+        depths[i] = v.z
+        dots[i] = .Some(v.color)
+    }
+    let out = Front { from: [-high[0] - 1, low[1]], wide, tall }
+    for j in 0..tall { for i in 0..wide {
+        let color = dots[j * wide + i]
+        let (is_lit, is_shaded) = (i == 0 || j == 0 || dots[j * wide + i - 1] is .None || dots[(j - 1) * wide + i] is .None, i + 1 == wide || j + 1 == tall || dots[j * wide + i + 1] is .None || dots[(j + 1) * wide + i] is .None)
+        out.dots.push(if color is .Some(c) { .Some(if is_lit { shade(c, LIT) } else if is_shaded { shade(c, SHADED) } else { c }) } else { .None })
+    } }
+    out
+}
+priv fn shade(color: u32, much: f32) -> u32 {
+    let out: u32 = 0
+    for by in [16u32, 8, 0] { out = out | ((color >> by & 255).to_f32() * much).min(255.0).to_u32() << by }
+    out
+}
+/// The color of a dot, or `.None` where there is nothing or no picture.
+pub fn Front.at(f: Front, i: u64, j: u64) -> Option<u32> { if i < f.wide && j < f.tall { f.dots[j * f.wide + i] } else { .None } }
+
+test "a model is seen from the front with its parts in place, and what is nearer hides the rest" {
+    let p = Palette.new()
+    let s = sculpt("
+        color red  C80000
+        color blue 0000C8
+        box 0 0 0  3 3 3  red
+        part nose - 1 1 -2
+        box 0 0 0  1 1 1  blue
+        part ear nose 3 2 4
+        box 0 0 0  1 1 1  blue", mut p)?
+    let f = s.front(p)
+    assert f.wide == 5 && f.tall == 4 && f.from == [-5, 0]
+    // The ear is where x is most, which is to the left of whoever looks at it.
+    assert f.at(0, 0) is .Some(_) && f.at(1, 0) is .None && f.at(9, 0) is .None
+    assert f.at(3, 2) == .Some(0x0000C8) && f.at(2, 1) == .Some(shade(0xC80000, LIT)) && f.at(4, 3) == .Some(shade(0xC80000, SHADED))
+    assert Sculpture.empty().front(p).dots.is_empty()
+}

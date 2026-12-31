@@ -122,6 +122,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, asked: Option<
         }
         g.engine.pace = pace.to_f32()
         g.engine.aspect = config.width.to_f32() / config.height.to_f32()
+        g.engine.high = config.height.to_f32()
         let wishes = g.game.wishes()
         if !window.is_open() && wishes.stays {
             window.stay()
