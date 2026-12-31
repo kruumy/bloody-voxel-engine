@@ -1,0 +1,78 @@
+namespace bve.ui
+
+priv fn hands() -> bve.input.Actions fails { bve.input.Unbound } { bve.input.Actions.new(ACTIONS)? }
+/// One step in which these are as said, and one in which nothing is held.
+priv fn press(mut s: Shelf, mut a: bve.input.Actions, count: u64, rows: u64, name: str, value: f32, at_x: f32 = 0.0) -> Picked {
+    let said: Picked = .Nothing
+    for x in [value, 0.0] {
+        a.step_to([if n == name { x } else if n == "menu.at.x" { at_x } else { 0.0 } for n in a.names])
+        let now = s.step(count, rows, a, 0.01)
+        if !(now is .Nothing) { said = now }
+    }
+    said
+}
+
+test "a shelf goes from one to the next, and stops where it ends" {
+    let a = hands()?
+    let s = Shelf.open(a)
+    assert press(mut s, mut a, 3, 1, "menu.x", 1.0) is .Moved && s.at == 1
+    assert press(mut s, mut a, 3, 1, "menu.x", 1.0) is .Moved && press(mut s, mut a, 3, 1, "menu.x", 1.0) is .Stopped && s.at == 2
+    // All of it rolls along until that one is in the middle.
+    for _ in 0..300 { let _ = s.step(3, 1, a, 0.01) }
+    assert s.off(2).abs() < 0.01 && (s.off(0) + 2.0).abs() < 0.01
+    // When what is meant is gone, it is the last that is left.
+    let _ = s.step(2, 1, a, 0.01)
+    assert s.at == 1
+    // One row has no other, and nothing has none at all.
+    assert press(mut s, mut a, 2, 1, "menu.y", 1.0) is .Nothing && press(mut s, mut a, 0, 1, "menu.x", 1.0) is .Stopped && s.at == 0
+    assert press(mut s, mut a, 0, 0, "menu.y", 1.0) is .Nothing && press(mut s, mut a, 0, 0, "menu.y", -1.0) is .Nothing
+}
+
+test "a shelf with rows goes round between them, and is chosen from and left" {
+    let a = hands()?
+    let s = Shelf.open(a, 1, 0)
+    assert press(mut s, mut a, 3, 4, "menu.y", 1.0) is .Turned && s.row == 3 && press(mut s, mut a, 3, 4, "menu.y", -1.0) is .Turned && s.row == 0
+    assert press(mut s, mut a, 3, 4, "menu.choose", 1.0) is .Chosen && s.is_open
+    assert press(mut s, mut a, 3, 4, "menu.back", 1.0) is .Left && !s.is_open && press(mut s, mut a, 3, 4, "menu.choose", 1.0) is .Nothing
+}
+
+/// A click there, in a picture that is 1000 wide and 500 high.
+priv fn click(mut s: Shelf, mut a: bve.input.Actions, x: f32, y: f32) -> Picked {
+    let said: Picked = .Nothing
+    for down in [1.0f32, 0.0] {
+        a.step_to([match n { "menu.at.x" => (x - 500.0) / 500.0, "menu.at.y" => (y - 250.0) / 500.0, "menu.press" => down, _ => 0.0 } for n in a.names])
+        // The right arrow lies over the button to choose, as in a game that draws it so.
+        let h = Handles { mouse: pointed_at(a, 1000.0, 500.0), back: Spot { x: 300.0, y: 200.0, wide: 40.0, high: 40.0 }, on: Spot { x: 480.0, y: 200.0, wide: 40.0, high: 40.0 },
+            rows: [Spot { x: 0.0, y: 100.0 + i.to_f32() * 20.0, wide: 80.0, high: 20.0 } for i in 0..2], choose: Spot { x: 400.0, y: 220.0, wide: 200.0, high: 60.0 }, leave: Spot { x: 800.0, y: 400.0, wide: 50.0, high: 20.0 } }
+        let now = s.step(5, 2, a, 0.01, h)
+        if !(now is .Nothing) { said = now }
+    }
+    said
+}
+
+test "the mouse goes on at the arrows, all over them, and does nothing beside what is drawn" {
+    let a = hands()?
+    let s = Shelf.open(a, 2)
+    for (x, y) in [(481.0f32, 201.0f32), (519.0, 201.0), (481.0, 239.0), (519.0, 239.0), (500.0, 220.0)] {
+        assert click(mut s, mut a, x, y) is .Moved && s.at == 3
+        assert click(mut s, mut a, x - 180.0, y) is .Moved && s.at == 2
+    }
+    for (x, y) in [(470.0f32, 210.0f32), (530.0, 210.0), (350.0, 220.0), (290.0, 220.0), (500.0, 190.0), (500.0, 20.0), (0.0, 499.0)] { assert click(mut s, mut a, x, y) is .Nothing && s.at == 2 }
+    // Under the arrow is the button.
+    assert click(mut s, mut a, 500.0, 245.0) is .Chosen && s.at == 2
+    assert click(mut s, mut a, 40.0, 130.0) is .Turned && s.row == 1 && click(mut s, mut a, 40.0, 130.0) is .Nothing
+    assert click(mut s, mut a, 820.0, 410.0) is .Left && !s.is_open
+}
+
+test "without handles a click does nothing" {
+    let a = hands()?
+    let s = Shelf.open(a)
+    for x in [-0.6f32, 0.0, 0.1, 0.6] { assert press(mut s, mut a, 3, 1, "menu.press", 1.0, x) is .Nothing && s.at == 0 }
+}
+
+test "whoever ran there does not move it before letting go" {
+    let a = hands()?
+    a.step_to([if n == "menu.x" { 1.0 } else { 0.0 } for n in a.names])
+    let s = Shelf.open(a)
+    for _ in 0..100 { assert s.step(3, 1, a, 0.01) is .Nothing }
+}

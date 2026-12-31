@@ -24,6 +24,7 @@ fn play_script<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, mut tools: T,
     let r = renderer_for(g.setup, g.files, device, width, height, .Rgba8Unorm)?
     g.engine.meshes.fit(device)
     g.engine.aspect = width.to_f32() / height.to_f32()
+    g.engine.high = height.to_f32()
     let scene = bve.render.Scene.new()
     let heard: Vec<f32> = []
     let frames = (bve.sound.RATE / STEPS).to_u64()

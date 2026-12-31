@@ -1,0 +1,32 @@
+namespace bve.ui
+
+test "a remark comes, stays as long as it is meant to, and goes" {
+    let r = Remark {}
+    r.say("Psst!", 1.0)
+    for _ in 0..90 { r.step(0.01) }
+    assert r.is_said() && r.much > 0.99
+    for _ in 0..90 { r.step(0.01) }
+    assert !r.is_said() && r.much < 0.01 && r.text == "Psst!"
+    r.say("Again", 5.0)
+    r.hush()
+    assert !r.is_said()
+}
+
+test "the button for whoever says something waits until the bubble is gone" {
+    let (r, ui) = (Remark { text: "Psst!", left: 1.0, much: 1.0 }, bve.render.Ui.new())
+    r.draw(mut ui, 100.0, 100.0, 1.0, 200.0)
+    let alone = ui.count()
+    ui.clear()
+    r.draw(mut ui, 100.0, 100.0, 1.0, 200.0, .Some(("E", "talk")))
+    assert ui.count() == alone
+    ui.clear()
+    Remark {}.draw(mut ui, 100.0, 100.0, 1.0, 200.0)
+    assert ui.count() == 0
+    Remark {}.draw(mut ui, 100.0, 100.0, 1.0, 200.0, .Some(("E", "talk")))
+    assert ui.count() > 0
+}
+
+test "a keycap is wider with what it does beside it" {
+    let (cap, all) = (keycap_size(2.0, "E"), keycap_size(2.0, "E", "talk"))
+    assert cap.y == 28.0 && all.y == cap.y && all.x == cap.x + bve.render.text_width(2.0, "talk") + 12.0
+}
