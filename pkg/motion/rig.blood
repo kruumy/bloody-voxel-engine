@@ -80,3 +80,18 @@ pub fn Part.draw(x: Part, mut s: bve.render.Scene, at: math.Transform, paint: bv
 pub fn Rig.draw_still(r: Rig, mut s: bve.render.Scene, at: math.Transform, paint: bve.render.Paint = bve.render.Paint {}) {
     r.still.draw(mut s, at, paint)
 }
+
+/// Which of the parts called `names` each of these is on, for a model that somebody else has on, such as a hat. Its parts are called as those
+/// that they go along with, and have their joints at the same places, so that it can be drawn by itself too.
+pub fn Rig.worn_on(r: Rig, names: [str]) -> Vec<u64> fails { bve.voxel.ModelError } {
+    let out: Vec<u64> = []
+    for x in r.parts {
+        let .Some(i) = names.find_index({ n => n == x.name }) else { fail bve.voxel.ModelError { message: "whoever has it on has no part `${x.name}`" } }
+        out.push(i)
+    }
+    out
+}
+/// Draws it on whoever has it on, whose parts are at these places. `on` is from [[Rig.worn_on]].
+pub fn Rig.draw_worn(r: Rig, mut s: bve.render.Scene, on: [u64], places: [math.Transform], paint: bve.render.Paint = bve.render.Paint {}) {
+    for i in 0..r.parts.len() { r.parts[i].draw(mut s, places[on[i]], paint) }
+}

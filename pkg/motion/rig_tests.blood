@@ -37,3 +37,27 @@ test "parts go where the model has them go, and a game can add to that" {
     // After a second it begins again.
     assert r.pose(math.Transform.IDENTITY, r.bends(1.0))[1].translation.distance(math.Vec3.new(3.0, 4.0, 0.0)) < 0.001
 }
+
+test "what is worn goes along with the parts that it is called after" {
+    let (p, store) = (bve.voxel.Palette.new(), bve.render.Store.new())
+    // Whoever wears it need not have anything there.
+    let panda = Rig.new(bve.voxel.sculpt("
+        color a FFFFFF
+        part body - 0 0 0
+        box 0 0 0  1 1 1  a
+        part head body 0 4 0", mut p)?, p, mut store)
+    let hat = Rig.new(bve.voxel.sculpt("
+        color a FFFFFF
+        part head - 0 4 0
+        box 0 1 0  1 1 1  a
+        part _feather head 0 2 0
+        box 0 0 0  1 1 1  a", mut p)?, p, mut store)
+    let on = hat.worn_on(["body", "head"])?
+    assert on == [1]
+    let bends = panda.bends(0.0)
+    bends[0].by = math.Vec3.new(10.0, 0.0, 0.0)
+    let scene = bve.render.Scene.new()
+    hat.draw_worn(mut scene, on, panda.pose(math.Transform.IDENTITY, bends))
+    assert scene.count() == 2 && scene.cast(math.Vec3.new(10.5, 50.0, 0.5), math.Vec3.NEG_Y, 99.0) is .Some(m) && m.at.translation.distance(math.Vec3.new(10.5, 6.5, 0.5)) < 0.001
+    assert (try hat.worn_on(["body"])) is .Err(e) && e.message == "whoever has it on has no part `head`"
+}

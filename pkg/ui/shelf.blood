@@ -1,0 +1,91 @@
+/// Things side by side in the world, of which one is meant: clothes on a line, or whatever else a game would rather show than list. The
+/// game draws them, and what there is to say of the one that is meant.
+///
+/// ```text
+/// match g.shelf.step(g.goods().len(), 1, e.actions, DT) { .Moved => g.try_on(g.shelf.at), .Chosen => g.buy(g.shelf.at), .Left => g.leave(), _ => () }
+/// for i in 0..goods.len() { goods[i].draw(mut s, middle.add(right.scale(g.shelf.off(i) * 1.2))) }
+/// ```
+///
+/// It is moved with the [[ACTIONS]] of a [[Menu]]. With several rows it is up and down between them, as in a chest of drawers.
+namespace bve.ui
+
+/// What a step of it came to.
+@derive(Copy, Eq, Show) pub enum Picked {
+    Nothing,
+    /// Another one is meant, or another row.
+    Moved, Turned,
+    /// It would go on, but there is nothing more on that side.
+    Stopped,
+    Chosen, Left,
+}
+
+@derive(bve.inspect.Inspect) pub struct Shelf {
+    pub is_open: bool = false
+    /// The one that is meant, and the row that it is in.
+    pub at: u64 = 0
+    pub row: u64 = 0
+    /// Which one is in the middle as it all goes along, with those between two of them, and how fast that is.
+    pub roll: bve.motion.Spring = bve.motion.Spring {}
+    /// How long this one has been meant.
+    pub since: f32 = 0.0
+    priv across: bve.input.Held = bve.input.Held {}
+    priv up: bve.input.Held = bve.input.Held {}
+}
+
+/// How far from the middle of the picture the mouse still chooses, in heights of it. Beside that it goes on to that side.
+priv const MIDDLE: f32 = 0.24
+
+/// One that is not open, with this one in the middle.
+pub fn Shelf.new(at: u64 = 0) -> Shelf { Shelf { at, roll: bve.motion.Spring { at: at.to_f32() } } }
+/// Opens it with one of them. A direction that somebody was running in has to be let go before it counts.
+pub fn Shelf.open(a: bve.input.Actions, at: u64 = 0, row: u64 = 0) -> Shelf {
+    Shelf { is_open: true, at, row, roll: bve.motion.Spring { at: at.to_f32() }, across: bve.input.Held.already(a.value(ACROSS)), up: bve.input.Held.already(a.value(UP)) }
+}
+pub fn Shelf.close(mut s: Shelf) { s.is_open = false }
+
+/// How far one is to the right of the middle now, in places.
+pub fn Shelf.off(s: Shelf, i: u64) -> f32 { i.to_f32() - s.roll.at }
+/// Means another one, wherever that is.
+pub fn Shelf.show(mut s: Shelf, at: u64) {
+    s.at = at
+    s.since = 0.0
+}
+
+/// Only lets it roll on to where it comes to rest, while nobody chooses from so many things.
+pub fn Shelf.coast(mut s: Shelf, count: u64, dt: f32) {
+    // There may be fewer than there were.
+    s.at = std.num.min(s.at, count.saturating_sub(1))
+    s.roll.step(s.at.to_f32(), 2.2, 0.62, dt)
+}
+/// Goes one step on with so many things in this row, and so many rows. After `Turned` the game says with [[Shelf.show]] which one of the new row is
+/// meant.
+pub fn Shelf.step(mut s: Shelf, count: u64, rows: u64, a: bve.input.Actions, dt: f32) -> Picked {
+    s.coast(count, dt)
+    if !s.is_open { return .Nothing }
+    s.since += dt
+    if a.is_pressed(BACK) {
+        s.is_open = false
+        return .Left
+    }
+    // A stick is never quite straight.
+    let (x, y) = (a.value(ACROSS), a.value(UP))
+    let (across, up) = (s.across.step(if x.abs() > y.abs() { x } else { 0.0 }, dt), s.up.step(if y.abs() >= x.abs() { y } else { 0.0 }, dt))
+    let is_press = a.is_pressed(PRESS)
+    let side = a.value(AT_X)
+    if a.is_pressed(CHOOSE) || is_press && side.abs() < MIDDLE { return .Chosen }
+    if up != 0 && rows > 1 {
+        s.row = (s.row + if up > 0 { rows - 1 } else { 1 }) % rows
+        s.since = 0.0
+        return .Turned
+    }
+    let way = if is_press { if side > 0.0 { 1 } else { -1 } } else { across }
+    if way == 0 { return .Nothing }
+    let to = s.at.to_i64() + way.to_i64()
+    if to < 0 || to >= count.to_i64() {
+        // It gives a little, and swings back.
+        s.roll.speed += way.to_f32() * 3.0
+        return .Stopped
+    }
+    s.show(to.to_u64())
+    .Moved
+}
