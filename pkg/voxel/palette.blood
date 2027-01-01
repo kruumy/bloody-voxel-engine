@@ -42,7 +42,7 @@ fn Palette.make(mut p: Palette, voxel: u16, of: str) { if of.is_empty() { let _ 
 
 /// The number of a material that needs no name, as those of a model have none.
 fn Palette.adopt(mut p: Palette, m: Material, made: str = "") -> u16 {
-    let n = p.define("${m.color} ${if m.words().is_empty() { "solid" } else { m.words() }}${if made.is_empty() { "" } else { " made=$made" }}", m)
+    let n = p.define("${hex_of(m.color)} ${if m.words().is_empty() { "solid" } else { m.words() }}${if made.is_empty() { "" } else { " made=$made" }}", m)
     p.make(n, made)
     n
 }

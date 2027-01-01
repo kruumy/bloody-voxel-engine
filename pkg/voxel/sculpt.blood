@@ -39,8 +39,8 @@ pub struct Part {
 
 /// A note at a place, in the voxels of the part that it is in, if any. What it is stamped in was flipped first, and then turned. `line` is that of the text
 /// which it is there because of, counted from 1: the one of the stamp that it comes with, if any. `follows` tells that it goes on the way of the mark before it, as
-/// all but the first of a `ramp` do.
-pub struct Mark { pub name: str, pub at: math.Vec3, pub turns: f32, pub flip: bool = false, pub values: Map<str, str>, pub part: Option<u64> = .None, pub line: u64 = 0, pub follows: bool = false }
+/// all but the first of a `ramp` do, and `prop` which of `Sculpture.props` it is a mark of, if any.
+pub struct Mark { pub name: str, pub at: math.Vec3, pub turns: f32, pub flip: bool = false, pub values: Map<str, str>, pub part: Option<u64> = .None, pub line: u64 = 0, pub follows: bool = false, pub prop: Option<u64> = .None }
 /// A number of the note.
 pub fn Mark.number(m: Mark, key: str, fallback: f32) -> f32 {
     let .Some(t) = m.values.get_view_str(key) else { return fallback }
@@ -276,7 +276,7 @@ priv fn Sculptor.told(move s: Sculptor, move failed: Result<(), SculptError>, pa
     if failed is .Err(e) { trace.faults.push(e) } else if !aparts.is_empty() {
         // What is in a part goes by the places of that.
         let marks = out.marks.filter { m => m.part is .None }
-        let solids = Solid.all(aparts, out.props, models)
+        let solids = Solids.of(aparts, out, models)
         for a in aparts { a.check(marks, solids, out.grid, palette, models, mut trace) }
     }
     (out, trace)
@@ -575,6 +575,7 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
         }
         "apart" => {
             let (who, what) = (w.word("whose marks")?, w.word("the marks that they are to be away from")?)
+            if who == ANYTHING { fail w.fault("`$ANYTHING` is no name of marks, but all that is solid: it goes after the marks that are kept away from it") }
             // It would be too near to itself.
             if who == what { fail w.fault("marks are kept away from others, and not from those of their own name") }
             let far = w.number("how far")?
@@ -794,7 +795,9 @@ priv fn Sculptor.stamp(mut s: Sculptor, name: str, frame: Frame, w: Words, model
         .Finer(prop, voxels) => {
             if frame.flip || s.is_mirrored || s.out.open is .Some(_) { fail w.fault(too_fine(name)) }
             let (middle, model) = (math.Vec3.new(0.5, 0.0, 0.5), index_of(models, prop.model))
+            let first = s.out.marks.len()
             s.mark(models[model], frame, middle, prop.scale)
+            for i in first..s.out.marks.len() { s.out.marks[i].prop = .Some(s.out.props.len()) }
             s.out.props.push(Prop { at: frame.point(middle), turns: frame.turns, ..prop })
             if s.thing is .Some(i) { s.trace.things[i].props.push(s.out.props[s.out.props.len() - 1].clone()) }
             let .Some(voxels) = voxels else { return }

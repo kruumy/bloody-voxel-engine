@@ -49,3 +49,20 @@ test "a mark can be kept from all that is solid, also from a finer model that bo
     assert told_of("$world 2.5 6.1 0.55", models) == ["line 13: `bee` is 1.0 from `flag.sculpt` at 2.5 5.1 0.6: `apart bee * 2` keeps it farther away"]
     assert told_of("$world 11 2 2", models).is_empty() && told_of("$world 2 2.9 30", models).is_empty()
 }
+test "only what is hard is solid, in a finer model as in blocks, and a block of a model goes by its color" {
+    let (palette, text) = (Palette.new(), "color crown 00FF00 leaf\ncolor fog FFFFFF mist\ncolor trunk 808080\nbox 0 0 0 1 1 1 trunk\nbox 20 0 0 4 4 4 crown\nbox 40 0 0 4 4 4 fog")
+    let models = [Model { file: "tree.sculpt", shape: sculpt(text, mut palette)?, palette }]
+    let finer = "model tree tree.sculpt 0.1 solid=off\nstamp tree 0 5 0\napart bee * 1\nmark bee"
+    assert told_of("$finer 2.7 5.2 0.6", models).is_empty() && told_of("$finer 4.7 5.2 0.6", models).is_empty() && told_of("$finer 0.5 5.5 0.5", models).len() == 1
+    let blocks = "model tree tree.sculpt\nstamp tree 0 5 0\napart bee * 2\nmark bee"
+    assert told_of("$blocks 22 7 2", models).is_empty() && told_of("$blocks 0.5 7 0.5", models) == ["line 9: `bee` is 1.0 from `808080 solid` at 0.5 6.0 0.5: `apart bee * 2` keeps it farther away"]
+}
+test "all that is solid is kept from nothing itself, and it takes no longer to look for it very far away" {
+    assert told_of("mark bee 0 0 0\napart * bee 4").len() == 1 && told_of("mark bee 0 0 0\napart bee * 1000000").is_empty()
+    assert told_of("color stone 808080\nbox 9 0 0 1 1 1 stone\nmark bee 0 0 0\napart bee * 1000000").len() == 1
+}
+test "a mark of a finer model is kept from others, and not from what it is a mark of" {
+    let (palette, hive) = (Palette.new(), "color a FFFFFF\nmark bee 0 5 0\nbox -5 0 -5 10 10 10 a")
+    let models = [Model { file: "hive.sculpt", shape: sculpt(hive, mut palette)?, palette }]
+    assert told_of("model hive hive.sculpt 0.1\nstamp hive 0 5 0\nstamp hive 20 5 0\nstamp hive 22 5 0\napart bee * 2", models).len() == 2
+}
