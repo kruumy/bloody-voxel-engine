@@ -51,11 +51,11 @@ pub fn Mesh.is_empty(m: Mesh) -> bool { m.count() == 0 }
     pub casts: bool = true
     /// Whether it is seen itself, and not only its shadow.
     pub shows: bool = true
-    /// How little of what is behind it can be seen through it, from 0 to 1. Of itself, and of others like it, nothing is seen through it. A liquid in
-    /// front of it hides it, and dust there does not.
+    /// How little of what is behind it can be seen through it, from 0 to 1. Of itself, and of others like it, nothing is seen through it. It has
+    /// no outline while that is less than 1. A liquid in front of it hides it, and dust there does not.
     pub opacity: f32 = 1.0
-    /// Whether it is a hologram: a picture of itself made of light, with `tint` as the color of that, as far as `w` says. Nothing shines on it, it
-    /// throws no shadow, and it can be told from a bright sky as well as at night.
+    /// Whether it is a hologram: a picture of itself made of light, with `tint` as the color of that. Its own colors go over to it as far as `w` says,
+    /// and its edges have all of it. Nothing shines on it, it has no shadow and no outline, and it can be told from a bright sky as well as at night.
     pub is_hologram: bool = false
     /// Farther than this from the eye it is left out. 0 is no limit.
     pub far: f32 = 0.0
@@ -65,6 +65,8 @@ pub fn Mesh.is_empty(m: Mesh) -> bool { m.count() == 0 }
     pub drops: bool = false
     pub growth: Growth = Growth {}
 }
+/// Whether it throws a shadow, be it in the sun or by a lamp: light has none.
+@inline fn Paint.throws(p: Paint) -> bool { p.casts && !p.is_hologram }
 
 @derive(Copy, bve.inspect.Inspect) pub struct Camera {
     pub eye: math.Vec3
@@ -264,9 +266,12 @@ pub fn Camera.project(c: Camera, p: math.Vec3, width: f32, height: f32) -> Optio
 
 /// Whether a point, or any of a ball around it, is in a picture that is `aspect` times as wide as high, or nearly: `margin` is a part of its height.
 pub fn Camera.sees(c: Camera, p: math.Vec3, aspect: f32, margin: f32 = 0.05, radius: f32 = 0.0) -> bool {
-    let .Some(q) = c.project(p, aspect, 1.0) else { return false }
-    let more = margin + radius * 0.5 / (c.angle * 0.5).tan() / q.z
-    q.x > -more && q.x < aspect + more && q.y > -more && q.y < 1.0 + more
+    let (right, d, tall) = (c.way.cross(c.up).normalize_or_zero(), p.sub(c.eye), (c.angle * 0.5).tan())
+    let far = d.dot(c.way)
+    if far + radius < 0.1 { return false }
+    // The sides of what is seen lean out, so much for each 1 ahead, and it is to them that a ball has to reach.
+    let (wide, high) = (tall * (aspect + margin * 2.0), tall * (1.0 + margin * 2.0))
+    d.dot(right).abs() < far * wide + radius * (1.0 + wide * wide).sqrt() && d.dot(right.cross(c.way)).abs() < far * high + radius * (1.0 + high * high).sqrt()
 }
 /// How far a ball is from the middle of the picture: 0 if it covers that, and 1 where it just touches an oval around it. `wide` and `high`
 /// are how far that goes to the sides and up, as parts of the height of the picture. `.None` if it is behind.
@@ -299,8 +304,9 @@ pub fn Camera.before(c: Camera, far: f32) -> math.Transform {
 /// can be, and what goes straight on leans away and up, as nobody could tell an arrow from its end.
 pub fn Camera.arrow(c: Camera, at: math.Vec3, way: math.Vec3, size: f32) -> math.Transform {
     let view = at.sub(c.eye).normalize_or_zero()
-    let side = view.cross(c.up).normalize_or_zero()
-    let high = side.cross(view)
+    // By what is right in the picture, and not by what is up in the world: that could be right along the view.
+    let high = c.way.cross(c.up).cross(view).normalize_or_zero()
+    let side = view.cross(high)
     let ahead = way.dot(view)
     let to = math.Vec3.new(way.dot(side), way.dot(high) + ahead.max(0.0) * AHEAD_IS_UP, -ahead * AHEAD_LEANS).normalize_or_zero()
     // No way at all is up, and what points right at whoever looks can have any side up.
@@ -493,7 +499,7 @@ priv fn Order.fill(mut o: Order, s: Scene, sight: Sight, most: u64) {
         let is_seen = t.paint.shows && t.paint.opacity > 0.0 && sight.view.holds(t.middle, radius)
         let shades = [false; 3]
         let is_needed = is_seen || has_wanted && o.wanted[i] != 0
-        if t.paint.casts && !t.paint.is_hologram && t.mesh.solid > 0 {
+        if t.paint.throws() && t.mesh.solid > 0 {
             for k in 0..3u64 {
                 shades[k] = sight.shaded[k].holds(t.middle, radius + SOFT)
                 is_needed = is_needed || shades[k]
@@ -639,6 +645,10 @@ test "an arrow in the world shows which way it goes on, with its flat side to th
             assert a.y_axis.dot(c.way) <= 0.0001 && a.x_axis.cross(a.y_axis).dot(a.z_axis) > 0.0
         }
     }
+    // Right below the eye it is as large as anywhere else, while that looks a little ahead.
+    let c = Camera { eye: at.add(math.Vec3.new(0.0, 9.0, 0.0)), way: math.Vec3.new(0.0, -0.96, -0.28) }
+    let a = c.arrow(at, math.Vec3.X, 2.0)
+    assert (a.z_axis.length() - 2.0).abs() < 0.001 && a.z_axis.normalize_or_zero().dot(math.Vec3.NEG_X) > 0.99 && a.y_axis.y > 1.0
 }
 
 test "a wide picture has more in it, and what is out of it goes but for its shadow" {
@@ -704,8 +714,9 @@ test "what can be seen through is drawn after all else, and not at all if there 
 test "a ball is in the picture as long as any of it is" {
     let c = Camera { eye: math.Vec3.ZERO, way: math.Vec3.NEG_Z, angle: std.f32.PI * 0.5 }
     // At 10 away the picture goes 10 up and, twice as wide as high, 20 to the sides.
-    for (x, y, radius, is_seen) in [(0.0f32, 9.0f32, 0.0f32, true), (0.0, 11.0, 0.0, false), (0.0, 11.0, 1.5, true), (-23.0, 0.0, 3.5, true), (-23.0, 0.0, 2.5, false)] { assert c.sees(math.Vec3.new(x, y, -10.0), 2.0, 0.0, radius) == is_seen }
-    assert !c.sees(math.Vec3.new(0.0, 0.0, 10.0), 2.0, 0.0, 3.0)
+    for (x, y, radius, is_seen) in [(0.0f32, 9.0f32, 0.0f32, true), (0.0, 11.0, 0.0, false), (0.0, 11.0, 0.8, true), (0.0, 11.0, 0.6, false), (-23.0, 0.0, 1.4, true), (-23.0, 0.0, 1.3, false)] { assert c.sees(math.Vec3.new(x, y, -10.0), 2.0, 0.0, radius) == is_seen }
+    // Its middle may be behind the eye, as long as not all of it is.
+    assert !c.sees(math.Vec3.new(0.0, 0.0, 10.0), 2.0, 0.0, 3.0) && c.sees(math.Vec3.new(0.0, 0.0, 1.0), 2.0, 0.0, 3.0)
 }
 
 test "of the ground only the sides that can be seen are drawn" {

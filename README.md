@@ -45,7 +45,7 @@ examples/lanterns/run             # or `play examples/lanterns/check.track`, or 
   `Sway` has the parts of a model that `hang` in its `.sculpt` swing with all that it does. A `Swimmer` goes where it wants to and never
   leaves its liquid. A `Bow` is the way of what is thrown. An `Egg` is the body of somebody large, and tells who is hidden behind it and how
   far it is to its skin. A `Shiver` runs off along a path both ways, as along a pole that somebody lands on. `Hoop`s hang along a course, and
-  tell when and where somebody went through. A `Film` keeps what could be seen of somebody, as a short text.
+  tell when somebody went through or touched one. A `Film` keeps what could be seen of somebody, as a short text.
 - `bve.sound`: plays songs and effects that are written as text and follow the game, or WAV files, also in stereo. It mixes them, on buses and
   from places in the world, and keeps the beat of music. `Loops` are those that go on for as long as something does, such as a slide. A
   `Climb` has what comes soon after another a note higher, in tune with the song.
