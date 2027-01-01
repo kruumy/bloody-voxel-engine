@@ -503,12 +503,13 @@ priv fn Surveyor.hold(mut s: Surveyor, t: Trace, p: Palette) {
     for i in 0..n {
         let (last, has_finer) = ([std.i32.MAX; 3], !s.bodies[i].fine.is_empty())
         for own in s.bodies[i].specks {
-            // Whoever hangs on blocks finds them by itself, so these only look until they are held.
-            if !has_finer && root_of(on, i) == root_of(on, n) { break }
-            let by = math.Vec3.splat(own.size)
-            let (c, low, high) = (cell_of(own.at), cell_of(own.at.sub(by)), cell_of(own.at.add(by)))
+            let c = cell_of(own.at)
             if c != last { s.touch(t, p, mut on, i, c) }
             last = c
+            // Whoever is beside blocks finds them by itself, so once these are held they look only for who else is in them.
+            if !has_finer && root_of(on, i) == root_of(on, n) { continue }
+            let by = math.Vec3.splat(own.size)
+            let (low, high) = (cell_of(own.at.sub(by)), cell_of(own.at.add(by)))
             // Most voxels of a finer model have only others of it around them, in the same block.
             for k in 0..3u64 { for to in [low[k], high[k]] { if to != c[k] {
                 let next = c
