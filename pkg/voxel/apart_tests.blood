@@ -18,6 +18,12 @@ test "what a ramp marks is one way, also without a name, and each ramp has its o
     let (shape, _) = trace("color a FFFFFF\nramp 0 9 0 20 5 0 2 a mark=walk\nramp 0 9 50 20 5 50 2 a mark=walk\nmark walk 0 0 90", mut Palette.new(), [], Set.new())
     assert [w.places.len() for w in ways_of(shape.marks, "walk")] == [2, 2, 1]
 }
+test "what one line stamps or strews is no way, but a ramp in it is one in each" {
+    let text = "color a FFFFFF\ndefine nests\nmark nest 0 9 0\nmark nest 9 9 0\nend\nstamp nests 0 0 0\ndefine slope\nramp 0 9 0 20 5 0 2 a mark=walk\nend\ndefine slopes\nstamp slope 0 0 0\nstamp slope 0 0 50\nend\nstamp slopes 0 0 0\nbox 0 0 90 40 1 40 a\nstrew nests 5 20 110 12 12 1 a"
+    let (shape, t) = trace(text, mut Palette.new(), [], Set.new())
+    let nests = ways_of(shape.marks, "nest")
+    assert t.faults.is_empty() && nests.len() > 2 && nests.all({ w => w.places.len() == 1 }) && [w.places.len() for w in ways_of(shape.marks, "walk")] == [2, 2]
+}
 test "a mark that comes with a stamp goes by the line of that, and one of a ramp by the line of the ramp" {
     assert told_of("color a FFFFFF\nramp 90 7 5 90 7 15 2 a mark=walk name=up\napart walk rail 2") == [
         "line 7: `walk` is 1.0 from the `rail` b at 90.0 9.0 5.0: `apart walk rail 2` keeps it farther away", "line 7: `walk` is 1.0 from the `rail` b at 90.0 9.0 15.0: `apart walk rail 2` keeps it farther away",
