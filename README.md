@@ -51,7 +51,7 @@ examples/lanterns/run             # or `play examples/lanterns/check.track`, or 
   `Climb` has what comes soon after another a note higher, in tune with the song.
 - `bve.ui`: menus for pads, keys and the mouse: pages, sliders, switches, and rows to bind buttons with. Also what somebody says, with
   answers to choose from, in a box that the game draws (`Talk`), or by the way in a bubble (`Remark`), what points to a place
-  in the world (`Pointer`), and things in a row in the world to choose from (`Shelf`).
+  in the world (`Pointer`) or leads to the nearest of several (`Lead`), and things in a row in the world to choose from (`Shelf`).
 - `bve.platform`: what the system has to give: the window, the whole screen, the mouse, pads, and speakers.
 - `bve.sdl`: the part of [SDL3](https://github.com/libsdl-org/SDL) that `bve.platform` stands on. It needs nothing else of the engine.
 - `bve.page`: a page in a browser, which does there what SDL3 and a disk do elsewhere.
