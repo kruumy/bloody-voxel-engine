@@ -451,6 +451,9 @@ priv fn solid_pipeline(d: bgpu.Device, name: view str, layout: bgpu.PipelineLayo
 /// `usual_edge`, which takes the same as `own_edge`. For a sky there are `usual_air(way)` and
 /// `usual_sky(way, is_mirrored)`, and the parts of these: `sky_sun(way)`, `sky_moon(way)`, `sky_stars(way)` and `sky_fall(way)`.
 ///
+/// None of those for voxels may use `fwidth`, `dpdx` or `dpdy`: here they would do, but browsers refuse the whole shader then. `own_edge` has `wide` in
+/// their place.
+///
 /// For liquids there are `usual_swell`, `usual_foam` and `usual_liquid`, which take the same as their own. `m.own` tells one liquid from
 /// another, as its material says it, and `pkg/render/liquids.blood` has all that `Liquid` and `Shine` know. `noise2(p)` goes softly from
 /// 0 to 1, and `drift(p, m.way * m.pace, m.t)` is the same along a current.
