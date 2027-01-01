@@ -6,14 +6,9 @@ namespace bve.motion
 /// A smooth way through all of these points, with so many pieces between two of them.
 pub fn Path.through(p: [math.Vec3], pieces: u64 = 6) -> Path { Path { points: bve.voxel.curve(p, pieces) } }
 
-/// The place on the straight way from one place to another that is nearest to this one.
-pub fn nearest_between(from: math.Vec3, to: math.Vec3, p: math.Vec3) -> math.Vec3 {
-    let d = to.sub(from)
-    from.add(d.scale((p.sub(from).dot(d) / d.length_sq().max(1.0e-9)).clamp(0.0, 1.0)))
-}
 /// Where to go from a place, by the shortest way, to be at least so `far` from all of that way: beside a pole, or whoever stands there.
 pub fn beside(from: math.Vec3, to: math.Vec3, far: f32, p: math.Vec3) -> math.Vec3 {
-    let near = nearest_between(from, to, p)
+    let near = bve.voxel.nearest_between(from, to, p)
     let now = p.distance(near)
     if now < far && now > 0.0001 { near.add(p.sub(near).scale(far / now)) } else { p }
 }
@@ -39,7 +34,7 @@ pub fn Path.nearest(r: Path, q: math.Vec3) -> (f32, f32) {
     let (best, far, sum): (f32, f32, f32) = (std.f32.INFINITY, 0.0, 0.0)
     for i in 1..r.points.len() {
         let (a, b) = (r.points[i - 1], r.points[i])
-        let at = nearest_between(a, b, q)
+        let at = bve.voxel.nearest_between(a, b, q)
         let away = at.distance(q)
         if away < best {
             best = away

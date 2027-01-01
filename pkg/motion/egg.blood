@@ -12,7 +12,7 @@ pub fn Egg.holds(e: Egg, p: math.Vec3) -> bool { e.within(p).length_sq() < 1.0 }
 /// Whether it is in the way from one place to another, or around the second. Whoever is in it already can look out.
 pub fn Egg.hides(e: Egg, from: math.Vec3, to: math.Vec3) -> bool {
     let a = e.within(from)
-    a.length_sq() >= 1.0 && nearest_between(a, e.within(to), math.Vec3.ZERO).length_sq() < 1.0
+    a.length_sq() >= 1.0 && bve.voxel.nearest_between(a, e.within(to), math.Vec3.ZERO).length_sq() < 1.0
 }
 
 /// How far it is from a place to its skin, straight toward another. Nothing for whoever is in it already, and all the way if that does not get there.
