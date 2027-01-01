@@ -10,8 +10,12 @@ fn Survey.of(text: str, move shelf: Shelf) -> Survey {
 }
 /// What does not fit. `changed` are the lines that somebody works on.
 fn Survey.misfits(s: Survey, changed: Set<u64>) -> Vec<bve.voxel.Misfit> { s.trace.misfits(s.palette, s.shelf.models.all, s.text, changed) }
-/// Whether a world has what is wrong in the file of a region: not outside of it, and what crosses its edge can stand on other ground.
-fn is_in(r: bve.voxel.Region, m: bve.voxel.Misfit) -> bool { if m.wrong is .Floats | .Juts { r.holds(m.low, m.high) } else { r.meets(m.low, m.high) } }
+/// Whether a world has what is wrong in the file of a region: not outside of it. What touches its edge can have what holds it beyond that, and what crosses it can stand there.
+fn is_in(r: bve.voxel.Region, m: bve.voxel.Misfit) -> bool {
+    let by = if m.wrong is .Floats { 1 } else { 0 }
+    let (low, high) = ([m.low[0] - by, m.low[1], m.low[2] - by], [m.high[0] + by, m.high[1], m.high[2] + by])
+    if m.wrong is .Floats | .Juts { r.holds(low, high) } else { r.meets(low, high) }
+}
 /// A line without its comment.
 fn Survey.line(s: Survey, n: u64) -> str { if n == 0 || n > s.lines.len() { "" } else { std.text.join(Line.of(s.lines[n - 1]).words_all(), " ") } }
 priv fn place_of(p: [i32; 3]) -> str { "${p[0]} ${p[1]} ${p[2]}" }
@@ -49,7 +53,7 @@ fn cases_of(s: Survey, all: [bve.voxel.Misfit]) -> Vec<Case> {
     let (out, seen): (Vec<Case>, Map<str, u64>) = ([], Map.new())
     for m in all {
         let t = s.trace.things[m.thing]
-        let key = if m.wrong is .Floats { t.name.clone() } else { "${m.wrong.word()} ${t.line} ${if m.other is .Some(o) { s.trace.things[o].line } else { m.ground }}" }
+        let key = if m.wrong is .Floats && !t.is_scrap { t.name.clone() } else { "${m.wrong.word()} ${t.line} ${if m.other is .Some(o) { s.trace.things[o].line } else { m.ground }}" }
         if seen.lookup_str(key) is .Some(i) {
             out[i].more += 1
             if t.line != s.trace.things[out[i].misfit.thing].line && !out[i].lines.contains(t.line) { out[i].lines.push(t.line) }
@@ -276,15 +280,16 @@ fn Survey.chart(s: Survey, x0: i32, z0: i32, wide: i32, deep: i32) -> Vec<str> {
     let (tops, whose): (Vec<Option<i32>>, Vec<u16>) = ([], [])
     let (low, high) = (std.i32.MAX, std.i32.MIN)
     let bounds = s.shape.grid.bounds() ?? ([0, 0, 0], [0, 0, 0])
-    let is_thing: Set<u64> = Set.new()
-    for t in s.trace.things { let _ = is_thing.insert(t.line) }
+    // The line of a scrap can have made much other ground.
+    let (is_thing, is_scrap): (Set<u64>, Set<u64>) = (Set.new(), Set.new())
+    for t in s.trace.things { let _ = if t.is_scrap { is_scrap.insert(t.line) } else { is_thing.insert(t.line) } }
     for z in z0..z0 + deep { for x in x0..x0 + wide {
         let (top, own): (Option<i32>, u16) = (.None, 0)
         for k in 0..bounds.1[1] - bounds.0[1] + 1 {
             let y = bounds.1[1] - k
-            let by = s.trace.by.grid.at(x, y, z)
-            if own == 0 && is_thing.contains(by.to_u64()) && !s.palette.is_mist(s.shape.grid.at(x, y, z)) { own = by }
-            if s.trace.ground.grid.at(x, y, z) != bve.voxel.AIR {
+            let (by, is_ground) = (s.trace.by.grid.at(x, y, z), s.trace.ground.grid.at(x, y, z) != bve.voxel.AIR)
+            if own == 0 && (is_thing.contains(by.to_u64()) || !is_ground && is_scrap.contains(by.to_u64())) && !s.palette.is_mist(s.shape.grid.at(x, y, z)) { own = by }
+            if is_ground {
                 top = .Some(y)
                 break
             }
