@@ -1,0 +1,32 @@
+/// Ways up, for whoever is in what bodies go into, such as leaves or a cloud, with something solid over it.
+namespace bve.voxel
+
+/// Whether nothing solid is over a body up to the end of what is soft or mist there, and so far over that.
+pub fn Grid.is_clear_above(g: Grid, p: Palette, b: Body, at: math.Vec3, over: f32) -> bool {
+    let (y, gap) = (at.y + b.height, 0.0f32)
+    while gap <= over {
+        for (dx, dz) in [(0.0f32, 0.0f32), (-b.radius, 0.0), (b.radius, 0.0), (0.0, -b.radius), (0.0, b.radius)] { if is_solid(g, p, floor_of(at.x + dx), floor_of(y), floor_of(at.z + dz)) { return false } }
+        gap = if p.is_loose(g.at(floor_of(at.x), floor_of(y), floor_of(at.z))) { 0.0 } else { gap + 1.0 }
+        y += 1.0
+    }
+    true
+}
+
+/// The nearest place to go straight up from, at most so many voxels to each side, and rather one that lies where somebody wants to go: where a body
+/// [[Grid.is_clear_above]] and gets to on a straight way. It is where the body is if that is one.
+pub fn Grid.outlet(g: Grid, p: Palette, b: Body, at: math.Vec3, way: math.Vec3, aside: i32, over: f32) -> Option<math.Vec3> {
+    if g.is_clear_above(p, b, at, over) { return .Some(at) }
+    let (best, found): (f32, Option<math.Vec3>) = (1.0e9, .None)
+    for dz in -aside..aside + 1 { for dx in -aside..aside + 1 {
+        let to = math.Vec3.new(at.x.floor() + 0.5 + dx.to_f32(), at.y, at.z.floor() + 0.5 + dz.to_f32())
+        let off = to.sub(at)
+        let far = off.length() - off.dot(way) * 0.4
+        if far >= best || !g.is_clear_above(p, b, to, over) { continue }
+        let there = at
+        let _ = g.move_body(p, b, mut there, off)
+        if there.distance(to) > 0.01 { continue }
+        best = far
+        found = .Some(to)
+    } }
+    found
+}
