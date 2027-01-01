@@ -32,6 +32,9 @@ test "a thing in the ground is found, also if the ground came later" {
 test "a thing in the air is found once, with all that it holds" {
     assert wrong_in("stamp hut 10 3 10\nstamp post 12 7 12") == ["floats 1 0 0,-3,0"]
     assert wrong_in("define cloud\nball 0 9 0 3 2 3 fog\nend\nstamp cloud 9 9 9").is_empty()
+    // What is held also holds what it only shares a block with.
+    let shared = wrong_in("define crumb\nbox 0 0 0 1 1 1 stone\nend\ndefine pair\nbox 2 5 2 1 1 1 stone\nbox 0 0 0 1 1 1 stone\nend\nstamp crumb 12 5 12\nstamp pair 10 0 10")
+    assert shared.len() == 1 && shared[0].starts_with("clips")
 }
 test "ground that touches no other is found, unless it is large enough to be an island" {
     assert wrong_in("box 10 3 10 2 1 2 stone") == ["floats 1 0 0,-3,0"]
