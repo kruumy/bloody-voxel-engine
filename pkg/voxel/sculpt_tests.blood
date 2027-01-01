@@ -115,6 +115,9 @@ test "a finer model can stand across the blocks, and what is made of them cannot
     let s = sculpt("color red C02020\nmodel post post.vox 0.125\nstamp post 10 5 20 0.5\nmark m 0 0 0", mut p, post())?
     assert s.props[0].turns == 0.5 && s.props[0].place().transform_point3(math.Vec3.new(8.0, 0.0, 0.0)).distance(math.Vec3.new(10.5 + 0.5f32.sqrt(), 5.0, 20.5 + 0.5f32.sqrt())) < 0.001
     assert p.is_solid(s.grid.at(10, 6, 20))
+    // Bodies go through one that says so, however it stands.
+    let s = sculpt("color red C02020\nmodel post post.vox 0.125 solid=off\nstamp post 10 5 20 0.5", mut p, post())?
+    assert s.props.len() == 1 && !p.is_solid(s.grid.at(10, 6, 20))
 }
 
 priv fn ring_on_ground(how: str) -> str { "color grass 78A846 sprouts=tuft\ncolor rock 808080 sprouts=pebble|-\ncolor bare 404040\ndefine tuft\nmark tuft 0.5 0 0.5\nend\nmodel ring ring.sculpt 0.1 $how\nmodel pebble pebble.sculpt 0.1\nbox -8 0 -8 8 1 16 grass\nbox 0 0 -8 8 1 8 rock\nbox 0 0 0 8 1 8 bare\nstamp ring 0 1 0" }

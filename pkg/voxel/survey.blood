@@ -280,7 +280,8 @@ priv fn Surveyor.feet(s: Surveyor, t: Trace, i: u64) -> Map<(i32, i32), u64> {
     }
     all
 }
-/// How a foot stands: how much of it there is, how much of that is in the ground, and whether something holds it.
+/// How a foot stands: how much of it there is, how much of that is in the ground, and whether something holds it. Leaves beside what it stands on are no foot,
+/// and so count for nothing there.
 @derive(Copy) priv struct Stand { layer: f32 = 0.0, under: f32 = 0.0, is_held: bool = false }
 /// Of several feet less can be in the ground than of one, for that shows.
 priv fn is_buried(stands: [Stand]) -> bool {
@@ -389,11 +390,11 @@ priv fn Surveyor.fits(s: Surveyor, t: Trace, p: Palette, i: u64, cells: [Cell], 
         layer += much
         while stands.len() < own.foot { stands.push(Stand {}) }
         let k = own.foot - 1
-        stands[k].layer += much
+        stands[k].layer += own.hard
         if is_buried { stands[k].under += own.hard }
         if s.is_held(t, p, i, c, 1) { stands[k].is_held = true } else if !s.is_held(t, p, i, c, EDGE) { over += much }
     }
-    !stands.is_empty() && stands.all({ x => x.is_held }) && !is_buried(stands) && over <= layer * OVER && !s.meets_finer(i, by)
+    stands.any({ x => x.is_held }) && stands.all({ x => x.is_held || x.layer == 0.0 }) && !is_buried(stands) && over <= layer * OVER && !s.meets_finer(i, by)
 }
 /// Whether the finer models of a thing would be in those of others.
 priv fn Surveyor.meets_finer(s: Surveyor, i: u64, by: [i32; 3]) -> bool {
@@ -421,7 +422,7 @@ priv fn Surveyor.jutting(s: Surveyor, t: Trace, p: Palette, i: u64, ways: [[i32;
     let (layer, o, cells) = (0.0f32, Overlap {}, s.cells(t, i))
     let stands: Vec<Stand> = Vec.filled(cells.len() + 1, Stand {})
     for own in cells { if own.foot > 0 {
-        stands[own.foot].layer += own.hard + own.leaf
+        stands[own.foot].layer += own.hard
         if s.is_held(t, p, i, own.at, 1) { stands[own.foot].is_held = true }
     } }
     let is_hanging = stands.any({ x => x.is_held }) && stands.any({ x => x.layer > 0.0 && !x.is_held })

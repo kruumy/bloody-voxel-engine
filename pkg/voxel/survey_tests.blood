@@ -75,4 +75,7 @@ test "each foot of a thing has to stand" {
     assert wrong_in("${gate}box 15 0 9 5 1 5 stone\nstamp gate 10 0 10") == ["sinks 7 6 -1,0,0"]
     assert wrong_in("${gate}box 9 0 9 3 2 3 stone\nstamp gate 10 2 10") == ["juts 7 0 2,-2,0"]
     assert wrong_in("${gate}box 9 0 9 3 2 3 stone\nstamp gate 10 2 10  // may jut").is_empty()
+    // Leaves that hang beside what it stands on are none.
+    let palm = "define palm\nbox 0 0 0 3 5 3 stone\nbox 0 5 0 6 1 1 stone\nbox 5 0 0 1 5 1 leaf\nend\nbox 9 0 9 5 2 5 stone\n"
+    assert wrong_in("${palm}stamp palm 10 2 10").is_empty()
 }

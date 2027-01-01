@@ -205,8 +205,9 @@ const SOLID: str = "
 @group(1) @binding(1) var shadow_sampler: sampler_comparison;
 @group(1) @binding(2) var lamp_shadows: texture_depth_2d_array;
 
+// What can be seen through is drawn twice, and has to be at the very same depth both times.
 struct Seen {
-    @builtin(position) clip: vec4<f32>,
+    @builtin(position) @invariant clip: vec4<f32>,
     @location(0) at: vec3<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) light: f32,

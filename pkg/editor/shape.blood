@@ -127,7 +127,7 @@ priv fn Editor.show_group(mut e: Editor, mut rows: bve.gui.Area, n: u64, l: Line
             let one = row.share(i, g.names.len(), 5.0)
             // A shape has at least some size, but a place can be anywhere.
             let is_size = g.title == "Size" || g.title == "Radius" || g.title == "Count"
-            if e.gui.number(one, "field $k", if name == "n" { "" } else { name }, now, if is_whole { 1.0 } else if g.title == "Degrees" { 5.0 } else { 0.5 }, color) is .Some(c) {
+            if e.gui.number(one, "field $k", if name == "n" { "" } else { name }, now, if is_whole || g.title == "Turns" { 1.0 } else if g.title == "Degrees" { 5.0 } else { 0.5 }, color) is .Some(c) {
                 let to = if is_whole { c.to.round() } else { c.to }
                 if is_size { to = to.max(if is_whole { 1.0 } else { 0.0 }) }
                 e.change("a number", n, e.doc.line(n).with(k, bve.gui.short(to)), "number $k")

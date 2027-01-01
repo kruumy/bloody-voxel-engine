@@ -52,7 +52,7 @@ pub fn Mesh.is_empty(m: Mesh) -> bool { m.count() == 0 }
     /// Whether it is seen itself, and not only its shadow.
     pub shows: bool = true
     /// How little of what is behind it can be seen through it, from 0 to 1. Of itself, and of others like it, nothing is seen through it. It has
-    /// no outline while that is less than 1.
+    /// no outline while that is less than 1. A liquid in front of it hides it, and dust there does not.
     pub opacity: f32 = 1.0
     /// Farther than this from the eye it is left out. 0 is no limit.
     pub far: f32 = 0.0
@@ -298,8 +298,10 @@ pub fn Camera.arrow(c: Camera, way: math.Vec3, right: f32, up: f32, size: f32) -
     let high = side.cross(c.way)
     let ahead = way.dot(c.way)
     let to = math.Vec3.new(way.dot(side), way.dot(high) + ahead * AHEAD_IS_UP, -ahead).normalize_or_zero()
+    // No way at all is up, and what points right at whoever looks can have any side up.
+    let to = if to == math.Vec3.ZERO { math.Vec3.Y } else { to }
     let across = to.cross(math.Vec3.new(0.0, 0.6, 1.0)).normalize_or_zero()
-    let (across, to) = if across == math.Vec3.ZERO { (math.Vec3.X, math.Vec3.Y) } else { (across, to) }
+    let across = if across == math.Vec3.ZERO { math.Vec3.X } else { across }
     math.Transform.mul(c.before(AT_HAND), math.Transform.from_cols(across.scale(size), across.cross(to).scale(size), to.scale(-size), math.Vec3.new(right, up, 0.0)))
 }
 priv const AHEAD_IS_UP: f32 = 0.8
