@@ -38,7 +38,7 @@ pub struct Part {
 @derive(Copy) pub struct Lamp { pub at: math.Vec3, pub color: u32, pub reach: f32 = 80.0, pub power: f32 = 1.0, pub flicker: f32 = 0.0, pub shadows: bool = true }
 
 /// A note at a place, in the voxels of the part that it is in, if any. What it is stamped in was flipped first, and then turned.
-pub struct Mark { pub name: str, pub at: math.Vec3, pub turns: i32, pub flip: bool = false, pub values: Map<str, str>, pub part: Option<u64> = .None }
+pub struct Mark { pub name: str, pub at: math.Vec3, pub turns: f32, pub flip: bool = false, pub values: Map<str, str>, pub part: Option<u64> = .None }
 /// A number of the note.
 pub fn Mark.number(m: Mark, key: str, fallback: f32) -> f32 {
     let .Some(t) = m.values.get_view_str(key) else { return fallback }
@@ -63,7 +63,8 @@ pub fn Mark.offset(m: Mark) -> math.Vec3 {
     /// The file it is from.
     pub model: str
     pub at: math.Vec3
-    pub turns: i32
+    /// By how many quarters it is turned, and it can be a part of one.
+    pub turns: f32
     /// How large its voxels are.
     pub scale: f32
     /// See `Sculpture.rate` and `Sculpture.snaps`.
@@ -73,7 +74,7 @@ pub fn Mark.offset(m: Mark) -> math.Vec3 {
     pub overgrown: f32 = 0.0
 }
 pub fn Prop.place(p: Prop) -> math.Transform {
-    math.Transform.from_scale_rotation_translation(math.Vec3.splat(p.scale), math.Quat.from_rotation_y(p.turns.to_f32() * -std.f32.HALF_PI), p.at)
+    math.Transform.from_scale_rotation_translation(math.Vec3.splat(p.scale), math.Quat.from_rotation_y(p.turns * -std.f32.HALF_PI), p.at)
 }
 
 /// What a text came to.
@@ -127,15 +128,18 @@ pub fn Sculpture.arrange(mut s: Sculpture, names: [str]) fails { ModelError } {
 }
 
 @derive(Copy, Eq) priv enum How { Put, Fill, Paint, Carve }
-/// Where a stamp lies: first it is flipped, then turned, then moved.
-@derive(Copy) priv struct Frame { x: i32 = 0, y: i32 = 0, z: i32 = 0, turns: i32 = 0, flip: bool = false }
+/// Where a stamp lies: first it is flipped, then turned, then moved. Blocks know only whole turns.
+@derive(Copy) priv struct Frame { x: i32 = 0, y: i32 = 0, z: i32 = 0, turns: f32 = 0.0, flip: bool = false }
+priv fn Frame.is_aslant(f: Frame) -> bool { f.turns.fract() != 0.0 }
 
-priv fn turned(turns: i32, x: f32, z: f32) -> (f32, f32) {
-    match turns & 3 { 0 => (x, z), 1 => (-z, x), 2 => (-x, -z), _ => (z, -x) }
+/// So many quarters around the origin.
+priv fn turned(turns: f32, x: f32, z: f32) -> (f32, f32) {
+    let (c, s) = if turns.fract() == 0.0 { [(1.0f32, 0.0f32), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][(turns.to_i32() & 3).to_u64()] } else { ((turns * std.f32.HALF_PI).cos(), (turns * std.f32.HALF_PI).sin()) }
+    (x * c - z * s, x * s + z * c)
 }
 priv fn Frame.of(f: Frame, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
     let fx = if f.flip { -x } else { x }
-    let (tx, tz) = match f.turns & 3 { 0 => (fx, z), 1 => (-z, fx), 2 => (-fx, -z), _ => (z, -fx) }
+    let (tx, tz) = match f.turns.to_i32() & 3 { 0 => (fx, z), 1 => (-z, fx), 2 => (-fx, -z), _ => (z, -fx) }
     (tx + f.x, y + f.y, tz + f.z)
 }
 /// Where a point is, for which the middle of a voxel stays the middle.
@@ -148,7 +152,7 @@ priv fn Frame.within(outer: Frame, inner: Frame) -> Frame {
     let (x, y, z) = outer.of(inner.x, inner.y, inner.z)
     // Turning the other way is what a flip makes of a turn.
     let turns = if outer.flip { outer.turns - inner.turns } else { outer.turns + inner.turns }
-    Frame { x, y, z, turns: turns & 3, flip: outer.flip != inner.flip }
+    Frame { x, y, z, turns: turns - (turns * 0.25).floor() * 4.0, flip: outer.flip != inner.flip }
 }
 
 @derive(Copy) priv struct Span { from: u64, to: u64 }
@@ -158,7 +162,7 @@ priv enum Stamp {
     /// A model, by number, and the blocks that it becomes.
     Blocks(u64, Vec<([i32; 3], u16)>),
     /// A finer model, and the clear blocks that stand in for it.
-    Finer(Prop, Vec<([i32; 3], u16)>),
+    Finer(Prop, Option<Vec<([i32; 3], u16)>>),
 }
 /// How much of a block a finer model has to fill for bodies to stop there.
 priv const ENOUGH: f32 = 0.25
@@ -169,14 +173,15 @@ priv fn Model.blocks(m: Model, mut palette: Palette) -> Vec<([i32; 3], u16)> {
     m.shape.each_at_rest() { p, voxel => out.push((p, palette.adopt_from(m.palette, voxel, mut known))) }
     out
 }
-/// The blocks that a finer model fills. They are clear, and of the color that it has the most of, for what asks the ground.
-priv fn Model.filled(m: Model, scale: f32, mut palette: Palette) -> Vec<([i32; 3], u16)> {
+/// The blocks that a finer model fills when it is turned by so many quarters. They are clear, and of the color that it has the most of, for what asks the ground.
+priv fn Model.filled(m: Model, scale: f32, turns: f32, mut palette: Palette) -> Vec<([i32; 3], u16)> {
     let blocks: Map<(i32, i32, i32), u32> = Map.new()
     let colors: Vec<u32> = Vec.filled(m.palette.len(), 0)
     m.shape.each_at_rest() { p, voxel =>
         if m.palette.is_solid(voxel) {
             let c = middle(p[0], p[1], p[2]).scale(scale)
-            let block = (floor_of(c.x + 0.5), floor_of(c.y), floor_of(c.z + 0.5))
+            let (x, z) = turned(turns, c.x, c.z)
+            let block = (floor_of(x + 0.5), floor_of(c.y), floor_of(z + 0.5))
             blocks.insert(block, (blocks.lookup(block) ?? 0) + 1)
             colors[voxel.to_u64()] += 1
         }
@@ -590,15 +595,15 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             if scale == 1.0 { s.stamps.insert(what, .Blocks(i, models[i].blocks(mut palette))) } else {
                 if models[i].is_all_parts() { fail w.fault(models[i].left_out()) }
                 // Whoever edits it can still point at it.
-                let blocks = if is_solid || s.is_traced { models[i].filled(scale, mut palette) } else { [] }
+                let blocks: Option<Vec<([i32; 3], u16)>> = if is_solid || s.is_traced { .Some(models[i].filled(scale, 0.0, mut palette)) } else { .None }
                 let snaps = if values.lookup_str("snap") is .Some(x) { x == "on" } else { models[i].shape.snaps }
-                s.stamps.insert(what, .Finer(Prop { model: file, at: math.Vec3.ZERO, turns: 0, scale, rate: rate, snaps, overgrown }, move blocks))
+                s.stamps.insert(what, .Finer(Prop { model: file, at: math.Vec3.ZERO, turns: 0.0, scale, rate: rate, snaps, overgrown }, move blocks))
             }
         }
         "stamp" => {
             let what = w.word("a name")?
             let (x, y, z) = (w.whole("x")?, w.whole("y")?, w.whole("z")?)
-            let turns = if w.has_more() && !w.words[w.next].contains("=") { w.whole("turns")? } else { 0 }
+            let turns = if w.has_more() && !w.words[w.next].contains("=") { w.number("turns")? } else { 0.0 }
             let flip = w.has_more() && w.words[w.next] == "flip"
             if flip { w.next += 1 }
             let values = w.values()?
@@ -620,7 +625,7 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
                 let far = (dice.signed(i, 1, 0, 0) * 0.5 + 0.5).sqrt()
                 let (px, _, pz) = frame.of((x + angle.cos() * far * rx).round().to_i32(), 0, (z + angle.sin() * far * rz).round().to_i32())
                 let .Some(y) = s.top(px, pz, on) else { continue }
-                s.stamp(what, Frame { x: px, y: y + 1, z: pz, turns: (dice.hash(i, 2, 0, 0) & 3).to_i32() }, w, models, mut palette)?
+                s.stamp(what, Frame { x: px, y: y + 1, z: pz, turns: (dice.hash(i, 2, 0, 0) & 3).to_f32() }, w, models, mut palette)?
             }
         }
         "fringe" => {
@@ -646,7 +651,7 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
                     }
                     let .Some((bx, bz)) = before else { break }
                     let (dx, dz) = (bx - middle.0, bz - middle.2)
-                    let turns: i32 = if dz.abs() >= dx.abs() { if dz >= 0 { 0 } else { 2 } } else if dx > 0 { 3 } else { 1 }
+                    let turns: f32 = if dz.abs() >= dx.abs() { if dz >= 0 { 0.0 } else { 2.0 } } else if dx > 0 { 3.0 } else { 1.0 }
                     s.stamp(what, Frame { x: bx, y, z: bz, turns }, w, models, mut palette)?
                     break
                 }
@@ -735,6 +740,7 @@ priv fn Sculptor.stamp(mut s: Sculptor, name: str, frame: Frame, w: Words, model
         s.thing = .Some(s.trace.things.len() - 1)
     }
     defer { if is_outer { s.thing = .None } }
+    if frame.is_aslant() && !(stamp is .Finer(_, _)) { fail w.fault("`$name` is made of blocks, so it can only be turned by whole quarters") }
     match stamp {
         .Lines(span) => {
             if s.stamping.contains(name) { fail w.fault("`$name` stamps itself") }
@@ -750,11 +756,14 @@ priv fn Sculptor.stamp(mut s: Sculptor, name: str, frame: Frame, w: Words, model
         }
         .Finer(prop, voxels) => {
             if frame.flip || s.is_mirrored || s.out.open is .Some(_) { fail w.fault(too_fine(name)) }
-            let middle = math.Vec3.new(0.5, 0.0, 0.5)
-            s.mark(models[index_of(models, prop.model)], frame, middle, prop.scale)
+            let (middle, model) = (math.Vec3.new(0.5, 0.0, 0.5), index_of(models, prop.model))
+            s.mark(models[model], frame, middle, prop.scale)
             s.out.props.push(Prop { at: frame.point(middle), turns: frame.turns, ..prop })
             if s.thing is .Some(i) { s.trace.things[i].props.push(s.out.props[s.out.props.len() - 1].clone()) }
-            for (p, voxel) in voxels { s.put(frame, .Put, p[0], p[1], p[2], [voxel]) }
+            let .Some(voxels) = voxels else { return }
+            // What it fills is another once it stands across the blocks.
+            let (filled, there) = if frame.is_aslant() { (models[model].filled(prop.scale, frame.turns, mut palette), Frame { turns: 0.0, ..frame }) } else { (voxels, frame) }
+            for (p, voxel) in filled { s.put(there, .Put, p[0], p[1], p[2], [voxel]) }
         }
     }
 }
@@ -841,11 +850,11 @@ priv fn Sculptor.sprout(mut s: Sculptor, models: [Model], mut palette: Palette) 
             s.line = from.line
             s.outer = from.line
             let (marks, props) = (s.out.marks.len(), s.out.props.len())
-            let (frame, w) = (Frame { x: bx, y: by, z: bz, turns: (chance(n, salt ^ 3) * 4.0).to_i32() & 3 }, Words { words: [], line: from.line })
+            let (frame, w) = (Frame { x: bx, y: by, z: bz, turns: (chance(n, salt ^ 3) * 4.0).floor() }, Words { words: [], line: from.line })
             match s.stamps.lookup_str(name) {
                 .Some(.Blocks(_, _)) => fail w.fault("`$name` cannot sprout, for it is made of blocks: give it a scale"),
                 // Bodies go through what sprouts.
-                .Some(.Finer(prop, _)) => s.stamps.insert(name.clone(), .Finer(prop, [])),
+                .Some(.Finer(prop, _)) => s.stamps.insert(name.clone(), .Finer(prop, .None)),
                 _ => (),
             }
             s.stamp(name, frame, w, models, mut palette)?

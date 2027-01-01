@@ -110,6 +110,16 @@ test "a finer model stands where it is stamped, and bodies stop at it" {
     assert s.props[0].place().transform_point3(math.Vec3.new(8.0, 0.0, 0.0)).distance(math.Vec3.new(10.5, 5.0, 21.5)) < 0.001
 }
 
+test "a finer model can stand across the blocks, and what is made of them cannot" {
+    let p = Palette.new()
+    let s = sculpt("color red C02020\nmodel post post.vox 0.125\nstamp post 10 5 20 0.5\nmark m 0 0 0", mut p, post())?
+    assert s.props[0].turns == 0.5 && s.props[0].place().transform_point3(math.Vec3.new(8.0, 0.0, 0.0)).distance(math.Vec3.new(10.5 + 0.5f32.sqrt(), 5.0, 20.5 + 0.5f32.sqrt())) < 0.001
+    assert p.is_solid(s.grid.at(10, 6, 20))
+    // Bodies go through one that says so, however it stands.
+    let s = sculpt("color red C02020\nmodel post post.vox 0.125 solid=off\nstamp post 10 5 20 0.5", mut p, post())?
+    assert s.props.len() == 1 && !p.is_solid(s.grid.at(10, 6, 20))
+}
+
 priv fn ring_on_ground(how: str) -> str { "color grass 78A846 sprouts=tuft\ncolor rock 808080 sprouts=pebble|-\ncolor bare 404040\ndefine tuft\nmark tuft 0.5 0 0.5\nend\nmodel ring ring.sculpt 0.1 $how\nmodel pebble pebble.sculpt 0.1\nbox -8 0 -8 8 1 16 grass\nbox 0 0 -8 8 1 8 rock\nbox 0 0 0 8 1 8 bare\nstamp ring 0 1 0" }
 test "what grows around an overgrown model comes up from the ground beside it, and not from under it or inside" {
     let m = Models {}
@@ -158,7 +168,7 @@ test "a model brings its marks, and a stamp says what is its own of them" {
     // What is marked in a part is left out as the part is.
     assert s.marks.len() == 4 && s.marks.all({ x => x.name == "drum" })
     assert [x.at for x in s.marks] == [math.Vec3.new(11.5, 2.0, 0.5), math.Vec3.new(14.5, 2.0, 1.5), math.Vec3.new(4.0, 9.0, 0.0), math.Vec3.new(-3.0, 9.0, 0.0)]
-    assert [x.number("up", 0.0) for x in s.marks] == [20.0, 30.0, 25.0, 25.0] && [x.turns for x in s.marks] == [0, 1, 0, 0]
+    assert [x.number("up", 0.0) for x in s.marks] == [20.0, 30.0, 25.0, 25.0] && [x.turns for x in s.marks] == [0.0, 1.0, 0.0, 0.0]
     assert [x.word("kind", "") for x in s.marks] == ["big", "big", "small", "big"]
     for (line, wrong) in [("stamp bare 0 0 0 up=3", "`bare` has no mark that a value could go to"), ("stamp bare 0 0 0 0 flop", "a value is written KEY=VALUE")] {
         assert (try sculpt("define bare\nend\n$line", mut p)) is .Err(e) && e.text() == "line 3: $wrong"
@@ -257,6 +267,7 @@ test "a model that cannot be used is told" {
         ("model a post.vox 2", "line 1: a scale is more than 0, and 1 at most"),
         ("model a post.vox 1 overgrown=1", "line 1: only a model with a scale can be `overgrown`, for without one it is blocks"),
         ("model a post.vox 0.5 overgrown=much", "line 1: `overgrown` is how many blocks high, and not less than 0"),
+        ("model a post.vox\nstamp a 0 0 0 0.5", "line 2: `a` is made of blocks, so it can only be turned by whole quarters"),
         ("model a post.vox 1 solid=off", "line 1: only a model with a scale can have `solid=off`, for without one it is blocks"),
         ("model a post.vox 0.5\nstamp a 0 0 0 0 flip", "line 2: `a` is finer than the ground, so it cannot be flipped or be in a part"),
     ] {

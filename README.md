@@ -153,6 +153,9 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
 - **Lines**: the edges of voxels are `Look.edge_light`, `edge_dark` and `edge_width`, with `ground_edge_light` and `ground_edge_dark` for
   the ground, and `own_edge` draws others. What has a `Paint.outline` gets a line around it, as `Look.outline`, `outline_width` and
   `outline_color` say. The ground has one with `Look.outline_ground`, and `Scene.has_outlines` leaves out those of what is drawn from then on.
+- **What can be seen through** has a `Paint.opacity` of less than 1, be it a ghost, a plan of what could be built, or what is not its turn yet. What is
+  behind it shows, but never its own inside.
+- **Signs in the picture** are models too: `Camera.before` has one hang before the eye, and `Camera.arrow` has one point to a place of the world.
 - **The sky** has a sun, and also a moon, stars and twilight if the look says so. `own_air` is another light of the air, which all that
   is far away fades into, and `own_sky` another sky, also in water. It can use what the engine has, such as `sky_moon` and `sky_stars`.
 - **Days** go by only if a game wants that: a `bve.render.Almanac` says how the sun, the moon and the stars go and how many hours there
@@ -348,6 +351,8 @@ mark drum 0 0 0 up=22      // in drum.sculpt
 stamp drum 8 1 4           // in a world
 stamp drum 20 1 4 up=30
 ```
+
+What has a scale can stand across the blocks: `stamp gong 12 1 50 0.5` turns it by half a quarter.
 
 A model can stamp other models too, as blocks, but only those before it in `Setup.models`. So none can be within itself, and `reload`
 reads a model again together with all that stamp it.
