@@ -1168,7 +1168,7 @@ priv fn Sculptor.shape(mut s: Sculptor, name: str, how: How, frame: Frame, mut w
                 depths.push(1.0 - (dx * dx + dz * dz).sqrt() + ragged)
             } }
             // What a ragged rim cuts off would hang in the air, but on a hill it lies on the ground.
-            if name == "island" { depths = joined(depths, wide, (floor_of(c.z) - z0) * wide + floor_of(c.x) - x0) }
+            if name == "island" { depths = joined(depths, wide) }
             for k in z0..z0 + long {
                 for i in x0..x0 + wide {
                     let inside = depths[((k - z0) * wide + i - x0).to_u64()]
@@ -1193,12 +1193,16 @@ priv fn Sculptor.shape(mut s: Sculptor, name: str, how: How, frame: Frame, mut w
     }
 }
 
-/// Only what hangs together with one place of a map whose rows are so wide, by a side or a corner, and 0 elsewhere.
-priv fn joined(map: [f32], wide: i32, from: i32) -> Vec<f32> {
-    let (out, left): (Vec<f32>, Vec<i32>) = (Vec.filled(map.len(), 0.0), [from])
+/// Only what hangs together with the highest place of a map whose rows are so wide, by a side or a corner, and 0 elsewhere.
+priv fn joined(map: [f32], wide: i32) -> Vec<f32> {
+    let (out, left, most): (Vec<f32>, Vec<i32>, f32) = (Vec.filled(map.len(), 0.0), [], 0.0)
+    for n in 0..map.len() { if map[n] > most {
+        left = [n.to_i32()]
+        most = map[n]
+    } }
     while !left.is_empty() {
-        let n = left.pop() ?? from
-        if map[n.to_u64()] <= 0.0 || out[n.to_u64()] > 0.0 { continue }
+        let n = left.pop() ?? 0
+        if !(map[n.to_u64()] > 0.0) || out[n.to_u64()] > 0.0 { continue }
         out[n.to_u64()] = map[n.to_u64()]
         for dz in -1..=1i32 { for x in std.num.max(n % wide - 1, 0)..std.num.min(n % wide + 2, wide) {
             let next = (n / wide + dz) * wide + x

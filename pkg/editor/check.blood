@@ -280,15 +280,16 @@ fn Survey.chart(s: Survey, x0: i32, z0: i32, wide: i32, deep: i32) -> Vec<str> {
     let (tops, whose): (Vec<Option<i32>>, Vec<u16>) = ([], [])
     let (low, high) = (std.i32.MAX, std.i32.MIN)
     let bounds = s.shape.grid.bounds() ?? ([0, 0, 0], [0, 0, 0])
-    let is_thing: Set<u64> = Set.new()
-    for t in s.trace.things { let _ = is_thing.insert(t.line) }
+    // The line of a scrap can have made much other ground.
+    let (is_thing, is_scrap): (Set<u64>, Set<u64>) = (Set.new(), Set.new())
+    for t in s.trace.things { let _ = if t.is_scrap { is_scrap.insert(t.line) } else { is_thing.insert(t.line) } }
     for z in z0..z0 + deep { for x in x0..x0 + wide {
         let (top, own): (Option<i32>, u16) = (.None, 0)
         for k in 0..bounds.1[1] - bounds.0[1] + 1 {
             let y = bounds.1[1] - k
-            let by = s.trace.by.grid.at(x, y, z)
-            if own == 0 && is_thing.contains(by.to_u64()) && !s.palette.is_mist(s.shape.grid.at(x, y, z)) { own = by }
-            if s.trace.ground.grid.at(x, y, z) != bve.voxel.AIR {
+            let (by, is_ground) = (s.trace.by.grid.at(x, y, z), s.trace.ground.grid.at(x, y, z) != bve.voxel.AIR)
+            if own == 0 && (is_thing.contains(by.to_u64()) || !is_ground && is_scrap.contains(by.to_u64())) && !s.palette.is_mist(s.shape.grid.at(x, y, z)) { own = by }
+            if is_ground {
                 top = .Some(y)
                 break
             }

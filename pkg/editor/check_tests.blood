@@ -38,6 +38,10 @@ test "a column tells its lines from the top, and a map how high and whose" {
     assert map.contains("5\t000000000") && map.contains("5\t.AABBBB..") && map.contains("A `stamp hut 2 0 2` :6")
     assert s.chart(-3, 0, 2, 1).contains("0\t..")
 }
+test "a map shows a scrap of ground by itself, and not all that its line made" {
+    let map = world("color stone 808080\nbox 0 0 0 20 1 10 stone\nbox 21 0 0 2 1 2 stone\ncarve box 18 0 0 1 1 10\ncarve box 19 0 2 1 1 8\n").chart(16, 0, 7, 1)
+    assert map.contains("0\t00.....") && map.contains("0\t...A.BB")
+}
 test "a map says which ground is higher than it has letters for" {
     let map = world("color stone 808080\nbox 0 0 0 1 1 1 stone\nbox 1 0 0 1 36 1 stone\nbox 2 0 0 1 50 1 stone\n").chart(0, 0, 3, 1)
     assert map.contains("0\t0z+") && map[0].contains("`+` is anything above y 35")

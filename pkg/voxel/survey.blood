@@ -2,8 +2,9 @@
 /// in the air, or that stick out over an edge.
 ///
 /// A thing is whatever one `stamp` puts there, and each that a `strew` or a `fringe` does. All else is ground, whose shapes are meant to
-/// go into each other. Only a scrap of it that touches no other ground is a thing too, of the line that left it there. A thing stands on the lowest layer that is not below its origin: what it has below that, such as roots, is
-/// meant to be in what it stands on, and is no fault. Each of its feet has to stand, if it has several with a gap between them.
+/// go into each other. Only a scrap of it that touches no other ground is a thing too, of the line that left it there. A thing stands on
+/// the lowest layer that is not below its origin: what it has below that, such as roots, is meant to be in what it stands on, and is no
+/// fault. Each of its feet has to stand, if it has several with a gap between them.
 ///
 /// What is meant to be so says it in a comment, on its own line or on that of its `define` or `model`: `// may clip`, `// may sink`,
 /// `// may float` or `// may jut`.
@@ -42,7 +43,8 @@ fn Trace.break_off(mut t: Trace, whole: Grid, palette: Palette) {
             while !left.is_empty() {
                 let p = left.pop() ?? c
                 count += 1
-                if count < SCRAP && t.ground.grid.at(p[0], p[1], p[2]) != AIR { own.push(p) }
+                // The water that a thing is in stays where it is.
+                if count < SCRAP && palette.firm(t.ground.grid.at(p[0], p[1], p[2])).holds() { own.push(p) }
                 for dy in -1..=1i32 { for dz in -1..=1i32 { for dx in -1..=1i32 {
                     let (x, y, z) = (p[0] + dx, p[1] + dy, p[2] + dz)
                     if seen.at(x, y, z) != AIR || !palette.firm(whole.at(x, y, z)).holds() { continue }
@@ -199,6 +201,8 @@ priv fn is_meant(t: Trace, lines: [str], m: Misfit) -> bool {
     if m.other is .Some(o) { own.push(o) }
     for i in own {
         if says(lines, t.things[i].line, m.wrong) { return true }
+        // Nothing defines a scrap.
+        if t.things[i].is_scrap { continue }
         for n in 0..lines.len() {
             let words = words_of(lines[n])
             if words.len() > 1 && (words[0] == "define" || words[0] == "model") && words[1] == t.things[i].name && says(lines, n + 1, m.wrong) { return true }
