@@ -13,20 +13,6 @@ It is designed for games that an AI agent develops together with a person, provi
 
 **[See it run in your browser](https://kruumy.github.io/bloody-voxel-engine/)**
 
-## Examples
-
-Each is a toy that shows one thing, and plays by itself until somebody touches it. The site is made of them and of `site`.
-
-- `examples/lanterns`: more than a hundred lights, all of them moving or flickering, and all with shadows.
-- `examples/flood`: a skull full of blood. Punch it, and it flows wherever it can.
-- `examples/brews`: water, lava, slime, tar and silver, which only a line each tells apart, and a shader two of them. Pour them anywhere.
-- `examples/endless`: a flight over land without an end, seen to the horizon, through days and nights.
-
-```sh
-blood build lanterns.dev.main -o examples/lanterns/run
-examples/lanterns/run             # or `play examples/lanterns/check.track`, or anything else that `help` tells
-```
-
 ## Packages
 
 - `bve.ecs`: entities, and a pool for each kind of them, which are all tidied up by one `@derive`.
@@ -68,18 +54,12 @@ examples/lanterns/run             # or `play examples/lanterns/check.track`, or 
 
 ## Systems
 
-| | Windows | Linux | macOS | Browsers |
-|---|---|---|---|---|
-| Window | Win32 | X11, which Wayland has too with XWayland | AppKit | a canvas |
-| Sound | WASAPI | ALSA, for which PipeWire and PulseAudio stand in | Core Audio | Web Audio |
-| Gamepads | XInput, DirectInput | `/dev/input` | Game Controller | Gamepad API |
+SDL3 handles windowing, audio, and gamepad support, except for the browser where `pkg/page/page.js` does. 
+SDL3 is in `pkg/sdl/lib`, built for x86-64 Windows, Linux, and macOS, and becomes is staticly linked.
+`.github/workflows/sdl.yml` builds it
 
-SDL3 does all of these but those of browsers, which `pkg/page/page.js` does. It is in `pkg/sdl/lib`, built for x86-64 Windows and Linux
-and for macOS, and becomes part of the program: there is nothing to install, or to ship with a game. `.github/workflows/sdl.yml`
-builds it, and says how to change it.
+Browsers need WebGPU and WebAssembly JSPI.
 
-Browsers need WebGPU and WebAssembly JSPI, whichever browser it is: Chrome and Edge have both from version 137 on, Firefox from 153 and
-Safari from 27, though not yet on every system. Players without them are told what is lacking. A site has to be on https.
 
 ## Making a game
 
@@ -182,13 +162,13 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
 
 | File | What it is | Described in |
 |---|---|---|
-| `.sculpt` | a world or a model as text, a shape on each line | `pkg/voxel/sculpt.blood` |
-| `.vox` | a model from MagicaVoxel, for whoever has some | `pkg/voxel/vox.blood` |
-| `.json` | numbers of the game, saved games, and the buttons that a player has bound | `pkg/app/game.blood` |
+| `.sculpt` | a world or a model, a shape on each line | `pkg/voxel/sculpt.blood` |
+| `.vox` | a model (not recommended) | `pkg/voxel/vox.blood` |
+| `.json` | editable variables, saved games, keybindings | `pkg/app/game.blood` |
 | `.json` | looks | `pkg/render/look.blood` |
-| `.wgsl` | what the game adds to the shaders | `Renderer.take_shader` in `pkg/render/renderer.blood` |
-| `.pulse` | songs, instruments and effects as text | `pkg/sound/words.blood` |
-| `.wav` | a recording | `pkg/sound/wave.blood` |
+| `.wgsl` | shaders | `Renderer.take_shader` in `pkg/render/renderer.blood` |
+| `.pulse` | songs, instruments and effects | `pkg/sound/words.blood` |
+| `.wav` | a recording (not recommended) | `pkg/sound/wave.blood` |
 | `.track` | a script: what to press at which step, and what to look at | `pkg/app/script.blood` |
 
 ### Models
