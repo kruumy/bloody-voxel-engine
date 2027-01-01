@@ -37,3 +37,23 @@ test "no way out is behind a wall" {
     let (g, p) = under_roof("box -20 0 2 41 9 1 a\nbox -20 0 -2 41 9 1 a")
     assert g.outlet(p, SMALL, IN_IT, math.Vec3.Z, 6, 3.0) is .None
 }
+
+test "whatever is over any part of a body is over it, and what is only beside it is not" {
+    // Around the block from 0 to 1, which is open.
+    let (g, p) = under_roof("carve box 0 6 0 1 3 1")
+    let half = Body { radius: 0.5, height: 1.8 }
+    assert g.is_clear_above(p, half, IN_IT, 3.0) && !g.is_clear_above(p, half, IN_IT.add(math.Vec3.new(0.1, 0.0, 0.0)), 3.0)
+    // Only the corner of a block is over this one, and only the middle of one side over that.
+    let (g, p) = under_roof("carve box -8 6 -3 17 3 7\nbox 1 6 1 1 1 1 a")
+    assert !g.is_clear_above(p, SMALL, math.Vec3.new(0.8, 2.0, 0.8), 3.0) && g.is_clear_above(p, SMALL, math.Vec3.new(0.65, 2.0, 0.65), 3.0)
+    assert !g.is_clear_above(p, Body { radius: 0.0, height: 1.8 }, math.Vec3.new(1.5, 2.0, 1.5), 3.0)
+    assert !g.is_clear_above(p, Body { radius: 2.0, height: 1.8 }, math.Vec3.new(0.4, 2.0, 0.4), 3.0)
+}
+
+test "a small cloud of leaves is left as one of mist is, and what is over it has to be farther away than asked" {
+    let p = Palette.new()
+    let s = sculpt("color leaf 4F9139 leaf solid=off\ncolor a FFFFFF\nbox -3 0 -3 7 4 7 leaf\nbox -3 7 -3 7 1 7 a", mut p) ?? Sculpture { grid: Grid.new() }
+    assert s.grid.is_clear_above(p, SMALL, math.Vec3.new(0.5, 1.0, 0.5), 2.9) && !s.grid.is_clear_above(p, SMALL, math.Vec3.new(0.5, 1.0, 0.5), 3.0)
+    // Here the head is over them already, at 4.5.
+    assert s.grid.is_clear_above(p, SMALL, math.Vec3.new(0.5, 2.7, 0.5), 2.4) && !s.grid.is_clear_above(p, SMALL, math.Vec3.new(0.5, 2.7, 0.5), 2.7)
+}

@@ -1,19 +1,32 @@
 /// Ways up, for whoever is in what bodies go into, such as leaves or a cloud, with something solid over it.
 namespace bve.voxel
 
-/// Whether nothing solid is over a body up to the end of what is soft or mist there, and so far over that.
+/// Whether nothing solid is over a body up to the end of what is soft or mist there, and for more than `over` beyond that.
 pub fn Grid.is_clear_above(g: Grid, p: Palette, b: Body, at: math.Vec3, over: f32) -> bool {
-    let (y, gap) = (at.y + b.height, 0.0f32)
+    let y = floor_of(at.y + b.height)
+    // How much is free from the head, or from the end of what it is in, to the lower side of the next voxel.
+    let gap = y.to_f32() - (at.y + b.height)
     while gap <= over {
-        for (dx, dz) in [(0.0f32, 0.0f32), (-b.radius, 0.0), (b.radius, 0.0), (0.0, -b.radius), (0.0, b.radius)] { if is_solid(g, p, floor_of(at.x + dx), floor_of(y), floor_of(at.z + dz)) { return false } }
-        gap = if p.is_loose(g.at(floor_of(at.x), floor_of(y), floor_of(at.z))) { 0.0 } else { gap + 1.0 }
-        y += 1.0
+        if g.is_blocked(p, b, at, y) { return false }
+        gap = if p.is_loose(g.at(floor_of(at.x), y, floor_of(at.z))) { 0.0 } else { gap + 1.0 }
+        y += 1
     }
     true
 }
+/// Whether a body at this place, but in this layer of voxels, would be in something solid.
+priv fn Grid.is_blocked(g: Grid, p: Palette, b: Body, at: math.Vec3, y: i32) -> bool {
+    for z in floor_of(at.z - b.radius)..floor_of(at.z + b.radius) + 1 {
+        for x in floor_of(at.x - b.radius)..floor_of(at.x + b.radius) + 1 {
+            let (dx, dz) = off_column(at, x, z)
+            if is_solid(g, p, x, y, z) && (dx * dx + dz * dz).sqrt() <= (b.radius - TOUCHES).max(0.0) { return true }
+        }
+    }
+    false
+}
 
 /// The nearest place to go straight up from, at most so many voxels to each side, and rather one that lies where somebody wants to go: where a body
-/// [[Grid.is_clear_above]] and gets to on a straight way. It is where the body is if that is one.
+/// [[Grid.is_clear_above]] and gets to on a straight way. It is where the body is if that is one. `way` is no longer than 1, and the shorter it is,
+/// the less it counts.
 pub fn Grid.outlet(g: Grid, p: Palette, b: Body, at: math.Vec3, way: math.Vec3, aside: i32, over: f32) -> Option<math.Vec3> {
     if g.is_clear_above(p, b, at, over) { return .Some(at) }
     let (best, found): (f32, Option<math.Vec3>) = (1.0e9, .None)
