@@ -265,18 +265,19 @@ pub fn survey(text: str, mut palette: Palette, models: [Model]) -> (Sculpture, T
         s.is_surveyed = false
         s.sprout(models, mut palette)?
     }
-    let (out, trace) = s.told(move failed)
+    let (out, trace) = s.told(move failed, palette, models)
     trace.break_off(out.grid, palette)
     (out, trace)
 }
 
 /// What came of it, and what is wrong with that, once all of it ran or `failed` did. Only if it all ran, all marks are known.
-priv fn Sculptor.told(move s: Sculptor, move failed: Result<(), SculptError>) -> (Sculpture, Trace) {
+priv fn Sculptor.told(move s: Sculptor, move failed: Result<(), SculptError>, palette: Palette, models: [Model]) -> (Sculpture, Trace) {
     let Sculptor { out, trace, aparts, .. } = move s
     if failed is .Err(e) { trace.faults.push(e) } else if !aparts.is_empty() {
         // What is in a part goes by the places of that.
         let marks = out.marks.filter { m => m.part is .None }
-        for a in aparts { a.check(marks, mut trace) }
+        let solids = Solid.all(aparts, out.props, models)
+        for a in aparts { a.check(marks, solids, out.grid, palette, models, mut trace) }
     }
     (out, trace)
 }
@@ -311,7 +312,7 @@ pub fn Tracer.trace(mut t: Tracer, text: str, mut palette: Palette, models: [Mod
             s.sprout(models, mut palette)?
         }
     }
-    let (out, trace) = s.told(move failed)
+    let (out, trace) = s.told(move failed, palette, models)
     if out.length == 1 { out.length = (out.last_frame() + 1).to_u32() }
     (out, trace)
 }

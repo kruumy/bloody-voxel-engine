@@ -40,3 +40,12 @@ test "what a fault says of an `apart` stays the same wherever its line goes" {
     let (now, later) = (told_of(text), told_of("seed 3\n$text"))
     assert now.len() == 1 && later == [now[0].replace("line 6", "line 7")]
 }
+test "a mark can be kept from all that is solid, also from a finer model that bodies go through" {
+    let (palette, flag) = (Palette.new(), "color a FFFFFF\npart _cloth - 0 0 0\nbox 0 0 0 20 1 1 a")
+    let models = [Model { file: "flag.sculpt", shape: sculpt(flag, mut palette)?, palette }]
+    let world = "color stone 808080\ncolor fog FFFFFF mist\nmodel flag flag.sculpt 0.1 solid=off\nbox 0 0 0 4 1 4 stone\nbox 9 0 0 4 4 4 fog\nstamp flag 0 5 0\napart bee * 2\nmark bee"
+    assert told_of("$world 2 2 2", models) == ["line 13: `bee` is 1.0 from `stone` at 2.0 1.0 2.0: `apart bee * 2` keeps it farther away"]
+    // The cloth goes out from where the model stands.
+    assert told_of("$world 2.5 6.1 0.55", models) == ["line 13: `bee` is 1.0 from `flag.sculpt` at 2.5 5.1 0.6: `apart bee * 2` keeps it farther away"]
+    assert told_of("$world 11 2 2", models).is_empty() && told_of("$world 2 2.9 30", models).is_empty()
+}

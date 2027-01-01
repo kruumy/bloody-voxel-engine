@@ -1,5 +1,5 @@
-/// How far what a world only marks is to be from what else it marks. Nobody sees that in its text: a way is no line there, but goes in
-/// curves through marks that lie far apart.
+/// How far what a world only marks is to be from what else it marks, or from all that is solid. Nobody sees that in its text: a way is no
+/// line there, but goes in curves through marks that lie far apart.
 namespace bve.voxel
 
 /// A way that marks make, or a place that one is alone.
@@ -17,6 +17,8 @@ pub fn ways_of(marks: [Mark], what: str) -> Vec<Way> {
     out
 }
 
+/// What stands for all that is solid, where else the name of other marks is.
+const ANYTHING: str = "*"
 /// `apart WHO WHAT FAR`, and only for those that have these values. `rule` is how that is written.
 struct Apart { line: u64, rule: str, who: str, what: str, far: f32, values: Map<str, str> }
 priv fn Apart.is_about(a: Apart, m: Mark) -> bool { m.name == a.who && a.values.keys_view().all({ key => m.values.lookup_str(key) == a.values.lookup_str(key) }) }
@@ -24,18 +26,66 @@ priv fn Apart.is_about(a: Apart, m: Mark) -> bool { m.name == a.who && a.values.
 priv fn tenths(x: f32) -> f32 { (x * 10.0).round() / 10.0 }
 /// Tells each that is nearer than it may be, by its line, and a name that no mark has, for then it keeps nobody away. What it tells says no other line by its
 /// number: that is another one once something came before it, and a fault is known by its words.
-fn Apart.check(a: Apart, marks: [Mark], mut t: Trace) {
+/// `solids` is from [[Solid.all]].
+fn Apart.check(a: Apart, marks: [Mark], solids: [Solid], grid: Grid, palette: Palette, models: [Model], mut t: Trace) {
     for name in [a.who.clone(), a.what.clone()] {
         // It can be one of those that are hidden.
-        if t.hidden.len() == 0 && !marks.any({ m => m.name == name }) { t.tell(SculptError { line: a.line, message: "there is no `mark $name`" }) }
+        if name != ANYTHING && t.hidden.len() == 0 && !marks.any({ m => m.name == name }) { t.tell(SculptError { line: a.line, message: "there is no `mark $name`" }) }
     }
-    let ways = [(w.name.clone(), curve(w.places, SMOOTH)) for w in ways_of(marks, a.what)]
+    let ways = [("the `${a.what}`${if w.name.is_empty() { "" } else { " ${w.name}" }}", curve(w.places, SMOOTH)) for w in ways_of(marks, a.what)]
     for m in marks {
         if !a.is_about(m) { continue }
-        for (name, points) in ways {
-            let near = nearest_on(points, m.at)
-            let far = near.distance(m.at)
-            if far < a.far { t.tell(SculptError { line: m.line, message: "`${a.who}` is ${tenths(far)} from the `${a.what}`${if name.is_empty() { "" } else { " $name" }} at ${tenths(near.x)} ${tenths(near.y)} ${tenths(near.z)}: `${a.rule}` keeps it farther away" }) }
+        for (name, points) in ways { a.tell(m, name, nearest_on(points, m.at), mut t) }
+        if a.what == ANYTHING { if solid_near(m.at, a.far, grid, palette, solids, models) is .Some((name, near)) { a.tell(m, name, near, mut t) } }
+    }
+}
+/// Tells that one is too near to something that has this name, if it is.
+priv fn Apart.tell(a: Apart, m: Mark, name: str, near: math.Vec3, mut t: Trace) {
+    let far = near.distance(m.at)
+    if far < a.far { t.tell(SculptError { line: m.line, message: "`${a.who}` is ${tenths(far)} from $name at ${tenths(near.x)} ${tenths(near.y)} ${tenths(near.z)}: `${a.rule}` keeps it farther away" }) }
+}
+
+/// A finer model where it stands, and how far it reaches from there.
+struct Solid { place: math.Transform, model: u64, reach: f32 }
+/// All of a world, if any of these asks for what is solid.
+fn Solid.all(aparts: [Apart], props: [Prop], models: [Model]) -> Vec<Solid> {
+    if !aparts.any({ a => a.what == ANYTHING }) { return [] }
+    let reaches = [m.reach() for m in models]
+    [Solid { place: p.place(), model: index_of(models, p.model), reach: reaches[index_of(models, p.model)] * p.scale } for p in props if index_of(models, p.model) < models.len()]
+}
+/// How far it reaches from its origin, in its own voxels.
+priv fn Model.reach(m: Model) -> f32 {
+    let most: f32 = 0.0
+    m.shape.each_at_rest() { c, _ => most = most.max(middle(c[0], c[1], c[2]).length() + 1.0) }
+    most
+}
+/// The place in a voxel that is nearest to another one.
+priv fn nearest_in(c: [i32; 3], p: math.Vec3) -> math.Vec3 {
+    let low = math.Vec3.new(c[0].to_f32(), c[1].to_f32(), c[2].to_f32())
+    p.max(low).min(low.add(math.Vec3.ONE))
+}
+/// The nearest place of something solid that is less than so far away, and what that is: a block by its color, and a finer model by its file, whether bodies go
+/// through that or not.
+priv fn solid_near(at: math.Vec3, far: f32, grid: Grid, palette: Palette, solids: [Solid], models: [Model]) -> Option<(str, math.Vec3)> {
+    let (best, least): (Option<(str, math.Vec3)>, f32) = (.None, far)
+    let (low, high) = (at.sub(math.Vec3.splat(far)), at.add(math.Vec3.splat(far)))
+    for y in floor_of(low.y)..=floor_of(high.y) { for z in floor_of(low.z)..=floor_of(high.z) { for x in floor_of(low.x)..=floor_of(high.x) {
+        let voxel = grid.at(x, y, z)
+        let near = nearest_in([x, y, z], at)
+        if voxel == AIR || !(palette.material(voxel).kind is .Solid | .Glow) || near.distance(at) >= least { continue }
+        least = near.distance(at)
+        best = .Some(("`${palette.name_of(voxel)}`", near))
+    } } }
+    for s in solids {
+        if s.place.translation.distance(at) > least + s.reach { continue }
+        let own = s.place.inverse().transform_point3(at)
+        models[s.model].shape.each_at_rest() { c, _ =>
+            let near = s.place.transform_point3(nearest_in(c, own))
+            if near.distance(at) < least {
+                least = near.distance(at)
+                best = .Some(("`${models[s.model].file}`", near))
+            }
         }
     }
+    best
 }
