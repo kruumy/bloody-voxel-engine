@@ -17,8 +17,10 @@ pub struct Document {
     pub path: str = ""
     /// Each with its own end, so that nothing changes that nobody touched.
     pub lines: Vec<str> = []
-    /// What is in the file, as far as is known, or nothing if there is none.
-    pub saved: Option<str> = .Some("")
+    /// What is in the file, as far as is known, or what was there last. If there never was one, it is what the text began with.
+    pub saved: str = ""
+    /// Whether there is a file at all.
+    pub is_there: bool = true
     /// Counts all changes, to know when there is something new to be seen.
     pub version: u64 = 1
     /// The lines that are chosen, counted from 1 and in order. The last that was clicked is the first in [[Document.main]].
@@ -46,21 +48,19 @@ pub fn split(text: str) -> Vec<str> {
 }
 /// One of no file.
 pub fn Document.new() -> Document { Document {} }
-pub fn Document.open(path: str, text: str) -> Document { Document { path: path.clone(), lines: split(text), saved: .Some(text.clone()) } }
+pub fn Document.open(path: str, text: str) -> Document { Document { path: path.clone(), lines: split(text), saved: text.clone() } }
 pub fn Document.text(d: Document) -> str { std.text.join(d.lines, "") }
 /// Whether the file is another one than the text, or not there.
 pub fn Document.is_dirty(d: Document) -> bool {
-    let .Some(saved) = d.saved else { return true }
+    if !d.is_there { return true }
     let at: u64 = 0
     for line in d.lines {
         let to = at + line.len()
-        if to > saved.len() || !saved.is_char_boundary(to) || saved[at..to] != line { return true }
+        if to > d.saved.len() || !d.saved.is_char_boundary(to) || d.saved[at..to] != line { return true }
         at = to
     }
-    at != saved.len()
+    at != d.saved.len()
 }
-/// Whether the file is this, as far as is known.
-priv fn Document.has(d: Document, text: str) -> bool { d.saved is .Some(x) && x == text }
 /// What a line ends with: nothing, if it is the last and the text does.
 pub fn Document.end_of_line(d: Document, n: u64) -> str {
     let l = d.lines[n - 1].clone()
@@ -173,19 +173,20 @@ pub fn Document.carry(mut d: Document, lines: [u64], after: u64) {
 
 /// Takes in what the file is now. Answers whether the text is another one because of that.
 pub fn Document.take(mut d: Document, now: str) -> bool {
-    if d.has(now) {
+    d.is_there = true
+    if now == d.saved {
         // Whoever changed it has taken that back.
         d.clash = .None
         return false
     }
     let was = d.text()
-    if was == now || !d.has(was) {
-        if was == now { d.saved = .Some(now.clone()) } else { d.clash = .Some(Clash { theirs: now.clone() }) }
+    if was == now || was != d.saved {
+        if was == now { d.saved = now.clone() } else { d.clash = .Some(Clash { theirs: now.clone() }) }
         d.weigh()
         return false
     }
     d.follow(now, "a change from outside")
-    d.saved = .Some(now.clone())
+    d.saved = now.clone()
     true
 }
 /// Becomes another text, in which the chosen lines stay chosen wherever they are now.
@@ -207,13 +208,13 @@ priv fn Document.follow(mut d: Document, text: str, what: str) {
 priv fn Document.weigh(mut d: Document) {
     let .Some(c) = std.mem.replace(mut d.clash, .None) else { return }
     let ours = d.text()
-    if ours == c.theirs || d.has(ours) {
+    if ours == c.theirs || ours == d.saved {
         if ours != c.theirs { d.follow(c.theirs, "a change from outside") }
-        d.saved = .Some(c.theirs.clone())
+        d.saved = c.theirs.clone()
         return
     }
     let out = Clash { theirs: c.theirs.clone() }
-    match merge(split(d.saved ?? ""), d.lines, split(c.theirs), d.by_words) {
+    match merge(split(d.saved), d.lines, split(c.theirs), d.by_words) {
         .Lines(all) => out.merged = .Some(std.text.join(all, "")),
         .Clash(lines) => out.lines = lines.clone(),
     }
@@ -232,5 +233,5 @@ pub fn Document.settle(mut d: Document, a: Answer) {
         .Merge => if c.merged is .Some(text) { d.follow(text, "the merge") },
         .Keep => (),
     }
-    d.saved = .Some(c.theirs.clone())
+    d.saved = c.theirs.clone()
 }

@@ -233,7 +233,7 @@ fn Editor.meet(mut e: Editor, mut d: bve.app.Desk) {
     // What is written now goes into its line first.
     if bve.document.is_writing(e.gui) && e.filing.is_due(e.doc, d) { e.leave() }
     let (is_held, models) = (e.is_held(), e.shelf.models.all.view_of())
-    e.show_met(e.filing.meet(mut e.doc, mut d, e.gui, is_held) { _, mine, both => adds_no_fault(both, [mine.text(), if mine.clash is .Some(c) { c.theirs.clone() } else { "" }], models) })
+    e.show_met(e.filing.meet(mut e.doc, mut d, e.gui, is_held) { _, _, text => faults_in(text, models) })
 }
 fn Editor.show_met(mut e: Editor, met: bve.document.Met) {
     match met {

@@ -198,10 +198,12 @@ class Desk {
   }
   /** Asks where on the disk a file is to be. Whoever wants none has it in the browser. */
   async place(name, bytes, isKept) {
+    // What was there before, which is not what is to be written.
+    const was = this.files.get(name)
     try {
       const f = { handle: await showSaveFilePicker({ suggestedName: name }) }
       // It can have become another one while the person was looking for a place, or while it was written.
-      const newest = () => this.files.get(name)?.bytes ?? bytes
+      const newest = () => { const now = this.files.get(name); return (now !== was && now?.bytes) || bytes }
       let last
       do {
         last = newest()

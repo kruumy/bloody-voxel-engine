@@ -6,6 +6,13 @@ namespace bve.studio
 
 /// What was wrong last, and in which line of the file that is open, if it is in that.
 priv struct Fault { message: str, line: u64 = 0 }
+/// Of what [[Rack.read]] said about the file at a path.
+priv fn Fault.of(path: str, said: str) -> Fault {
+    let start = "$path:"
+    let rest = if said.starts_with(start) { said[start.len()..].clone() } else { "" }
+    let line = std.num.parse_u64(rest.split(":")[0].trim()) ?? 0
+    Fault { message: if line > 0 { rest[(rest.find(":") ?? 0) + 1..].trim().clone() } else { said.clone() }, line }
+}
 /// What stands before everything else.
 @derive(Copy, Eq) enum Asking { Nothing, Open, Keys }
 
@@ -91,9 +98,9 @@ fn Window.gesture(mut w: Window) -> str {
 
 /// Opens what is to be opened, and takes in what others have written. Nothing moves away from under what is held or written.
 priv fn Window.meet(mut w: Window, mut g: bve.app.Engine) {
-    // Before it is closed, what is written goes where it belongs.
-    if g.desk.is_closing && bve.document.is_writing(w.gui) { w.leave(mut g) }
-    w.show_met(w.filing.meet(mut w.doc, mut g.desk, w.gui, w.hold is .Some(_)) { k, d, text => (try rack_of(d.path, k, text).read()) is .Ok(_) }, mut g)
+    // Before another is opened or it is closed, what is written goes where it belongs.
+    if w.filing.is_leaving(g.desk) && bve.document.is_writing(w.gui) { w.leave(mut g) }
+    w.show_met(w.filing.meet(mut w.doc, mut g.desk, w.gui, w.hold is .Some(_)) { k, path, text => faults_in(path, k, text) }, mut g)
 }
 priv fn Window.show_met(mut w: Window, met: bve.document.Met, mut g: bve.app.Engine) {
     match met {
@@ -129,6 +136,12 @@ priv fn rack_of(path: str, d: bve.app.Desk, text: str) -> Rack {
     r.gather(path, path, std.bytes.of_str(text), { place => if d.file(place) is .Some(f) && f.is_there { .Some(f.bytes.clone()) } else { .None } })
     r
 }
+/// What is wrong with a text first, with the line itself, for its number is another once something came before it.
+priv fn faults_in(path: str, d: bve.app.Desk, text: str) -> Vec<(str, str)> {
+    let .Err(e) = try rack_of(path, d, text).read() else { return [] }
+    let (f, lines) = (Fault.of(path, e.message), text.lines())
+    [(if f.line >= 1 && f.line <= lines.len() { lines[f.line - 1].clone() } else { "" }, f.message.clone())]
+}
 /// Makes the song anew if the text is another one, or a file that it uses.
 fn Window.make(mut w: Window, mut g: bve.app.Engine) {
     if w.doc.path.is_empty() { return }
@@ -151,12 +164,7 @@ fn Window.make(mut w: Window, mut g: bve.app.Engine) {
     }
     match try r.read() {
         // What was heard goes on until it is right again.
-        .Err(e) => {
-            let start = "${w.doc.path}:"
-            let rest = if e.message.starts_with(start) { e.message[start.len()..].clone() } else { "" }
-            let line = std.num.parse_u64(rest.split(":")[0].trim()) ?? 0
-            w.fault = .Some(Fault { message: if line > 0 { rest[(rest.find(":") ?? 0) + 1..].trim().clone() } else { e.message.clone() }, line })
-        }
+        .Err(e) => w.fault = .Some(Fault.of(w.doc.path, e.message)),
         .Ok(p) => {
             w.fault = .None
             w.pulse = p.clone()
@@ -541,4 +549,11 @@ test "without a song the inputs are what they were told" {
     m.tell("danger", 0.5)
     w.look(m)
     assert w.now.inputs == [0.5]
+}
+
+test "what is wrong is told with its line, wherever that is" {
+    let (d, wrong) = (bve.app.Desk.new(), "wobble 3\n")
+    assert faults_in("a.pulse", d, "tempo 100\n").is_empty()
+    let (here, there) = (faults_in("a.pulse", d, wrong), faults_in("a.pulse", d, "// A song.\ntempo 100\n$wrong"))
+    assert here == there && here.len() == 1 && here[0].0 == "wobble 3"
 }
