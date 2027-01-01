@@ -259,6 +259,7 @@ pub fn survey(text: str, mut palette: Palette, models: [Model]) -> (Sculpture, T
     }
     let Sculptor { out, trace, .. } = move s
     if failed is .Err(e) { trace.faults.push(e) }
+    trace.break_off(out.grid, palette)
     (out, trace)
 }
 
@@ -1158,15 +1159,25 @@ priv fn Sculptor.shape(mut s: Sculptor, name: str, how: How, frame: Frame, mut w
             // Views, for a list would be copied for each voxel.
             let (top, soil, rock) = (of[0].view_of(), of[1].view_of(), of[2].view_of())
             let y0 = c.y.round().to_i32()
-            for k in floor_of(c.z - rz * 1.3)..floor_of(c.z + rz * 1.3) + 1 {
-                for i in floor_of(c.x - rx * 1.3)..floor_of(c.x + rx * 1.3) + 1 {
+            let (x0, z0) = (floor_of(c.x - rx * 1.3), floor_of(c.z - rz * 1.3))
+            let (wide, long) = (floor_of(c.x + rx * 1.3) + 1 - x0, floor_of(c.z + rz * 1.3) + 1 - z0)
+            // How deep inside the outline each place is: 0 at the rim and 1 in the middle.
+            let depths: Vec<f32> = []
+            for k in z0..z0 + long { for i in x0..x0 + wide {
+                let (gx, _, gz) = frame.of(i, 0, k)
+                let (fx, fz) = (gx.to_f32(), gz.to_f32())
+                let (dx, dz) = ((i.to_f32() + 0.5 - c.x) / rx, (k.to_f32() + 0.5 - c.z) / rz)
+                let ragged = s.noise.simplex2(fx * 0.045, fz * 0.045).value * 0.16 + s.noise.simplex2(fx * 0.16, fz * 0.16).value * 0.05
+                depths.push(1.0 - (dx * dx + dz * dz).sqrt() + ragged)
+            } }
+            // What a ragged rim cuts off would hang in the air, but on a hill it lies on the ground.
+            if name == "island" { depths = joined(depths, wide) }
+            for k in z0..z0 + long {
+                for i in x0..x0 + wide {
+                    let inside = depths[((k - z0) * wide + i - x0).to_u64()]
+                    if inside <= 0.0 { continue }
                     let (gx, _, gz) = frame.of(i, 0, k)
                     let (fx, fz) = (gx.to_f32(), gz.to_f32())
-                    let (dx, dz) = ((i.to_f32() + 0.5 - c.x) / rx, (k.to_f32() + 0.5 - c.z) / rz)
-                    // How deep inside the outline it is: 0 at the rim and 1 in the middle.
-                    let ragged = s.noise.simplex2(fx * 0.045, fz * 0.045).value * 0.16 + s.noise.simplex2(fx * 0.16, fz * 0.16).value * 0.05
-                    let inside = 1.0 - (dx * dx + dz * dz).sqrt() + ragged
-                    if inside <= 0.0 { continue }
                     if name == "hill" {
                         let high = (inside.min(1.0) * tall).ceil().to_i32()
                         for j in 0i32..high { s.put(frame, how, i, y0 + j, k, if j == high - 1 { top } else { if j >= high - 3 { soil } else { rock } }) }
@@ -1187,6 +1198,24 @@ priv fn Sculptor.shape(mut s: Sculptor, name: str, how: How, frame: Frame, mut w
 
 /// How far from the middle of a way on the ground its edge is, which is not even.
 priv fn Sculptor.worn(s: Sculptor, r: f32, x: i32, z: i32) -> f32 { r + s.noise.simplex2((x.to_f32() + 0.5) * 0.3, (z.to_f32() + 0.5) * 0.3).value * 0.6 }
+/// Only what hangs together with the highest place of a map whose rows are so wide, by a side or a corner, and 0 elsewhere.
+priv fn joined(map: [f32], wide: i32) -> Vec<f32> {
+    let (out, left, most): (Vec<f32>, Vec<i32>, f32) = (Vec.filled(map.len(), 0.0), [], 0.0)
+    for n in 0..map.len() { if map[n] > most {
+        left = [n.to_i32()]
+        most = map[n]
+    } }
+    while !left.is_empty() {
+        let n = left.pop() ?? 0
+        if !(map[n.to_u64()] > 0.0) || out[n.to_u64()] > 0.0 { continue }
+        out[n.to_u64()] = map[n.to_u64()]
+        for dz in -1..=1i32 { for x in std.num.max(n % wide - 1, 0)..std.num.min(n % wide + 2, wide) {
+            let next = (n / wide + dz) * wide + x
+            if next >= 0 && next < map.len().to_i32() { left.push(next) }
+        } }
+    }
+    out
+}
 @inline priv fn floor_of(x: f32) -> i32 { x.floor().to_i32() }
 @inline priv fn middle(x: i32, y: i32, z: i32) -> math.Vec3 { math.Vec3.new(x.to_f32() + 0.5, y.to_f32() + 0.5, z.to_f32() + 0.5) }
 
