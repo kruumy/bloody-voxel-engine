@@ -1,0 +1,39 @@
+/// How far what a world only marks is to be from what else it marks. Nobody sees that in its text: a way is no line there, but goes in
+/// curves through marks that lie far apart.
+namespace bve.voxel
+
+/// A way that marks make, or a place that one is alone.
+pub struct Way { pub name: str, pub places: Vec<math.Vec3> }
+/// All that a world marks with a name, such as `mark rail 4 9 0 name=creek`: those that have the same `name=` are one way, in their order, and one without is a
+/// place by itself.
+pub fn ways_of(marks: [Mark], what: str) -> Vec<Way> {
+    let out: Vec<Way> = []
+    for m in marks {
+        if m.name != what { continue }
+        let name = m.word("name", "")
+        if !name.is_empty() { if out.find_index({ w => w.name == name }) is .Some(i) {
+            out[i].places.push(m.at)
+            continue
+        } }
+        out.push(Way { name, places: [m.at] })
+    }
+    out
+}
+
+/// `apart WHO WHAT FAR`, and only for those that have these values.
+struct Apart { line: u64, who: str, what: str, far: f32, values: Map<str, str> }
+priv fn Apart.is_about(a: Apart, m: Mark) -> bool { m.name == a.who && a.values.keys_view().all({ key => m.values.lookup_str(key) == a.values.lookup_str(key) }) }
+/// As exact as anybody puts a mark.
+priv fn tenths(x: f32) -> f32 { (x * 10.0).round() / 10.0 }
+/// Tells each that is nearer than it may be, by its line.
+fn Apart.check(a: Apart, marks: [Mark], mut faults: Vec<SculptError>) {
+    let ways = ways_of(marks, a.what)
+    for m in marks {
+        if !a.is_about(m) { continue }
+        for w in ways {
+            let near = nearest_on(curve(w.places, SMOOTH), m.at)
+            let far = near.distance(m.at)
+            if far < a.far { faults.push(SculptError { line: m.line, message: "`${a.who}` is ${tenths(far)} from the `${a.what}`${if w.name.is_empty() { "" } else { " ${w.name}" }} at ${tenths(near.x)} ${tenths(near.y)} ${tenths(near.z)}: line ${a.line} keeps it ${a.far} away" }) }
+        }
+    }
+}

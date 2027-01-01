@@ -6,7 +6,7 @@ fn icon_of(name: str) -> bve.render.Icon {
         "box" => bve.render.Icon.BOX, "ball" => bve.render.Icon.BALL, "cone" => bve.render.Icon.CONE, "line" | "bridge" | "ramp" | "trail" => bve.render.Icon.LINE,
         "hill" => bve.render.Icon.HILL, "island" => bve.render.Icon.WORLD, "stream" => bve.render.Icon.WATER, "copy" => bve.render.Icon.COPY, "stamp" | "strew" | "fringe" => bve.render.Icon.STAMP,
         "part" => bve.render.Icon.PART, "frame" | "morph" => bve.render.Icon.FRAME, "move" => bve.render.Icon.KEY, "hang" => bve.render.Icon.LINE, "loop" => bve.render.Icon.LOOP, "snap" => bve.render.Icon.GRID,
-        "mirror" => bve.render.Icon.MIRROR, "mark" => bve.render.Icon.MARK, "light" => bve.render.Icon.SUN, "define" => bve.render.Icon.FOLDER, "model" => bve.render.Icon.FILE, "color" => bve.render.Icon.COLOR, "region" => bve.render.Icon.FILE,
+        "mirror" => bve.render.Icon.MIRROR, "mark" | "apart" => bve.render.Icon.MARK, "light" => bve.render.Icon.SUN, "define" => bve.render.Icon.FOLDER, "model" => bve.render.Icon.FILE, "color" => bve.render.Icon.COLOR, "region" => bve.render.Icon.FILE,
         _ => bve.render.Icon.NOTE,
     }
 }
@@ -365,7 +365,7 @@ priv fn Editor.show_row(mut e: Editor, row: bve.gui.Area, x: Entry, depth: u64) 
         let w = e.gui.wide(mode, bve.gui.SMALL)
         e.gui.label(inner.cut_left(w, 5.0), mode, color: if mode == "carve" { bve.gui.RED } else { bve.gui.GOLD }, size: bve.gui.SMALL)
     }
-    let is_named = ["part", "define", "model", "mark", "stamp", "strew", "fringe"].to_vec().contains(l.name())
+    let is_named = ["part", "define", "model", "mark", "apart", "stamp", "strew", "fringe"].to_vec().contains(l.name())
     let name = if is_named { l.word(1) } else { l.name() }
     let w = e.gui.wide(name)
     e.gui.label(inner.cut_left(w, 7.0), name, color: if is_open && !is_hidden { bve.gui.INK } else { color })

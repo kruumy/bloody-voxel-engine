@@ -37,8 +37,9 @@ pub struct Part {
 /// A light of a model, in the voxels of the part that it is in.
 @derive(Copy) pub struct Lamp { pub at: math.Vec3, pub color: u32, pub reach: f32 = 80.0, pub power: f32 = 1.0, pub flicker: f32 = 0.0, pub shadows: bool = true }
 
-/// A note at a place, in the voxels of the part that it is in, if any. What it is stamped in was flipped first, and then turned.
-pub struct Mark { pub name: str, pub at: math.Vec3, pub turns: f32, pub flip: bool = false, pub values: Map<str, str>, pub part: Option<u64> = .None }
+/// A note at a place, in the voxels of the part that it is in, if any. What it is stamped in was flipped first, and then turned. `line` is that of the text
+/// which it is there because of, counted from 1: the one of the stamp that it comes with, if any.
+pub struct Mark { pub name: str, pub at: math.Vec3, pub turns: f32, pub flip: bool = false, pub values: Map<str, str>, pub part: Option<u64> = .None, pub line: u64 = 0 }
 /// A number of the note.
 pub fn Mark.number(m: Mark, key: str, fallback: f32) -> f32 {
     let .Some(t) = m.values.get_view_str(key) else { return fallback }
@@ -205,6 +206,8 @@ priv struct Sculptor {
     stamps: Map<str, Stamp>
     /// By the materials that they come up from.
     sprouts: Map<u16, Sprouts> = Map.new()
+    /// What is to be kept from what.
+    aparts: Vec<Apart> = []
     is_mirrored: bool = false
     noise: noise.Noise
     /// The definitions that are being stamped, each within the one before.
@@ -259,9 +262,16 @@ pub fn survey(text: str, mut palette: Palette, models: [Model]) -> (Sculpture, T
         s.is_surveyed = false
         s.sprout(models, mut palette)?
     }
-    let Sculptor { out, trace, .. } = move s
-    if failed is .Err(e) { trace.faults.push(e) }
+    let (out, trace) = s.told(move failed)
     trace.break_off(out.grid, palette)
+    (out, trace)
+}
+
+/// What came of it, and what is wrong with that, once all of it ran or `failed` did. Only then all marks are known.
+priv fn Sculptor.told(move s: Sculptor, move failed: Result<(), SculptError>) -> (Sculpture, Trace) {
+    let Sculptor { out, trace, aparts, .. } = move s
+    if failed is .Err(e) { trace.faults.push(e) }
+    for a in aparts { a.check(out.marks, mut trace.faults) }
     (out, trace)
 }
 
@@ -295,8 +305,7 @@ pub fn Tracer.trace(mut t: Tracer, text: str, mut palette: Palette, models: [Mod
             s.sprout(models, mut palette)?
         }
     }
-    let Sculptor { out, trace, .. } = move s
-    if failed is .Err(e) { trace.faults.push(e) }
+    let (out, trace) = s.told(move failed)
     if out.length == 1 { out.length = (out.last_frame() + 1).to_u32() }
     (out, trace)
 }
@@ -335,7 +344,7 @@ priv const SETTINGS: [str; 11] = ["color", "seed", "mirror", "part", "frame", "m
 /// Those that begin other voxels.
 priv const BLOCKS: [str; 3] = ["part", "frame", "morph"]
 /// Those that say nothing about the voxels of a frame.
-priv const ASIDES: [str; 8] = ["color", "move", "hang", "loop", "snap", "model", "mark", "light"]
+priv const ASIDES: [str; 9] = ["color", "move", "hang", "loop", "snap", "model", "mark", "apart", "light"]
 
 /// Where the words of a line are, and where its comment begins, or its end if it has none.
 pub struct Spans { pub words: Vec<(u64, u64)> = [], pub end: u64, pub has_open_quote: bool = false }
@@ -555,7 +564,14 @@ priv fn Sculptor.command(mut s: Sculptor, move w: Words, frame: Frame, models: [
             let what = w.word("a name")?
             let at = frame.point(w.point()?)
             let values = w.values()?
-            s.out.marks.push(Mark { name: what, at, turns: frame.turns, flip: frame.flip, values, part: s.out.open })
+            s.out.marks.push(Mark { name: what, at, turns: frame.turns, flip: frame.flip, values, part: s.out.open, line: s.outer })
+        }
+        "apart" => {
+            let (who, what) = (w.word("whose marks")?, w.word("the marks that they are to be away from")?)
+            // It would be too near to itself.
+            if who == what { fail w.fault("marks are kept away from others, and not from those of their own name") }
+            let far = w.number("how far")?
+            s.aparts.push(Apart { line: s.outer, who, what, far, values: w.values()? })
         }
         "light" => {
             let at = frame.point(w.point()?)
@@ -887,7 +903,7 @@ priv fn Sculptor.mark(mut s: Sculptor, m: Model, frame: Frame, origin: math.Vec3
     for x in m.shape.marks {
         if x.part is .Some(_) { continue }
         let f = frame.within(Frame { turns: x.turns, flip: x.flip })
-        s.out.marks.push(Mark { at: frame.point(origin.add(x.at.scale(scale))), turns: f.turns, flip: f.flip, part: s.out.open, ..x.clone() })
+        s.out.marks.push(Mark { at: frame.point(origin.add(x.at.scale(scale))), turns: f.turns, flip: f.flip, part: s.out.open, line: s.outer, ..x.clone() })
     }
 }
 priv const EITHER: str = "a part goes where a `move` says, or it hangs, but not both"

@@ -331,6 +331,15 @@ It lists only what is new: git knows how the world and its models were before th
 the rest too. Roots and foundations below the origin of what is stamped are no fault, nor are leaves in leaves. What is meant to be so says it in a comment, on
 its line or on that of its `define` or `model`: `// may clip`, `// may sink`, `// may float` or `// may jut`.
 
+What a world only marks for the game has nothing that could clip, so the world says itself how far it is to be from what:
+
+```text
+mark path 0 4 0 name=ridge           // marks of one name are a way, in smooth curves
+mark path 40 4 0 name=ridge
+mark bee 20 9 0 kind=wild
+apart bee path 6 kind=wild           // tells that this one is 5 from it
+```
+
 ### Models in a world
 
 A block of the ground is one voxel of the world. Whatever needs smaller ones is a model that the world names and stamps:

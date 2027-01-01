@@ -1,0 +1,19 @@
+/// What a world says of how far its marks are from each other.
+namespace bve.voxel
+
+priv const RAIL: str = "mark rail 0 9 0 name=a\nmark rail 20 9 0 name=a\nmark rail 20 9 20 name=a\nmark rail 90 9 0 name=b\nmark rail 90 9 40 name=b\n"
+priv fn told_of(rest: str, models: [Model] = []) -> Vec<str> { [f.text() for f in trace("$RAIL$rest", mut Palette.new(), models, Set.new()).1.faults] }
+
+test "a mark that is too near to a way of others is told, and where that is, but not one that is far or has other values" {
+    assert told_of("mark bee 90 12 20 kind=wild\nmark bee 90 14 20 kind=wild\nmark bee 90 9 20 kind=tame\napart bee rail 4 kind=wild") == ["line 6: `bee` is 3.0 from the `rail` b at 90.0 9.0 20.0: line 9 keeps it 4.0 away"]
+    // Wherever the line is, and not where the way would go by itself from one name to the next.
+    assert told_of("apart bee rail 4\nmark bee 60 9 0").is_empty() && told_of("apart bee rail 4\nmark bee 91 9 0").len() == 1
+    // A curve goes out farther than its corner.
+    assert told_of("apart bee rail 1.5\nmark bee 22.5 9 10").len() == 1
+}
+test "marks without a name are places by themselves, and no way goes between them" {
+    assert told_of("mark nest 0 50 0\nmark nest 40 50 0\napart bee nest 4\nmark bee 20 50 0\nmark bee 38 50 0") == ["line 10: `bee` is 2.0 from the `nest` at 40.0 50.0 0.0: line 8 keeps it 4.0 away"]
+}
+test "a mark that comes with a stamp goes by the line of that" {
+    assert told_of("define hive\nmark bee 0 0 0\nend\nstamp hive 10 9 1\napart bee rail 4").all({ x => x.starts_with("line 9: ") }) && told_of("apart rail rail 4").len() == 1
+}
