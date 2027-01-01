@@ -34,8 +34,13 @@ priv const BUSES: u64 = 8
 /// `one` is how far its two sides are made one, up to 1, if it is in stereo.
 @derive(Copy) priv struct Playing { voice: Voice, sound: u64, take: u64 = 0, tuned: f32 = 1.0, at: f64 = 0.0, how: How, left: f32, right: f32, rate: f32, one: f32, is_ending: bool = false }
 
-/// What a sound is: samples, or an effect that follows the game and so is worked out while it is heard.
-priv enum Source { Still { takes: Vec<Wave> }, Moving { effect: Effect, inputs: Vec<Input> } }
+/// What a sound is: samples, an effect that is yet to become some, or one that follows the game and so is worked out while it is heard.
+priv enum Source { Still { takes: Vec<Wave> }, Due { effect: Effect, inputs: Vec<Input> }, Moving { effect: Effect, inputs: Vec<Input> } }
+/// An effect that is yet to be worked out, and what became of it: see [[Mixer.due]].
+pub struct Due { priv sound: u64, priv effect: Effect, priv inputs: Vec<Input> }
+pub struct Done { priv sound: u64, priv takes: Vec<Wave> }
+pub fn Due.work(d: Due) -> Done { Done { sound: d.sound, takes: worked_out(d.effect, d.inputs) } }
+priv fn worked_out(e: Effect, inputs: [Input]) -> Vec<Wave> { e.whole([x.usual for x in inputs], []) }
 /// A sound, how it is to be played, which of its takes and of its notes was heard last, and until when it rests.
 priv struct Kept { of: Source, ways: Ways = Ways {}, take: u64 = 0, note: f32 = 0.0, until: u64 = 0 }
 /// One of those that is heard, with what of it was worked out already.
@@ -108,7 +113,7 @@ pub fn Mixer.take(mut m: Mixer, path: str, bytes: [u8]) -> str {
         return ""
     }
     for e in p.effects {
-        let of: Source = if e.follows { .Moving { effect: e.clone(), inputs: p.inputs.clone() } } else { .Still { takes: if e.ready.is_empty() { e.whole([x.usual for x in p.inputs], []) } else { e.ready.clone() } } }
+        let of: Source = if e.follows { .Moving { effect: e.clone(), inputs: p.inputs.clone() } } else if e.ready.is_empty() { .Due { effect: e.clone(), inputs: p.inputs.clone() } } else { .Still { takes: e.ready.clone() } }
         let wrong = m.name(e.name, path, Kept { of: move of, ways: e.ways.clone() })
         if !wrong.is_empty() { return wrong }
     }
@@ -140,9 +145,18 @@ priv fn Mixer.name(mut m: Mixer, name: str, path: str, move of: Kept) -> str {
     m.named.insert(name.clone(), (Sound { index: m.sounds.len() - 1 }, path.clone()))
     ""
 }
+/// The effects that were read, but not worked out yet, which takes longer than to read them. Whoever has several threads can do it on all of
+/// them, and give what comes of it to [[Mixer.finish]]. What is left is worked out once it is played.
+pub fn Mixer.due(m: Mixer) -> Vec<Due> {
+    let out: Vec<Due> = []
+    for i in 0..m.sounds.len() { if m.sounds[i].of is .Due { effect, inputs } { out.push(Due { sound: i, effect: effect.clone(), inputs: inputs.clone() }) } }
+    out
+}
+pub fn Mixer.finish(mut m: Mixer, move all: Vec<Done>) { for Done { sound, takes } in move all { m.sounds[sound].of = .Still { takes: move takes } } }
 /// Has what is heard at a place of the list be worked out from its beginning, if it is of a sound that has to be.
 priv fn Mixer.begin(mut m: Mixer, i: u64) {
     let p = m.playing[i]
+    if m.sounds[p.sound].of is .Due { effect, inputs } { m.sounds[p.sound].of = .Still { takes: worked_out(effect, inputs) } }
     if m.moving.find_index({ x => x.voice == p.voice }) is .Some(k) { let _ = try m.moving.swap_remove(k) }
     if m.sounds[p.sound].of is .Moving { effect, inputs } {
         m.moving.push(Moving { voice: p.voice, stream: Stream.new(effect, p.take), inputs: inputs.clone() })
@@ -157,6 +171,12 @@ pub fn Mixer.play_named(mut m: Mixer, name: str, how: How = How {}) -> Voice {
     if !m.unknown.contains(name) { m.unknown.push(name.clone()) }
     Voice {}
 }
+/// The same, for what is only to be heard once.
+pub fn Mixer.play_once(mut m: Mixer, name: str, gain: f32 = 1.0, rate: f32 = 1.0) { let _ = m.play_named(name, How { gain, rate }) }
+/// The same, from somewhere in the world.
+pub fn Mixer.play_at(mut m: Mixer, at: math.Vec3, name: str, gain: f32 = 1.0, rate: f32 = 1.0) { let _ = m.play_named(name, How { gain, rate, at: .Some(at) }) }
+/// The same for what is big, and so heard from farther away.
+pub fn Mixer.play_afar(mut m: Mixer, at: math.Vec3, reach: f32, name: str, gain: f32 = 1.0, rate: f32 = 1.0) { let _ = m.play_named(name, How { gain, rate, at: .Some(at), reach }) }
 
 /// Tells all songs, and all sounds that follow the game, an input: now and those that come later. To be told each step what it is.
 pub fn Mixer.tell(mut m: Mixer, input: str, x: f32) {
@@ -402,7 +422,7 @@ pub fn Mixer.mix(mut m: Mixer, frames: u64) -> Vec<f32> {
         out[i * 2 + 1] = bent(m.low_right * m.gain)
     }
     m.peaks = [left, right]
-    m.music = m.music[frames * 2..].to_vec()
+    if m.music.len() == frames * 2 { m.music.clear() } else { m.music = m.music[frames * 2..].to_vec() }
     out
 }
 
@@ -676,6 +696,7 @@ priv fn Mixer.rates(m: Mixer) -> Vec<f32> { [p.rate for p in m.playing] }
 test "a sound has takes, of which none is heard twice in a row" {
     let m = Mixer.new()
     assert m.take("a.pulse", std.bytes.of_str("sound step 0.1 takes=4 = sine(100 + luck * 900) * noise")) == ""
+    m.finish([d.work() for d in m.due()])
     assert m.sounds[0].of is .Still(takes) && takes.len() == 4 && takes[0].samples[900] != takes[1].samples[900]
     let (last, seen): (u64, Set<u64>) = (99, Set.new())
     for _ in 0..40u64 {
@@ -686,6 +707,21 @@ test "a sound has takes, of which none is heard twice in a row" {
         seen.insert(take)
     }
     assert seen.len() == 4
+}
+
+test "an effect is the same whether it was worked out ahead or once it is played" {
+    let all = [Mixer.new(), Mixer.new()]
+    for m in mut all { assert m.take("a.pulse", std.bytes.of_str("input wet 0\nsound hit 0.1 takes=2 = noise * fade(30) * luck\nsound rain 1 loop = noise * wet")) == "" }
+    // What follows the game cannot be worked out ahead.
+    let due = all[0].due()
+    assert due.len() == 1
+    all[0].finish([d.work() for d in due])
+    assert all[0].due().is_empty() && all[1].due().len() == 1
+    for _ in 0..3 {
+        for m in mut all { let _ = m.play_named("hit") }
+        let (early, late) = (all[0].mix(4800), all[1].mix(4800))
+        assert early == late && early.any({ x => x != 0.0 })
+    }
 }
 
 test "a sound is played at a note of the song" {

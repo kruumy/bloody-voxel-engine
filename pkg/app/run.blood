@@ -14,11 +14,7 @@ priv fn run_with<G: Game>(move g: G, s: Setup, move files: Files, l: Loader) -> 
         let r = begin(move g, s, move files)?
         let _ = run_window(mut r, Loader { is_live: true, ..l }, .None, mut NoTools<G> {})?
         return 0
-    } catch {
-        Trouble { message } => message
-        bgpu.Error { message, .. } => message
-        bve.platform.Error { message } => message
-    }
+    } catch { Trouble { message } | bve.platform.Error { message } => message }
     lament(s, trouble)
 }
 /// Whoever clicked on the game sees nothing of what it prints.
@@ -31,7 +27,7 @@ priv fn lament(s: Setup, trouble: str) -> u8 needs { System } {
 /// Reads the files again that are no longer as they are held, and those that stamp a model or use a sound of them, and says how that went: first what
 /// is wrong. That is held as empty, so that it is tried again the next time, and a region of a world has no ground until it is right.
 /// `shade` takes the shader.
-fn reload<G: Game>(mut g: Running<G>, shade: [u8] -> str) -> str needs { std.sys.Fs } {
+fn reload<G: Game>(mut g: Running<G>, shade: [u8] -> str) -> str needs { std.sys.Fs, std.tasks.Tasks } {
     let (all, fresh): (Vec<str>, Vec<str>) = ([], [])
     let files = g.files.anew()
     let regions = files.regions(g.setup)
@@ -54,6 +50,7 @@ fn reload<G: Game>(mut g: Running<G>, shade: [u8] -> str) -> str needs { std.sys
         fresh.push(path.clone())
         g.files.held.insert(path.clone(), move bytes)
     }
+    work_out(mut g.engine.sound)
     for x in fresh { all.push("$x was read again") }
     if all.is_empty() { "no file has changed" } else { std.text.join(all, ", ") }
 }
@@ -66,7 +63,14 @@ priv fn named_in(text: str) -> Vec<str> {
 }
 
 /// Runs it until the window is closed, and says whether all was as the script expects, if there is one.
-fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, asked: Option<Script>, mut tools: T) -> bool needs { System } fails { Trouble, bgpu.Error, bve.platform.Error } {
+fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, asked: Option<Script>, mut tools: T) -> bool needs { System } fails { Trouble, bve.platform.Error } {
+    let window = bve.platform.Window.open(g.setup.title, g.setup.width, g.setup.height)?
+    defer window.close()
+    with_stage(bve.platform.Speaker.open(), has_room_beside()) { stage =>
+        try { std.Result<bool, Trouble>.Ok(run_in(mut window, stage, mut g, l, asked, mut tools)?) } catch { Trouble { message } | bgpu.Error { message, .. } => .Err(Trouble { message }) }
+    }?
+}
+priv fn run_in<G: Game, T: Tools<G>>(mut window: bve.platform.Window, stage: Stage, mut g: Running<G>, l: Loader, asked: Option<Script>, mut tools: T) -> bool needs { System } fails { Trouble, bgpu.Error } {
     let s = g.setup.clone()
     let is_dev = tools.are_here()
     if is_dev { g.files.hold(s)? }
@@ -76,8 +80,6 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, asked: Option<
     let is_fresh = is_scripted || tools.is_fresh()
     let (saves, notice) = if is_fresh { (Saves {}, "") } else { Saves.open(mut g) }
 
-    let window = bve.platform.Window.open(s.title, s.width, s.height)?
-    defer window.close()
     let instance = bve.render.instance_for(window.handle().display)
     defer instance.close()
     let surface = instance.create_surface(window.handle())?
@@ -95,8 +97,8 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, asked: Option<
     let r = renderer_for(s, g.files, device, config.width, config.height, format)?
     g.engine.meshes.fit(device)
     let scene = bve.render.Scene.new()
-    let speaker = bve.platform.Speaker.open()
-    defer speaker.close()
+    // Whoever has the game after this has its sounds too.
+    defer stage.take(mut g.engine.sound)
     let hands = bve.platform.Hands.new()
     defer hands.close(window)
 
@@ -112,7 +114,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, asked: Option<
     while !script.is_ended {
         while window.next_event() is .Some(e) {
             hands.take(e)
-            speaker.take(e)
+            stage.hear(e)
             if e is .Resized { width, height } && width > 0 && height > 0 {
                 config.width = width
                 config.height = height
@@ -153,6 +155,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, asked: Option<
         tape.take(passed.to_f32())
 
         let cost = Cost {}
+        stage.take(mut g.engine.sound)
         let goes = tools.begin(mut hands.devices, passed, length)
         late += goes
         while late >= length && !script.is_ended {
@@ -186,8 +189,6 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, asked: Option<
         }
         let (slow, quick) = if goes == 0.0 { (0.0f32, 0.0f32) } else { (wishes.shake_slow, wishes.shake_quick) }
         hands.shake(slow, quick)
-        speaker.feed(mut g.engine.sound, 5)
-
         let since = std.sys.Clock.now()
         scene.clear()
         scene.time = (step.to_f64() * length + late).to_f32()
@@ -204,6 +205,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, asked: Option<
         }
         if is_dev { for want in std.mem.replace(mut wants, []) { script.keep(want, snap(device, mut r, scene, config.width, config.height, format)?, step)? } }
         if now < notice_until { scene.ui.label(12.0, config.height.to_f32() - 56.0, 2.0, WHITE, notice) }
+        cost.sound = stage.give(mut g.engine.sound)
 
         let (w, h) = window.size()
         if w == 0 || h == 0 {
@@ -233,7 +235,7 @@ fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, asked: Option<
     let seconds = (std.sys.Clock.now() - began).to_f64() / 1000000000.0
     let wrong = saves.keep(mut g.engine, std.u64.MAX)
     if !wrong.is_empty() { bve.platform.tell(s.title, wrong) }
-    !is_scripted || script.finish(step, "$step steps and $frames frames by ${adapter.get_info().backend.text()} in ${short(seconds.to_f32())} s, the slowest of ${short((slowest * 1000.0).to_f32())} ms; on average one took, in ms: ${all.over(frames.saturating_sub(FIRST_FRAMES + 1)).to_text()}")
+    !is_scripted || script.finish(step, "$step steps and $frames frames by ${adapter.get_info().backend.text()} in ${short(seconds.to_f32())} s, the slowest of ${short((slowest * 1000.0).to_f32())} ms; on average one took, in ms: ${all.over(frames.saturating_sub(FIRST_FRAMES + 1)).to_text()}; the sound had ${stage.gaps()} gaps")
 }
 
 /// Sleeps for most of the way, as nobody wakes up quite in time, and watches the clock for the rest.

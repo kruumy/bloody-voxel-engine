@@ -7,6 +7,8 @@ namespace bve.app
     pub step: f32 = 0.0
     /// Making and meshing the ground.
     pub ground: f32 = 0.0
+    /// Working out what is heard, which no picture waits for but in browsers: see [[Stage]].
+    pub sound: f32 = 0.0
     /// Putting all that there is to see into the scene.
     pub scene: f32 = 0.0
     /// Sorting it, and sending it to the GPU.
@@ -16,25 +18,26 @@ namespace bve.app
 }
 fn Cost.add(a: Cost, b: Cost) -> Cost {
     let gpu = bve.render.Took { shadows: a.gpu.shadows + b.gpu.shadows, world: a.gpu.world + b.gpu.world, glow: a.gpu.glow + b.gpu.glow, screen: a.gpu.screen + b.gpu.screen }
-    Cost { step: a.step + b.step, ground: a.ground + b.ground, scene: a.scene + b.scene, send: a.send + b.send, gpu }
+    Cost { step: a.step + b.step, ground: a.ground + b.ground, sound: a.sound + b.sound, scene: a.scene + b.scene, send: a.send + b.send, gpu }
 }
 /// The part that each of `n` has in it.
 fn Cost.over(c: Cost, n: u64) -> Cost {
     let k = 1.0 / std.num.max(n, 1).to_f32()
     let gpu = bve.render.Took { shadows: c.gpu.shadows * k, world: c.gpu.world * k, glow: c.gpu.glow * k, screen: c.gpu.screen * k }
-    Cost { step: c.step * k, ground: c.ground * k, scene: c.scene * k, send: c.send * k, gpu }
+    Cost { step: c.step * k, ground: c.ground * k, sound: c.sound * k, scene: c.scene * k, send: c.send * k, gpu }
 }
-fn Cost.to_text(c: Cost) -> str { "step ${short(c.step)}, ground ${short(c.ground)}, scene ${short(c.scene)}, send ${short(c.send)}, shadows ${short(c.gpu.shadows)}, world ${short(c.gpu.world)}, glow ${short(c.gpu.glow)}, screen ${short(c.gpu.screen)}" }
+fn Cost.to_text(c: Cost) -> str { "step ${short(c.step)}, ground ${short(c.ground)}, sound ${short(c.sound)}, scene ${short(c.scene)}, send ${short(c.send)}, shadows ${short(c.gpu.shadows)}, world ${short(c.gpu.world)}, glow ${short(c.gpu.glow)}, screen ${short(c.gpu.screen)}" }
 /// Goes over to what the last frame took, slowly enough to be read.
 fn Cost.follow(mut c: Cost, to: Cost) {
     let k: f32 = 0.08
     c.step = c.step.lerp(to.step, k)
     c.ground = c.ground.lerp(to.ground, k)
+    c.sound = c.sound.lerp(to.sound, k)
     c.scene = c.scene.lerp(to.scene, k)
     c.send = c.send.lerp(to.send, k)
     c.gpu = bve.render.Took { shadows: c.gpu.shadows.lerp(to.gpu.shadows, k), world: c.gpu.world.lerp(to.gpu.world, k), glow: c.gpu.glow.lerp(to.gpu.glow, k), screen: c.gpu.screen.lerp(to.gpu.screen, k) }
 }
-fn Cost.text(c: Cost) -> str { "step ${tenth(c.step)} ground ${tenth(c.ground)} scene ${tenth(c.scene)} send ${tenth(c.send)} gpu ${tenth(c.gpu.all())}" }
+fn Cost.text(c: Cost) -> str { "step ${tenth(c.step)} ground ${tenth(c.ground)} sound ${tenth(c.sound)} scene ${tenth(c.scene)} send ${tenth(c.send)} gpu ${tenth(c.gpu.all())}" }
 /// Always three letters: with more the last number does not fit into the panel, and with fewer all that comes after it moves.
 priv fn tenth(x: f32) -> str {
     let out = ""
@@ -43,8 +46,9 @@ priv fn tenth(x: f32) -> str {
 }
 
 test "the times fit into the panel, and stay in their places, however long they are" {
-    let c = Cost { step: 9.94, ground: 9.96, scene: 123.4, send: 0.04, gpu: bve.render.Took { world: 12.3 } }
-    assert c.text() == "step 9.9 ground  10 scene 123 send 0.0 gpu  12"
+    let c = Cost { step: 9.94, ground: 9.96, sound: 0.51, scene: 123.4, send: 0.04, gpu: bve.render.Took { world: 12.3 } }
+    assert c.text() == "step 9.9 ground  10 sound 0.5 scene 123 send 0.0 gpu  12"
+    assert bve.render.Face.Mono.width(c.text(), 10.0) <= LEAST - 20.0
 }
 
 /// The milliseconds since a time, which becomes now.

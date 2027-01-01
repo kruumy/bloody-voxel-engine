@@ -2,7 +2,7 @@
 namespace bve.platform
 
 /// What is asked of the system.
-pub bundle Native = { bve.sdl.Sdl, bve.page.Page }
+pub bundle Native = { bve.sdl.Sdl, bve.sdl.Speakers, bve.page.Page }
 
 /// Why there is no window.
 @derive(Eq) pub struct Error { pub message: str }

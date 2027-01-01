@@ -53,8 +53,11 @@ fn begin<G: Game>(move g: G, s: Setup, move files: Files) -> Running<G> needs { 
         let wrong = take_in(mut out.game, mut out.engine, s, path, out.files.read(path)?)
         if !wrong.is_empty() { fail Trouble { message: "$path: $wrong" } }
     }
+    work_out(mut out.engine.sound)
     out
 }
+/// Works out the effects that were read, on all cores.
+fn work_out(mut m: bve.sound.Mixer) needs { std.tasks.Tasks } { m.finish(std.tasks.par_map_dynamic(m.due(), 1, |d: bve.sound.Due| -> bve.sound.Done { d.work() })) }
 
 /// Has a game take in a file, which the engine reads first if it is a model. Answers what is wrong with it, or nothing.
 fn take_in<G: Game>(mut g: G, mut e: Engine, s: Setup, path: str, bytes: [u8]) -> str {

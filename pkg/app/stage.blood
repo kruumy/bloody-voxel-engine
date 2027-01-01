@@ -1,0 +1,80 @@
+/// Works out what is heard beside the game, so that no picture waits for a sound, and no sound for a picture.
+namespace bve.app
+
+/// Where the mixer is whenever the game does without it: from when all of a picture is known until the next steps. As long as it is here, whoever
+/// plays goes on with it, on a thread of its own. If the game wants it back it waits for a [[bve.sound.BLOCK]] at most, a thousandth of a
+/// second of sound.
+@derive(Copy) struct Stage {
+    priv band: view std.sync.Mutex<Band>
+    /// Whether the game waits for the mixer, and whether there is an end of it.
+    priv is_wanted: view std.sync.Atomic<bool>
+    priv is_over: view std.sync.Atomic<bool>
+}
+/// `sound` is the mixer if `is_here`, and else one that nobody hears. If nobody is `beside` the game, it plays by itself, once for each picture.
+priv linear struct Band { speaker: bve.platform.Speaker, sound: bve.sound.Mixer, beside: bool, is_here: bool = false, took: u64 = 0 }
+/// How long what waits to be heard lasts, in hundredths of a second, which is as long as the game may keep the mixer without a gap, and as late
+/// as everything is heard. Also how many blocks are mixed in one go, which the game may have to wait for.
+priv fn Band.ahead(b: Band) -> (u64, u64) { if b.beside { (4, 1) } else { (5, 8) } }
+
+/// Whether anything can go on beside the game. In browsers nothing can, and with one core nothing would begin before the game is over.
+fn has_room_beside() -> bool needs { std.tasks.Tasks } { std.tasks.Tasks.width() > 1 }
+
+/// Does something while there is somebody who plays, `beside` it or not: see [[has_room_beside]].
+@inline fn with_stage<R>(move speaker: bve.platform.Speaker, beside: bool, go: Stage -> R) -> R needs { bve.sdl.Speakers, std.sys.Clock, std.tasks.Tasks } {
+    let (band, is_wanted, is_over) = (std.sync.Mutex.new(Band { speaker: move speaker, sound: bve.sound.Mixer.new(), beside }), std.sync.Atomic.new(false), std.sync.Atomic.new(false))
+    let out = scope {
+        let s = Stage { band, is_wanted, is_over }
+        let player = fork { if beside { s.play() } }
+        let out = go(s)
+        set(is_over, true)
+        player.join_ok()
+        out
+    }
+    let Band { speaker, .. } = band.into_inner()
+    speaker.close()
+    out
+}
+priv fn set(flag: std.sync.Atomic<bool>, to: bool) { flag.store(to, .Release) }
+priv fn is_set(flag: std.sync.Atomic<bool>) -> bool { flag.load(.Acquire) }
+
+/// Plays until it is over.
+priv fn Stage.play(s: Stage) needs { bve.sdl.Speakers, std.sys.Clock } {
+    bve.platform.hurry(true)
+    while !is_set(s.is_over) {
+        let has_more = !is_set(s.is_wanted) && s.band.with { mut b => b.go_on() }
+        if !has_more { std.sys.Clock.sleep(std.time.millis(2)) }
+    }
+    bve.platform.hurry(false)
+}
+/// Answers whether there is more to do at once.
+priv fn Band.go_on(mut b: Band) -> bool needs { bve.sdl.Speakers, std.sys.Clock } {
+    if !b.is_here { return false }
+    let since = std.sys.Clock.now()
+    let (most, at_once) = b.ahead()
+    let has_more = b.speaker.feed(mut b.sound, most, at_once)
+    b.took += std.sys.Clock.now() - since
+    has_more
+}
+
+/// Gives the mixer back to the game.
+fn Stage.take(s: Stage, mut to: bve.sound.Mixer) {
+    set(s.is_wanted, true)
+    s.band.with { mut b => if b.is_here { b.trade(mut to) } }
+    set(s.is_wanted, false)
+}
+/// Has the mixer be played. Answers for how many milliseconds somebody worked on that since the last time.
+fn Stage.give(s: Stage, mut from: bve.sound.Mixer) -> f32 needs { bve.sdl.Speakers, std.sys.Clock } {
+    s.band.with { mut b =>
+        if !b.is_here { b.trade(mut from) }
+        if !b.beside { while b.go_on() {} }
+        std.mem.replace(mut b.took, 0).to_f32() / 1000000.0
+    }
+}
+priv fn Band.trade(mut b: Band, mut with: bve.sound.Mixer) {
+    std.mem.swap(mut b.sound, mut with)
+    b.is_here = !b.is_here
+}
+/// Takes in an event of the window.
+fn Stage.hear(s: Stage, e: bve.platform.Event) needs { bve.sdl.Speakers } { if e is .Speaker { s.band.with { mut b => b.speaker.take(e) } } }
+/// How often there was nothing to be heard, as the next came too late.
+fn Stage.gaps(s: Stage) -> u64 { s.band.with { mut b => b.speaker.gaps } }

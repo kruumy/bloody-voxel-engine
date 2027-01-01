@@ -254,8 +254,9 @@ sound jump 0.2 = slide(300, 700, 0.2) * fade(12) * 0.5
 - **Nothing is built in but the mathematics**: an instrument, an effect and a mix are formulas of waves, noise, filters, echoes and strings, or
   use recordings with `sample`. Any number in them can follow an input.
 - **A game** names its files in `Setup.sounds`. Then `sound.song("data/walk.pulse")` plays a song, and goes over from the one before,
-  `sound.play_named("jump", How { … })` plays an effect, and `sound.tell` tells an input. `Performance.above` gives notes of the chord that is
-  heard, so that what the player does can be in tune with it.
+  `sound.play_once("jump")` plays an effect, `play_at` from somewhere in the world, `play_afar` the same for what is big, `play_named` with all that
+  can be said of it, and `sound.tell` tells an input. `Performance.above` gives notes of the chord that is heard, so that what the player does can be
+  in tune with it.
 - **Music in its own words**: `scale D dorian`, chords by their signs such as `Dm9` that move as little as they can from one to the next, phrases with
   a name (`hook`, `hook>2` two steps higher), a note that is another one each time (`<C4 E4>`), what gets louder on its way (`vel=0.3..0.8`), and how
   loud each voice is (`level lead -3db`).
@@ -297,7 +298,9 @@ browser it runs too, on the [website](https://kruumy.github.io/bloody-voxel-engi
 there are buttons for what the right button and the keys do otherwise: draw, choose and take away.
 
 A note that comes again as it was is not worked out again but kept, so a song costs the least once it has been round. `pulse check` tells how much
-of a core one takes the first time.
+of a core one takes the first time. All of it is worked out on a thread of its own, so that no picture waits for a sound and no sound for a slow picture,
+also while another window is in front. Only browsers, and computers with one core, have no other thread for it. A build with `--dev` takes about eight
+times as long for sound.
 
 ### Asking about a world
 
