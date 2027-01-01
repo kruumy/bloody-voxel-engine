@@ -48,7 +48,15 @@ pub fn split(text: str) -> Vec<str> {
 pub fn Document.new() -> Document { Document {} }
 pub fn Document.open(path: str, text: str) -> Document { Document { path: path.clone(), lines: split(text), saved: text.clone() } }
 pub fn Document.text(d: Document) -> str { std.text.join(d.lines, "") }
-pub fn Document.is_dirty(d: Document) -> bool { d.text() != d.saved }
+pub fn Document.is_dirty(d: Document) -> bool {
+    let at: u64 = 0
+    for line in d.lines {
+        let to = at + line.len()
+        if to > d.saved.len() || !d.saved.is_char_boundary(to) || d.saved[at..to] != line { return true }
+        at = to
+    }
+    at != d.saved.len()
+}
 /// What a line ends with: nothing, if it is the last and the text does.
 pub fn Document.end_of_line(d: Document, n: u64) -> str {
     let l = d.lines[n - 1].clone()

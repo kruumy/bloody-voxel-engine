@@ -67,25 +67,48 @@ const CURSORS = ['', 'text', 'wait', 'crosshair', 'progress', 'nwse-resize', 'ne
 const BUTTONS = [0, 1, 2, 3, 8, 16, 9, 10, 11, 4, 5, 12, 13, 14, 15]
 
 /** How often files on the disk are looked at, in milliseconds. */
-const LOOK = 300
-/** What the names of files begin with that the browser keeps, and those of what they were where they came from. */
-const KEPT = 'file ', WAS = 'was '
+const LOOK = 1000
+/** What the names of files begin with that the browser keeps, those of what they were where they came from, and those of what is not saved. */
+const KEPT = 'file ', WAS = 'was ', UNSAVED = 'unsaved '
+/** What the program is told of files: that one may be another than before, and that one could not be written. */
+const CHANGED = 1, FAILED = 2
+
+const isSame = (a, b) => !!a && a.length === b?.length && a.every((x, i) => x === b[i])
 
 /**
  * Files of the person, for a program that edits some. Chrome and Edge let a page hold a file on the disk: then it is written there, and
- * what others write into it is seen. Elsewhere the browser keeps it, and each time it is saved it is downloaded as well.
+ * what others write into it is seen. Elsewhere the browser keeps it, and it is downloaded if it is to be on the disk.
  */
 class Desk {
   /** Those that came, by name: the bytes, and for one on the disk its handle and when it was written last. */
   files = new Map()
+  /** What is not saved yet, by the name of its file, and whether it is written down as it is. */
+  unsaved = new Map()
+  /** What happened to files since the program asked. */
+  news = 0
   /** `came` is told the name of each file that the person has opened. */
-  constructor(came, gone) {
+  constructor(came, signal) {
     this.came = came
     const timer = setInterval(() => { for (const f of this.files.values()) if (f.handle && !f.isBusy) this.busy(f, () => this.read(f)) }, LOOK)
-    gone.addEventListener('abort', () => clearInterval(timer))
+    signal.addEventListener('abort', () => clearInterval(timer))
+    // This is the last that a page is sure to be told of: a phone ends one that is out of sight without a word.
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.putDown() }, { signal })
+    addEventListener('pagehide', () => this.putDown(), { signal })
   }
   kept(name, as = KEPT) { try { return localStorage.getItem(as + name) } catch { return null } }
   keep(name, bytes, as = KEPT) { try { localStorage.setItem(as + name, new TextDecoder().decode(bytes)); return true } catch { return false } }
+
+  /** Has what is not saved be there again the next time, if the page is closed before it is. Nothing is written for it until then. */
+  hold(name, bytes) {
+    if (bytes.length) return this.unsaved.set(name, { bytes })
+    this.unsaved.delete(name)
+    try { localStorage.removeItem(UNSAVED + name) } catch {}
+  }
+  putDown() { for (const [name, x] of this.unsaved) x.isDown ||= this.keep(name, x.bytes, UNSAVED) }
+  held(name) {
+    const text = this.kept(name, UNSAVED)
+    return this.unsaved.get(name)?.bytes ?? (text === null ? null : new TextEncoder().encode(text))
+  }
 
   look(name) {
     const f = this.files.get(name)
@@ -93,9 +116,10 @@ class Desk {
     const text = this.kept(name)
     return text === null ? null : new TextEncoder().encode(text)
   }
+  isOnDisk(name) { const f = this.files.get(name); return !!(f?.handle && f.bytes) }
   names() {
     let kept = []
-    try { kept = Object.keys(localStorage).filter(k => k.startsWith(KEPT)).map(k => k.slice(KEPT.length)) } catch {}
+    try { kept = Object.keys(localStorage).flatMap(k => [KEPT, UNSAVED].filter(as => k.startsWith(as)).map(as => k.slice(as.length))) } catch {}
     return [...new Set([...this.files.keys(), ...kept])].sort()
   }
 
@@ -108,71 +132,77 @@ class Desk {
   }
   /** Sees whether the disk has another one than before. */
   async read(f) {
+    const was = f.bytes
     try {
       const now = await f.handle.getFile()
       if (now.lastModified === f.stamp) return false
-      const bytes = new Uint8Array(await now.arrayBuffer())
-      Object.assign(f, { bytes, stamp: now.lastModified })
-      return true
+      Object.assign(f, { bytes: new Uint8Array(await now.arrayBuffer()), stamp: now.lastModified })
     } catch {
       // It is gone, or will be there again in a moment.
       Object.assign(f, { bytes: null, stamp: undefined })
-      return false
     }
+    if (f.bytes === was || isSame(was, f.bytes)) return false
+    this.news |= CHANGED
+    return true
   }
   async open(name, how) {
     const f = { bytes: null, ...how }
     if (f.handle) await this.read(f)
     this.files.set(name, f)
+    this.news |= CHANGED
     this.came(name)
   }
 
+  /** Writes a file where it is: on the disk, or else the browser keeps it. `asks` is for one that is to be on the disk from now on. */
   write(name, bytes, asks) {
     const f = this.files.get(name)
-    if (f?.handle) {
-      const was = f.bytes
-      f.bytes = bytes
-      this.busy(f, () => this.save(name, f, bytes, was))
+    if (f?.handle && !asks) {
+      this.busy(f, () => this.save(name, f, bytes))
       return true
     }
-    // Where the browser keeps nothing it is here for as long as the page is, which has to be known before that is closed.
-    if (!this.keep(name, bytes) && !asks && !this.hasWarned) {
+    const isKept = this.keep(name, bytes)
+    if (!isKept && !asks) {
+      if (!this.hasWarned) alert(`This browser does not keep ${name}: it is gone once the page is closed, unless you put it on the disk.`)
       this.hasWarned = true
-      alert(`This browser does not keep ${name}: it is gone once the page is closed, unless you put it on the disk.`)
+      return false
     }
-    if (f) f.bytes = bytes
-    else this.files.set(name, { bytes })
-    if (!asks) return true
-    if (window.showSaveFilePicker) this.place(name, bytes)
-    else {
+    if (asks && window.showSaveFilePicker) this.place(name, bytes, isKept)
+    else if (asks) {
       const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([bytes])), download: name })
       a.click()
       setTimeout(() => URL.revokeObjectURL(a.href), 60000)
     }
+    // Where the browser keeps nothing it is only there once it has a place.
+    if (isKept || !window.showSaveFilePicker) this.files.set(name, { bytes })
+    this.news |= CHANGED
     return true
   }
-  async save(name, f, bytes, was) {
+  async save(name, f, bytes) {
     try {
-      // What somebody else has written meanwhile is not written over: the program sees it, and asks.
-      if (was && await this.read(f)) return
+      // What somebody else has written meanwhile is not written over: the program sees it, and has both in it or asks.
+      if (f.stamp && await this.read(f)) return
       const to = await f.handle.createWritable()
       await to.write(bytes)
       await to.close()
-      Object.assign(f, { bytes, stamp: (await f.handle.getFile()).lastModified })
+      // It is saved once the disk has it, and not before. Somebody else may even have been there again.
+      f.stamp = undefined
+      await this.read(f)
+      if (this.kept(name) !== null) this.keep(name, bytes)
     } catch (e) {
-      f.handle = undefined
-      f.bytes = bytes
-      alert(`${name} cannot be written: ${e.message}${this.keep(name, bytes) ? '\nThe browser keeps what was to be in it.' : ''}`)
+      console.error(e)
+      this.news |= FAILED
     }
   }
   /** Asks where on the disk a file is to be. Whoever wants none has it in the browser. */
-  async place(name, bytes) {
+  async place(name, bytes, isKept) {
     try {
-      const handle = await showSaveFilePicker({ suggestedName: name })
-      const f = { handle, bytes }
+      const f = { handle: await showSaveFilePicker({ suggestedName: name }) }
+      // It can have become another one while the person was looking for a place.
+      await this.busy(f, () => this.save(name, f, this.files.get(name)?.bytes ?? bytes))
+      if (!f.bytes) return
       this.files.set(name, f)
-      await this.busy(f, () => this.save(name, f, bytes, null))
-    } catch {}
+      this.news |= CHANGED
+    } catch { if (!isKept) this.news |= FAILED }
   }
 
   async pick(ending) {
@@ -202,7 +232,8 @@ class Desk {
     const whole = decodeURIComponent(url.pathname.split('/').pop()), dot = whole.lastIndexOf('.')
     let name = whole
     // One that the person has changed since it came from there goes on as it is, and one of another place is left alone.
-    for (let i = 2; this.kept(name) !== null && this.kept(name) !== text && this.kept(name, WAS) !== text; i++) name = `${whole.slice(0, dot)}-${i}${whole.slice(dot)}`
+    const isOther = () => [KEPT, UNSAVED].some(as => this.kept(name, as) !== null) && ![KEPT, WAS].some(as => this.kept(name, as) === text)
+    for (let i = 2; isOther(); i++) name = `${whole.slice(0, dot)}-${i}${whole.slice(dot)}`
     this.keep(name, bytes, WAS)
     await this.open(name, { bytes: this.look(name) ?? bytes })
   }
@@ -244,6 +275,12 @@ class Page {
   line(at) {
     const all = new Uint8Array(this.memory, at >>> 0)
     return new TextDecoder().decode(all.subarray(0, all.indexOf(0)))
+  }
+
+  /** Has something be there for the program to take, and answers how long it is, or -1 if it is nothing. */
+  find(bytes) {
+    this.found = bytes ?? new Uint8Array()
+    return bytes ? bytes.length : -1
   }
 
   /** Puts a text into the memory of the program, with a zero at the end. */
@@ -505,12 +542,12 @@ class Page {
         try { localStorage.setItem(this.text(name, n), this.text(text, length)) } catch { return 0 }
         return 1
       },
-      bve_page_look: (name, n) => {
-        const bytes = this.desk.look(this.text(name, n))
-        this.found = bytes ?? new Uint8Array()
-        return bytes ? bytes.length : -1
-      },
+      bve_page_look: (name, n) => this.find(this.desk.look(this.text(name, n))),
       bve_page_write: (name, n, bytes, length, asks) => (this.desk.write(this.text(name, n), new Uint8Array(this.memory, bytes >>> 0, length).slice(), !!asks) ? 1 : 0),
+      bve_page_news: () => { const { news } = this.desk; this.desk.news = 0; return news },
+      bve_page_on_disk: (name, n) => (this.desk.isOnDisk(this.text(name, n)) ? 1 : 0),
+      bve_page_hold: (name, n, bytes, length) => { this.desk.hold(this.text(name, n), new Uint8Array(this.memory, bytes >>> 0, length).slice()) },
+      bve_page_held: (name, n) => this.find(this.desk.held(this.text(name, n))),
       bve_page_list: () => {
         this.found = new TextEncoder().encode(this.desk.names().join('\n'))
         return this.found.length

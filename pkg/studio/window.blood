@@ -1,8 +1,7 @@
 /// The window: a song to be changed by hand, while it is heard.
 ///
-/// All that is done here is written into the file at once, and only where it is about: an agent works on the same file most of the time.
-/// What it writes is there at once as well, and if both change something at the same time, both have it. Only if they change the same note
-/// somebody is asked.
+/// All that is done here changes only the text that it is about, for an agent may work on the same file. `bve.document.Filing` has both come together,
+/// and saves it.
 namespace bve.studio
 
 /// What was wrong last, and in which line of the file that is open, if it is in that.
@@ -14,14 +13,9 @@ struct Window {
     gui: bve.gui.Gui
     ui: bve.render.Ui
     doc: bve.document.Document = bve.document.Document.new()
+    filing: bve.document.Filing
     asking: Asking = .Nothing
     opens: bve.document.Opening = bve.document.Opening {}
-    /// The file to be opened once it was read.
-    opening: str = ""
-    /// How many changes of the file were seen, what was written into it last, and which version of the text that was.
-    changes: u64 = 0
-    priv sent: Option<str> = .None
-    priv wrote: u64 = 0
     /// Which version of the text the song was made of, and what of the files that it uses.
     priv made: u64 = 0
     priv others: u64 = 0
@@ -83,7 +77,7 @@ struct Window {
 /// Which section is heard, which of the order that is, how many beats of it are over, and what the inputs are.
 priv struct Now { section: str = "", order: u64 = 0, beat: f64 = 0.0, tempo: f32 = 0.0, voices: u64 = 0, inputs: Vec<f32> = [], loud: Vec<f32> = [] }
 
-fn Window.new(path: str) -> Window { Window { gui: bve.gui.Gui.new(), ui: bve.render.Ui.new(), opening: path.clone(), asking: if path.is_empty() { .Open } else { .Nothing } } }
+fn Window.new(path: str) -> Window { Window { gui: bve.gui.Gui.new(), ui: bve.render.Ui.new(), filing: bve.document.Filing.new(path, ".pulse", FIRST, true), asking: if path.is_empty() { .Open } else { .Nothing } } }
 
 fn Window.say(mut w: Window, what: str) {
     w.said = what.clone()
@@ -95,89 +89,53 @@ fn Window.gesture(mut w: Window) -> str {
     "gesture ${w.gestures}"
 }
 
-// The file, which others write into as well.
-
-/// Opens the file that is wanted, once it is read.
-priv fn Window.open(mut w: Window, mut g: bve.app.Engine) {
-    if w.opening.is_empty() { return }
-    g.desk.watch(w.opening)
-    let .Some(f) = g.desk.file(w.opening) else { return }
-    if f.changes == 0 { return }
-    let (path, text, changes, is_there) = (std.mem.replace(mut w.opening, ""), std.text.from_utf8_lossy(f.bytes), f.changes, f.is_there)
+/// Opens what is to be opened, and takes in what others have written. Nothing moves away from under what is held or written.
+priv fn Window.meet(mut w: Window, mut g: bve.app.Engine) {
+    let is_busy = w.hold is .Some(_) || !["", "manual", "open find"].to_vec().contains(w.gui.field) || w.gui.has_left() || !w.gui.drag.is_empty()
+    let path = w.doc.path.clone()
+    w.show_met(w.filing.meet(mut w.doc, mut g.desk, is_busy) { d, text => (try rack_of(path, d, text).read()) is .Ok(_) }, mut g)
+}
+priv fn Window.show_met(mut w: Window, met: bve.document.Met, mut g: bve.app.Engine) {
+    match met {
+        .Nothing => (),
+        .Opened => w.start_over(mut g),
+        .Changed(new) => {
+            w.fresh = Set.new()
+            for n in new { let _ = w.fresh.insert(n) }
+            w.glow = 1.0
+            w.reads += 1
+        }
+    }
+}
+/// Begins with another song, of which nothing is known yet.
+priv fn Window.start_over(mut w: Window, mut g: bve.app.Engine) {
     // Another file may have sounds of the same names.
     g.sound = bve.sound.Mixer.new()
     let old = std.mem.replace(mut w, Window.new(""))
     w.gui = old.gui
+    w.doc = old.doc
+    w.filing = old.filing
     w.asking = .Nothing
     w.text = old.text
     w.has_text = old.has_text
     w.has_mixer = old.has_mixer
     w.snap = old.snap
     w.tool = old.tool
-    w.doc = bve.document.Document.open(path, if is_there { text } else { FIRST })
-    w.doc.by_words = true
-    w.changes = changes
-    // It is a new one, which is there from now on.
-    if !is_there { w.doc.saved = "" } else { w.wrote = w.doc.version }
-}
-/// Takes in what others have written, and writes what was done here. Nothing moves away from under what is held or written.
-priv fn Window.meet(mut w: Window, mut d: bve.app.Desk) {
-    let .Some(f) = d.file(w.doc.path) else { return }
-    if f.changes != w.changes && w.sent is .Some(sent) && f.is_there && f.bytes == std.bytes.of_str(sent) {
-        w.changes = f.changes
-        w.doc.saved = sent.clone()
-        w.sent = .None
-    }
-    if w.hold is .Some(_) || !["", "manual", "open find"].to_vec().contains(w.gui.field) || w.gui.has_left() || !w.gui.drag.is_empty() { return }
-    if f.changes != w.changes {
-        w.changes = f.changes
-        if !f.is_there {
-            w.say("the file is gone: the next change writes it again")
-            w.doc.saved = ""
-            w.wrote = w.doc.version
-            return
-        }
-        let text = std.text.from_utf8_lossy(f.bytes)
-        w.learn("", { x => { let _ = x.doc.take(text) } })
-    }
-    if w.doc.clash is .Some(c) {
-        // Both can be in it, unless that makes no song.
-        if c.merged is .Some(text) && (try w.read(d, text)) is .Ok(_) { w.learn("both changes are in it", { x => x.doc.settle(.Merge) }) }
-        return
-    }
-    if w.doc.version != w.wrote && w.doc.is_dirty() {
-        w.wrote = w.doc.version
-        w.sent = .Some(w.doc.text())
-        d.write(w.doc.path, std.bytes.of_str(w.doc.text()), false)
-    }
-}
-/// Has the text become another one by what others wrote, and shows what is new in it.
-fn Window.learn(mut w: Window, said: str, f: (mut Window) -> ()) {
-    let was = w.doc.lines.clone()
-    f(mut w)
-    if w.doc.lines == was { return }
-    let new = bve.document.new_lines(was, w.doc.lines)
-    w.fresh = Set.new()
-    for n in new { let _ = w.fresh.insert(n) }
-    w.glow = 1.0
-    w.reads += 1
-    w.say(if !said.is_empty() { said } else if new.is_empty() { "the file was changed: lines are gone" } else if new.len() == 1 { "line ${new[0]} was changed in the file" } else { "${new.len()} lines were changed in the file" })
 }
 
 /// A text with all files that it uses, as far as they were read.
-priv fn Window.rack(w: Window, d: bve.app.Desk, text: str) -> Rack {
+priv fn rack_of(path: str, d: bve.app.Desk, text: str) -> Rack {
     let r = Rack {}
-    r.gather(w.doc.path, w.doc.path, std.bytes.of_str(text), { place => if d.file(place) is .Some(f) && f.is_there { .Some(f.bytes.clone()) } else { .None } })
+    r.gather(path, path, std.bytes.of_str(text), { place => if d.file(place) is .Some(f) && f.is_there { .Some(f.bytes.clone()) } else { .None } })
     r
 }
-priv fn Window.read(w: Window, d: bve.app.Desk, text: str) -> bve.sound.Pulse fails { bve.app.Trouble } { w.rack(d, text).read()? }
 /// Makes the song anew if the text is another one, or a file that it uses.
 fn Window.make(mut w: Window, mut g: bve.app.Engine) {
     if w.doc.path.is_empty() { return }
     let others: u64 = 0
     for x in w.uses { if g.desk.file(x) is .Some(f) { others += f.changes } }
     if w.made == w.doc.version && w.others == others { return }
-    let r = w.rack(g.desk, w.doc.text())
+    let r = rack_of(w.doc.path, g.desk, w.doc.text())
     let waits = false
     for file in r.missing { for place in bve.app.around(w.doc.path, file) {
         g.desk.watch(place)
@@ -302,7 +260,9 @@ const TOP: f32 = 42.0
 const ORDER: f32 = 40.0
 priv const SIDE: f32 = 252.0
 /// Less than this and there is room for the notes alone, as on a phone: the panels beside them come over a part of them when they are asked for.
-priv const NARROW: f32 = 900.0
+priv const NARROW: f32 = 1000.0
+/// Less than this and the bar at the top has no room for what is only good to know, and what is wrong is told below.
+priv const TIGHT: f32 = 1200.0
 priv const VOICES: f32 = 190.0
 priv const DESK: f32 = 196.0
 
@@ -326,24 +286,22 @@ priv fn Window.show_top(mut w: Window, mut g: bve.app.Engine) {
     w.gui.fill(bve.gui.Area { y: TOP - 1.0, h: 1.0, ..a }, bve.gui.EDGE)
     let row = a.within(8.0, 7.0)
     if w.gui.pick(row.cut_left(28.0, 4.0), bve.render.Icon.FOLDER, "Open  Ctrl+O") { w.asking = .Open }
-    let (name, is_narrow) = (std.path.file_name(w.doc.path) ?? w.doc.path.clone(), w.is_narrow())
-    if !is_narrow {
-        let title = row.cut_left(w.gui.wide(name, 14.0, .Bold), 12.0)
-        w.gui.label(title, name, face: .Bold, size: 14.0)
-        w.gui.hint(title, w.doc.path)
+    let is_narrow = w.is_narrow()
+    if is_narrow { w.filing.show_save(mut w.gui, row.cut_right(30.0, 6.0), w.doc) } else {
+        bve.document.show_name(mut w.gui, mut row, w.doc)
+        w.filing.show(mut w.gui, mut row, w.doc, mut g)
     }
-    // In a browser a file is on no disk until somebody says where.
-    if bve.app.can_pick() && w.gui.pick(row.cut_left(28.0, 6.0), bve.render.Icon.SAVE, "Keep it on the disk") { g.desk.write(w.doc.path, std.bytes.of_str(w.doc.text())) }
     let (back, forth) = (w.doc.can_undo(), w.doc.can_redo())
     if w.gui.pick(row.cut_left(28.0, 2.0), bve.render.Icon.UNDO, if back.is_empty() { "" } else { "Undo $back  Ctrl+Z" }, false, back.is_empty()) { w.undo(true) }
     if w.gui.pick(row.cut_left(28.0, 14.0), bve.render.Icon.REDO, if forth.is_empty() { "" } else { "Again: $forth  Ctrl+Y" }, false, forth.is_empty()) { w.undo(false) }
-    if is_narrow && w.gui.button(row.cut_right(26.0, 2.0), "i", look: .Bare, is_on: w.has_side, hint: "The note, its line and the song in numbers") { w.has_side = !w.has_side }
+    if is_narrow && w.gui.button(row.cut_right(26.0, 2.0), "i", look: .Bare, is_on: w.has_side, hint: "The file, the note, its line and the song in numbers") { w.has_side = !w.has_side }
     if !is_narrow && w.gui.button(row.cut_right(26.0, 2.0), "?", look: .Bare, is_on: w.asking is .Keys, hint: "Mouse and keys  F1") { w.asking = .Keys }
     if w.gui.pick(row.cut_right(28.0, 2.0), bve.render.Icon.SEARCH, "All that a .pulse can say  F2", w.has_manual) { w.turn_manual() }
     if w.gui.button(row.cut_right(62.0, 2.0), "Mixer", look: .Bare, is_on: w.has_mixer, hint: "How loud each voice is  M") { w.has_mixer = !w.has_mixer }
-    if w.gui.button(row.cut_right(52.0, 10.0), "Text", look: .Bare, is_on: w.has_text, hint: "The file itself  U") { w.has_text = !w.has_text }
+    let text = row.cut_right(if is_narrow { 28.0 } else { 52.0 }, 10.0)
+    if w.gui.button(text, if is_narrow { "" } else { "Text" }, icon: if is_narrow { .Some(bve.render.Icon.SOURCE) } else { .None }, look: .Bare, is_on: w.has_text, hint: "The file itself  U") { w.has_text = !w.has_text }
     if !w.pulse.is_song() {
-        if !w.is_narrow() { w.show_fault(row) }
+        if w.gui.width >= TIGHT { w.show_fault(row) }
         return
     }
     if w.gui.button(row.cut_left(34.0, 6.0), "", icon: .Some(if w.is_paused { bve.render.Icon.PLAY } else { bve.render.Icon.PAUSE }), look: if w.is_paused { .Strong } else { .Usual }, hint: "Play or pause  Space") { w.is_paused = !w.is_paused }
@@ -356,6 +314,7 @@ priv fn Window.show_top(mut w: Window, mut g: bve.app.Engine) {
     let place = row.cut_left(62.0, 6.0)
     w.gui.label(place, "${(w.now.beat / meter).floor().to_u64() + 1}.${(w.now.beat - (w.now.beat / meter).floor() * meter).floor().to_u64() + 1}", face: .Bold, size: 15.0)
     w.gui.hint(place, "Bar and beat")
+    if w.gui.width < TIGHT { return }
     w.gui.label(row.cut_left(64.0, 8.0), "${w.now.tempo.round().to_i32()} bpm", color: bve.gui.FAINT)
     let bars = row.cut_right(84.0, 10.0).middle(84.0, 11.0)
     for side in 0..2u64 {
@@ -383,12 +342,20 @@ priv const KEYS: [(str, str); 32] = [
     ("Space", "play or pause"), ("R", "stay in this section, or go on"), ("Arrows", "move the notes that are chosen"), ("Shift+arrows", "an octave, or longer and shorter"),
     ("Del", "take them away"), ("Ctrl+A C X V", "choose all, copy, cut, put there"), ("Ctrl+D", "the same again behind them"), ("Tab", "the next voice"),
     ("S, Q", "hear this voice alone, or not at all"), ("1 to 6", "how fine the steps are; 0 as it fits"), ("Ctrl+Z Y", "undo, redo"), ("C", "copy where it is, for an agent"),
-    ("G", "to the section of the line"), ("U, M", "the text, the mixer"), ("F2", "all that a .pulse can say"), ("Ctrl+O", "open"),
+    ("G", "to the section of the line"), ("U, M", "the text, the mixer"), ("F2", "all that a .pulse can say"), ("Ctrl+S O", "save, open"),
 ]
 
 priv fn Window.answer_keys(mut w: Window, mut g: bve.app.Engine) {
-    if w.gui.tap_anywhere(.Char('O')) { w.asking = .Open }
-    if !(w.asking is .Nothing) || w.doc.clash is .Some(_) || w.hold is .Some(_) || w.doc.path.is_empty() { return }
+    if !(w.asking is .Nothing) || w.filing.is_asking(w.doc) || w.hold is .Some(_) || w.doc.path.is_empty() { return }
+    // These work while something is written as well, which goes where it belongs first.
+    if w.gui.tap_anywhere(.Char('S')) {
+        w.leave(mut g)
+        w.filing.save()
+    }
+    if w.gui.tap_anywhere(.Char('O')) {
+        w.leave(mut g)
+        w.asking = .Open
+    }
     if w.gui.tap(.F(1)) { w.asking = .Keys }
     if w.gui.tap(.F(2)) { w.turn_manual() }
     if w.gui.tap(.Char('Z'), true) { w.undo(true) }
@@ -435,13 +402,8 @@ impl bve.app.Game for Window {
     fn step(mut w: Window, mut g: bve.app.Engine) {
         w.gui.clip = g.desk.clipboard.clone()
         w.gui.take(g.desk.devices, g.desk.width, g.desk.height, bve.app.DT)
-        if !g.desk.dropped.is_empty() {
-            let path = std.mem.replace(mut g.desk.dropped, "")
-            if path.ends_with(".pulse") { w.opening = path } else { w.say("only a .pulse can be heard here") }
-        }
-        if !g.desk.trouble.is_empty() { w.say(std.mem.replace(mut g.desk.trouble, "")) }
-        w.open(mut g)
-        w.meet(mut g.desk)
+        w.take_line(mut g)
+        w.meet(mut g)
         w.make(mut g)
         w.look(g.sound)
         if w.hold is .None && w.base.section != w.seen_section() {
@@ -463,10 +425,14 @@ impl bve.app.Game for Window {
             if w.has_mixer { w.show_mixer(mut g) }
             if w.pulse.is_song() && has_room { w.show_order(mut g) }
             w.show_top(mut g)
-            // On a phone the bar has no room for it.
-            if w.is_narrow() { w.show_fault(bve.gui.Area { x: 8.0, y: w.middle().bottom() - 56.0, w: w.gui.width - 16.0, h: 28.0 }) }
+            if w.gui.width < TIGHT {
+                let (m, whole) = (w.middle(), bve.gui.Area { w: w.gui.width, h: 28.0 })
+                // On a phone panels can be over all of the notes.
+                w.show_fault(bve.gui.Area { y: m.bottom() - 56.0, ..(if w.is_narrow() { whole } else { bve.gui.Area { x: m.x, w: m.w, ..whole } }).within(8.0, 0.0) })
+            }
         }
         w.show_asking(mut g)
+        if !w.filing.said.is_empty() { w.say(std.mem.replace(mut w.filing.said, "")) }
         w.gui.notice(w.middle().bottom() - 140.0, w.said, w.said_for)
         g.sound.steer() { p => {
             p.alone = w.alone.clone()
@@ -480,34 +446,33 @@ impl bve.app.Game for Window {
         g.desk.writes = !w.gui.field.is_empty()
         g.desk.cursor = w.gui.cursor
         w.gui.settle()
-        g.desk.title = if w.doc.path.is_empty() { "" } else { "${std.path.file_name(w.doc.path) ?? w.doc.path} - pulse" }
+        g.desk.title = bve.document.title(w.doc, "pulse")
     }
     fn draw(w: Window, g: bve.app.Engine, mut s: bve.render.Scene, between: f32) { s.ui.add(w.ui) }
+    fn load(mut w: Window, mut g: bve.app.Engine, saved: str) -> str { w.filing.load(saved) }
+    fn wishes(w: Window) -> bve.app.Wishes { w.filing.wishes(w.doc) }
 
     fn orders(w: Window) -> Vec<str> { ["open \"PATH\"", "choose LINE", "line N \"WORDS_WITH_THESE_BETWEEN\"", "input N X", "go \"SECTION\"", "voice \"NAME\"", "snap chord|scale|any", "answer reload|keep|merge"] }
     fn tell(mut w: Window, mut g: bve.app.Engine, o: bve.app.Order) -> str {
         match o.name {
-            "open" => w.opening = o.words[0].clone(),
+            "open" => w.filing.open(o.words[0]),
             "choose" => w.show_line(o.number(0).to_u64()),
             "line" => w.change_line(mut g, o.number(0).to_u64(), o.words[0].replace("_", " ")),
             "input" => if w.pulse.inputs.get_view(o.number(0).to_u64()) is .Some(x) { g.sound.tell(x.name, o.number(1)) },
             "go" => w.go(mut g.sound, o.words[0]),
             "voice" => w.choose_voice(o.words[0]),
             "snap" => w.snap = match o.words[0] { "chord" => .Chord, "scale" => .Scale, _ => .Any },
-            "answer" => w.answer(match o.words[0] { "reload" => .Reload, "keep" => .Keep, _ => .Merge }),
+            "answer" => w.show_met(w.filing.answer(mut w.doc, match o.words[0] { "reload" => .Reload, "keep" => .Keep, _ => .Merge }), mut g),
             _ => (),
         }
         ""
     }
     fn facts(w: Window, g: bve.app.Engine, mut f: bve.app.Facts) {
-        f.word("file", w.doc.path)
-        f.number("lines", w.doc.lines.len().to_f32())
+        w.filing.facts(w.doc, mut f)
         f.number("reads", w.reads.to_f32())
-        f.whether("is_saved", !w.doc.is_dirty())
         f.number("chosen", w.line().to_f32())
         f.word("line", std.text.join(words_of(if w.line() > 0 && w.line() <= w.doc.lines.len() { w.doc.lines[w.line() - 1] } else { "" }), "_"))
         f.number("fault", if w.fault is .Some(x) { x.line.to_f32() } else { -1.0 })
-        f.word("clash", if w.doc.clash is .Some(c) { if c.merged is .Some(_) { "merges" } else { "overlaps" } } else { "none" })
         f.word("section", if w.now.section.is_empty() { "none" } else { w.now.section })
         f.number("beat", w.now.beat.to_f32())
         f.number("tempo", w.now.tempo)
@@ -521,29 +486,24 @@ impl bve.app.Game for Window {
         f.word("copied", std.text.join(g.desk.clipboard.split(" "), "_"))
     }
 }
-fn Window.answer(mut w: Window, a: bve.document.Answer) {
-    w.learn(match a { .Reload => "the file is as it was written by others: Ctrl+Z brings yours back", .Keep => "kept yours", .Merge => "both changes are in it" }, { x => x.doc.settle(a) })
-    // Whatever was chosen is what the file is to be.
-    w.wrote = 0
-}
 priv fn Window.show_asking(mut w: Window, mut g: bve.app.Engine) {
-    if w.doc.clash is .Some(_) {
-        if bve.document.show_clash(mut w.gui, w.doc) is .Some(a) { w.answer(a) }
-        return
-    }
+    if w.filing.is_asking(w.doc) { return w.show_met(w.filing.ask(mut w.gui, mut w.doc), mut g) }
     match w.asking {
         .Nothing => (),
         .Keys => if bve.document.show_keys(mut w.gui, KEYS) { w.asking = .Nothing },
         .Open => match w.opens.show(mut w.gui, mut g.desk, "What do you want to hear?", ".pulse", "song.pulse", !w.doc.path.is_empty()) {
             .Nothing => (),
             .Left => w.asking = .Nothing,
-            .Path(path) => w.opening = path.clone(),
+            .Path(path) => {
+                if !w.doc.path.is_empty() { w.asking = .Nothing }
+                w.filing.open(path)
+            }
         },
     }
 }
 
 /// What the program is to `bve.app`. It has no files of its own.
-fn setup() -> bve.app.Setup { bve.app.Setup { title: "pulse", actions: [] } }
+fn setup() -> bve.app.Setup { bve.app.Setup { title: "pulse", actions: [], save: .Some("settings.json") } }
 
 /// What a new song begins with: a beat, a bass, chords and a melody, to be changed.
 priv const FIRST: str = "// A new song.

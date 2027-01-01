@@ -17,6 +17,13 @@ fn Window.change_line(mut w: Window, mut g: bve.app.Engine, n: u64, text: str) {
     let _ = w.put(mut g, "line $n", lines_with(w.doc.lines, n, "$text${w.doc.end_of_line(n)}"))
 }
 
+/// Ends what is written, which goes into its line.
+fn Window.leave(mut w: Window, mut g: bve.app.Engine) {
+    w.gui.leave()
+    w.take_line(mut g)
+}
+fn Window.take_line(mut w: Window, mut g: bve.app.Engine) { if bve.document.take_line(mut w.gui, w.doc) is .Some((n, text)) { w.change_line(mut g, n, text) } }
+
 /// The text. The lines glow whose notes are heard, and those that are new.
 fn Window.show_text(mut w: Window, mut g: bve.app.Engine) {
     let a = bve.gui.Area { y: TOP, w: w.text, h: w.gui.height - TOP }

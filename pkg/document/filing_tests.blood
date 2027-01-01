@@ -1,0 +1,176 @@
+/// A person and somebody else who work on one file, without a window.
+namespace bve.document
+
+priv struct Table { filing: Filing, doc: Document = Document.new(), desk: bve.app.Desk }
+priv fn table(path: str) -> Table { Table { filing: Filing.new(path, ".txt", "new\n"), desk: bve.app.Desk.new() } }
+/// Goes on until nothing more comes of it, which takes less than the second from one look at the files to the next, or until after that.
+priv fn Table.go_on(mut t: Table, steps: u64 = 4) -> u64 needs { std.sys.Fs, bve.page.Page } {
+    let seen: u64 = 0
+    for _ in 0..steps {
+        if t.filing.meet(mut t.doc, mut t.desk, false, { _, text => !text.contains("nonsense") }) is .Changed(_) { seen += 1 }
+        t.desk.serve()
+    }
+    seen
+}
+priv const WHILE: u64 = 125
+priv fn Table.type_in(mut t: Table, n: u64, text: str) {
+    t.doc.begin("a line")
+    t.doc.set(n, text)
+}
+priv fn file(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "gone" }
+priv fn write(path: str, text: str) needs { std.sys.Fs } { std.sys.Fs.write(path, std.bytes.of_str(text)) ?? () }
+
+test "it is saved when somebody says so, or at each change with the switch on" {
+    provide { std.sys.MemFs, bve.page.Page } {
+        write("/a.txt", "1\n2\n")
+        let t = table("/a.txt")
+        let _ = t.go_on()
+        assert t.doc.text() == "1\n2\n" && !t.doc.is_dirty() && !t.filing.is_auto
+        t.type_in(1, "one\n")
+        let _ = t.go_on(WHILE)
+        assert file("/a.txt") == "1\n2\n" && t.doc.is_dirty() && t.filing.wishes(t.doc).stays
+        t.filing.save()
+        let _ = t.go_on()
+        assert file("/a.txt") == "one\n2\n" && !t.doc.is_dirty() && !t.filing.wishes(t.doc).stays
+        // Only that was to be saved, and not what comes after it.
+        t.type_in(1, "uno\n")
+        let _ = t.go_on()
+        assert file("/a.txt") == "one\n2\n"
+        // With the switch on that is saved as well, and the switch is the same the next time.
+        t.filing.is_auto = true
+        let _ = t.go_on()
+        assert file("/a.txt") == "uno\n2\n"
+        t.type_in(1, "eins\n")
+        let _ = t.go_on()
+        assert file("/a.txt") == "eins\n2\n"
+        let next = table("")
+        assert next.filing.load(t.filing.settings()).is_empty() && next.filing.is_auto
+        assert !next.filing.load("{").is_empty() && next.filing.load("{}").is_empty() && !next.filing.is_auto
+    }
+}
+
+test "what others write is there within a second, also beside what is not saved" {
+    provide { std.sys.MemFs, bve.page.Page } {
+        write("/a.txt", "1\n2\n3\n")
+        let t = table("/a.txt")
+        let _ = t.go_on()
+        write("/a.txt", "1\n2\nthree\n")
+        assert t.go_on(WHILE) == 1 && t.doc.text() == "1\n2\nthree\n"
+        t.type_in(1, "one\n")
+        write("/a.txt", "1\n2\n3\n")
+        assert t.go_on(WHILE) == 1 && t.doc.text() == "one\n2\n3\n" && t.doc.is_dirty() && file("/a.txt") == "1\n2\n3\n"
+        // Saved just after somebody else has written, both are in the file.
+        write("/a.txt", "1\n2\nthree\n")
+        t.filing.save()
+        let _ = t.go_on(6)
+        assert file("/a.txt") == "one\n2\nthree\n" && !t.doc.is_dirty()
+    }
+}
+
+test "only what both changed is asked about, and nothing is written before the answer" {
+    provide { std.sys.MemFs, bve.page.Page } {
+        for (is_auto, a, in_file, in_text) in [(false, Answer.Keep, "theirs\n", "mine\n"), (true, .Keep, "mine\n", "mine\n"), (false, .Reload, "theirs\n", "theirs\n"), (true, .Reload, "theirs\n", "theirs\n")] {
+            write("/a.txt", "1\n")
+            let t = table("/a.txt")
+            let _ = t.go_on()
+            t.type_in(1, "mine\n")
+            write("/a.txt", "theirs\n")
+            t.filing.is_auto = is_auto
+            let _ = t.go_on(WHILE)
+            assert t.filing.is_asking(t.doc) && file("/a.txt") == "theirs\n" && t.doc.text() == "mine\n"
+            let _ = t.filing.answer(mut t.doc, a)
+            let _ = t.go_on()
+            assert !t.filing.is_asking(t.doc) && file("/a.txt") == in_file && t.doc.text() == in_text
+        }
+        // Two changes that make no sense together are asked about as well.
+        write("/a.txt", "1\n2\n")
+        let t = table("/a.txt")
+        let _ = t.go_on()
+        t.type_in(1, "nonsense\n")
+        write("/a.txt", "1\ntwo\n")
+        let _ = t.go_on(WHILE)
+        assert t.doc.clash is .Some(c) && c.merged is .Some(_) && t.doc.text() == "nonsense\n2\n"
+    }
+}
+
+test "nothing is opened or closed before somebody has said what becomes of what is not saved" {
+    provide { std.sys.MemFs, bve.page.Page } {
+        write("/a.txt", "1\n")
+        write("/b.txt", "b\n")
+        let t = table("/a.txt")
+        let _ = t.go_on()
+        t.type_in(1, "one\n")
+        t.filing.open("/b.txt")
+        let _ = t.go_on()
+        assert t.filing.is_asking(t.doc) && t.doc.path == "/a.txt"
+        t.filing.save()
+        let _ = t.go_on(6)
+        assert !t.filing.is_asking(t.doc) && t.doc.text() == "b\n" && file("/a.txt") == "one\n"
+        // Away from here it is the same, but with the switch on nobody is asked.
+        t.type_in(1, "B\n")
+        t.desk.is_closing = true
+        let _ = t.go_on()
+        assert t.filing.is_asking(t.doc) && !t.filing.is_over
+        t.filing.is_auto = true
+        let _ = t.go_on()
+        assert t.filing.is_over && file("/b.txt") == "B\n"
+    }
+}
+
+test "what cannot be written is not lost, and is not tried again and again" {
+    provide { std.sys.MemFs, bve.page.Page } {
+        write("/a.txt", "1\n")
+        let t = table("/a.txt")
+        let _ = t.go_on()
+        t.filing.is_auto = true
+        t.type_in(1, "one\n")
+        let _ = t.filing.meet(mut t.doc, mut t.desk, false, { _, _ => true })
+        // As if the disk were full.
+        t.desk.trouble = "no"
+        let _ = t.filing.meet(mut t.doc, mut t.desk, false, { _, _ => true })
+        assert t.filing.said == "no" && t.doc.is_dirty()
+        t.desk.is_closing = true
+        let _ = t.filing.meet(mut t.doc, mut t.desk, false, { _, _ => true })
+        assert t.filing.is_asking(t.doc) && !t.filing.is_over
+    }
+}
+
+test "a new file is there once it is saved, and one that is gone as well" {
+    provide { std.sys.MemFs, bve.page.Page } {
+        let t = table("/a.txt")
+        let _ = t.go_on()
+        assert t.doc.text() == "new\n" && t.doc.is_dirty() && file("/a.txt") == "gone"
+        t.filing.save()
+        let _ = t.go_on()
+        assert file("/a.txt") == "new\n" && !t.doc.is_dirty()
+        std.sys.Fs.remove("/a.txt")?
+        let _ = t.go_on(WHILE)
+        assert t.doc.text() == "new\n" && t.doc.is_dirty()
+        t.filing.save()
+        let _ = t.go_on()
+        assert file("/a.txt") == "new\n" && !t.doc.is_dirty()
+    }
+}
+
+test "what was not saved when a page was closed is there again, beside what others have written since" {
+    provide { std.sys.MemFs, bve.page.Page } {
+        for (now, text, is_asked) in [("1\n2\n", "one\n2\n", false), ("1\ntwo\n", "one\ntwo\n", false), ("uno\n2\n", "one\n2\n", true), ("one\n2\n", "one\n2\n", false)] {
+            write("/a.txt", now)
+            let t = table("/a.txt")
+            t.desk.watch("/a.txt")
+            t.desk.hold("/a.txt", .Some(bve.app.Unsaved { of: "1\n2\n", text: "one\n2\n" }))
+            let _ = t.go_on()
+            assert t.doc.text() == text && t.filing.is_asking(t.doc) == is_asked && file("/a.txt") == now && t.doc.is_dirty() == (text != now)
+        }
+        // Once it is lost on purpose it does not come again.
+        write("/b.txt", "b\n")
+        let t = table("/b.txt")
+        let _ = t.go_on()
+        t.type_in(1, "B\n")
+        let _ = t.go_on()
+        assert t.desk.file("/b.txt") is .Some(f) && f.unsaved is .Some(u) && u.text == "B\n"
+        t.type_in(1, "b\n")
+        let _ = t.go_on()
+        assert t.desk.file("/b.txt") is .Some(f) && f.unsaved is .None
+    }
+}

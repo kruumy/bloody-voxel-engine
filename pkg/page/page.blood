@@ -14,6 +14,12 @@ pub shareable extern service Page {
     @target(os: "wasm") fn look(name: [u8]) -> i32 = "bve_page_look"
     /// `asks` is whether the person is to say where on the disk it goes, if it is not there yet.
     @target(os: "wasm") fn write(name: [u8], bytes: [u8], asks: bool) -> bool = "bve_page_write"
+    /// What happened to these files since it was asked last: 1 if one may be another than before, and 2 if one could not be written, or both as 3.
+    @target(os: "wasm") fn news() -> i32 = "bve_page_news"
+    @target(os: "wasm") fn on_disk(name: [u8]) -> bool = "bve_page_on_disk"
+    @target(os: "wasm") fn hold(name: [u8], text: [u8]) = "bve_page_hold"
+    /// How long what was held is, for [[take]], or -1 if nothing was.
+    @target(os: "wasm") fn held(name: [u8]) -> i32 = "bve_page_held"
     /// How long the names of all of them are, a line each.
     @target(os: "wasm") fn list() -> i32 = "bve_page_list"
     @target(os: "wasm") fn pick(ending: [u8]) = "bve_page_pick"
@@ -44,8 +50,26 @@ pub fn look(name: str) -> Option<Vec<u8>> needs { Page } {
     }
     .None
 }
-/// Writes one. If it is not on the disk yet, the browser keeps it, and if it `asks`, the person is asked for a place there as well.
-pub fn write(name: str, bytes: [u8], asks: bool = true) -> bool needs { Page } { if std.os.target() is .Wasm { Page.write(std.bytes.of_str(name), bytes, asks) } else { false } }
+/// Writes one where it is: on the disk, or else the browser keeps it. If it `asks`, the person is asked for a place on the disk as well. One that is
+/// on the disk is written by and by: [[look]] has it once it is, and [[news]] tells of that.
+pub fn write(name: str, bytes: [u8], asks: bool) -> bool needs { Page } { if std.os.target() is .Wasm { Page.write(std.bytes.of_str(name), bytes, asks) } else { false } }
+/// Whether any of them may be another one than when it was asked last, and whether one could not be written.
+pub fn news() -> (bool, bool) needs { Page } {
+    let n = if std.os.target() is .Wasm { Page.news() } else { 0 }
+    (n & 1 != 0, n & 2 != 0)
+}
+/// Whether one is on the disk, and not only kept by the browser.
+pub fn on_disk(name: str) -> bool needs { Page } { if std.os.target() is .Wasm { Page.on_disk(std.bytes.of_str(name)) } else { false } }
+/// Has a text be there by the name of a file for [[held]] the next time, if the page is closed before it is held no more, for which the text is empty.
+/// It is written down only when the page goes out of sight.
+pub fn hold(name: str, text: str) needs { Page } { if std.os.target() is .Wasm { Page.hold(std.bytes.of_str(name), std.bytes.of_str(text)) } }
+pub fn held(name: str) -> Option<str> needs { Page } {
+    if std.os.target() is .Wasm {
+        let n = Page.held(std.bytes.of_str(name))
+        if n >= 0 { return .Some(std.text.from_utf8_lossy(found(n))) }
+    }
+    .None
+}
 /// The names of all that there are.
 pub fn list() -> Vec<str> needs { Page } {
     if std.os.target() is .Wasm { return std.text.from_utf8_lossy(found(Page.list())).split("\n").filter { x => !x.is_empty() } }

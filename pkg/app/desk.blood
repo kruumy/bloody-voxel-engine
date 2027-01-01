@@ -11,10 +11,23 @@ pub struct Watched {
     pub is_there: bool = false
     /// How many times it was found to be another than before. Until it was looked at that is 0.
     pub changes: u64 = 0
+    /// Whether it is on the disk, and not only kept by a browser.
+    pub on_disk: bool = true
+    /// What was given to [[Desk.hold]] and is not saved yet, maybe before the page was closed.
+    pub unsaved: Option<Unsaved> = .None
+}
+/// What somebody made of a file without saving it: the text that it was made of, and what it is now.
+pub struct Unsaved { pub of: str, pub text: str }
+priv fn Unsaved.packed(u: Unsaved) -> str { "${u.of.len()} ${u.of}${u.text}" }
+priv fn Unsaved.unpack(all: str) -> Option<Unsaved> {
+    let from = (all.find(" ") ?? return .None) + 1
+    let to = from + (std.num.parse_u64(all[..from - 1]) ?? return .None)
+    if to > all.len() || !all.is_char_boundary(to) { return .None }
+    .Some(Unsaved { of: all[from..to].clone(), text: all[to..].clone() })
 }
 
-/// Something to be written.
-priv struct Writing { path: str, bytes: Vec<u8>, over: Option<Vec<u8>>, asks: bool }
+/// Something to be written. If the file is watched, it has to be as it was seen last, or not to be there.
+priv struct Writing { path: str, bytes: Vec<u8>, is_watched: bool, over: Option<Vec<u8>>, asks: bool }
 
 pub struct Desk {
     /// What the devices say in this step, whatever the actions of the program are.
@@ -45,6 +58,8 @@ pub struct Desk {
     /// Files that came inside the program: each is there until one of its name is written.
     brought: Map<str, Vec<u8>> = Map.new()
     priv writings: Vec<Writing> = []
+    /// What browsers are to hold of files, by their paths, or nothing.
+    priv holds: Map<str, str> = Map.new()
     priv waited: u32 = 0
 }
 
@@ -66,11 +81,17 @@ pub fn Desk.file(d: Desk, path: str) -> Option<view Watched> from { d } {
     .None
 }
 /// Writes a file after this step. If it is watched, it is only written if it is still as it was seen last: else it changes in
-/// [[Desk.file]], and what was to be written is lost. In browsers the person is asked for a place on the disk, if it has none yet and it `asks`:
-/// else the browser alone keeps it.
-pub fn Desk.write(mut d: Desk, path: str, move bytes: Vec<u8>, asks: bool = true) {
-    let over: Option<Vec<u8>> = if d.file(path) is .Some(f) { if f.is_there { .Some(f.bytes.clone()) } else { .None } } else { .None }
-    d.writings.push(Writing { path: path.clone(), bytes, over, asks })
+/// [[Desk.file]], and what was to be written is lost. In a browser it is written where it is, on the disk or by the browser itself, and if it `asks`, the
+/// person is asked for a place on the disk. That can take a while: it is written once [[Desk.file]] has it.
+pub fn Desk.write(mut d: Desk, path: str, move bytes: Vec<u8>, asks: bool = false) {
+    let (is_watched, over): (bool, Option<Vec<u8>>) = if d.file(path) is .Some(f) { (true, if f.is_there { .Some(f.bytes.clone()) } else { .None }) } else { (false, .None) }
+    d.writings.push(Writing { path: path.clone(), bytes, is_watched, over, asks })
+}
+/// Keeps what is not saved of a file that is watched, or nothing any more. Browsers close a page without a word, and have it again the next time: elsewhere
+/// there is `Wishes.stays`.
+pub fn Desk.hold(mut d: Desk, path: str, unsaved: Option<Unsaved>) {
+    d.holds.insert(path.clone(), if unsaved is .Some(u) { u.packed() } else { "" })
+    for i in 0..d.files.len() { if d.files[i].path == path { d.files[i].unsaved = unsaved.clone() } }
 }
 
 /// Looks for all files whose names end so, in the folder that the program was started in and below. They are in `found` after this step.
@@ -119,8 +140,8 @@ priv fn gather(folder: str, ending: str, depth: u64, mut out: Vec<str>) needs { 
     if depth < DEEPEST { for x in folders { gather(x, ending, depth + 1, mut out) } }
 }
 
-/// How many steps there are from one look at the files to the next.
-priv const LOOKS: u32 = 30
+/// How many steps there are from one look at the files to the next: a second. A file that was just asked for does not wait for that.
+priv const LOOKS: u32 = STEPS
 
 /// Has whoever has no steps look at once at all files that nobody has looked at yet, in whatever way: also as they were at another time.
 /// Answers whether there were any.
@@ -132,6 +153,15 @@ pub fn Desk.fetch(mut d: Desk, read: (str) -> Option<Vec<u8>>) -> bool {
         is_any = true
     }
     is_any
+}
+/// Looks at a file now.
+priv fn Desk.look(mut d: Desk, i: u64) needs { Shelf } {
+    let path = d.files[i].path.clone()
+    if std.os.target() is .Wasm {
+        d.files[i].on_disk = bve.page.on_disk(path)
+        if d.files[i].changes == 0 { if bve.page.held(path) is .Some(all) { d.files[i].unsaved = Unsaved.unpack(all) } }
+    }
+    d.files[i].see(d.read(path))
 }
 /// Has the next [[Desk.serve]] look at all files.
 pub fn Desk.look_now(mut d: Desk) { d.waited = LOOKS }
@@ -147,17 +177,19 @@ pub fn Desk.serve(mut d: Desk) needs { Shelf } {
         }
     }
     d.sought = ""
+    for (path, text) in std.mem.replace(mut d.holds, Map.new()).entries() { bve.page.hold(path, text) }
     for w in std.mem.replace(mut d.writings, []) {
-        if w.over is .Some(was) && (d.read(w.path) ?? []) != was {
-            d.waited = LOOKS
-            continue
-        }
-        if write_now(w.path, w.bytes, w.asks) { for i in 0..d.files.len() { if d.files[i].path == w.path { d.files[i].see(.Some(w.bytes.clone())) } } } else { d.trouble = "${w.path} cannot be written" }
+        d.look_now()
+        if w.is_watched && d.read(w.path) != w.over { continue }
+        if !write_now(w.path, w.bytes, w.asks) { d.trouble = "${w.path} cannot be written" }
     }
+    // A page looks at the disk by itself, and what it has seen does not wait for another look.
+    let (is_new, has_failed) = bve.page.news()
+    if has_failed { d.trouble = "the file cannot be written to the disk" }
     d.waited += 1
-    if d.waited < LOOKS { return }
+    if d.waited < LOOKS && !is_new { return }
     d.waited = 0
-    for i in 0..d.files.len() { d.files[i].see(d.read(d.files[i].path)) }
+    for i in 0..d.files.len() { d.look(i) }
 }
 priv fn Watched.see(mut f: Watched, move now: Option<Vec<u8>>) {
     let is_there = now is .Some(_)
@@ -235,5 +267,38 @@ test "a file is seen as it changes, and never written over one that is newer" {
         d.write("/a", std.bytes.of_str("two"))
         d.serve()
         assert std.sys.Fs.read_text("/a")? == "two"
+        // Nor over one that came where there was none.
+        d.watch("/b")
+        d.serve()
+        std.sys.Fs.write("/b", std.bytes.of_str("other"))?
+        d.write("/b", std.bytes.of_str("mine"))
+        d.serve()
+        assert d.file("/b") is .Some(f) && f.is_there && std.sys.Fs.read_text("/b")? == "other"
     }
+}
+
+test "a file is looked at once a second, and at once if it is asked for" {
+    provide { std.sys.MemFs, bve.page.Page } {
+        let d = Desk {}
+        std.sys.Fs.write("/a", std.bytes.of_str("one"))?
+        d.watch("/a")
+        d.serve()
+        assert d.file("/a") is .Some(f) && f.changes == 1
+        std.sys.Fs.write("/a", std.bytes.of_str("two"))?
+        let steps: u64 = 0
+        while d.file("/a") is .Some(f) && f.changes == 1 {
+            d.serve()
+            steps += 1
+        }
+        assert steps == STEPS.to_u64()
+        std.sys.Fs.write("/b", [])?
+        d.watch("/b")
+        d.serve()
+        assert d.file("/b") is .Some(f) && f.is_there
+    }
+}
+
+test "what is not saved can be held, whatever is in it" {
+    for (of, text) in [("", "new"), ("1 2\n", ""), ("é 3", "3 é\n")] { assert Unsaved.unpack(Unsaved { of: of.clone(), text: text.clone() }.packed()) is .Some(u) && u.of == of && u.text == text }
+    for wrong in ["", "x", "9 short", "1 é"] { assert Unsaved.unpack(wrong) is .None }
 }

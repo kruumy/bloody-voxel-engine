@@ -20,15 +20,14 @@
 +0 !tap space
 +2 !expect is_paused = 1
 
-// A note goes along the chord, and with Alt anywhere. All of a drag is undone at once, and is in the file once it ends.
+// A note goes along the chord, and with Alt anywhere. All of a drag is undone at once.
 +0 !point 262 418
 +1 !press mouse.left
 +1 !point 262 400
 +1 !point 262 382
 +1 !expect line = play_pluck_step=1/2:_$2_$2_$3_$2_$1_$3_$2_$3
-+0 !expect is_saved = 0
 +1 !release mouse.left
-+3 !expect is_saved = 1
++3 !expect is_saved = 0
 +0 !expect undo = what_was_moved
 +0 !expect picked = 1
 +0 !shot moved
@@ -151,7 +150,7 @@
 +2 !expect undo = how_loud_a_voice_is
 +0 !tap m
 
-// A line that is changed as text is in the file and is heard at once, and one that is wrong is told, while the song goes on.
+// A line that is changed as text is heard at once, and one that is wrong is told, while the song goes on.
 +0 !tell line 3 tempo_200
 +0 !until tempo > 199 120
 +0 !tell line 3 tempo_200_+
@@ -160,14 +159,65 @@
 +0 !expect tempo > 199
 +0 !tap ctrl+z
 +0 !until fault = -1 120
+// What was written goes into its line, whether that ends with a click elsewhere or because it is saved.
++0 !tell choose 3
++2 !tap enter
++2 !type tempo 77
++2 !point 200 400
++0 !tap mouse.left
++4 !expect tempo = 77
++0 !tell choose 3
++2 !tap enter
++2 !type tempo 90
++2 !shot unsaved
++0 !expect is_saved = 0
++0 !tap ctrl+s
++0 !until is_saved = 1 60
++0 !until tempo = 90 120
++0 !shot saved
++0 !tap u
 
-// What others write is there at once, and can be undone as well.
+// Nothing is opened or closed while something would be lost: what is not saved is saved first, or is lost if that is wanted.
++0 !tell line 3 tempo_200
++2 !tell open pkg/studio/check/knock.pulse
++2 !expect is_asking = 1
++1 !shot leaving
++0 !point 790 410
++1 !tap mouse.left
++2 !expect is_asking = 0
++0 !expect file = out/pulse/walk.pulse
++0 !expect is_saved = 0
++0 !close
++2 !expect is_asking = 1
++0 !tap escape
++2 !expect is_asking = 0
++0 !expect is_over = 0
++0 !tell open pkg/studio/check/knock.pulse
++2 !point 510 410
++1 !tap mouse.left
++0 !until file = pkg/studio/check/knock.pulse 60
++0 !tell open out/pulse/walk.pulse
++0 !until tempo = 200 120
++0 !tell line 3 tempo_100
++2 !tell open out/pulse/walk.pulse
++2 !point 640 410
++1 !tap mouse.left
++0 !until is_saved = 1 60
++0 !until tempo = 200 120
+
+// What others write is there at once if there is nothing to lose, and can be undone as well.
 +0 !copy pkg/studio/songs/techno.pulse out/pulse/walk.pulse
-+0 !until lines > 40 120
++0 !until lines > 40 180
 +0 !expect reads = 1
 +0 !tap ctrl+z
 +0 !until lines < 40 120
++0 !expect is_saved = 0
+// With the switch on, all that is done is saved by itself: what is not saved yet, and each change from now on.
++0 !point 1166 20
++1 !tap mouse.left
++2 !expect is_auto = 1
 +0 !until is_saved = 1 60
++0 !shot auto
 
 // Two change the same line at once, but other notes of it: both changes are in it.
 +0 !copy pkg/studio/check/duet.pulse out/pulse/duet.pulse
@@ -180,7 +230,7 @@
 +1 !point 262 382
 +1 !expect line = play_pluck:_F#4_E4_G4_E4
 +0 !copy pkg/studio/check/duet.other.pulse out/pulse/duet.pulse
-+60 !expect line = play_pluck:_F#4_E4_G4_E4
++140 !expect line = play_pluck:_F#4_E4_G4_E4
 +0 !release mouse.left
 +0 !until line = play_pluck:_F#4_E4_G4_B4 90
 +0 !expect clash = none
@@ -188,22 +238,39 @@
 +0 !shot both
 // The same note is asked about.
 +0 !copy pkg/studio/check/duet.pulse out/pulse/duet.pulse
-+0 !until line = play_pluck:_C4_E4_G4_E4 90
++0 !until line = play_pluck:_C4_E4_G4_E4 180
 +0 !point 262 454
 +1 !press mouse.left
 +1 !point 262 382
 +0 !copy pkg/studio/check/duet.same.pulse out/pulse/duet.pulse
-+60 !release mouse.left
++140 !release mouse.left
 +0 !until clash = overlaps 90
 +1 !shot clash
 +0 !tell answer keep
 +1 !expect clash = none
 +0 !until is_saved = 1 60
 +0 !expect line = play_pluck:_F#4_E4_G4_E4
+// Without it both changes come together as well, and only what somebody saves is in the file.
++0 !point 1166 20
++1 !tap mouse.left
++2 !expect is_auto = 0
++0 !copy pkg/studio/check/duet.pulse out/pulse/duet.pulse
++0 !until line = play_pluck:_C4_E4_G4_E4 180
++0 !tell line 6 play_pluck:_A4_E4_G4_E4
++2 !copy pkg/studio/check/duet.other.pulse out/pulse/duet.pulse
++0 !until line = play_pluck:_A4_E4_G4_B4 180
++200 !expect is_saved = 0
++0 !expect clash = none
++0 !shot merged
+// It is saved over what an agent wrote a moment ago only once that is in it.
++0 !copy pkg/studio/check/duet.pulse out/pulse/duet.pulse
++1 !tap ctrl+s
++0 !until is_saved = 1 60
++0 !expect line = play_pluck:_A4_E4_G4_E4
 
 // Where a line is can be given to an agent.
 +0 !tap c
-+2 !expect copied = out/pulse/duet.pulse:6__play_pluck:_F#4_E4_G4_E4
++2 !expect copied = out/pulse/duet.pulse:6__play_pluck:_A4_E4_G4_E4
 
 // All that can be said is there to be looked through, and all that the keys do.
 +0 !tap f2
@@ -216,7 +283,7 @@
 // Without a section left there is no song, and the one that was heard leaves.
 +0 !until song.tempo > 1 120
 +0 !copy pkg/studio/check/knock.pulse out/pulse/duet.pulse
-+0 !until section = none 120
++0 !until section = none 180
 +0 !until song = none 600
 +0 !expect fault = -1
 +0 !shot knock

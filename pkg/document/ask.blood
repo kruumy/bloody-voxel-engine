@@ -58,6 +58,14 @@ pub fn show_keys(mut g: bve.gui.Gui, all: [(str, str)]) -> bool {
     is_over
 }
 
+/// Which line was left that was written in, in a field called `line N`, and what it is to say, whether it is still to be seen or not. Whoever shows lines
+/// asks that first in each step.
+pub fn take_line(mut g: bve.gui.Gui, d: Document) -> Option<(u64, str)> {
+    let .Some((id, text)) = g.take_left("line ") else { return .None }
+    let n = std.num.parse_u64(id[5..]) ?? 0
+    if n >= 1 && n <= d.lines.len() { .Some((n, text)) } else { .None }
+}
+
 /// What there is to be opened, and what of it is looked for.
 pub struct Opening { pub wanted: str = "" }
 /// What came of it: nothing yet, that nothing is to be opened, or a path, which may be of a file that is not there yet.

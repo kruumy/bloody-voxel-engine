@@ -1,7 +1,6 @@
 /// An editor for `.sculpt` files, which are text: whatever is done here changes only the lines that it is about.
 ///
-/// The file is watched, for most of the time an agent works on it as well. What it writes is there at once, and only if there is
-/// something to lose the editor asks.
+/// An agent may work on the same file: `bve.document.Filing` has both come together, and saves it.
 namespace bve.editor
 
 /// What a click in the view does.
@@ -27,19 +26,16 @@ fn tools() -> Vec<ToolFace> {
 }
 
 /// What stands before everything else, and has to be answered.
-@derive(Copy, Eq) enum Asking { Nothing, Close, Open, Help }
+@derive(Copy, Eq) enum Asking { Nothing, Open, Help }
 
 struct Editor {
     gui: bve.gui.Gui
     doc: bve.document.Document = bve.document.Document.new()
+    filing: bve.document.Filing
     plan: Plan = Plan {}
     stage: Stage
     shelf: Shelf = Shelf {}
     eye: Eye = Eye {}
-    /// The file to be opened once it was read.
-    opening: str = ""
-    /// What of the file was seen last.
-    changes: u64 = 0
     /// What the stage was made of.
     priv shown: u64 = 0
     priv dressed: bool = false
@@ -82,7 +78,6 @@ struct Editor {
     said: str = ""
     said_for: f32 = 0.0
     asking: Asking = .Nothing
-    is_over: bool = false
     /// The color that is being changed, by its name.
     tint: str = ""
     tone: bve.gui.Tone = bve.gui.Tone {}
@@ -93,10 +88,7 @@ struct Editor {
     /// The line that the outline was scrolled to, and how high all fields of a line are.
     revealed: u64 = 0
     line_high: f32 = 0.0
-    /// Which file to open next, whether it is saved at the end of this step, and whether it ends once that is done.
     opens: bve.document.Opening = bve.document.Opening {}
-    saves: bool = false
-    closes: bool = false
     /// What is looked for in the outline.
     find: str = ""
     hover: Option<Hit> = .None
@@ -107,7 +99,7 @@ struct Editor {
     ui: bve.render.Ui
 }
 
-pub fn Editor.new(path: str) -> Editor { Editor { gui: bve.gui.Gui.new(), ui: bve.render.Ui.new(), stage: Stage.new(), stroke: Stroke.new(), opening: path.clone(), asking: if path.is_empty() { .Open } else { .Nothing } } }
+pub fn Editor.new(path: str) -> Editor { Editor { gui: bve.gui.Gui.new(), ui: bve.render.Ui.new(), stage: Stage.new(), stroke: Stroke.new(), filing: bve.document.Filing.new(path, ".sculpt"), asking: if path.is_empty() { .Open } else { .Nothing } } }
 
 /// It has no state that the inspector could change without breaking it.
 impl bve.inspect.Inspect for Editor {
@@ -235,83 +227,42 @@ priv fn followed(lines: Set<u64>, moved: [(u64, u64)]) -> Set<u64> {
     out
 }
 
-/// Sees whether the file was opened, or became another one.
-priv fn Editor.look_at_file(mut e: Editor, mut d: bve.app.Desk) {
-    if !d.dropped.is_empty() {
-        let path = std.mem.replace(mut d.dropped, "")
-        if path.ends_with(".sculpt") { e.open(path) } else { e.say("only a .sculpt can be edited here") }
-    }
-    if !d.trouble.is_empty() {
-        e.say(std.mem.replace(mut d.trouble, ""))
-        e.closes = false
-    }
-    // Whatever is held or was just left knows its lines by their numbers, so that they stay what they are for as long.
-    if e.is_held() || e.gui.has_left() { return }
-    if !e.opening.is_empty() {
-        if e.doc.is_dirty() {
-            e.say("save this first, or undo what is not saved")
-            e.opening = ""
-            return
+/// Opens what is to be opened, and takes in what others have written. Whatever is held or was just left knows its lines by their numbers, so that they
+/// stay what they are for as long.
+priv fn Editor.meet(mut e: Editor, mut d: bve.app.Desk) {
+    let is_writing = !["", "find", "open find"].to_vec().contains(e.gui.field)
+    // What is written now goes into its line first.
+    if is_writing && e.filing.is_due(e.doc, d) { e.leave() }
+    e.show_met(e.filing.meet(mut e.doc, mut d, is_writing || e.is_held() || e.gui.has_left()) { _, _ => true })
+}
+fn Editor.show_met(mut e: Editor, met: bve.document.Met) {
+    match met {
+        .Nothing => (),
+        .Opened => e.start_over(),
+        .Changed(new) => {
+            e.replan()
+            e.fresh = Set.new()
+            for n in new { let _ = e.fresh.insert(n) }
+            e.glow = 1.0
+            e.dressed = false
         }
-        d.watch(e.opening)
-        let .Some(f) = d.file(e.opening) else { return }
-        if f.changes == 0 { return }
-        let (path, is_there, changes) = (e.opening.clone(), f.is_there, f.changes)
-        let text = std.text.from_utf8_lossy(f.bytes)
-        e.opening = ""
-        e.changes = changes
-        e.doc = bve.document.Document.open(path, text)
-        e.doc.version = e.shown + 1
-        e.shown = 0
-        e.focus = ""
-        e.hidden = Set.new()
-        e.folded = Set.new()
-        e.fresh = Set.new()
-        e.stroke = Stroke.new()
-        e.frame = 0.0
-        e.asking = .Nothing
-        e.replan()
-        e.has_time = e.plan.entries.any({ x => x.line.name() == "move" || x.line.is_frame() })
-        e.home = Spot {}
-        e.sees_all_next = true
-        if !is_there { e.say("$path is new, and will be there once it is saved") }
-        return
     }
-    if e.doc.path.is_empty() { return }
-    let .Some(f) = d.file(e.doc.path) else { return }
-    if f.changes == e.changes { return }
-    // What is written now goes into its line first, unless it is only what is looked for.
-    if !["", "find", "open find"].to_vec().contains(e.gui.field) {
-        e.leave()
-        return
-    }
-    e.changes = f.changes
-    if !f.is_there {
-        e.say("the file is gone: saving writes it again")
-        e.doc.saved = ""
-        return
-    }
-    let text = std.text.from_utf8_lossy(f.bytes)
-    e.learn("", { x => x.doc.take(text) })
 }
-/// Has the text become another one by what others wrote, and shows what is new in it.
-fn Editor.learn(mut e: Editor, said: str, f: (mut Editor) -> bool) {
-    let was = e.doc.lines.clone()
-    if !f(mut e) { return }
-    let new = bve.document.new_lines(was, e.doc.lines)
-    e.replan()
+/// Begins with another sculpture, of which nothing is known yet.
+priv fn Editor.start_over(mut e: Editor) {
+    e.shown = 0
+    e.planned = 0
+    e.focus = ""
+    e.hidden = Set.new()
+    e.folded = Set.new()
     e.fresh = Set.new()
-    for n in new { let _ = e.fresh.insert(n) }
-    e.glow = 1.0
-    e.dressed = false
-    let n = new.len()
-    e.say(if !said.is_empty() { said } else if n == 0 { "the file was changed: lines are gone" } else if n == 1 { "line ${new[0]} was changed in the file" } else { "$n lines were changed in the file" })
-}
-fn Editor.open(mut e: Editor, path: str) { e.opening = path.clone() }
-fn Editor.save(mut e: Editor, mut d: bve.app.Desk) {
-    if e.doc.path.is_empty() || e.doc.clash is .Some(_) { return }
-    d.write(e.doc.path, std.bytes.of_str(e.doc.text()))
-    e.doc.rest()
+    e.stroke = Stroke.new()
+    e.frame = 0.0
+    e.asking = .Nothing
+    e.replan()
+    e.has_time = e.plan.entries.any({ x => x.line.name() == "move" || x.line.is_frame() })
+    e.home = Spot {}
+    e.sees_all_next = true
 }
 
 /// Makes the stage anew if the text or what it stamps is another one.
@@ -360,12 +311,8 @@ impl bve.app.Game for Editor {
     fn step(mut e: Editor, mut g: bve.app.Engine) {
         e.gui.clip = g.desk.clipboard.clone()
         e.gui.take(g.desk.devices, g.desk.width, g.desk.height, bve.app.DT)
-        if g.desk.is_closing {
-            g.desk.is_closing = false
-            e.asking = .Close
-        }
         e.take_line()
-        e.look_at_file(mut g.desk)
+        e.meet(mut g.desk)
         e.replan()
         if e.stage.shape.length > 1 && e.is_playing {
             let n = e.stage.shape.length.to_f32()
@@ -378,8 +325,6 @@ impl bve.app.Game for Editor {
             e.dressed = false
         }
         e.said_for -= bve.app.DT
-        if e.doc.clash is .Some(_) { e.closes = false }
-        if e.closes && !e.doc.is_dirty() { e.is_over = true }
 
         if !e.doc.path.is_empty() {
             e.keys()
@@ -391,15 +336,12 @@ impl bve.app.Game for Editor {
             e.replan()
             if e.has_time { e.show_time() }
             e.replan()
-            e.show_top()
+            e.show_top(mut g)
         } else { e.gui.fill(bve.gui.Area { w: e.gui.width, h: e.gui.height }, bve.gui.NIGHT) }
         e.show_asking(mut g.desk)
+        if !e.filing.said.is_empty() { e.say(std.mem.replace(mut e.filing.said, "")) }
         e.gui.notice(TOP + 12.0, e.said, e.said_for)
         e.replan()
-        if e.saves {
-            e.saves = false
-            e.save(mut g.desk)
-        }
         e.ui.clear()
         e.gui.show(mut e.ui)
         if e.gui.has_copied { g.desk.copy_text(e.gui.clip) }
@@ -413,7 +355,7 @@ impl bve.app.Game for Editor {
             let view = e.clear_view()
             e.eye.frame(low, high, view, e.gui.height)
         }
-        g.desk.title = if e.doc.path.is_empty() { "" } else { "${std.path.file_name(e.doc.path) ?? e.doc.path}${if e.doc.is_dirty() { " *" } else { "" }} - sculpt" }
+        g.desk.title = bve.document.title(e.doc, "sculpt")
     }
 
     fn draw(e: Editor, g: bve.app.Engine, mut s: bve.render.Scene, between: f32) {
@@ -425,12 +367,13 @@ impl bve.app.Game for Editor {
         s.ui.add(e.ui)
     }
 
-    fn wishes(e: Editor) -> bve.app.Wishes { bve.app.Wishes { is_over: e.is_over, stays: !e.is_over && e.doc.is_dirty() } }
+    fn load(mut e: Editor, mut g: bve.app.Engine, saved: str) -> str { e.filing.load(saved) }
+    fn wishes(e: Editor) -> bve.app.Wishes { e.filing.wishes(e.doc) }
 
     fn orders(e: Editor) -> Vec<str> { ["open \"PATH\"", "choose LINE", "tool \"NAME\"", "look YAW PITCH [FAR]", "frame N", "source on|off", "time on|off", "answer reload|keep|merge"] }
     fn tell(mut e: Editor, mut g: bve.app.Engine, o: bve.app.Order) -> str {
         match o.name {
-            "open" => e.open(o.words[0]),
+            "open" => e.filing.open(o.words[0]),
             "choose" => e.choose(o.number(0).to_u64()),
             "tool" => {
                 for t in tools() { if t.name.lower().starts_with(o.words[0].lower()) { e.tool = t.tool; return "" } }
@@ -444,21 +387,18 @@ impl bve.app.Game for Editor {
             "frame" => e.go_to(o.number(0)),
             "source" => e.has_source = o.words[0] == "on",
             "time" => e.has_time = o.words[0] == "on",
-            "answer" => e.answer(match o.words[0] { "reload" => .Reload, "keep" => .Keep, _ => .Merge }),
+            "answer" => e.show_met(e.filing.answer(mut e.doc, match o.words[0] { "reload" => .Reload, "keep" => .Keep, _ => .Merge })),
             _ => (),
         }
         ""
     }
     fn facts(e: Editor, g: bve.app.Engine, mut f: bve.app.Facts) {
-        f.word("file", e.doc.path)
-        f.whether("is_dirty", e.doc.is_dirty())
-        f.number("lines", e.doc.lines.len().to_f32())
+        e.filing.facts(e.doc, mut f)
         f.number("faults", e.stage.trace.faults.len().to_f32())
         f.number("voxels", e.stage.count.to_f32())
         f.number("chosen", e.doc.main.to_f32())
         f.word("line", std.text.join(e.main().words_all(), "_"))
-        f.word("clash", if e.doc.clash is .Some(c) { if c.merged is .Some(_) { "merges" } else { "overlaps" } } else { "none" })
-        f.word("asking", match e.asking { .Nothing => "nothing", .Close => "close", .Open => "open", .Help => "help" })
+        f.word("asking", match e.asking { .Nothing => "nothing", .Open => "open", .Help => "help" })
         f.number("frame", e.frame)
         f.word("undo", e.doc.can_undo().replace(" ", "_"))
         f.word("focus", if e.focus.is_empty() { "none" } else { e.focus })
@@ -468,7 +408,7 @@ impl bve.app.Game for Editor {
 }
 
 /// What the program is to `bve.app`. It has no files of its own.
-pub fn setup() -> bve.app.Setup { bve.app.Setup { title: "sculpt", actions: [] } }
+pub fn setup() -> bve.app.Setup { bve.app.Setup { title: "sculpt", actions: [], save: .Some("settings.json") } }
 
 /// An even light on a dark ground, to see shapes and colors as they are.
 priv fn studio() -> bve.render.Look {

@@ -4,7 +4,7 @@
 +0 !tell open out/editor/lantern.sculpt
 +0 !until voxels > 0 60
 +5 !expect faults = 0
-+0 !expect is_dirty = 0
++0 !expect is_saved = 1
 +0 !shot open
 
 // A click takes the line that made the voxel: the post.
@@ -23,10 +23,10 @@
 +1 !point 514 315
 +1 !release mouse.left
 +3 !expect line = ball_-2.5_2.5_2.5_2_1.5_2_leaf
-+0 !expect is_dirty = 1
++0 !expect is_saved = 0
 +0 !expect undo = a_pull
 +0 !tap ctrl+z
-+3 !expect is_dirty = 0
++3 !expect is_saved = 1
 
 // A mark and a stamp go by the same step: a pull of less than half a voxel moves neither, and a longer one both.
 +0 !tell choose 16
@@ -46,7 +46,7 @@
 +0 !tell choose 16
 +2 !expect line = stamp_foot_4_1_4_2
 +0 !tap ctrl+z
-+3 !expect is_dirty = 0
++3 !expect is_saved = 1
 +0 !tell choose 20
 
 // A number is dragged, and another is written.
@@ -63,7 +63,7 @@
 +3 !expect line = ball_-2.5_5_2.5_3_1.5_2_leaf
 +0 !tap ctrl+z
 +2 !tap ctrl+z
-+3 !expect is_dirty = 0
++3 !expect is_saved = 1
 
 // Nothing is undone while something is pulled, for the lines would be others then.
 +0 !point 514 349
@@ -75,7 +75,7 @@
 +3 !expect undo = a_pull
 +0 !expect line = ball_-2.5_2.5_2.5_2_1.5_2_leaf
 +0 !tap ctrl+z
-+3 !expect is_dirty = 0
++3 !expect is_saved = 1
 
 // What is written goes to its own line, although the click that ends it chooses another. Between the tools a click does nothing.
 +0 !tell choose 22
@@ -93,7 +93,7 @@
 +0 !tell choose 22
 +2 !expect line = mark_bush_5.5_8_0.5_reach=9
 +0 !tap ctrl+z
-+3 !expect is_dirty = 0
++3 !expect is_saved = 1
 +0 !tell choose 20
 
 // It is saved as well while it is still being written.
@@ -102,11 +102,11 @@
 +3 !type a hedge
 +2 !tap ctrl+s
 +4 !expect undo = a_note
-+0 !until is_dirty = 0 90
++0 !until is_saved = 1 90
 +0 !tap ctrl+z
-+3 !expect is_dirty = 1
++3 !expect is_saved = 0
 +0 !tap ctrl+s
-+0 !until is_dirty = 0 90
++0 !until is_saved = 1 90
 
 // A shape becomes voxels, and one of them is carved with the brush.
 +0 !tap x
@@ -122,7 +122,7 @@
 +0 !shot carved
 +0 !tap ctrl+z
 +2 !tap ctrl+z
-+4 !expect is_dirty = 0
++4 !expect is_saved = 1
 
 // Shapes are drawn: a box on the ground, and it can be pulled at once.
 +0 !tap 1
@@ -136,63 +136,85 @@
 +0 !expect lines = 41
 +0 !expect chosen = 23
 +0 !tap ctrl+z
-+3 !expect is_dirty = 0
++3 !expect is_saved = 1
 
-// An agent changes the file. With nothing to lose it is there at once, and what is chosen stays so.
+// An agent changes the file. It is there within a second, and what is chosen stays so.
 +0 !tell choose 20
 +0 !copy pkg/editor/check/agent.sculpt out/editor/lantern.sculpt
-+0 !until voxels != 216 90
-+0 !expect is_dirty = 0
++0 !until voxels != 216 130
++0 !expect is_saved = 1
 +0 !expect clash = none
 +0 !expect line = ball_-2.5_1_2.5_2_1.5_2_leaf
 +3 !shot followed
 +0 !expect undo = a_change_from_outside
 
-// With changes that are not saved it asks. Both changed other lines, so they can be put together.
+// So it is beside changes that are not saved, which stay so: both changed other lines.
 +0 !tap right
-+3 !expect is_dirty = 1
++3 !expect is_saved = 0
 +0 !copy pkg/editor/check/lantern.sculpt out/editor/lantern.sculpt
-+0 !until clash = merges 90
-+2 !shot asked
-+0 !point 830 445
-+1 !tap mouse.left
-+4 !expect clash = none
++0 !until undo = the_merge 130
++2 !shot merged
 +0 !expect voxels < 254
-+0 !expect is_dirty = 1
++0 !expect clash = none
++0 !expect is_saved = 0
 +0 !tell choose 20
 +2 !expect line = ball_-1.5_1_2.5_2_1.5_2_leaf
 // It is saved over what was merged, and the file is what is seen.
 +0 !tap ctrl+s
-+0 !until is_dirty = 0 90
++0 !until is_saved = 1 90
 
 // Both change the same line: then one of them has to go. What is lost can still be undone.
 +0 !tap right
 +2 !copy pkg/editor/check/lantern.sculpt out/editor/lantern.sculpt
-+0 !until clash = overlaps 90
++0 !until clash = overlaps 130
 +2 !shot overlaps
 +0 !tap ctrl+s
 +2 !expect clash = overlaps
 +0 !tell answer reload
 +3 !expect line = ball_-2.5_1_2.5_2_1.5_2_leaf
-+0 !expect is_dirty = 0
++0 !expect is_saved = 1
 +0 !tap ctrl+z
 +3 !expect line = ball_-0.5_1_2.5_2_1.5_2_leaf
 +0 !tap ctrl+y
-+3 !expect is_dirty = 0
++3 !expect is_saved = 1
 
 // What is being written when the file changes goes into its line first.
 +0 !tell choose 20
 +1 !tap enter
 +2 !type box 0 0 0 1 1 1 iron
 +2 !copy pkg/editor/check/agent.sculpt out/editor/lantern.sculpt
-+0 !until clash = merges 90
-+0 !tell answer merge
++0 !until undo = the_merge 130
 +3 !expect line = box_0_0_0_1_1_1_iron
 +0 !tap ctrl+s
-+0 !until is_dirty = 0 90
++0 !until is_saved = 1 90
 +0 !copy pkg/editor/check/lantern.sculpt out/editor/lantern.sculpt
-+0 !until line = ball_-2.5_1_2.5_2_1.5_2_leaf 90
-+0 !expect is_dirty = 0
++0 !until line = ball_-2.5_1_2.5_2_1.5_2_leaf 130
++0 !expect is_saved = 1
+
+// With the switch on, each change is saved by itself once nothing is held any more.
++0 !tap right
++3 !expect is_saved = 0
++0 !point 1166 20
++1 !tap mouse.left
++2 !expect is_auto = 1
++0 !until is_saved = 1 60
++0 !shot auto
++0 !tap left
++3 !expect line = ball_-2.5_1_2.5_2_1.5_2_leaf
++0 !until is_saved = 1 60
++0 !tap mouse.left
++2 !expect is_auto = 0
+
+// Nobody closes it while something would be lost.
++0 !tap right
++3 !close
++2 !expect is_asking = 1
++0 !expect is_over = 0
++0 !shot leaving
++0 !tap escape
++2 !expect is_asking = 0
++0 !tap ctrl+z
++3 !expect is_saved = 1
 
 // A line can be told to an agent.
 +0 !tap c
@@ -244,7 +266,7 @@
 +0 !shot renamed
 +0 !tap ctrl+z
 +2 !tap ctrl+z
-+3 !expect is_dirty = 0
++3 !expect is_saved = 1
 +0 !point 1251 268
 +1 !tap mouse.left
 
