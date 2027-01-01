@@ -84,6 +84,8 @@ struct Ways {
     loud: Option<f32> = .None
     /// So many seconds have to pass until it is heard again.
     rest: f32 = 0.0
+    /// Heard again sooner than after so many seconds it is quieter.
+    tires: f32 = 0.0
     /// Who makes it, and so can make no other sound at the same time.
     by: str = ""
 }
@@ -654,8 +656,9 @@ priv fn Reader.way(r: Reader, word: str, mut ways: Ways) fails { PulseError } {
             if !(ways.loud is .Some(x) && x > 0.0 && x <= 1.0) { fail r.wrong("`loud` is how loud it is at its loudest, as `loud=-18db`") }
         }
         "rest" => ways.rest = r.number(value, "how many seconds it rests")?.max(0.0),
+        "tires" => ways.tires = r.number(value, "how many seconds it takes until nobody is tired of it")?.max(0.0),
         "by" => ways.by = r.name(value)?,
-        _ => fail r.wrong("a sound has no `${word[..at]}`: it can have takes, tuned, loud, rest and by"),
+        _ => fail r.wrong("a sound has no `${word[..at]}`: it can have takes, tuned, loud, rest, tires and by"),
     }
 }
 /// What is before a `=` that stands alone, and the expression after it, if there is one.

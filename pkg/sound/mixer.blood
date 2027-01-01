@@ -41,8 +41,10 @@ pub struct Due { priv sound: u64, priv effect: Effect, priv inputs: Vec<Input> }
 pub struct Done { priv sound: u64, priv takes: Vec<Wave> }
 pub fn Due.work(d: Due) -> Done { Done { sound: d.sound, takes: worked_out(d.effect, d.inputs) } }
 priv fn worked_out(e: Effect, inputs: [Input]) -> Vec<Wave> { e.whole([x.usual for x in inputs], []) }
-/// A sound, how it is to be played, which of its takes and of its notes was heard last, and until when it rests.
-priv struct Kept { of: Source, ways: Ways = Ways {}, take: u64 = 0, note: f32 = 0.0, until: u64 = 0 }
+/// A sound, how it is to be played, which of its takes and of its notes was heard last, until when it rests, and how tired everybody was of it, and when.
+priv struct Kept { of: Source, ways: Ways = Ways {}, take: u64 = 0, note: f32 = 0.0, until: u64 = 0, tired: f32 = 0.0, tired_at: u64 = 0 }
+/// How much of what is left of a sound that `tires` each time takes that it is heard.
+priv const TIRES: f32 = 0.3
 /// One of those that is heard, with what of it was worked out already.
 priv struct Moving { voice: Voice, stream: Stream, inputs: Vec<Input>, ready: Vec<f32> = [] }
 /// A song that is heard, how loud it is by now, and where that goes with each block.
@@ -292,6 +294,7 @@ priv fn Mixer.sides(m: Mixer, h: How) -> (f32, f32) {
 /// Plays a sound. One that rests is not heard, and one of somebody who makes another ends that.
 pub fn Mixer.play(mut m: Mixer, s: Sound, how: How = How {}) -> Voice {
     if m.age < m.sounds[s.index].until && !how.is_asked { return Voice {} }
+    let how = How { gain: how.gain * if how.is_asked || how.is_loop { 1.0 } else { m.sounds[s.index].wear(m.age) }, ..how }
     while m.playing.len() >= m.most {
         // The one that is missed least has to go, or it is this one.
         let least: u64 = 0
@@ -312,6 +315,16 @@ pub fn Mixer.play(mut m: Mixer, s: Sound, how: How = How {}) -> Voice {
     m.playing.push(Playing { voice, sound: s.index, take, tuned, how: How { rate: how.rate * tuned, ..how }, left: left * start, right: right * start, rate: how.rate * tuned, one: how.oneness() })
     m.begin(m.playing.len() - 1)
     voice
+}
+
+/// How loud it still is for whoever heard it before, and it is that once more.
+priv fn Kept.wear(mut k: Kept, age: u64) -> f32 {
+    if k.ways.tires == 0.0 { return 1.0 }
+    k.tired = (k.tired - (age - k.tired_at).to_f32() / (RATE.to_f32() * k.ways.tires)).max(0.0)
+    k.tired_at = age
+    let left = 1.0 - k.tired
+    k.tired += left * TIRES
+    left
 }
 
 /// Has the next take of a sound be another one than the last, and the sound rest.
@@ -763,6 +776,25 @@ test "a sound keeps to the chord, also if none of its notes is among those it ca
     let _ = m.mix(4800)
     for _ in 0..20u64 { let _ = m.play_named("board", How { rate: 1.3 }) }
     for r in m.rates() { assert [0i32, 4, 9].to_vec().contains(half_tones_of(r).round().to_i32() % 12) }
+}
+
+test "a sound that tires is quieter each time, never gone, and as loud as ever after a while" {
+    let m = Mixer.new()
+    assert m.take("a.pulse", std.bytes.of_str("sound ding 0.01 tires=4 = sine(400)")) == ""
+    let last: f32 = 1.1
+    for _ in 0..30 {
+        let _ = m.play_named("ding")
+        let now = m.playing[m.playing.len() - 1].how.gain
+        assert now < last + 0.0001 && now > 0.1
+        last = now
+        let _ = m.mix(24000)
+    }
+    assert last < 0.5
+    let _ = m.play_named("ding", How { is_asked: true })
+    assert m.playing[m.playing.len() - 1].how.gain == 1.0
+    let _ = m.mix(192000)
+    let _ = m.play_named("ding")
+    assert m.playing[m.playing.len() - 1].how.gain == 1.0
 }
 
 test "a sound rests, and who makes one ends the last" {

@@ -1,0 +1,40 @@
+/// Whoever is on the way somewhere, and has to be on another way in the end: a jump onto a rail, a bird that lands, a car that joins a road.
+///
+/// It begins as fast as it already is and the way it goes, and comes there as fast and the way that is asked. In between it only turns, and is never
+/// slower than at both ends. Each step is worked out anew from where it is by then, so whatever pushes it about does not make it miss.
+///
+/// ```text
+/// let left = bve.motion.join(at, mut going, to, speed, dt)
+/// at = at.add(going.scale(dt))                                   // Until `left` is 0: then it is there.
+/// ```
+namespace bve.motion
+
+/// Turns what it goes by now, `going`, so that it will be at `to` with this speed. Answers how long that still takes after this step.
+pub fn join(at: math.Vec3, mut going: math.Vec3, to: math.Vec3, speed: math.Vec3, dt: f32) -> f32 {
+    let (d, pace) = (to.sub(at), going.length())
+    // Who goes away from it has to turn around first: no bend brings them there.
+    let away = going.dot(d)
+    if away < 0.0 {
+        let aside = going.sub(d.scale(away / d.dot(d)))
+        going = (if aside.length() > pace * 0.01 { aside } else { speed }).normalize_or_zero().scale(pace)
+    }
+    let long = time_to_join(d, going, speed)
+    if long <= dt * 1.5 {
+        going = d.scale(1.0 / dt)
+        return 0.0
+    }
+    // The one curve of the third degree that begins and ends like that, of which only the way is taken: by itself it would wait in tight bends.
+    let u = dt / long
+    let (b, c) = (d.scale(3.0).sub(going.scale(2.0).add(speed).scale(long)), going.add(speed).scale(long).sub(d.scale(2.0)))
+    going = going.add(b.scale(2.0 * u).add(c.scale(3.0 * u * u)).scale(1.0 / long)).normalize_or_zero().scale(pace.lerp(speed.length(), u))
+    long - dt
+}
+
+/// How long it takes from here to there, so far away as `d` says, if it is as fast halfway as at both ends.
+pub fn time_to_join(d: math.Vec3, going: math.Vec3, speed: math.Vec3) -> f32 {
+    let both = going.add(speed)
+    let (far, pace, along) = (d.dot(d), (going.length() + speed.length()) * 0.5, d.dot(both) * 0.75)
+    // Halfway that curve is as fast as 1.5 of the way in that time, less a quarter of both speeds.
+    let rate = along + (along * along + 9.0 * far * (pace * pace - both.dot(both) / 16.0)).max(0.0).sqrt()
+    if rate > 0.0001 { 4.5 * far / rate } else { 0.0 }
+}
