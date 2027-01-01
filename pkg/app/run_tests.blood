@@ -16,7 +16,7 @@ impl Game for Shop {
 }
 
 test "what stamps a model is read again with it, and what is wrong is tried again" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
         let g = running(Shop {}, Setup { title: "shop", actions: [], models: ["brick.sculpt", "lamp.sculpt", "house.sculpt"], files: ["town.sculpt"] })?
         let brick = "color red FF0000\nbox 0 0 0 1 1 1 red"
         for (path, text) in [("brick.sculpt", brick.clone()), ("lamp.sculpt", brick.clone()), ("house.sculpt", "model brick brick.sculpt\nstamp brick 0 3 0"), ("town.sculpt", "model house house.sculpt\nstamp house 0 0 0")] { std.sys.Fs.write("/$path", std.bytes.of_str(text))? }

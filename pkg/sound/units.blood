@@ -1,8 +1,8 @@
 /// What sound is made of: small machines, each of which works on a [[BLOCK]] of samples at once. A [[Program]] is a row of them.
 namespace bve.sound
 
-/// So many samples are worked out at once.
-const BLOCK: u64 = 64
+/// So many samples of each side are worked out at once.
+pub const BLOCK: u64 = 64
 
 /// What a machine does. Those up to `Hash` remember nothing, and so work on single numbers as well: see [[plain]].
 @derive(Copy, Eq) enum Do {

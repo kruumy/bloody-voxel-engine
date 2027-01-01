@@ -52,10 +52,12 @@ fn Inspector.draw<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: Runnin
     t.gui.settle()
 }
 
+/// How wide it is at least, which is as much as [[Cost.text]] takes.
+const LEAST: f32 = 360.0
 priv fn Inspector.show_panel<G: Game + bve.inspect.Inspect>(mut t: Inspector, mut g: Running<G>, a: bve.gui.Area, status: str) {
     t.gui.fill(a, math.Vec4 { w: 0.97, ..bve.gui.PANEL })
     t.gui.fill(bve.gui.Area { x: a.right() - 1.0, w: 1.0, ..a }, bve.gui.EDGE)
-    t.wide = (t.wide + t.gui.splitter("inspector edge", bve.gui.Area { x: a.right() - 4.0, w: 6.0, ..a })).clamp(320.0, (t.gui.width * 0.6).max(320.0))
+    t.wide = (t.wide + t.gui.splitter("inspector edge", bve.gui.Area { x: a.right() - 4.0, w: 6.0, ..a })).clamp(LEAST, (t.gui.width * 0.6).max(LEAST))
     let body = a.within(10.0, 8.0)
     let bar = body.cut_top(30.0, 6.0)
     if t.gui.pick(bar.cut_left(30.0, 2.0), if t.is_still { bve.render.Icon.PLAY } else { bve.render.Icon.PAUSE }, "Stop the time, or go on  F5", t.is_still) { t.is_still = !t.is_still }

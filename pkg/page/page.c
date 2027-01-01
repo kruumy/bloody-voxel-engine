@@ -66,6 +66,8 @@ GIVEN(void, SDL_DestroyAudioStream, handle)
 GIVEN(int, SDL_ResumeAudioStreamDevice, handle)
 GIVEN(int, SDL_GetAudioStreamQueued, handle)
 GIVEN(int, SDL_PutAudioStreamData, handle, const void *, int)
+// There is only one.
+int SDL_SetCurrentThreadPriority(int priority) { return 0; }
 const char *SDL_GetError(void) { return "the browser would not do it"; }
 u64 SDL_strlcpy(char *to, u64 from, u64 room) {
     const char *text = (const char *)(size)from;
