@@ -229,9 +229,10 @@ priv fn run_in<G: Game, T: Tools<G>>(mut window: bve.platform.Window, stage: Sta
         if frames > FIRST_FRAMES { all = all.add(cost) }
         frame.present(surface, device)
         frames += 1
-        if wishes.most_pictures > 0 {
+        let most = wishes.most(window.is_front())
+        if most > 0 {
             // From when the last one was due, so that what one is late by the next one makes up for.
-            next = std.num.max(next + 1000000000 / wishes.most_pictures.to_u64(), last)
+            next = std.num.max(next + 1000000000 / most.to_u64(), last)
             wait_until(next)
         }
     }
