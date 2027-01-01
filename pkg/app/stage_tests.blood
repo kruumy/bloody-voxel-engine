@@ -1,0 +1,38 @@
+namespace bve.app
+
+/// A mixer with something that is over in a tenth of a second.
+priv fn blipping() -> (bve.sound.Mixer, bve.sound.Voice) {
+    let m = bve.sound.Mixer.new()
+    let voice = m.play(m.add(Vec.filled(4800, 0.5)))
+    (move m, voice)
+}
+
+test "what is heard goes on while the game does something else, and is there again when it needs it" {
+    provide { bve.platform.Native, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        assert bve.sdl.Sdl.set_hint(c"SDL_AUDIO_DRIVER", c"dummy")
+        let (m, voice) = blipping()
+        let went = with_stage(bve.platform.Speaker.open()) { stage =>
+            std.sys.Clock.sleep(std.time.millis(20))
+            // Nobody has it but the game, so far.
+            let is_there = m.is_playing(voice)
+            let _ = stage.give(mut m)
+            std.sys.Clock.sleep(std.time.millis(300))
+            stage.take(mut m)
+            is_there && m.voices() == 0 && stage.gaps() == 0
+        }
+        assert went
+    }
+}
+
+test "a mixer that the game has is not taken from it" {
+    provide { bve.platform.Native, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        assert bve.sdl.Sdl.set_hint(c"SDL_AUDIO_DRIVER", c"dummy")
+        let (m, voice) = blipping()
+        let is_so = with_stage(bve.platform.Speaker.open()) { stage =>
+            stage.take(mut m)
+            stage.take(mut m)
+            m.is_playing(voice)
+        }
+        assert is_so
+    }
+}

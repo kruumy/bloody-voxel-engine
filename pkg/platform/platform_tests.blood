@@ -57,19 +57,20 @@ test "a window, a pad and speakers are used from start to end" {
 
         let (s, m) = (Speaker.open(), bve.sound.Mixer.new())
         defer s.close()
-        s.feed(mut m)
-        assert if s.at is .Some(at) { bve.sdl.Sdl.waiting(at) > 0 } else { false }
+        while s.feed(mut m, 4) {}
+        assert if s.at is .Some(at) { bve.sdl.Speakers.waiting(at) > 0 } else { false }
 
         // Without speakers a sound ends all the same, and those that come later are used.
         let none = Speaker {}
         defer none.close()
         let voice = m.play(m.add(Vec.filled(100, 0.5)))
-        none.feed(mut m)
+        while none.feed(mut m, 4) {}
         assert none.at is .None && !m.is_playing(voice)
-        none.feed(mut m)
         none.take(.Speaker)
-        for _ in 0..60 { none.feed(mut m) }
-        assert if none.at is .Some(at) { bve.sdl.Sdl.waiting(at) > 0 } else { false }
+        assert none.due is .Some(_)
+        none.due = .Some(0)
+        while none.feed(mut m, 4) {}
+        assert if none.at is .Some(at) { bve.sdl.Speakers.waiting(at) > 0 } else { false }
 
         let _ = Virtual.send(mut bve.sdl.Event { kind: 0x210 })
         // SDL has told of the speakers that were there from the start too.

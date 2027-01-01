@@ -13,7 +13,8 @@ struct Take {
     note: f32 = 0.0, vel: f32 = 0.0, luck: f32 = 0.0, params: [f32; 8] = [0.0; 8], seed: u32 = 0
     /// In samples: how long it is held, how much there is, and how much of that is gone from its beginning.
     held: u64 = 0, made: u64 = 0, gone: u64 = 0
-    loud: Vec<f32> = [], samples: Vec<i16> = []
+    /// The samples lie in pages, as one long row of them would have to be copied whenever it is out of room, and all notes of a chord are at once.
+    loud: Vec<f32> = [], samples: Vec<Vec<i16>> = []
     /// For how many blocks it was quiet since it was let go.
     quiet: u64 = 0
     is_done: bool = false
@@ -30,6 +31,8 @@ priv struct Live {
     /// How loud it still is, and how much less with each block, if it was cut off.
     gain: f32 = 1.0, less: f32 = 0.0
 }
+/// How many blocks of one side a page has.
+priv const PAGE: u64 = 64
 /// So many samples of notes are kept at most, for each song: 64 megabytes.
 priv const KEPT: u64 = 33554432
 /// Voices with noise or luck in them have so many of the same note, if it comes again so soon.
@@ -377,7 +380,7 @@ priv fn Performance.finish(mut p: Performance, k: u64) {
 }
 priv fn Performance.lose(mut p: Performance, k: u64) {
     p.finish(k)
-    p.kept_samples -= p.takes[k].samples.len()
+    p.kept_samples -= p.takes[k].loud.len() * BLOCK
     let _ = p.known.remove(p.takes[k].key)
     p.takes[k] = Take {}
     p.free.push(k)
@@ -476,8 +479,10 @@ priv fn Take.keep(mut t: Take, x: [f32; 64]) -> f32 {
     for i in 0..64u64 { loud = loud.max(x[i].abs()) }
     let (by, all): (f32, [i16; 64]) = (if loud > 0.0 { 32767.0 / loud } else { 0.0 }, [0; 64])
     for i in 0..64u64 { all[i] = (x[i] * by).to_i16() }
+    if t.loud.len() % PAGE == 0 { t.samples.push(Vec.with_capacity(PAGE * BLOCK)) }
+    let last = t.samples.len() - 1
+    t.samples[last].append_copy(all.to_vec())
     t.loud.push(loud / 32767.0)
-    t.samples.append_copy(all.to_vec())
     loud
 }
 
@@ -517,7 +522,7 @@ priv fn Take.add(t: Take, mut out: [f32; 64], side: u64, from: u64, at: u64, gai
         let row = block * wide + if wide == 2 { side } else { 0 }
         let n = std.num.min(64 - i, 64 - first)
         let g = t.loud[row]
-        let of = t.samples[row * 64 + first..row * 64 + first + n]
+        let of = t.samples[row / PAGE][row % PAGE * 64 + first..row % PAGE * 64 + first + n]
         if by == 0.0 {
             let much = g * gain
             for k in 0..n { out[i + k] += of[k].to_f32() * much }
@@ -547,13 +552,12 @@ priv fn Take.add_bent(t: Take, mut out: [f32; 64], side: u64, from: u64, at: f64
 }
 /// Forgets what was heard, of one that nobody else plays.
 priv fn Take.drop_before(mut t: Take, at: u64, mut all: u64) {
-    let blocks = (std.num.min(at, t.made) - t.gone) / 64
-    if blocks == 0 { return }
-    let wide = t.wide
-    t.loud = t.loud[blocks * wide..].to_vec()
-    t.samples = t.samples[blocks * wide * 64..].to_vec()
-    t.gone += blocks * 64
-    all -= blocks * wide * 64
+    while (std.num.min(at, t.made) - t.gone) / BLOCK * t.wide >= PAGE {
+        let _ = try t.samples.remove(0)
+        t.loud = t.loud[PAGE..].to_vec()
+        t.gone += PAGE / t.wide * BLOCK
+        all -= PAGE * BLOCK
+    }
 }
 
 /// The next [[BLOCK]] of what is heard, left and right.

@@ -38,6 +38,9 @@ pub const F32: u32 = 0x8120
 pub const DEFAULT_PLAYBACK: u32 = 0xFFFF_FFFF
 /// `SDL_MESSAGEBOX_ERROR`.
 pub const ERROR: u32 = 0x10
+/// Of `SDL_ThreadPriority`.
+pub const NORMAL_PRIORITY: i32 = 1
+pub const HIGH_PRIORITY: i32 = 2
 
 pub extern service Sdl {
     fn set_hint(name: std.ffi.CStr, value: std.ffi.CStr) -> bool = "SDL_SetHint"
@@ -46,8 +49,6 @@ pub extern service Sdl {
     fn error() -> std.ffi.CStr = "SDL_GetError"
     fn tell(kind: u32, @ptr title: [u8], @ptr text: [u8], over: Option<WindowPtr>) -> bool = "SDL_ShowSimpleMessageBox"
     fn next_event(mut e: Event) -> bool = "SDL_PollEvent"
-    /// Nanoseconds since the start.
-    fn now() -> u64 = "SDL_GetTicksNS"
 
     fn open_window(@ptr title: [u8], width: i32, height: i32, flags: u64) -> Option<WindowPtr> = "SDL_CreateWindow"
     fn close_window(w: WindowPtr) = "SDL_DestroyWindow"
@@ -88,6 +89,14 @@ pub extern service Sdl {
     fn button(p: GamepadPtr, i: i32) -> bool = "SDL_GetGamepadButton"
     fn axis(p: GamepadPtr, i: i32) -> i16 = "SDL_GetGamepadAxis"
     fn shake(p: GamepadPtr, slow: u16, quick: u16, ms: u32) -> bool = "SDL_RumbleGamepad"
+}
+
+/// What of it every thread may use, whereas the rest is for the one that has the window.
+pub shareable extern service Speakers {
+    /// Nanoseconds since the start.
+    fn now() -> u64 = "SDL_GetTicksNS"
+    /// How soon the thread that calls it gets its turn.
+    fn hurry(priority: i32) -> bool = "SDL_SetCurrentThreadPriority"
 
     fn open_speaker(device: u32, spec: AudioSpec, call: u64, user: u64) -> Option<AudioStreamPtr> = "SDL_OpenAudioDeviceStream"
     fn close_speaker(s: AudioStreamPtr) = "SDL_DestroyAudioStream"
