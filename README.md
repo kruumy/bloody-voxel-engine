@@ -135,7 +135,8 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
   can say. `Look.water_dense`, `water_mirror` and `water_foam` go over all of them. For a style of its own a game has `own_swell`, `own_tilt`, `own_foam` and
   `own_liquid` in its shader, where `m.own` tells the liquids apart: see `Renderer.take_shader`, and `examples/brews`.
 - **Soft ground**, such as leaves, hay or deep snow: `solid=off` after a color has bodies go into it. `Terrain.buried` tells how much of one is in
-  there, so that the game can hold it as it likes, and `Terrain.surface` where it begins, which `Terrain.ground` goes past. A camera
+  there, so that the game can hold it as it likes, and `Terrain.surface` where it begins, which `Terrain.ground` goes past.
+  `Terrain.outlet` finds the way up out of it, or out of mist, where something solid is over both. A camera
   that follows goes in as well: with `Scene.hollow` whatever sways, as leaves do, opens around who is in there, and is stirred by it.
   `Terrain.covers` tells what is hidden all the same.
 - **Lamps**: `Scene.light` puts a `bve.render.Light` into a frame, which shines all around, or in a `cone`. There can be 128 near the

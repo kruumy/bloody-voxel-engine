@@ -1,0 +1,59 @@
+namespace bve.voxel
+
+/// A cloud of 17 by 17, 8 high, under a roof of `a` that is 7 wide and goes on along x.
+priv fn under_roof(more: str) -> (Grid, Palette) {
+    let p = Palette.new()
+    let _ = p.define("a", Material { color: 0xFFFFFF })
+    let _ = p.define("m", Material { color: 0xFFFFFF, kind: .Mist })
+    let s = sculpt("box -8 0 -8 17 8 17 m\nbox -20 6 -3 41 3 7 a\n$more", mut p) ?? Sculpture { grid: Grid.new() }
+    let Sculpture { grid, .. } = move s
+    (grid, p)
+}
+priv const SMALL: Body = Body { radius: 0.4, height: 1.8 }
+priv const IN_IT: math.Vec3 = math.Vec3 { x: 0.5, y: 2.0, z: 0.5 }
+
+test "it is open where nothing solid is over the end of a cloud, as far up as asked" {
+    let (g, p) = under_roof("box -8 11 6 17 1 2 a")
+    assert !g.is_clear_above(p, SMALL, IN_IT, 0.0) && g.is_clear_above(p, SMALL, math.Vec3.new(0.5, 2.0, 5.0), 9.0)
+    // The cloud ends at 8, and this is at 11.
+    let below = math.Vec3.new(0.5, 2.0, 7.0)
+    assert g.is_clear_above(p, SMALL, below, 2.0) && !g.is_clear_above(p, SMALL, below, 5.0)
+}
+
+test "the way out is the nearest one, rather on the side that somebody wants to go to, and here if there is one" {
+    let (g, p) = under_roof("")
+    for way in [math.Vec3.Z, math.Vec3.NEG_Z] {
+        let out = g.outlet(p, SMALL, IN_IT, way, 6, 3.0)
+        assert out is .Some(o) && o.x == 0.5 && o.y == 2.0 && o.z == 0.5 + way.z * 4.0
+    }
+    let there = math.Vec3.new(0.3, 2.0, 6.2)
+    assert g.outlet(p, SMALL, there, math.Vec3.X, 6, 3.0) == .Some(there)
+    assert g.outlet(p, SMALL, IN_IT, math.Vec3.Z, 3, 3.0) is .None
+}
+
+test "no way out is behind a wall" {
+    let (g, p) = under_roof("box -20 0 2 41 9 1 a")
+    assert g.outlet(p, SMALL, IN_IT, math.Vec3.Z, 6, 3.0) is .Some(o) && o.z == -3.5
+    let (g, p) = under_roof("box -20 0 2 41 9 1 a\nbox -20 0 -2 41 9 1 a")
+    assert g.outlet(p, SMALL, IN_IT, math.Vec3.Z, 6, 3.0) is .None
+}
+
+test "whatever is over any part of a body is over it, and what is only beside it is not" {
+    // Around the block from 0 to 1, which is open.
+    let (g, p) = under_roof("carve box 0 6 0 1 3 1")
+    let half = Body { radius: 0.5, height: 1.8 }
+    assert g.is_clear_above(p, half, IN_IT, 3.0) && !g.is_clear_above(p, half, IN_IT.add(math.Vec3.new(0.1, 0.0, 0.0)), 3.0)
+    // Only the corner of a block is over this one, and only the middle of one side over that.
+    let (g, p) = under_roof("carve box -8 6 -3 17 3 7\nbox 1 6 1 1 1 1 a")
+    assert !g.is_clear_above(p, SMALL, math.Vec3.new(0.8, 2.0, 0.8), 3.0) && g.is_clear_above(p, SMALL, math.Vec3.new(0.65, 2.0, 0.65), 3.0)
+    assert !g.is_clear_above(p, Body { radius: 0.0, height: 1.8 }, math.Vec3.new(1.5, 2.0, 1.5), 3.0)
+    assert !g.is_clear_above(p, Body { radius: 2.0, height: 1.8 }, math.Vec3.new(0.4, 2.0, 0.4), 3.0)
+}
+
+test "a small cloud of leaves is left as one of mist is, and what is over it has to be farther away than asked" {
+    let p = Palette.new()
+    let s = sculpt("color leaf 4F9139 leaf solid=off\ncolor a FFFFFF\nbox -3 0 -3 7 4 7 leaf\nbox -3 7 -3 7 1 7 a", mut p) ?? Sculpture { grid: Grid.new() }
+    assert s.grid.is_clear_above(p, SMALL, math.Vec3.new(0.5, 1.0, 0.5), 2.9) && !s.grid.is_clear_above(p, SMALL, math.Vec3.new(0.5, 1.0, 0.5), 3.0)
+    // Here the head is over them already, at 4.5.
+    assert s.grid.is_clear_above(p, SMALL, math.Vec3.new(0.5, 2.7, 0.5), 2.4) && !s.grid.is_clear_above(p, SMALL, math.Vec3.new(0.5, 2.7, 0.5), 2.7)
+}
