@@ -25,8 +25,8 @@ pub fn share_between(from: math.Vec3, to: math.Vec3, p: math.Vec3) -> f32 {
 /// The place on the straight way from one place to another that is nearest to this one.
 pub fn nearest_between(from: math.Vec3, to: math.Vec3, p: math.Vec3) -> math.Vec3 { from.add(to.sub(from).scale(share_between(from, to, p))) }
 
-/// A way as it is seen from above.
-struct Course { points: Vec<math.Vec3> }
+/// A way as it is seen from above: the places that it was given, and the curve through them.
+struct Course { places: Vec<math.Vec3>, points: Vec<math.Vec3> }
 /// How many pieces a curve needs between two places to have no corners that are seen in voxels.
 priv const SMOOTH: u64 = 8
 /// It is nowhere higher or lower than the two places that it is between, so that what falls from each to the next does so all the way.
@@ -36,12 +36,12 @@ fn Course.through(p: [math.Vec3]) -> Course {
         let (a, b) = (p[n / SMOOTH].y, p[n / SMOOTH + 1].y)
         points[n].y = points[n].y.clamp(a.min(b), a.max(b))
     } }
-    Course { points }
+    Course { places: p.to_vec(), points }
 }
-/// How high it is where it comes nearest to the middle of a column, and how far from that it is there.
-fn Course.beside(c: Course, x: i32, z: i32) -> (f32, f32) {
+/// How high it is where it comes nearest to the middle of a column, how far from that it is there, and whether that is past one of its ends.
+fn Course.beside(c: Course, x: i32, z: i32) -> (f32, f32, bool) {
     let p = math.Vec3.new(x.to_f32() + 0.5, 0.0, z.to_f32() + 0.5)
-    let (high, least): (f32, f32) = (0.0, std.f32.INFINITY)
+    let (high, least, is_past): (f32, f32, bool) = (0.0, std.f32.INFINITY, false)
     for i in 1..c.points.len() {
         let (a, b) = (c.points[i - 1], c.points[i])
         let (from, to) = (math.Vec3 { y: 0.0, ..a }, math.Vec3 { y: 0.0, ..b })
@@ -50,9 +50,10 @@ fn Course.beside(c: Course, x: i32, z: i32) -> (f32, f32) {
         if off < least {
             least = off
             high = a.y + (b.y - a.y) * t
+            is_past = i == 1 && t == 0.0 || i + 1 == c.points.len() && t == 1.0
         }
     }
-    (high, least)
+    (high, least, is_past)
 }
 /// The columns that are no farther from it than this to a side: from where on, and up to where, along x and along z.
 fn Course.around(c: Course, far: f32) -> ((i32, i32), (i32, i32)) {

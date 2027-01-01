@@ -54,6 +54,12 @@ pub fn Path.length(r: Path) -> f32 {
     for i in 1..r.points.len() { sum += r.points[i].distance(r.points[i - 1]) }
     sum
 }
+/// Places all along it, as far from each other as from the next: from its start to its end, and no farther apart than this.
+pub fn Path.spread(r: Path, apart: f32) -> Vec<math.Vec3> {
+    let long = r.length()
+    let n = (long / apart).ceil().to_u64()
+    [if i == 0 { r.points[0] } else { r.at(long * i.to_f32() / n.to_f32()).0 } for i in 0..n + 1]
+}
 /// How loose it is so far along, if something holds it at both ends, as it does a pole or a rope: not at all there, and wholly from `reach` away on.
 pub fn Path.slack(r: Path, far: f32, reach: f32) -> f32 { smooth(far.min(r.length() - far) / reach) }
 /// The place on it that is nearest: how far along, and how far away.
@@ -95,6 +101,11 @@ priv fn marked(what: str, name: str, x: f32) -> bve.voxel.Mark {
 test "marks make a path for each name, whatever is between them" {
     let all = Path.all([marked("rail", "b", 1.0), marked("rail", "a", 5.0), marked("lamp", "b", 2.0), marked("rail", "b", 3.0), marked("rail", "a", 9.0)], "rail")
     assert all.len() == 2 && all[0].points == [math.Vec3.X, math.Vec3.new(3.0, 0.0, 0.0)] && all[1].length() == 4.0
+}
+test "what is spread along a path is evenly so, from end to end" {
+    let r = Path { points: [math.Vec3.ZERO, math.Vec3.new(10.0, 0.0, 0.0), math.Vec3.new(10.0, 0.0, 5.0)] }
+    assert r.spread(5.0) == [math.Vec3.ZERO, math.Vec3.new(5.0, 0.0, 0.0), math.Vec3.new(10.0, 0.0, 0.0), math.Vec3.new(10.0, 0.0, 5.0)]
+    assert r.spread(99.0) == [math.Vec3.ZERO, math.Vec3.new(10.0, 0.0, 5.0)] && r.spread(4.9).len() == 5 && Path { points: [math.Vec3.X] }.spread(3.0) == [math.Vec3.X]
 }
 test "what is held at its ends is loose between them" {
     let r = Path { points: [math.Vec3.ZERO, math.Vec3.new(20.0, 0.0, 0.0)] }

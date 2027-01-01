@@ -102,13 +102,28 @@ test "a ramp through several places is one smooth curve, with no step higher tha
     assert even.len() != old.len() && even.lookup((15, 3)) is .Some(_) && even.lookup((15, 4)) is .None
     assert tops("ramp 0 9 0  15 4.5 0  30 0 0  7 a").0.len() == even.len()
 }
+test "a ramp leaves marks on itself for the game, wherever it is stamped" {
+    let p = Palette.new()
+    let s = sculpt("color a FFFFFF\ndefine path\nramp 0 9 0  12 7 4  20 2 18  5 a ragged=0.5 mark=walk name=up n=3\nend\nstamp path 100 0 0", mut p)?
+    assert s.marks.len() == 3 && s.marks.all({ m => m.name == "walk" && m.word("name", "") == "up" && m.number("n", 0.0) == 3.0 && m.values.len() == 2 })
+    assert s.marks[1].at == math.Vec3.new(112.0, 8.0, 4.0) && s.grid.at(112, 7, 4) != AIR && s.grid.at(112, 8, 4) == AIR
+}
+test "the sides of a ramp rise, also across its ends unless those are open" {
+    let p = Palette.new()
+    let g = sculpt("color a FFFFFF\nramp 0 5 0  20 5 0  7 a ends=open\nramp 0 5 50  20 5 50  7 a", mut p)?.grid
+    assert g.at(-3, 6, 50) != AIR && g.at(22, 6, 50) != AIR
+    assert (try sculpt("color a FFFFFF\nramp 0 5 0  20 5 0  7 a ends=shut", mut p)) is .Err(e) && e.text().starts_with("line 2: `ends` can only be `open`")
+    for x in 0i32..20 { assert g.at(x, 6, -4) != AIR && g.at(x, 6, 3) != AIR && g.at(x, 6, 0) == AIR }
+    for z in -4i32..4 { assert g.at(-2, 6, z) == AIR && g.at(21, 6, z) == AIR }
+    assert g.at(-3, 5, 0) != AIR && g.at(22, 5, 0) != AIR
+}
 test "ways on the ground go through several places too, and a number too many is told" {
     let p = Palette.new()
     let s = sculpt("color grass 00FF00\ncolor sand FFFF00\ncolor water 0000FF water\nbox -20 -4 -20 41 5 41 grass\ntrail -15 -15  0 -10  10 10  1.5 sand\nstream -15 15  0 5  15 -15  2 2 water sand", mut p)?
     assert p.find("sand") == .Some(s.grid.at(0, 0, -10)) && p.find("water") == .Some(s.grid.at(0, 0, 5))
-    assert tops("ramp 0 0 0 1 1 1 2 a").1 == "" && tops("ramp 0 0 0 1 1 1 2 2 a").1 == "line 1: z should be a number, not `a`: it is written `ramp X Y Z X Y Z [X Y Z ...] W MAT [ragged=N]`"
+    assert tops("ramp 0 0 0 1 1 1 2 a").1 == "" && tops("ramp 0 0 0 1 1 1 2 2 a").1 == "line 1: z should be a number, not `a`: it is written `ramp X Y Z X Y Z [X Y Z ...] W MAT [ragged=N] [ends=open] [mark=NAME]`"
     for wrong in ["much", "-1", "nan"] { assert tops("ramp 0 0 0 1 1 1 2 a ragged=$wrong").1.contains("`ragged` should be a number from 0 on") }
-    assert tops("ramp 0 0 0 1 1 1 2 a raged=1").1 == "line 1: a ramp has no `raged`, only `ragged`" && tops("color 1 FF0000").1 == "line 1: a color cannot be called `1`, for that is a number"
+    assert tops("ramp 0 0 0 1 1 1 2 a raged=1").1 == "line 1: a ramp has no `raged`, only `ragged`, `ends` and `mark`, and with that whatever its marks are to say" && tops("color 1 FF0000").1 == "line 1: a color cannot be called `1`, for that is a number"
 }
 test "a ramp never goes up again on its way down, however far apart its places are" {
     let (top, wrong) = tops("ramp 0 10 0  10 0 0  20 0 0  5 a")
