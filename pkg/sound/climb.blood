@@ -10,8 +10,8 @@ namespace bve.sound
 @derive(Copy, bve.inspect.Inspect) pub struct Climb {
     /// The note that its sound is made at. The first one is that, or the next above it if that is not in tune.
     pub from: f32 = 72.0
-    /// It goes no higher than this, but stays on the last note below.
-    pub most: f32 = 96.0
+    /// It goes no higher than this, but stays on the last note below, or begins anew after that if it `comes_round`.
+    pub most: f32 = 96.0, pub comes_round: bool = false
     /// For how many seconds the last one counts.
     pub soon: f32 = 1.0
     /// How many half tones above `from` the last one was, and how long that still counts.
@@ -21,9 +21,13 @@ namespace bve.sound
 pub fn Climb.step(mut c: Climb, dt: f32) { c.left -= dt }
 /// Goes on to the note of the next one.
 pub fn Climb.next(mut c: Climb, m: Mixer) {
-    let note = m.above(c.from + if c.left > 0.0 { c.up } else { -2.0 })
-    while note < c.from { note = m.above(note) }
-    if c.left <= 0.0 || note <= c.most { c.up = note - c.from }
+    let note = m.above(c.from + c.up)
+    let is_new = c.left <= 0.0 || (c.comes_round && note > c.most)
+    if is_new {
+        note = m.above(c.from - 2.0)
+        while note < c.from { note = m.above(note) }
+    }
+    if is_new || note <= c.most { c.up = note - c.from }
     c.hold()
 }
 /// Has the last one count from now on: for what goes on for a while, and only then is over.

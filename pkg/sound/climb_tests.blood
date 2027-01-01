@@ -10,6 +10,11 @@ test "what comes soon is a note higher, up to the highest, and what comes late b
         assert c.up == up && (c.rate() - half_tones(up)).abs() < 0.0001
         c.step(0.9)
     }
+    let round = Climb { from: 60.0, most: 66.0, comes_round: true }
+    for up in [0.0f32, 2.0, 4.0, 6.0, 0.0, 2.0] {
+        round.next(m)
+        assert round.up == up
+    }
     c.hold()
     c.step(0.9)
     c.next(m)

@@ -1,0 +1,40 @@
+namespace bve.motion
+
+test "who joins another way is there, and as fast all the way, wherever it comes from" {
+    let speed = math.Vec3.new(0.0, 0.0, 30.0)
+    for k in 0..12u64 { for to in [math.Vec3.new(0.0, 0.0, 9.0), math.Vec3.new(6.0, 2.0, 7.0), math.Vec3.new(-3.0, 0.0, 10.0), math.Vec3.new(5.0, -1.0, 3.0)] {
+        let (at, going, left, steps) = (math.Vec3.ZERO, way_of(k.to_f32() * std.f32.TAU / 12.0).scale(30.0), 1.0f32, 0u64)
+        while left > 0.0 && steps < 90 {
+            left = join(at, mut going, to, speed, 1.0 / 120.0)
+            assert left == 0.0 || (going.length() - 30.0).abs() < 0.01
+            at = at.add(going.scale(1.0 / 120.0))
+            steps += 1
+        }
+        assert at.distance(to) < 0.001 && going.length() < 50.0 && going.normalize_or_zero().z > 0.5
+    } }
+}
+
+test "who goes straight away from it, and has to go on that way in the end, still turns around for it, and who stands still stays" {
+    for d in [math.Vec3.Z, math.Vec3.X, math.Vec3.Y] {
+        let (at, going, to, left) = (math.Vec3.ZERO, d.scale(-20.0), d.scale(6.0), 1.0f32)
+        for _ in 0..240 { if left > 0.0 {
+            left = join(at, mut going, to, d.scale(-20.0), 1.0 / 120.0)
+            at = at.add(going.scale(1.0 / 120.0))
+        } }
+        assert left == 0.0 && at.distance(to) < 0.001
+        let still = math.Vec3.ZERO
+        assert join(math.Vec3.ZERO, mut still, to, math.Vec3.ZERO, 1.0 / 120.0) > 1.0 && still.length() < 0.001
+    }
+}
+
+test "who is pushed about on the way comes there all the same, and who is slow gets faster" {
+    let (at, going, to, left) = (math.Vec3.ZERO, math.Vec3.new(0.0, 0.0, 5.0), math.Vec3.new(4.0, 0.0, 4.0), 1.0f32)
+    for i in 0..120 { if left > 0.0 {
+        let was = going.length()
+        left = join(at, mut going, to, math.Vec3.new(20.0, 0.0, 0.0), 1.0 / 120.0)
+        assert left == 0.0 || going.length() >= was
+        at = at.add(going.scale(1.0 / 120.0))
+        if i == 15 { at.z -= 1.0 }
+    } }
+    assert left == 0.0 && at.distance(to) < 0.001
+}
