@@ -15,17 +15,17 @@ namespace bve.editor
     Word, Rest,
 }
 /// Words that belong together: what they are called, and one name for each.
-struct Group { title: str, kind: Kind, names: Vec<str>, is_optional: bool = false }
+struct Group { title: str, kind: Kind, names: Vec<str>, is_optional: bool = false, is_repeated: bool = false }
 
-/// What each command takes. A group is `TITLE:KIND:NAMES`, and `?` before it says that it can be left out. In kinds a capital is for
-/// numbers with fractions.
+/// What each command takes. A group is `TITLE:KIND:NAMES`, and `?` before it says that it can be left out, and `*` that there can be any number of it.
+/// In kinds a capital is for numbers with fractions.
 const COMMANDS: [(str, str); 28] = [
     ("box", "Corner:p:x,y,z|Size:i:w,h,d|Material:m"), ("ball", "Middle:P:x,y,z|Radius:N:x,y,z|Material:m"),
     ("cone", "Bottom:P:x,y,z|Radius:N:low,high|Height:i:h|Material:m"), ("line", "From:P:x,y,z|To:P:x,y,z|Radius:N:r|Material:m"),
     ("island", "Middle:P:x,y,z|Radius:N:x,z|Depth:N:d|Top:m|Soil:m|Rock:m"), ("hill", "Middle:P:x,y,z|Radius:N:x,z|Height:N:h|Top:m|Soil:m|Rock:m"),
     ("copy", "Part:part|Corner:p:x,y,z|Size:i:w,h,d"), ("bridge", "From:P:x,y,z|To:P:x,y,z|Sag:N:s|Width:N:w|Deck:m|Rope:m|?Posts:m"),
-    ("ramp", "From:P:x,y,z|To:P:x,y,z|Width:N:w|Material:m"), ("trail", "From:P:x,z|To:P:x,z|Radius:N:r|Material:m"),
-    ("stream", "From:P:x,z|To:P:x,z|Radius:N:r|Depth:N:d|Liquid:m|Bed:m"),
+    ("ramp", "From:P:x,y,z|To:P:x,y,z|*And to:P:x,y,z|Width:N:w|Material:m|?Values:rest"), ("trail", "From:P:x,z|To:P:x,z|*And to:P:x,z|Radius:N:r|Material:m"),
+    ("stream", "From:P:x,z|To:P:x,z|*And to:P:x,z|Radius:N:r|Depth:N:d|Liquid:m|Bed:m"),
     ("stamp", "Piece:piece|Place:p:x,y,z|?Turns:N:n|?Flip:flip|?Values:rest"), ("strew", "Piece:piece|Count:i:n|Middle:P:x,z|Radius:N:x,z|Seed:i:n|?On:m"),
     ("fringe", "Piece:piece|Count:i:n|Middle:P:x,z|Radius:N:x,z|Seed:i:n|?On:m"),
     ("part", "Name:w|Parent:part|Joint:P:x,y,z|?Is:piece"), ("frame", "Frame:i:n"), ("morph", "Frame:i:n"), ("move", "Frame:i:n|Place:P:x,y,z|?Axis:N:x,y,z|?Degrees:N:°"),
@@ -44,12 +44,12 @@ priv fn groups_of(name: str) -> Vec<Group> {
         if command != name { continue }
         for one in text.split("|") {
             let parts = one.split(":")
-            let is_optional = parts[0].starts_with("?")
+            let (is_optional, is_repeated) = (parts[0].starts_with("?"), parts[0].starts_with("*"))
             let kind: Kind = match parts[1] {
                 "p" => .WholePlace, "P" => .Place, "i" => .Whole, "N" => .Number, "m" => .Material, "hex" => .Hex, "kind" => .ColorKind, "on" => .OnOff, "flip" => .Flip,
                 "part" => .Part, "piece" => .Piece, "rest" => .Rest, _ => .Word,
             }
-            out.push(Group { title: if is_optional { parts[0][1..].clone() } else { parts[0].clone() }, kind, names: if parts.len() > 2 { parts[2].split(",") } else { [""] }, is_optional })
+            out.push(Group { title: if is_optional || is_repeated { parts[0][1..].clone() } else { parts[0].clone() }, kind, names: if parts.len() > 2 { parts[2].split(",") } else { [""] }, is_optional, is_repeated })
         }
     }
     out
@@ -86,15 +86,23 @@ fn Line.is_shape(l: Line) -> bool { SHAPES.to_vec().contains(l.name()) }
 fn Line.groups(l: Line) -> Vec<(Group, u64)> {
     let out: Vec<(Group, u64)> = []
     let at = l.skipped() + 1
-    for g in move groups_of(l.name()) {
-        // What carves has no materials.
-        if g.kind is .Material && l.mode() == "carve" { continue }
-        // Only a liquid has more to say than its kind.
-        if g.kind is .Rest && l.name() == "color" && l.word(3) != "water" { continue }
+    // What carves has no materials, and only a liquid has more to say than its kind.
+    let all = groups_of(l.name()).filter { g => !(g.kind is .Material && l.mode() == "carve") && !(g.kind is .Rest && l.name() == "color" && l.word(3) != "water") }
+    // What it has more than all that it has to have is of what there can be any number of.
+    let least = l.skipped() + 1
+    for g in all { if !g.is_optional && !g.is_repeated { least += g.names.len() } }
+    for g in all {
+        if g.is_repeated {
+            for _ in 0..l.plain().saturating_sub(least) / g.names.len() {
+                out.push((g.clone(), at))
+                at += g.names.len()
+            }
+            continue
+        }
         let n = g.names.len()
         // A stamp can leave out all that is before them.
         if g.kind is .Rest && l.name() == "stamp" { at = l.plain() }
-        out.push((move g, at))
+        out.push((g.clone(), at))
         at += n
     }
     out
@@ -180,5 +188,8 @@ test "a word is changed, and all else stays as it was" {
     assert s.with(6, "flip").without(6).text == "stamp drum 1 2 3 0  up=30 // a\n" && s.cut(5).with(5, "up=9 n=1").text == "stamp drum 1 2 3 up=9 n=1 // a\n"
     assert s.groups()[4].1 == 5 && s.with(6, "flip").groups()[4].1 == 7 && Line.of("stamp drum 1 2 3").groups()[4].1 == 5
     assert Line.of("color lava FF7A1A water glow=2 reach=3").groups().len() == 4 && Line.of("color ember FF7A1A glow").groups().len() == 3
+    let r = Line.of("fill ramp 0 9 0  5 7 0  9 4 3  12 0 3  4 stone ragged=1")
+    assert r.handles().len() == 4 && r.number(r.groups()[4].1) == 4.0 && r.word(r.groups()[5].1) == "stone" && r.word(r.groups()[6].1) == "ragged=1"
+    assert r.moved(math.Vec3.X).text == "fill ramp 1 9 0  6 7 0  10 4 3  13 0 3  4 stone ragged=1" && Line.of("trail 0 0 5 5 1 dirt").handles().len() == 2
     assert Line.of("// only a note").len() == 0 && Line.of("wobble 1 2").groups().is_empty()
 }

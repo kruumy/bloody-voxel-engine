@@ -1,0 +1,49 @@
+/// Smooth ways through places, for whatever is laid along one.
+namespace bve.voxel
+
+/// Points of a smooth way through all of these, with so many pieces between two of them. Two are a straight one.
+pub fn curve(p: [math.Vec3], pieces: u64) -> Vec<math.Vec3> {
+    if p.len() < 3 { return p.to_vec() }
+    let out: Vec<math.Vec3> = []
+    for i in 0..p.len() - 1 {
+        let (a, b, c, d) = (if i == 0 { p[0] } else { p[i - 1] }, p[i], p[i + 1], if i + 2 < p.len() { p[i + 2] } else { p[i + 1] })
+        for k in 0..pieces {
+            let u = k.to_f32() / pieces.to_f32()
+            let (u2, u3) = (u * u, u * u * u)
+            out.push(a.scale(-0.5 * u3 + u2 - 0.5 * u).add(b.scale(1.5 * u3 - 2.5 * u2 + 1.0)).add(c.scale(-1.5 * u3 + 2.0 * u2 + 0.5 * u)).add(d.scale(0.5 * u3 - 0.5 * u2)))
+        }
+    }
+    out.push(p[p.len() - 1])
+    out
+}
+
+/// A way as it is seen from above.
+struct Course { points: Vec<math.Vec3> }
+/// Smooth enough to have no corners that are seen in voxels.
+fn Course.through(p: [math.Vec3]) -> Course { Course { points: curve(p, 8) } }
+/// How high it is where it comes nearest to the middle of a column, and how far from that it is there.
+fn Course.beside(c: Course, x: i32, z: i32) -> (f32, f32) {
+    let (px, pz) = (x.to_f32() + 0.5, z.to_f32() + 0.5)
+    let (high, least): (f32, f32) = (0.0, std.f32.INFINITY)
+    for i in 1..c.points.len() {
+        let (a, b) = (c.points[i - 1], c.points[i])
+        let (dx, dz) = (b.x - a.x, b.z - a.z)
+        let t = (((px - a.x) * dx + (pz - a.z) * dz) / (dx * dx + dz * dz).max(0.0001)).clamp(0.0, 1.0)
+        let (ex, ez) = (px - a.x - dx * t, pz - a.z - dz * t)
+        let off = (ex * ex + ez * ez).sqrt()
+        if off < least {
+            least = off
+            high = a.y + (b.y - a.y) * t
+        }
+    }
+    (high, least)
+}
+/// The columns that are no farther from it than this to a side: from where on, and up to where, along x and along z.
+fn Course.around(c: Course, far: f32) -> ((i32, i32), (i32, i32)) {
+    let (low, high) = (c.points[0], c.points[0])
+    for p in c.points {
+        low = low.min(p)
+        high = high.max(p)
+    }
+    ((floor_of(low.x - far), floor_of(high.x + far) + 1), (floor_of(low.z - far), floor_of(high.z + far) + 1))
+}
