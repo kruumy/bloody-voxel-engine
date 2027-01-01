@@ -56,8 +56,9 @@ pub fn Path.length(r: Path) -> f32 {
 }
 /// Places all along it, as far from each other as from the next: from its start to its end, and no farther apart than this.
 pub fn Path.spread(r: Path, apart: f32) -> Vec<math.Vec3> {
-    let n = (r.length() / apart).ceil().to_u64()
-    [if i == 0 { r.points[0] } else { r.at(r.length() * i.to_f32() / n.to_f32()).0 } for i in 0..n + 1]
+    let long = r.length()
+    let n = (long / apart).ceil().to_u64()
+    [if i == 0 { r.points[0] } else { r.at(long * i.to_f32() / n.to_f32()).0 } for i in 0..n + 1]
 }
 /// How loose it is so far along, if something holds it at both ends, as it does a pole or a rope: not at all there, and wholly from `reach` away on.
 pub fn Path.slack(r: Path, far: f32, reach: f32) -> f32 { smooth(far.min(r.length() - far) / reach) }
