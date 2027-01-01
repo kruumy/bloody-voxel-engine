@@ -223,6 +223,8 @@ priv fn run_in<G: Game, T: Tools<G>>(mut window: bve.platform.Window, stage: Sta
         cost.send = lap(mut since)
         cost.gpu = r.took
         tools.took(cost)
+        // No picture waits for a sound that is worked out beside it.
+        tape.cost.follow(if has_room_beside() { Cost { sound: 0.0, ..cost } } else { cost })
         if frames > FIRST_FRAMES { all = all.add(cost) }
         frame.present(surface, device)
         frames += 1

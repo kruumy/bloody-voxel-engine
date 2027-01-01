@@ -244,7 +244,7 @@ priv fn Order.note(mut o: Order, s: Scene, t: Thing, thing: u64, radius: f32, li
             let far = from.abs().sub(half).max(math.Vec3.ZERO).length_sq()
             if far >= reach * reach { continue }
             let own = t.mark(s, o.shades[i].texel * far.sqrt().max(o.lights[i].clear))
-            let sides = toward(from.neg(), half)
+            let sides = t.sides(from.neg(), slack)
             for k in o.shades[i].first..o.shades[i].end {
                 if !(if o.lights[i].cone > 0.0 { o.sides[k].space.holds_box(t.middle, half) } else { is_beside(o.sides[k].nth, from, half, o.shades[i].spread) }) { continue }
                 let mark = mixed(o.sides[k].mark, own)

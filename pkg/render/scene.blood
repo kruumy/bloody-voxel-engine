@@ -486,11 +486,22 @@ fn Scene.arrange(s: Scene, most: u64, mut o: Order, q: Quality = Quality {}) {
     o.balls.take(o.lights)
     o.shade(s, sight.view, q)
     o.fill(s, sight, most)
-    for r in mut o.redraws { for c in r.casters { if o.wanted[c.thing] != WANTED { put_solid(mut r.draws, s.things[c.thing], o.wanted[c.thing] - 1, c.sides) } } }
+    for r in mut o.redraws { for c in r.casters { if o.wanted[c.thing] != WANTED { put_solid(mut r.draws, s.things[c.thing].mesh, o.wanted[c.thing] - 1, c.sides) } } }
+}
+/// How many faces there are to draw, and how many draws that takes.
+fn Order.load(o: Order) -> (u64, u64) {
+    let (faces, draws): (u64, u64) = (0, 0)
+    for all in o.draws { add_load(all, mut faces, mut draws) }
+    for r in o.redraws { add_load(r.draws, mut faces, mut draws) }
+    (faces, draws)
+}
+priv fn add_load(all: [bgpu_types.DrawIndexedIndirectArgs], mut faces: u64, mut draws: u64) {
+    draws += all.len()
+    for d in all { faces += d.index_count.to_u64() / 6 * d.instance_count.to_u64() }
 }
 /// Takes in all things that matter to a picture.
 priv fn Order.fill(mut o: Order, s: Scene, sight: Sight, most: u64) {
-    let lit = toward(s.shining().0, math.Vec3.ZERO)
+    let sun = s.shining().0.scale(AWAY)
     let has_wanted = !o.redraws.is_empty()
     for i in 0..s.things.len() {
         let t = s.things[i]
@@ -513,11 +524,14 @@ priv fn Order.fill(mut o: Order, s: Scene, sight: Sight, most: u64) {
         let (m, object) = (t.mesh, o.count.to_u32())
         o.push(t, o.balls.touch(t.middle, radius))
         if has_wanted && o.wanted[i] != 0 { o.wanted[i] = object + 1 }
-        for k in 0..3u64 { if shades[k] { put_solid(mut o.draws[k], t, object, lit) } }
+        if t.paint.casts {
+            let lit = t.sides(sun, radius - t.radius)
+            for k in 0..3u64 { if shades[k] { put_solid(mut o.draws[k], m, object, lit) } }
+        }
         if !is_seen { continue }
         o.seen += 1
         let is_open = if s.hollow is .Some(h) { m.sways && t.paint.is_ground && h.meets(s.camera.eye, t.middle, radius) } else { false }
-        put_solid(mut o.draws[if t.paint.opacity < 1.0 || t.paint.is_hologram { SHEER_PASS } else if is_open { HOLLOW_PASS } else { SOLID_PASS }], t, object, toward(s.camera.eye.sub(t.middle), m.half.scale(t.radius / m.radius.max(0.001)).add(math.Vec3.splat(radius - t.radius + SOFT))))
+        put_solid(mut o.draws[if t.paint.opacity < 1.0 || t.paint.is_hologram { SHEER_PASS } else if is_open { HOLLOW_PASS } else { SOLID_PASS }], m, object, t.sides(s.camera.eye.sub(t.middle), radius - t.radius + SOFT))
         put(mut o.draws[WATER_PASS], m.first + m.solid, m.water, object)
         put(mut o.draws[DUST_PASS], m.first, m.soft, object)
     }
@@ -527,23 +541,36 @@ priv fn Order.fill(mut o: Order, s: Scene, sight: Sight, most: u64) {
 /// How far a shadow is wider than what throws it, as its edge is soft.
 const SOFT: f32 = 0.5
 
-/// Which sides of a box can be seen from somewhere, that is so far from its middle.
-@inline fn toward(from: math.Vec3, half: math.Vec3) -> [bool; 6] { [from.x < half.x, from.x > -half.x, from.y < half.y, from.y > -half.y, from.z < half.z, from.z > -half.z] }
-/// Whether a mesh is drawn with its sides the way they are in it, however large.
-@inline priv fn is_straight(t: math.Transform) -> bool {
-    let (x, y, z) = (t.x_axis, t.y_axis, t.z_axis)
-    x.x > 0.0 && y.y > 0.0 && z.z > 0.0 && x.y == 0.0 && x.z == 0.0 && y.x == 0.0 && y.z == 0.0 && z.x == 0.0 && z.y == 0.0
+/// So few faces are drawn whole, as one more draw takes longer than those that look away.
+priv const FEW: u32 = 200
+/// From as far away as this the sun shines, in blocks.
+priv const AWAY: f32 = 10000.0
+/// Which of its sides can be seen from a place that is so far from its middle, if what moves it does so by at most `slack` blocks.
+fn Thing.sides(t: Thing, from: math.Vec3, slack: f32) -> [bool; 6] {
+    let (x, y, z, h) = (t.at.x_axis, t.at.y_axis, t.at.z_axis, t.mesh.half)
+    // The way each side looks, and as long as the other two axes are wide.
+    let (across, up, along) = (y.cross(z), z.cross(x), x.cross(y))
+    let size = x.dot(across)
+    if size == 0.0 { return [true; 6] }
+    let to = from.scale(if size < 0.0 { -1.0 } else { 1.0 })
+    let (a, b, c) = (to.dot(across), to.dot(up), to.dot(along))
+    let (p, q, r) = (h.x * size.abs() + slack * across.length(), h.y * size.abs() + slack * up.length(), h.z * size.abs() + slack * along.length())
+    [a < p, a > -p, b < q, b > -q, c < r, c > -r]
 }
-/// Of the ground only some of its sides, unless it is turned. All else is drawn whole: it is mostly small.
-fn put_solid(mut out: Vec<bgpu_types.DrawIndexedIndirectArgs>, t: Thing, object: u32, sides: [bool; 6]) {
-    if !t.paint.is_ground || !is_straight(t.at) { return put(mut out, t.mesh.first, t.mesh.solid, object) }
-    let from: u32 = 0
+/// Draws these sides of a thing, as few times as it takes.
+fn put_solid(mut out: Vec<bgpu_types.DrawIndexedIndirectArgs>, m: Mesh, object: u32, sides: [bool; 6]) {
+    if m.solid <= FEW { return put(mut out, m.first, m.solid, object) }
+    let (from, to): (u32, u32) = (0, 0)
     for i in 0..6u64 {
-        if sides[i] { put(mut out, t.mesh.first + from, t.mesh.ends[i] - from, object) }
-        from = t.mesh.ends[i]
+        if !sides[i] {
+            put(mut out, m.first + from, to - from, object)
+            from = m.ends[i]
+        }
+        to = m.ends[i]
     }
+    put(mut out, m.first + from, to - from, object)
 }
-/// Draws some faces of a thing, together with those before if they are the same of the thing before, or the next of the same.
+/// Draws some faces of a thing, together with those before if they are the same of the thing before.
 priv fn put(mut out: Vec<bgpu_types.DrawIndexedIndirectArgs>, first: u32, count: u32, object: u32) {
     if count == 0 { return }
     let base = (first * 4).to_i32()
@@ -552,10 +579,6 @@ priv fn put(mut out: Vec<bgpu_types.DrawIndexedIndirectArgs>, first: u32, count:
         let was = out[i]
         if was.base_vertex == base && was.index_count == count * 6 && was.first_instance + was.instance_count == object {
             out[i].instance_count += 1
-            return
-        }
-        if was.first_instance == object && was.instance_count == 1 && was.base_vertex + (was.index_count / 6 * 4).to_i32() == base {
-            out[i].index_count += count * 6
             return
         }
     }
@@ -719,30 +742,36 @@ test "a ball is in the picture as long as any of it is" {
     assert !c.sees(math.Vec3.new(0.0, 0.0, 10.0), 2.0, 0.0, 3.0) && c.sees(math.Vec3.new(0.0, 0.0, 1.0), 2.0, 0.0, 3.0)
 }
 
-test "of the ground only the sides that can be seen are drawn" {
-    let s = Scene.new()
-    let m = Mesh { first: 100, ends: [10, 20, 30, 40, 50, 60], solid: 60, middle: math.Vec3.splat(16.0), half: math.Vec3.splat(16.0), radius: 28.0 }
-    let o = Order {}
+/// Where the faces begin and how many there are of each draw of a mesh with 1000 to each side, in thousands.
+priv fn sides_drawn(at: math.Transform, pass: u64) -> Vec<(i32, u32)> {
+    let (s, o) = (Scene.new(), Order {})
     s.look.sun = math.Vec3.new(0.5, 0.7, -0.5).normalize_or_zero()
+    s.draw(Mesh { ends: [1000, 2000, 3000, 4000, 5000, 6000], solid: 6000, middle: math.Vec3.splat(16.0), half: math.Vec3.splat(16.0), radius: 28.0 }, at)
+    s.arrange(100, mut o)
+    [(d.base_vertex / 4000, d.index_count / 6000) for d in o.draws[pass]]
+}
+test "only the sides that can be seen are drawn, however a thing stands" {
+    let (place, half) = (math.Vec3.new(10.0, -40.0, -80.0), math.Vec3.splat(16.0))
     // Ahead, to the right and below: its left, its top and its front.
-    s.draw(m, math.Transform.from_translation(math.Vec3.new(10.0, -40.0, -80.0)), Paint { is_ground: true })
+    let to = math.Transform.from_translation(place)
+    assert sides_drawn(to, SOLID_PASS) == [(0i32, 1u32), (3, 1), (5, 1)]
+    // The sun sees its right, its top and its back.
+    assert sides_drawn(to, 2) == [(1i32, 1u32), (3, 2)]
+    // Turned by a quarter, its front looks to the right, and its left to the front.
+    let turned = math.Transform.from_scale_rotation_translation(math.Vec3.ONE, math.Quat.from_rotation_y(std.f32.PI * 0.5), place.sub(math.Quat.from_rotation_y(std.f32.PI * 0.5).mul_vec3(half)).add(half))
+    assert sides_drawn(turned, SOLID_PASS) == [(0i32, 1u32), (3, 2)]
+    // In a mirror, its right is at the left.
+    let mirrored = math.Transform.from_scale_rotation_translation(math.Vec3.new(-1.0, 1.0, 1.0), math.Quat.IDENTITY, place.add(math.Vec3.new(32.0, 0.0, 0.0)))
+    assert sides_drawn(mirrored, SOLID_PASS) == [(1i32, 1u32), (3, 1), (5, 1)]
+    // Within its box any can be.
+    assert sides_drawn(math.Transform.from_translation(math.Vec3.splat(-16.0)), SOLID_PASS) == [(0i32, 6u32)]
+}
+
+test "what has few faces is drawn whole, and those of one mesh in a row at once" {
+    let (s, o) = (Scene.new(), Order {})
+    for x in 0..3u64 { s.cube(math.Transform.from_translation(math.Vec3.new(x.to_f32() * 3.0, 0.0, -20.0))) }
     s.arrange(100, mut o)
-    assert s.sight().has(m, math.Vec3.new(10.0, -40.0, -80.0)) && !s.sight().has(m, math.Vec3.new(10.0, -40.0, 800.0))
-    assert [(d.base_vertex, d.index_count) for d in o.draws[SOLID_PASS]] == [(400i32, 60u32), (520, 60), (600, 60)]
-    // Turned ground shows other sides.
-    s.clear()
-    s.draw(m, math.Transform.from_scale_rotation_translation(math.Vec3.ONE, math.Quat.from_rotation_y(1.57), math.Vec3.new(10.0, -40.0, -80.0)), Paint { is_ground: true })
-    s.arrange(100, mut o)
-    assert [(d.base_vertex, d.index_count) for d in o.draws[SOLID_PASS]] == [(400i32, 360u32)]
-    // A cube has its sides too: those to the front, to the right and above.
-    s.clear()
-    s.block(math.Vec3.new(-5.0, -5.0, -20.0), math.Vec3.ONE, Paint { is_ground: true })
-    s.arrange(100, mut o)
-    assert [(d.base_vertex, d.index_count) for d in o.draws[SOLID_PASS]] == [(4i32, 6u32), (12, 6), (20, 6)]
-    s.clear()
-    s.draw(m, math.Transform.from_translation(math.Vec3.new(10.0, -40.0, -80.0)))
-    s.arrange(100, mut o)
-    assert [(d.base_vertex, d.index_count) for d in o.draws[SOLID_PASS]] == [(400i32, 360u32)]
+    assert [(d.index_count, d.instance_count) for d in o.draws[SOLID_PASS]] == [(36u32, 3u32)] && o.load().0 >= 18
 }
 
 test "a ray meets the nearest box, and nothing it starts in" {

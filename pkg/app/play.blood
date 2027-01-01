@@ -29,8 +29,8 @@ fn play_script<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, mut tools: T,
     let heard: Vec<f32> = []
     let frames = (bve.sound.RATE / STEPS).to_u64()
     let step: u64 = 0
-    let redrawn: u64 = 0
-    let (all, drawn, timed, gpu): (Cost, u64, u64, f32) = (Cost {}, 0, 0, 0.0)
+    let (all, gpu, drawn, timed): (Cost, Cost, u64, u64) = (Cost {}, Cost {}, 0, 0)
+    let (seen, faces, draws, redrawn): (u64, u64, u64, u64) = (0, 0, 0, 0)
     // The first step makes the world, so the slowest is that of the others.
     let (first, slowest, slowest_at): (f32, f32, u64) = (0.0, 0.0, 0)
     let (longest, longest_at): (f32, u64) = (0.0, 0)
@@ -90,17 +90,21 @@ fn play_script<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, mut tools: T,
             r.load(device, mut g.engine.meshes)
             drawn += 1
             script.keep(want, snap(device, mut r, scene, width, height, .Rgba8Unorm)?, step)?
+            seen += r.shown.seen
+            faces += r.shown.faces
+            draws += r.shown.draws
             redrawn += r.shown.redrawn
             if r.read_times(device) {
                 timed += 1
-                gpu += r.took.all()
+                gpu = gpu.add(Cost { gpu: r.took })
             }
         }
         script.go_on()
         step += 1
     }
-    let (n, seen) = (std.num.max(step, 1).to_f32(), std.num.max(drawn, 1).to_f32())
-    print("a step took ${short(all.step / n)} ms, with ${short(all.ground / n)} ms more for the ground; the first took ${short(first)} ms, and the slowest after it ${short(slowest)} ms, at $slowest_at; its sound took ${short(all.sound / n)} ms, and at most ${short(longest)} ms, at $longest_at, which is beside the game in a window; a picture took ${short(all.scene / seen)} ms to set up${if timed > 0 { " and ${short(gpu / timed.to_f32())} ms on the GPU" } else { "" }}${if redrawn > 0 { ", with ${short(redrawn.to_f32() / seen)} shadows of lamps drawn anew" } else { "" }}")
+    let (steps, pictures) = (all.over(step), Cost { scene: all.scene, ..Cost {} }.over(drawn).add(gpu.over(timed)))
+    print("a step took, in ms: ${Cost { scene: 0.0, ..steps }.to_text()}; the first ${short(first)}, and after it at most ${short(slowest)} at $slowest_at, with sound of at most ${short(longest)} at $longest_at")
+    if drawn > 0 { print("a picture took, in ms: ${pictures.to_text()}; it had ${seen / drawn} things, and with shadows ${faces / drawn} faces in ${draws / drawn} draws and ${redrawn / drawn} pictures of lamps") }
     script.finish(step, "$step steps in ${(std.sys.Clock.now() - began) / 1000000} ms")
 }
 

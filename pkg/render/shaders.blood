@@ -858,16 +858,17 @@ fn neutral(c0: vec3<f32>) -> vec3<f32> {
             var to = select(vec2<i32>(along, -r), vec2<i32>(r, along), (i / (2 * r)) % 2 == 1);
             if (i >= 4 * r) { to = -to; }
             let p = clamp(here + to, vec2<i32>(0), vec2<i32>(size) - 1);
-            let other = textureLoad(picture, p, 0).a;
             let other_depth = textureLoad(depth, p, 0).r;
-            if (w.ground_edges.w > 0.0 && other == 0.0 && other_depth > own_depth) {
+            if (other_depth <= own_depth) { continue; }
+            let other = textureLoad(picture, p, 0).a;
+            if (w.ground_edges.w > 0.0 && other == 0.0) {
                 // Depth is even along a flat side, so one that only leans away goes on here as it does on the other side.
                 let back = textureLoad(depth, clamp(here - to, vec2<i32>(0), vec2<i32>(size) - 1), 0).r;
                 let gap_to = far_of(max(own_depth, 2.0 * own_depth - back)) - far_of(other_depth);
                 let much = smoothstep(1.0, 2.0, gap_to) * smoothstep(0.03, 0.08, gap_to * other_depth / NEAR);
                 edge = max(edge, much * w.ground_edges.w * clamp(other_depth * 420.0 - 0.15, 0.0, 1.0));
             }
-            if (abs(other - own) > 0.01 && other > 0.0 && other_depth > own_depth) { edge = max(edge, clamp(other_depth * 420.0 - 0.15, 0.0, 1.0)); }
+            if (abs(other - own) > 0.01 && other > 0.0) { edge = max(edge, clamp(other_depth * 420.0 - 0.15, 0.0, 1.0)); }
         }
     }
     c = mix(c, w.line.rgb, edge * w.screen.w);
