@@ -48,6 +48,8 @@ test "of a region only what is in it counts" {
     let all = s.misfits(Set.new())
     assert all.len() == 4 && all.filter({ m => is_in(r, m) }).len() == 2
     // The other half can have its ground outside of the file.
-    let half = world("${WORLD}box 28 -1 0 4 1 4 stone\nstamp hut 30 0 0\n")
+    let half = world("${WORLD}box 22 -1 0 10 1 20 stone\nstamp hut 30 0 0\n")
+    let rim = world("${WORLD}box 30 -1 0 2 1 2 stone\nbox 24 -1 9 2 1 2 stone\n").misfits(Set.new()).filter({ m => m.wrong is .Floats })
+    assert rim.len() == 2 && rim.filter({ m => is_in(r, m) }).len() == 1
     assert half.misfits(Set.new()).any({ m => m.wrong is .Juts }) && !half.misfits(Set.new()).any({ m => m.wrong is .Juts && is_in(r, m) })
 }
