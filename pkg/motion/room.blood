@@ -57,7 +57,7 @@ priv const HUT: Room = Room { at: math.Vec3.new(0.0, 0.0, 0.0), wide: 2.0, high:
 test "a mark says where the camera of a room is, however it is turned" {
     let values: Map<str, str> = Map.new()
     for (k, x) in [("wide", "2.5"), ("dx", "-1"), ("dy", "2"), ("dz", "-3"), ("hem", "FF0000")] { values.insert(k.clone(), x.clone()) }
-    for (turns, flip, eye) in [(0i32, false, math.Vec3.new(9.0, 3.0, -3.0)), (1, false, math.Vec3.new(13.0, 3.0, -1.0)), (3, false, math.Vec3.new(7.0, 3.0, 1.0)), (0, true, math.Vec3.new(11.0, 3.0, -3.0))] {
+    for (turns, flip, eye) in [(0.0f32, false, math.Vec3.new(9.0, 3.0, -3.0)), (1.0, false, math.Vec3.new(13.0, 3.0, -1.0)), (3.0, false, math.Vec3.new(7.0, 3.0, 1.0)), (0.0, true, math.Vec3.new(11.0, 3.0, -3.0))] {
         let marks = [bve.voxel.Mark { name: name.clone(), at: math.Vec3.new(10.0, 1.0, 0.0), turns, flip, values: values.clone() } for name in ["post", "room"]]
         let all = Room.all(marks)
         assert all.len() == 1 && all[0].eye == eye && all[0].wide == 2.5 && all[0].high == 3.0

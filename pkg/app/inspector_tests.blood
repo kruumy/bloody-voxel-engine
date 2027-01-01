@@ -179,7 +179,7 @@ test "a click into the world finds who is there" {
 
 test "what stands on the ground is moved as well" {
     let b = bench()?
-    b.g.engine.terrain.props.push(bve.voxel.Prop { model: "lamp", at: math.Vec3.new(6.0, 0.0, 0.0), turns: 0, scale: 1.0 })
+    b.g.engine.terrain.props.push(bve.voxel.Prop { model: "lamp", at: math.Vec3.new(6.0, 0.0, 0.0), turns: 0.0, scale: 1.0 })
     b.tap(.F(9))
     b.t.open("engine.terrain.props[0].at")
     let _ = b.frame()

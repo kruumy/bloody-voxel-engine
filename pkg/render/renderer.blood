@@ -172,7 +172,7 @@ priv struct Shadows { width: u32, height: u32, all: bgpu.TextureView, views: Vec
 priv const WIDEST: u32 = 8192
 
 /// The pipelines that a shader of the game has a part in.
-@derive(Copy) priv struct Worldly { shadow: bgpu.RenderPipeline, wipe: bgpu.RenderPipeline, solid: bgpu.RenderPipeline, hollow: bgpu.RenderPipeline, water: bgpu.RenderPipeline, puff: bgpu.RenderPipeline, beam: bgpu.RenderPipeline, sky: bgpu.RenderPipeline, tone: bgpu.RenderPipeline }
+@derive(Copy) priv struct Worldly { shadow: bgpu.RenderPipeline, wipe: bgpu.RenderPipeline, solid: bgpu.RenderPipeline, hollow: bgpu.RenderPipeline, veil: bgpu.RenderPipeline, sheer: bgpu.RenderPipeline, water: bgpu.RenderPipeline, puff: bgpu.RenderPipeline, beam: bgpu.RenderPipeline, sky: bgpu.RenderPipeline, tone: bgpu.RenderPipeline }
 
 pub struct Renderer {
     priv faces: Grown
@@ -372,8 +372,11 @@ priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_l
     // Depth goes from 1 near the eye to 0 without end, which keeps it exact far away.
     // What can leave out a pixel is slower to draw, so only that does which has to.
     let (solid, hollow) = (solid_pipeline(d, "solid", layout, module, "fs"), solid_pipeline(d, "hollow", layout, module, "fs_hollow"))
+    // Of what can be seen through only the nearest is: so all of it goes into the depth first.
+    let veil = solid_pipeline(d, "veil", layout, module, "fs_veil", 8)
     // Alpha has the outlines, so water and dust leave it alone.
     let over = bgpu_types.BlendState { color: .{ src_factor: .SrcAlpha, dst_factor: .OneMinusSrcAlpha, operation: .Add }, alpha: .{ src_factor: .Zero, dst_factor: .One, operation: .Add } }
+    let sheer = solid_pipeline(d, "sheer", layout, module, "fs_sheer", 15, .Some(over), .GreaterEqual)
     // It has all that is behind it in its own color.
     let water = d.create_render_pipeline(
         label: "water", layout: .Some(d.create_pipeline_layout(bind_group_layouts: [.Some(world_layout), .Some(shadow_layout), .Some(water_layout)])), vertex: .{ module: module, entry_point: "vs" },
@@ -400,15 +403,15 @@ priv fn make_worldly(d: bgpu.Device, world_layout: bgpu.BindGroupLayout, which_l
         fragment: .Some(.{ module: sky_module, entry_point: "fs", targets: [.Some(.{ format: LIGHT })] }),
         depth_stencil: .Some(.{ format: DEPTH, depth_write_enabled: .Some(false), depth_compare: .Some(.GreaterEqual) }),
     )
-    Worldly { shadow, wipe, solid, hollow, water, puff, beam, sky, tone: cover(d, "tone", "$COMMON$own$COVER$TONE", "fs", [.Some(world_layout), .Some(tone_layout)], TONED, .None) }
+    Worldly { shadow, wipe, solid, hollow, veil, sheer, water, puff, beam, sky, tone: cover(d, "tone", "$COMMON$own$COVER$TONE", "fs", [.Some(world_layout), .Some(tone_layout)], TONED, .None) }
 }
 
-/// Makes a pipeline for what hides all that is behind it.
-priv fn solid_pipeline(d: bgpu.Device, name: view str, layout: bgpu.PipelineLayout, module: bgpu.ShaderModule, entry: str) -> bgpu.RenderPipeline needs { Gpu } {
+/// Makes a pipeline for what hides all that is behind it, or what a blend leaves of that.
+priv fn solid_pipeline(d: bgpu.Device, name: view str, layout: bgpu.PipelineLayout, module: bgpu.ShaderModule, entry: str, writes: u32 = 15, blend: Option<bgpu_types.BlendState> = .None, shows: bgpu_types.CompareFunction = .Greater) -> bgpu.RenderPipeline needs { Gpu } {
     d.create_render_pipeline(
         label: name.to_owned(), layout: .Some(layout), vertex: .{ module: module, entry_point: "vs" },
-        fragment: .Some(.{ module: module, entry_point: entry.clone(), targets: [.Some(.{ format: LIGHT })] }),
-        primitive: .{ cull_mode: .Some(.Back) }, depth_stencil: .Some(.{ format: DEPTH, depth_write_enabled: .Some(true), depth_compare: .Some(.Greater) }),
+        fragment: .Some(.{ module: module, entry_point: entry.clone(), targets: [.Some(.{ format: LIGHT, blend: blend, write_mask: writes })] }),
+        primitive: .{ cull_mode: .Some(.Back) }, depth_stencil: .Some(.{ format: DEPTH, depth_write_enabled: .Some(true), depth_compare: .Some(shows) }),
     )
 }
 
@@ -474,7 +477,7 @@ pub fn Renderer.take_shader(mut r: Renderer, d: bgpu.Device, text: str) -> str n
     let next = make_worldly(d, r.world_layout, r.which_layout, r.shadow_layout, r.water_layout, r.beam_layout, r.tone_layout, text)
     let wrong = scope.pop(d)
     let gone = if wrong is .None { std.mem.replace(mut r.worldly, next) } else { next }
-    for p in [gone.shadow, gone.wipe, gone.solid, gone.water, gone.puff, gone.beam, gone.sky, gone.tone] { d.drop(p) }
+    for p in [gone.shadow, gone.wipe, gone.solid, gone.hollow, gone.veil, gone.sheer, gone.water, gone.puff, gone.beam, gone.sky, gone.tone] { d.drop(p) }
     if wrong is .Some(e) { e.message } else { "" }
 }
 
@@ -842,6 +845,10 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
     }
     over.set_pipeline(r.worldly.puff)
     r.draw_pass(mut over, DUST_PASS)
+    for p in [r.worldly.veil, r.worldly.sheer] {
+        over.set_pipeline(p)
+        r.draw_pass(mut over, SHEER_PASS)
+    }
     over.end(mut e)
     if !beams.is_empty() {
         let pass = e.begin_render_pass(label: "beams", timestamp_writes: stamps(watch, 1, false, true), color_attachments: [.Some(.{ view: t.light, ops: .{ load: .Load } })])

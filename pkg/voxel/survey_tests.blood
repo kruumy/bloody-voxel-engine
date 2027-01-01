@@ -68,3 +68,11 @@ test "finer models are gone through by their own voxels" {
     assert wrong_in("${head}stamp lamp 5 0 5\nstamp lamp 5 0 5", [lamp.clone()]).len() == 1
     assert wrong_in("${head}stamp lamp 5 2 5", [lamp.clone()]) == ["floats 2 0 0,-2,0"] && wrong_in("${head}stamp lamp 5 -1 5", [lamp.clone()]) == ["sinks 2 0 0,1,0"]
 }
+test "each foot of a thing has to stand" {
+    let gate = "define gate\nbox 0 0 0 1 5 1 stone\nbox 5 0 0 1 5 1 stone\nbox 0 5 0 6 1 1 stone\nend\n"
+    assert wrong_in("${gate}stamp gate 10 0 10").is_empty()
+    // One is in a ledge, or hangs beside one that the other stands on.
+    assert wrong_in("${gate}box 15 0 9 5 1 5 stone\nstamp gate 10 0 10") == ["sinks 7 6 -1,0,0"]
+    assert wrong_in("${gate}box 9 0 9 3 2 3 stone\nstamp gate 10 2 10") == ["juts 7 0 2,-2,0"]
+    assert wrong_in("${gate}box 9 0 9 3 2 3 stone\nstamp gate 10 2 10  // may jut").is_empty()
+}
