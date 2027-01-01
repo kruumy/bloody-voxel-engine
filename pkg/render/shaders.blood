@@ -399,27 +399,32 @@ fn grown_over(o: Object, local: vec3<f32>, n: vec3<f32>) -> u32 {
     return select(0u, soil, high < o.growth.z * most);
 }
 
-@fragment fn fs(v: Seen) -> @location(0) vec4<f32> { return seen(v); }
+// How much of the face of a voxel a pixel covers. Browsers only let that be asked for before the first `if` that not all pixels go the same way at.
+fn covered(v: Seen) -> f32 { return max(fwidth(v.uv.x), fwidth(v.uv.y)); }
+
+@fragment fn fs(v: Seen) -> @location(0) vec4<f32> { return seen(v, covered(v)); }
 
 // The same for ground with a hollow in its leaves. Blocks that stand in for some of them there are a little smaller, and stay.
 @fragment fn fs_hollow(v: Seen) -> @location(0) vec4<f32> {
+    let wide = covered(v);
     let o = objects[v.instance];
     if (v.look.y == 2u && o.row0.x >= 1.0 && is_hollow(placed(o, floor(v.local) + 0.5))) { discard; }
-    return seen(v);
+    return seen(v, wide);
 }
 
 // What can be seen through: first where it is, so that only what is nearest of it is drawn, and then its color over what is there. It is no
 // ground, nor has it an outline, so that no lines are drawn around it.
 @fragment fn fs_veil(v: Seen) -> @location(0) vec4<f32> { return vec4<f32>(0.0, 0.0, 0.0, -1.0); }
 @fragment fn fs_sheer(v: Seen) -> @location(0) vec4<f32> {
+    let wide = covered(v);
     let o = objects[v.instance];
-    if (o.look.z < -1.5) { return projected(v, o); }
-    return vec4<f32>(seen(v).rgb, o.growth.w);
+    if (o.look.z < -1.5) { return projected(v, o, wide); }
+    return vec4<f32>(seen(v, wide).rgb, o.growth.w);
 }
 
 // What is made of light alone: no sun and no lamp changes it. Its voxels keep their colors, drawn in by the tint, with bright edges, and lines go through
 // it, a few of them always on their way up. Between these it is darker than a bright sky, or nobody could see it there.
-fn projected(v: Seen, o: Object) -> vec4<f32> {
+fn projected(v: Seen, o: Object, wide: f32) -> vec4<f32> {
     let far = distance(v.at, w.eye.xyz);
     let way = normalize(w.eye.xyz - v.at);
     let t = w.eye.w;
@@ -432,7 +437,6 @@ fn projected(v: Seen, o: Object) -> vec4<f32> {
     let line = smoothstep(0.25, 0.45, abs(fract(v.at.y / high - t * 0.35) - 0.5));
     let band = smoothstep(0.86, 1.0, 1.0 - abs(fract(v.at.y * 0.06 - t * 0.45) - 0.5) * 2.0);
     let inside = min(fract(v.uv), 1.0 - fract(v.uv));
-    let wide = max(fwidth(v.uv.x), fwidth(v.uv.y));
     let edge = (1.0 - smoothstep(0.06, 0.06 + max(wide, 0.06), min(inside.x, inside.y))) * clamp(1.0 - wide * 2.5, 0.0, 1.0);
     let rim = pow(1.0 - abs(dot(v.normal, way)), 2.0);
     let much = 0.6 + 0.3 * line + 0.5 * edge + 0.35 * rim + 0.4 * band + o.look.x;
@@ -440,7 +444,7 @@ fn projected(v: Seen, o: Object) -> vec4<f32> {
     return vec4<f32>(color * w.matter.y, o.growth.w * clamp(0.78 + 0.17 * line + 0.2 * edge + 0.15 * rim + 0.1 * band, 0.0, 1.0));
 }
 
-fn seen(v: Seen) -> vec4<f32> {
+fn seen(v: Seen, wide: f32) -> vec4<f32> {
     let o = objects[v.instance];
     let n = v.normal;
     let far = distance(v.at, w.eye.xyz);
@@ -456,7 +460,7 @@ fn seen(v: Seen) -> vec4<f32> {
     let local = select(v.local, floor(v.local) * size, size > 1.0);
     let cell = floor(select(local, local + vec3<f32>(o.row0.w, o.row1.w, o.row2.w), is_ground));
     color *= 1.0 + (hash3(cell + o.look.w) - 0.5) * select(w.matter.z, w.matter.w, is_ground);
-    color = own_edge(color, cell, fract(v.uv), n, max(fwidth(v.uv.x), fwidth(v.uv.y)) * size, is_ground);
+    color = own_edge(color, cell, fract(v.uv), n, wide * size, is_ground);
     color = mix(color, to_linear(o.tint.rgb), o.tint.a);
     color = own_color(color, cell, v.at, is_ground);
     var drop = vec2<f32>(0.0);
