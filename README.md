@@ -45,7 +45,7 @@ examples/lanterns/run             # or `play examples/lanterns/check.track`, or 
   `Sway` has the parts of a model that `hang` in its `.sculpt` swing with all that it does. A `Swimmer` goes where it wants to and never
   leaves its liquid. A `Bow` is the way of what is thrown. An `Egg` is the body of somebody large, and tells who is hidden behind it and how
   far it is to its skin. A `Shiver` runs off along a path both ways, as along a pole that somebody lands on. `Hoop`s hang along a course, and
-  tell when and where somebody went through. A `Film` keeps what could be seen of somebody, as a short text.
+  tell when somebody went through or touched one. A `Film` keeps what could be seen of somebody, as a short text.
 - `bve.sound`: plays songs and effects that are written as text and follow the game, or WAV files, also in stereo. It mixes them, on buses and
   from places in the world, and keeps the beat of music. `Loops` are those that go on for as long as something does, such as a slide. A
   `Climb` has what comes soon after another a note higher, in tune with the song.
@@ -155,7 +155,9 @@ Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the m
   `outline_color` say. The ground has one with `Look.outline_ground`, and `Scene.has_outlines` leaves out those of what is drawn from then on.
 - **What can be seen through** has a `Paint.opacity` of less than 1, be it a ghost, a plan of what could be built, or what is not its turn yet. What is
   behind it shows, but never its own inside.
-- **Signs in the picture** are models too: `Camera.before` has one hang before the eye, and `Camera.arrow` has one point to a place of the world.
+- **A hologram** of any model is that with `Paint.is_hologram`, and `Paint.tint` is the color of its light. It can be read on a bright sky and at night.
+- **Signs** are models too: `Camera.before` has one hang before the eye, and `Camera.arrow` has one stand in the world that shows whoever looks at it
+  which way it goes on from there.
 - **The sky** has a sun, and also a moon, stars and twilight if the look says so. `own_air` is another light of the air, which all that
   is far away fades into, and `own_sky` another sky, also in water. It can use what the engine has, such as `sky_moon` and `sky_stars`.
 - **Days** go by only if a game wants that: a `bve.render.Almanac` says how the sun, the moon and the stars go and how many hours there

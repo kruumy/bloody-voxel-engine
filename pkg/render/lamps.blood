@@ -218,7 +218,7 @@ fn Order.shade(mut o: Order, s: Scene, view: Space, q: Quality) {
     let next = o.look_around(s, view, q)
     if !o.sides.is_empty() { for i in 0..s.things.len() {
         let t = s.things[i]
-        if !t.paint.casts || t.mesh.solid == 0 || s.is_too_far(t) { continue }
+        if !t.paint.throws() || t.mesh.solid == 0 || s.is_too_far(t) { continue }
         let radius = s.radius_of(t)
         let lit = o.balls.touch(t.middle, radius)
         if lit[0] & o.shady[0] | lit[1] & o.shady[1] | lit[2] & o.shady[2] | lit[3] & o.shady[3] != 0 { o.note(s, t, i, radius, lit) }
@@ -367,11 +367,13 @@ test "a cone has one picture and lights only what is in it, and what throws no s
     s.arrange(100, mut o)
     assert o.redraws.len() == 1 && o.redraws[0].casters.len() == 1 && o.shades[0].pictures == [0; 2]
     assert std.bytes.load_u32_le(o.objects, 80) == 1 && std.bytes.load_u32_le(o.objects, OBJECT_SIZE + 80) == 0
-    s.clear()
-    s.cube(math.Transform.from_translation(math.Vec3.new(0.0, 0.0, -10.0)), Paint { casts: false })
-    s.light(Light { at: math.Vec3.new(0.0, 5.0, -10.0), reach: 10.0, shadows: true })
-    s.arrange(100, mut o)
-    assert o.redraws.is_empty() && o.shades[0].pictures == [0xFFFFFFFF; 2]
+    for paint in [Paint { casts: false }, Paint { is_hologram: true }] {
+        s.clear()
+        s.cube(math.Transform.from_translation(math.Vec3.new(0.0, 0.0, -10.0)), paint)
+        s.light(Light { at: math.Vec3.new(0.0, 5.0, -10.0), reach: 10.0, shadows: true })
+        s.arrange(100, mut o)
+        assert o.redraws.is_empty() && o.shades[0].pictures == [0xFFFFFFFF; 2]
+    }
 }
 
 test "the picture of a cone does not jump as that swings, wherever it goes" {
