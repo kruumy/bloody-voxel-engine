@@ -331,8 +331,9 @@ pub fn Camera.mark(c: Camera, at: math.Vec3, w: f32, h: f32, edge: f32) -> (math
         let p = math.Vec2 { x: x * k / far, y: -y * k / far }
         if p.x.abs() <= long && p.y.abs() <= high { return (math.Vec2 { x: w * 0.5 + p.x, y: h * 0.5 + p.y }, .None) }
     }
-    // What is behind is to one side, never above.
-    let way = math.Vec3.new(if x.abs() < 0.01 { 0.01 } else { x }, if far > 0.1 { -y } else { 0.0 }, 0.0).normalize_or_zero()
+    // What is behind is to one side: the farther it goes there, the less of how high it is counts, and none once it is halfway.
+    let behind = ((0.1 - far) * 2.0 / d.length().max(0.001)).clamp(0.0, 1.0)
+    let way = math.Vec3.new(if x.abs() < 0.01 { 0.01 } else { x }, -y * (1.0 - behind), 0.0).normalize_or_zero()
     let u = (long / way.x.abs().max(0.0001)).min(high / way.y.abs().max(0.0001))
     (math.Vec2 { x: w * 0.5 + way.x * u, y: h * 0.5 + way.y * u }, .Some(math.Vec2 { x: way.x, y: way.y }))
 }
@@ -812,6 +813,20 @@ test "what is ahead is marked where it is, and all else at the edge that is near
     for (x, z) in [(80.0f32, -5.0f32), (3.0, 60.0), (-80.0, -5.0), (-3.0, 60.0)] {
         let (p, way) = c.mark(math.Vec3.new(x, 10.0, z), 1600.0, 900.0, 60.0)
         assert way is .Some(to) && to.x * x > 0.0 && (p.x - 800.0) * x > 0.0 && p.x > 59.0 && p.x < 1541.0 && p.y > 59.0 && p.y < 841.0
+    }
+}
+
+test "a mark at the edge never jumps as somebody turns away from it" {
+    for y in [-30.0f32, -6.0, 6.0, 30.0] {
+        let was = math.Vec2 { x: 800.0, y: 450.0 }
+        for i in 0..3000u64 {
+            let turned = i.to_f32() * 0.001
+            let (p, _) = Camera { eye: math.Vec3.ZERO, way: math.Vec3.new(turned.sin(), 0.0, -turned.cos()) }.mark(math.Vec3.new(0.0, y, -20.0), 1600.0, 900.0, 60.0)
+            assert i == 0 || ((p.x - was.x).abs() < 6.0 && (p.y - was.y).abs() < 6.0)
+            was = p
+        }
+        // All the way behind, it is at the side.
+        assert (was.x - 60.0).abs() < 0.1 && (was.y - 450.0).abs() < 1.0
     }
 }
 

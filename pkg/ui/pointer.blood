@@ -1,44 +1,71 @@
-/// Points at a place in the world: a badge that hangs over it while it is in the picture, and else at the edge, on the side where it is.
+/// Points at a place in the world: a pin whose tip stays on that while it is in the picture, and else at the edge, on the side where it is.
 namespace bve.ui
 
 @derive(Copy) pub struct Pointer {
-    /// What it is about, and how far over that it hangs.
+    /// What it is about, and how far over that its tip hangs, or less where it would not fit into the picture.
     pub at: math.Vec3
     pub over: f32 = 0.0
-    /// Half of its size, in points.
+    /// Half of the size of its badge, and how far the middle of that is from the tip, in points.
     pub half: math.Vec2 = math.Vec2 { x: 10.0, y: 10.0 }
+    pub long: f32 = 27.0
     pub rim: math.Vec4 = math.Vec4 { x: 1.0, y: 0.76, z: 0.25, w: 1.0 }
     pub fill: math.Vec4 = math.Vec4 { x: 0.03, y: 0.03, z: 0.06, w: 0.9 }
     pub ink: math.Vec4 = math.Vec4 { x: 0.09, y: 0.05, z: 0.07, w: 0.9 }
-    /// How far from the edge of the picture it stays, in points.
-    pub edge: f32 = 34.0
-    /// How large it is, from 0 to 1, and how far it has come down into its place.
+    /// How far from the edge of the picture its tip stays, in points.
+    pub edge: f32 = 10.0
+    /// How large it is, from 0 to 1. It grows out of its tip.
     pub much: f32 = 1.0
-    pub here: f32 = 1.0
     /// How much of its text is there.
     pub told: f32 = 1.0
 }
 
-/// Shows it with a text, and answers where its middle is, for what the game draws on it. `k` is how many pixels a point has.
+/// How far its text begins over its badge, in points.
+priv const TEXT_OFF: f32 = 15.0
+/// How far ahead of the eye something has to be to have a place in the picture, a bit more than [[Camera.project]] asks for.
+priv const NEAREST: f32 = 0.11
+/// Where its tip is in a picture of this size, and where the middle of its badge is from there, if it is all there.
+fn Pointer.place(p: Pointer, c: bve.render.Camera, w: f32, h: f32, k: f32) -> (math.Vec2, math.Vec2) {
+    let (edge, long) = (p.edge * k, p.long * k)
+    // So near to the edge the badge has to turn away from it, with its text.
+    let turns = long + (p.half.y + TEXT_OFF) * k
+    // Only what is before the eye of the line from the place up to there: either end can be behind somebody who is close.
+    let (far, rise) = (p.at.sub(c.eye).dot(c.way), p.over * c.way.y)
+    let cut = if rise == 0.0 { 0.0 } else { ((NEAREST - far) / rise).clamp(0.0, 1.0) }
+    let (from, to) = (if far < NEAREST { cut } else { 0.0 }, if far + rise < NEAREST { cut } else { 1.0 })
+    let tip = if c.project(p.at.add(math.Vec3.new(0.0, p.over * from, 0.0)), w, h) is .Some(low) && c.project(p.at.add(math.Vec3.new(0.0, p.over * to, 0.0)), w, h) is .Some(top) {
+        // Down from there as far as it takes for the badge to fit in, but not past the place. All of that is on a line, also in the picture.
+        let y = top.y.max((edge + turns).min(low.y))
+        // From right above, the line can also go to the side or down in the picture, and then it is all there.
+        let x = if y > top.y { low.x + (top.x - low.x) * (low.y - y) / (low.y - top.y) } else { top.x }
+        // What is out of it is at the edge, on the way there from the middle.
+        let far = ((x / w - 0.5).abs() / (0.5 - edge / w)).max((y / h - 0.5).abs() / (0.5 - edge / h)).max(1.0)
+        math.Vec2 { x: w * 0.5 + (x - w * 0.5) / far, y: h * 0.5 + (y - h * 0.5) / far }
+    } else { c.mark(p.at, w, h, edge).0 }
+    let (x, y) = (tip.x - w * 0.5, tip.y - h * 0.5)
+    let far = (x * x + y * y).sqrt().max(0.001)
+    let room = (w * 0.5 - x.abs()).min(h * 0.5 - y.abs()) - edge
+    let u = 1.0 - (room / turns).clamp(0.0, 1.0)
+    // From right over the tip to the inner side of it, without a turn: it only gets shorter on its way.
+    (tip, math.Vec2 { x: -x / far * u * long, y: (-y / far * u - (1.0 - u)) * long })
+}
+/// Shows it with a text, and answers where the middle of its badge is, for what the game draws on it. `k` is how many pixels a point has.
 pub fn Pointer.draw(p: Pointer, mut ui: bve.render.Ui, c: bve.render.Camera, w: f32, h: f32, k: f32, clock: f32, text: str) -> math.Vec2 {
-    let (at, off) = c.mark(p.at.add(math.Vec3.new(0.0, p.over, 0.0)), w, h, p.edge * k)
-    // Only the badge does not fit in if the place itself can be seen.
-    let (_, below) = c.mark(p.at, w, h, p.edge * k)
-    let to = (if below is .None { below } else { off }) ?? math.Vec2 { x: 0.0, y: 1.0 }
-    let (long, high) = (p.half.x * k * p.much, p.half.y * k * p.much)
-    // Never quite still.
-    let y = at.y + (clock * 1.9).sin() * 2.0 * k - (1.0 - p.here) * 90.0 * k
-    let from = long + (0.5 + 0.5 * (clock * 3.0).sin()) * 2.0 * k
-    for (more, color) in [(1.6f32 * k, p.ink), (0.0, p.rim)] {
-        let (x2, y2) = (long + 1.8 * k * p.much + more, high + 1.8 * k * p.much + more)
-        ui.tail(at.x + to.x * from, y + to.y * from, to, 14.0 * k, 6.0 * k * p.much, color, more)
-        ui.rect(at.x - x2, y - y2, x2 * 2.0, y2 * 2.0, color, y2)
+    let (tip, from_tip) = p.place(c, w, h, k)
+    // The badge is never quite still, and the tip always is.
+    let size = p.much * (1.0 + 0.07 * (clock * 1.9).sin())
+    let at = math.Vec2 { x: tip.x + from_tip.x * size, y: tip.y + from_tip.y * size }
+    let dot = k * p.much
+    let (long, high, far) = (p.half.x * dot, p.half.y * dot, (from_tip.x * from_tip.x + from_tip.y * from_tip.y).sqrt())
+    let to = if far > 0.01 { math.Vec2 { x: -from_tip.x / far, y: -from_tip.y / far } } else { math.Vec2 { x: 0.0, y: 1.0 } }
+    for (more, color) in [(3.4f32 * dot, p.ink), (1.8 * dot, p.rim)] {
+        ui.tail(at.x, at.y, to, far * size, high, color, more * 0.5)
+        ui.rect(at.x - long - more, at.y - high - more, (long + more) * 2.0, (high + more) * 2.0, color, high + more)
     }
-    ui.rect(at.x - long, y - high, long * 2.0, high * 2.0, p.fill, high)
-    // Not where the way leads.
-    let under = if to.y > 0.5 { -high - 15.0 * k } else { high + 8.0 * k }
-    if p.told > 0.0 { ui.caption(at.x, y + under, k, bve.render.fainter(math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }, p.much * p.told), text, w) }
-    math.Vec2 { x: at.x, y }
+    ui.rect(at.x - long, at.y - high, long * 2.0, high * 2.0, p.fill, high)
+    // Not where the tip is, whatever the badge does just now.
+    let under = if -from_tip.y > p.half.y * k { -high - TEXT_OFF * dot } else { high + 8.0 * dot }
+    if p.told > 0.0 { ui.caption(at.x, at.y + under, dot, bve.render.fainter(math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }, p.much * p.told), text, w) }
+    at
 }
 
 /// Leads somebody to the nearest of several places, for as long as they are in its area: to which one, for how long it has, and how much of
