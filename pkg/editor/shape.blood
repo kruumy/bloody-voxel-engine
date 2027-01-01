@@ -67,9 +67,8 @@ priv fn Editor.show_line(mut e: Editor, a: bve.gui.Area) {
         for i in 1..4u64 { if l.mode() == words[i] { now = i } }
         if e.gui.choice(body.cut_top(26.0, 8.0), words, now) is .Some(i) {
             let new = if i == 0 { "" } else { words[i].clone() }
-            let out = l.moded(new)
             // What carves names no material, and all others do.
-            if i == 3 { for (g, at) in l.groups() { if g.kind is .Material { out = out.cut(at - if l.mode().is_empty() { 0 } else { 1 } + 1); break } } }
+            let out = (if i == 3 { l.bare() } else { Line.of(l.text) }).moded(new)
             if now == 3 { let m = e.stuff(); for (g, at) in out.groups() { if g.kind is .Material { out = out.with(at, m) } } }
             // A first color can have moved it.
             e.change("how a shape goes", e.doc.main, out)
@@ -80,7 +79,11 @@ priv fn Editor.show_line(mut e: Editor, a: bve.gui.Area) {
     let was = e.gui.scroll("line", body, e.line_high)
     let rows = bve.gui.Area { y: body.y - was, h: 4000.0, ..body }
     let begins = rows.y
-    for (g, at) in l.groups() { e.show_group(mut rows, n, l, g, at) }
+    let stops = l.stops()
+    for (g, at) in l.groups() {
+        e.show_group(mut rows, n, l, g, at)
+        if stops > 0 && at == l.handles()[stops - 1].x { e.show_stops(rows.cut_top(28.0, 8.0), n, l, stops) }
+    }
     if l.groups().is_empty() && l.name() != "define" { let _ = e.gui.paragraph(rows.cut_top(60.0), "The editor does not know this. It stays as it is, and can be edited as text.", bve.gui.DIM) }
     if l.name() == "define" {
         if e.gui.button(rows.cut_top(28.0, 8.0), "Open alone", icon: .Some(bve.render.Icon.FOLDER)) { e.enter(l.word(1)) }
@@ -98,6 +101,19 @@ priv fn Editor.show_line(mut e: Editor, a: bve.gui.Area) {
         e.doc.rest()
     }
     e.line_high = rows.y - begins
+}
+
+/// Makes a way longer or shorter by a place.
+priv fn Editor.show_stops(mut e: Editor, a: bve.gui.Area, n: u64, l: Line, stops: u64) {
+    let row = a
+    if e.gui.pick(row.cut_right(28.0, 5.0), bve.render.Icon.TRASH, "Take away its last place", false, stops < 3) {
+        e.change("a place less", n, l.shortened(l.handles()[stops - 1]))
+        e.doc.rest()
+    }
+    if e.gui.button(row, "On to another place", icon: .Some(bve.render.Icon.PLUS)) {
+        e.change("a place more", n, l.lengthened())
+        e.doc.rest()
+    }
 }
 
 /// The names there are for something.

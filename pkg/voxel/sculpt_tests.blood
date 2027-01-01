@@ -73,6 +73,65 @@ test "ways lead from one end to the other" {
     assert s.grid.at(6, 0, 22) == 2 && s.grid.at(6, 1, 22) == AIR && s.grid.at(6, 0, 24) == 1
 }
 
+/// How high each column of a text is, and what is wrong with it.
+priv fn tops(text: str) -> (Map<(i32, i32), i32>, str) {
+    let p = Palette.new()
+    let _ = p.define("a", Material { color: 0xFFFFFF })
+    let (out, wrong): (Map<(i32, i32), i32>, str) = (Map.new(), "")
+    match try sculpt(text, mut p) {
+        .Ok(s) => s.grid.each() { at, _ => if (out.lookup((at[0], at[2])) ?? -99) < at[1] { out.insert((at[0], at[2]), at[1]) } },
+        .Err(e) => wrong = e.text(),
+    }
+    (out, wrong)
+}
+test "a ramp through several places is one smooth curve, with no step higher than one in its middle, and the same as before through two" {
+    let places = [math.Vec3.new(0.5, 9.0, 0.5), math.Vec3.new(14.5, 7.0, 4.5), math.Vec3.new(20.5, 4.0, 18.5), math.Vec3.new(34.5, 0.0, 24.5)]
+    for ragged in ["", " ragged=0.9"] {
+        let (top, wrong) = tops("ramp 0.5 9 0.5  14.5 7 4.5  20.5 4 18.5  34.5 0 24.5  7 a$ragged")
+        assert wrong == ""
+        for p in places { assert top.lookup((p.x.floor().to_i32(), p.z.floor().to_i32())) is .Some(y) && (y.to_f32() - p.y).abs() <= 1.0 }
+        let was = places[0]
+        for p in curve(places, 60) {
+            let (.Some(a), .Some(b)) = (top.lookup((was.x.floor().to_i32(), was.z.floor().to_i32())), top.lookup((p.x.floor().to_i32(), p.z.floor().to_i32()))) else { assert false }
+            assert (a - b).abs() <= 1
+            was = p
+        }
+    }
+    let even = tops("ramp 0 9 0  30 0 0  7 a").0
+    let old = tops("ramp 0 9 0  30 0 0  7 a ragged=1").0
+    assert even.len() != old.len() && even.lookup((15, 3)) is .Some(_) && even.lookup((15, 4)) is .None
+    assert tops("ramp 0 9 0  15 4.5 0  30 0 0  7 a").0.len() == even.len()
+}
+test "ways on the ground go through several places too, and a number too many is told" {
+    let p = Palette.new()
+    let s = sculpt("color grass 00FF00\ncolor sand FFFF00\ncolor water 0000FF water\nbox -20 -4 -20 41 5 41 grass\ntrail -15 -15  0 -10  10 10  1.5 sand\nstream -15 15  0 5  15 -15  2 2 water sand", mut p)?
+    assert p.find("sand") == .Some(s.grid.at(0, 0, -10)) && p.find("water") == .Some(s.grid.at(0, 0, 5))
+    assert tops("ramp 0 0 0 1 1 1 2 a").1 == "" && tops("ramp 0 0 0 1 1 1 2 2 a").1 == "line 1: z should be a number, not `a`: it is written `ramp X Y Z X Y Z [X Y Z ...] W MAT [ragged=N]`"
+    for wrong in ["much", "-1", "nan"] { assert tops("ramp 0 0 0 1 1 1 2 a ragged=$wrong").1.contains("`ragged` should be a number from 0 on") }
+    assert tops("ramp 0 0 0 1 1 1 2 a raged=1").1 == "line 1: a ramp has no `raged`, only `ragged`" && tops("color 1 FF0000").1 == "line 1: a color cannot be called `1`, for that is a number"
+}
+test "a ramp never goes up again on its way down, however far apart its places are" {
+    let (top, wrong) = tops("ramp 0 10 0  10 0 0  20 0 0  5 a")
+    assert wrong == ""
+    for x in 0i32..20 { assert (top.lookup((x + 1, 0)) ?? 99) <= (top.lookup((x, 0)) ?? -99) && (x < 10 || top.lookup((x, 0)) == .Some(0)) }
+}
+test "whatever is carved names no material, but for a stream, which cannot be" {
+    for shape in ["bridge -6 0 0 6 0 0 0 3", "island 0 0 0 5 5 4", "hill 0 -2 0 5 5 3", "ramp -6 0 0 6 0 0 3", "trail -6 0 6 0 2", "ball 0 0 0 3 3 3", "line -6 0 0 6 0 0 1", "cone 0 -1 0 3 3 2"] {
+        let (top, wrong) = tops("box -9 -9 -9 19 10 19 a\ncarve $shape")
+        assert wrong == "" && top.lookup((0, 0)) is .Some(y) && y < 0 && top.lookup((9, 9)) == .Some(0)
+    }
+    assert tops("box -9 -9 -9 19 10 19 a\ncarve stream -6 0 6 0 2 2").1 == "line 2: a stream is not carved: it digs its bed by itself"
+}
+test "a way on the ground is nowhere but along its line: one can be carved, and a narrow stream has gaps" {
+    let p = Palette.new()
+    let s = sculpt("color grass 00FF00\ncolor sand FFFF00\ncolor water 0000FF water\nbox -20 -4 -20 41 5 41 grass\ncarve trail -15 -10  15 -10  1\nstream -15 0  15 15  0.2 2 water sand", mut p)?
+    assert s.grid.at(0, 0, -10) == AIR && s.grid.at(0, -1, -10) != AIR
+    let grass = p.find("grass") ?? AIR
+    for x in -20i32..21 { for z in -20i32..21 {
+        if s.grid.at(x, 0, z) != grass { assert (z + 10).abs() <= 2 || (z.to_f32() - 0.5 * (x.to_f32() + 15.0)).abs() < 2.0 }
+    } }
+}
+
 /// A post that is four voxels wide and sixteen high, with a flame for the game, and a thin arm to the right.
 priv fn post() -> Vec<Model> {
     let p = Palette.new()

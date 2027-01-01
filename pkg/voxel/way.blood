@@ -1,0 +1,65 @@
+/// Smooth ways through places, for whatever is laid along one.
+namespace bve.voxel
+
+/// Points of a smooth way through all of these, with so many pieces between two of them. Two are a straight one.
+pub fn curve(p: [math.Vec3], pieces: u64) -> Vec<math.Vec3> {
+    if p.len() < 3 { return p.to_vec() }
+    let out: Vec<math.Vec3> = []
+    for i in 0..p.len() - 1 {
+        let (a, b, c, d) = (if i == 0 { p[0] } else { p[i - 1] }, p[i], p[i + 1], if i + 2 < p.len() { p[i + 2] } else { p[i + 1] })
+        for k in 0..pieces {
+            let u = k.to_f32() / pieces.to_f32()
+            let (u2, u3) = (u * u, u * u * u)
+            out.push(a.scale(-0.5 * u3 + u2 - 0.5 * u).add(b.scale(1.5 * u3 - 2.5 * u2 + 1.0)).add(c.scale(-1.5 * u3 + 2.0 * u2 + 0.5 * u)).add(d.scale(0.5 * u3 - 0.5 * u2)))
+        }
+    }
+    out.push(p[p.len() - 1])
+    out
+}
+
+/// How much of the straight way from one place to another lies before what is nearest to this one: 0 is all at its start, and 1 at its end.
+pub fn share_between(from: math.Vec3, to: math.Vec3, p: math.Vec3) -> f32 {
+    let d = to.sub(from)
+    (p.sub(from).dot(d) / d.length_sq().max(1.0e-9)).clamp(0.0, 1.0)
+}
+/// The place on the straight way from one place to another that is nearest to this one.
+pub fn nearest_between(from: math.Vec3, to: math.Vec3, p: math.Vec3) -> math.Vec3 { from.add(to.sub(from).scale(share_between(from, to, p))) }
+
+/// A way as it is seen from above.
+struct Course { points: Vec<math.Vec3> }
+/// How many pieces a curve needs between two places to have no corners that are seen in voxels.
+priv const SMOOTH: u64 = 8
+/// It is nowhere higher or lower than the two places that it is between, so that what falls from each to the next does so all the way.
+fn Course.through(p: [math.Vec3]) -> Course {
+    let points = curve(p, SMOOTH)
+    if p.len() > 2 { for n in 0..points.len() - 1 {
+        let (a, b) = (p[n / SMOOTH].y, p[n / SMOOTH + 1].y)
+        points[n].y = points[n].y.clamp(a.min(b), a.max(b))
+    } }
+    Course { points }
+}
+/// How high it is where it comes nearest to the middle of a column, and how far from that it is there.
+fn Course.beside(c: Course, x: i32, z: i32) -> (f32, f32) {
+    let p = math.Vec3.new(x.to_f32() + 0.5, 0.0, z.to_f32() + 0.5)
+    let (high, least): (f32, f32) = (0.0, std.f32.INFINITY)
+    for i in 1..c.points.len() {
+        let (a, b) = (c.points[i - 1], c.points[i])
+        let (from, to) = (math.Vec3 { y: 0.0, ..a }, math.Vec3 { y: 0.0, ..b })
+        let t = share_between(from, to, p)
+        let off = p.distance(from.add(to.sub(from).scale(t)))
+        if off < least {
+            least = off
+            high = a.y + (b.y - a.y) * t
+        }
+    }
+    (high, least)
+}
+/// The columns that are no farther from it than this to a side: from where on, and up to where, along x and along z.
+fn Course.around(c: Course, far: f32) -> ((i32, i32), (i32, i32)) {
+    let (low, high) = (c.points[0], c.points[0])
+    for p in c.points {
+        low = low.min(p)
+        high = high.max(p)
+    }
+    ((floor_of(low.x - far), floor_of(high.x + far) + 1), (floor_of(low.z - far), floor_of(high.z + far) + 1))
+}

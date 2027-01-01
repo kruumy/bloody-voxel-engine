@@ -301,6 +301,20 @@
 +4 !shot stamped
 +0 !facts
 
+// A ramp goes on to another place, with fields of its own, and back.
++2 !tell choose 23
++2 !tap n
++2 !type ramp 8 4 0  12 2 0  3 stone ragged=0.5
++2 !tap enter
++4 !expect faults = 0
++0 !point 1120 264
++1 !tap mouse.left
++3 !expect line = ramp_8_4_0_12_2_0_16_0_0_3_stone_ragged=0.5
++0 !shot farther
++0 !point 1252 316
++1 !tap mouse.left
++3 !expect line = ramp_8_4_0_12_2_0_3_stone_ragged=0.5
+
 // What stands before everything else.
 +0 !tap ctrl+o
 +30 !shot opening
