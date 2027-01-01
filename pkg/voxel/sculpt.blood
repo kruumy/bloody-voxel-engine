@@ -38,8 +38,9 @@ pub struct Part {
 @derive(Copy) pub struct Lamp { pub at: math.Vec3, pub color: u32, pub reach: f32 = 80.0, pub power: f32 = 1.0, pub flicker: f32 = 0.0, pub shadows: bool = true }
 
 /// A note at a place, in the voxels of the part that it is in, if any. What it is stamped in was flipped first, and then turned. `line` is that of the text
-/// which it is there because of, counted from 1: the one of the stamp that it comes with, if any.
-pub struct Mark { pub name: str, pub at: math.Vec3, pub turns: f32, pub flip: bool = false, pub values: Map<str, str>, pub part: Option<u64> = .None, pub line: u64 = 0 }
+/// which it is there because of, counted from 1: the one of the stamp that it comes with, if any. `follows` tells that it goes on the way of the mark before it, as
+/// all but the first of a `ramp` do.
+pub struct Mark { pub name: str, pub at: math.Vec3, pub turns: f32, pub flip: bool = false, pub values: Map<str, str>, pub part: Option<u64> = .None, pub line: u64 = 0, pub follows: bool = false }
 /// A number of the note.
 pub fn Mark.number(m: Mark, key: str, fallback: f32) -> f32 {
     let .Some(t) = m.values.get_view_str(key) else { return fallback }
@@ -1127,7 +1128,7 @@ priv fn Sculptor.shape(mut s: Sculptor, name: str, how: How, frame: Frame, mut w
             }
             // What is left of its values is for its marks to say.
             if values.remove("mark") is .Some(what) {
-                for p in course.places { s.out.marks.push(Mark { name: what.clone(), at: frame.point(p.add(math.Vec3.Y)), turns: frame.turns, flip: frame.flip, values: values.clone(), part: s.out.open, line: s.outer }) }
+                for i in 0..course.places.len() { s.out.marks.push(Mark { name: what.clone(), at: frame.point(course.places[i].add(math.Vec3.Y)), turns: frame.turns, flip: frame.flip, values: values.clone(), part: s.out.open, line: s.outer, follows: i > 0 }) }
             } else if !values.is_empty() { fail w.fault("a ramp has no `${values.keys_view()[0]}`, only `ragged`, `ends` and `mark`, and with that whatever its marks are to say") }
             let (xs, zs) = course.around(wide + ragged)
             for k in zs.0..zs.1 {

@@ -93,6 +93,16 @@ test "materials of a model become colors of the text, each once" {
     assert !e.doc.is_dirty()
 }
 
+test "a ramp that is turned into voxels still leaves a way, and each another one" {
+    let e = with_text("color a FF0000\nramp 0 9 0 20 5 0 2 a mark=walk\nramp 0 9 50 20 5 50 2 a mark=walk\nmark rail 0 0 90 name=way1\n")
+    e.show_text()
+    e.doc.chosen = [2, 3]
+    e.doc.main = 2
+    e.rasterize()
+    e.show_text()
+    assert !e.doc.text().contains("\nramp") && [w.places.len() for w in bve.voxel.ways_of(e.stage.shape.marks, "walk")] == [2, 2] && e.doc.text().contains(" name=way2\n")
+}
+
 test "a line is written where it can be seen, and what was written finds it" {
     let e = with_text(POST)
     e.edit_line(3)

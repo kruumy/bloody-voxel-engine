@@ -163,10 +163,11 @@ fn Editor.do_with_lines(mut e: Editor, what: str) {
 
 /// The chosen lines that can be taken apart.
 priv fn Editor.makers(e: Editor) -> Vec<u64> { [n for n in e.doc.chosen if (e.line(n).is_shape() || e.line(n).name() == "stamp") && e.plan.spot(n).define == e.focus] }
-/// The line that leaves this mark.
-priv fn line_of(m: bve.voxel.Mark) -> str {
+/// The line that leaves this mark, in a way of this name if it has none itself.
+priv fn line_of(m: bve.voxel.Mark, way: str) -> str {
     let out = "mark ${m.name} ${bve.gui.short(m.at.x)} ${bve.gui.short(m.at.y)} ${bve.gui.short(m.at.z)}"
     for key in m.values.keys_view() { out.push(" $key=${bve.voxel.quoted(m.word(key, ""))}") }
+    if !way.is_empty() { out.push(" name=$way") }
     out
 }
 /// Takes shapes apart into boxes that make the same voxels, so that each of them can be changed.
@@ -178,13 +179,24 @@ fn Editor.rasterize(mut e: Editor) {
     }
     let text = if e.focus.is_empty() { e.doc.text() } else { alone(e.doc.lines, e.plan, e.focus) }
     let gesture = e.gesture()
-    let (all, count): (Vec<Vec<str>>, u64) = ([], 0)
+    let (all, count, ways, whole): (Vec<Vec<str>>, u64, u64, str) = ([], 0, 0, e.doc.text())
     for n in lines {
         let made = boxes_of(text, n, e.shelf.models.all)
         let boxes: Vec<str> = ["carve box ${b.text()}" for b in made.carved]
         for b in made.put { boxes.push("box ${b.text()}  ${e.named(made.palette, b.voxel, gesture)}") }
         count += boxes.len()
-        for m in made.marks { boxes.push(line_of(m)) }
+        // What a ramp leaves is a way also without a name, but lines are none.
+        let way = ""
+        for i in 0..made.marks.len() {
+            let m = made.marks[i].clone()
+            if !m.follows {
+                let is_way = m.word("name", "").is_empty() && i + 1 < made.marks.len() && made.marks[i + 1].follows
+                if is_way { ways += 1 }
+                while is_way && whole.contains("name=way$ways") { ways += 1 }
+                way = if is_way { "way$ways" } else { "" }
+            }
+            boxes.push(line_of(m, way))
+        }
         all.push(boxes)
     }
     // New colors can have moved them.

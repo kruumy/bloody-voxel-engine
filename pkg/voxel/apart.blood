@@ -4,18 +4,15 @@ namespace bve.voxel
 
 /// A way that marks make, or a place that one is alone.
 pub struct Way { pub name: str, pub places: Vec<math.Vec3> }
-/// All that a world marks with a name, such as `mark rail 4 9 0 name=creek`: those that have the same `name=` are one way, in their order, and one without is a
-/// place by itself.
+/// All that a world marks with a name, such as `mark rail 4 9 0 name=creek`: those that have the same `name=` are one way, in their order. Without one
+/// it is those that a `ramp` leaves, and any other is a place by itself.
 pub fn ways_of(marks: [Mark], what: str) -> Vec<Way> {
     let out: Vec<Way> = []
     for m in marks {
         if m.name != what { continue }
         let name = m.word("name", "")
-        if !name.is_empty() { if out.find_index({ w => w.name == name }) is .Some(i) {
-            out[i].places.push(m.at)
-            continue
-        } }
-        out.push(Way { name, places: [m.at] })
+        let goes_on: Option<u64> = if !name.is_empty() { out.find_index({ w => w.name == name }) } else if m.follows && !out.is_empty() { .Some(out.len() - 1) } else { .None }
+        if goes_on is .Some(i) { out[i].places.push(m.at) } else { out.push(Way { name, places: [m.at] }) }
     }
     out
 }
