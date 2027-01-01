@@ -3,7 +3,7 @@
 ///
 /// A thing is whatever one `stamp` puts there, and each that a `strew` or a `fringe` does. All else is ground, whose shapes are meant to
 /// go into each other. A thing stands on the lowest layer that is not below its origin: what it has below that, such as roots, is
-/// meant to be in what it stands on, and is no fault.
+/// meant to be in what it stands on, and is no fault. Each of its feet has to stand, if it has several with a gap between them.
 ///
 /// What is meant to be so says it in a comment, on its own line or on that of its `define` or `model`: `// may clip`, `// may sink`,
 /// `// may float` or `// may jut`.
@@ -57,6 +57,7 @@ pub struct Misfit {
 /// Less than that of a thing can be in the ground, for that is seldom flat, but never all of the layer that it stands on.
 priv const SUNK: f32 = 0.34
 priv const WHOLE_LAYER: f32 = 0.95
+priv const HALF_FOOT: f32 = 0.5
 /// So much of the smaller of two things can be in the other.
 priv const TOUCH: f32 = 0.03
 /// So much of what a thing stands on can be over an edge, which is where nothing is for so many blocks down: less is a slope.
@@ -258,42 +259,72 @@ priv fn Surveyor.foot(s: Surveyor, t: Trace, i: u64) -> i32 {
     }
     if hard < std.i32.MAX { hard } else { leaf }
 }
+/// Its feet: which of them has each block of the layer that it stands on, by x and z. What touches there is one foot, also at a corner.
+priv fn Surveyor.feet(s: Surveyor, t: Trace, i: u64) -> Map<(i32, i32), u64> {
+    let (foot, all): (i32, Map<(i32, i32), u64>) = (s.foot(t, i), Map.new())
+    for own in s.bodies[i].specks {
+        let c = cell_of(own.at)
+        if c[1] == foot && own.firm.holds() { all.insert((c[0], c[2]), 0) }
+    }
+    let count: u64 = 0
+    for from in [k for k in all.keys_view()] {
+        if all.lookup(from) != .Some(0) { continue }
+        count += 1
+        let left: Vec<(i32, i32)> = [from]
+        while !left.is_empty() {
+            let (x, z) = left.pop() ?? from
+            if all.lookup((x, z)) != .Some(0) { continue }
+            all.insert((x, z), count)
+            for dz in -1..=1i32 { for dx in -1..=1i32 { left.push((x + dx, z + dz)) } }
+        }
+    }
+    all
+}
+/// How a foot stands: how much of it there is, how much of that is in the ground, and whether something holds it. Leaves beside what it stands on are no foot,
+/// and so count for nothing there.
+@derive(Copy) priv struct Stand { layer: f32 = 0.0, under: f32 = 0.0, is_held: bool = false }
+/// Of several feet less can be in the ground than of one, for that shows.
+priv fn is_buried(stands: [Stand]) -> bool {
+    let feet = [x for x in stands if x.layer > 0.0]
+    feet.any({ x => x.under >= x.layer * if feet.len() > 1 { HALF_FOOT } else { WHOLE_LAYER } })
+}
+
 /// How much of a thing is in the ground, if it is too much.
 priv fn Surveyor.sunk(s: Surveyor, t: Trace, p: Palette, i: u64, ways: [[i32; 3]]) -> Option<Misfit> {
     if t.things[i].hangs { return .None }
     let (o, lines): (Overlap, Map<u16, u64>) = (Overlap {}, Map.new())
-    // The layer that it stands on, and what of that is in the ground.
-    let (foot, layer, under): (i32, f32, f32) = (s.foot(t, i), 0.0, 0.0)
+    let (foot, feet) = (s.foot(t, i), s.feet(t, i))
+    let stands: Vec<Stand> = Vec.filled(feet.len() + 1, Stand {})
     for own in s.bodies[i].specks {
         let c = cell_of(own.at)
         // Leaves in the ground are only not seen.
         if c[1] < t.things[i].at[1] || !(own.firm is .Hard) { continue }
-        let is_lowest = c[1] == foot
-        if is_lowest { layer += own.volume() }
+        let which = if c[1] == foot { feet.lookup((c[0], c[2])) ?? 0 } else { 0 }
+        stands[which].layer += own.volume()
         if !(p.firm(t.ground.grid.at(c[0], c[1], c[2])) is .Hard) { continue }
-        if is_lowest { under += own.volume() }
+        stands[which].under += own.volume()
         o.add(own)
         let line = t.ground.by.at(c[0], c[1], c[2])
         lines.insert(line, (lines.lookup(line) ?? 0) + 1)
     }
     let share = o.volume / s.bodies[i].volume.max(0.0001)
-    if lines.len() == 0 || share < SUNK && under < layer * WHOLE_LAYER { return .None }
+    if lines.len() == 0 || share < SUNK && !is_buried(stands[1..]) { return .None }
     let most: u64 = 0
     for k in 0..lines.len() { if lines.values_view()[k] > lines.values_view()[most] { most = k } }
     .Some(Misfit { wrong: .Sinks, thing: i, ground: lines.keys_view()[most].to_u64(), share, low: cell_of(o.extent.low), high: last_of_extent(o.extent), way: s.way_out(t, p, i, ways) })
 }
 
-/// What a thing has in one block, and whether it stands on that.
-@derive(Copy) priv struct Cell { at: [i32; 3], hard: f32 = 0.0, leaf: f32 = 0.0, is_foot: bool = false }
+/// What a thing has in one block, and which of its feet that is, if any, counted from 1.
+@derive(Copy) priv struct Cell { at: [i32; 3], hard: f32 = 0.0, leaf: f32 = 0.0, foot: u64 = 0 }
 priv fn Surveyor.cells(s: Surveyor, t: Trace, i: u64) -> Vec<Cell> {
-    let (out, seen, foot): (Vec<Cell>, Map<(i32, i32, i32), u64>, i32) = ([], Map.new(), s.foot(t, i))
+    let (out, seen, foot, feet): (Vec<Cell>, Map<(i32, i32, i32), u64>, i32, Map<(i32, i32), u64>) = ([], Map.new(), s.foot(t, i), s.feet(t, i))
     for own in s.bodies[i].specks {
         let c = cell_of(own.at)
         if c[1] < t.things[i].at[1] || own.firm is .Loose { continue }
         let n = seen.lookup((c[0], c[1], c[2])) ?? out.len()
         if n == out.len() {
             seen.insert((c[0], c[1], c[2]), n)
-            out.push(Cell { at: c, is_foot: c[1] == foot })
+            out.push(Cell { at: c, foot: if c[1] == foot { feet.lookup((c[0], c[2])) ?? 0 } else { 0 } })
         }
         if own.firm is .Hard { out[n].hard += own.volume() } else { out[n].leaf += own.volume() }
     }
@@ -340,7 +371,7 @@ priv fn Surveyor.is_held(s: Surveyor, t: Trace, p: Palette, i: u64, c: [i32; 3],
 /// Whether nothing would be wrong with a thing so far from where it is.
 priv fn Surveyor.fits(s: Surveyor, t: Trace, p: Palette, i: u64, cells: [Cell], by: [i32; 3]) -> bool {
     let (volume, others): (f32, Vec<(u64, f32)>) = (s.bodies[i].volume.max(0.0001), [])
-    let (sunk, layer, under, over, stands) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, false)
+    let (sunk, layer, over, stands): (f32, f32, f32, Vec<Stand>) = (0.0, 0.0, 0.0, [])
     for own in cells {
         let c = [own.at[0] + by[0], own.at[1] + by[1], own.at[2] + by[2]]
         let is_buried = p.firm(t.ground.grid.at(c[0], c[1], c[2])) is .Hard
@@ -354,13 +385,16 @@ priv fn Surveyor.fits(s: Surveyor, t: Trace, p: Palette, i: u64, cells: [Cell], 
             others[k].1 += shared
             if others[k].1 >= volume.min(s.bodies[other.0].volume.max(0.0001)) * TOUCH { return false }
         }
-        if !own.is_foot { continue }
+        if own.foot == 0 { continue }
         let much = own.hard + own.leaf
         layer += much
-        if is_buried { under += own.hard }
-        if s.is_held(t, p, i, c, 1) { stands = true } else if !s.is_held(t, p, i, c, EDGE) { over += much }
+        while stands.len() < own.foot { stands.push(Stand {}) }
+        let k = own.foot - 1
+        stands[k].layer += own.hard
+        if is_buried { stands[k].under += own.hard }
+        if s.is_held(t, p, i, c, 1) { stands[k].is_held = true } else if !s.is_held(t, p, i, c, EDGE) { over += much }
     }
-    stands && under < layer * WHOLE_LAYER && over <= layer * OVER && !s.meets_finer(i, by)
+    stands.any({ x => x.is_held }) && stands.all({ x => x.is_held || x.layer == 0.0 }) && !is_buried(stands) && over <= layer * OVER && !s.meets_finer(i, by)
 }
 /// Whether the finer models of a thing would be in those of others.
 priv fn Surveyor.meets_finer(s: Surveyor, i: u64, by: [i32; 3]) -> bool {
@@ -382,20 +416,26 @@ priv fn Surveyor.meets_finer(s: Surveyor, i: u64, by: [i32; 3]) -> bool {
     }
     false
 }
-/// Whether too much of what a thing stands on is over an edge. One that has nothing below it at all hangs on what is beside or above it.
+/// Whether too much of what a thing stands on is over an edge, or a whole foot over nothing near. One that has nothing below it at all hangs on what is beside or above it.
 priv fn Surveyor.jutting(s: Surveyor, t: Trace, p: Palette, i: u64, ways: [[i32; 3]]) -> Option<Misfit> {
     if t.things[i].hangs || s.is_in_air(i) { return .None }
-    let (layer, o) = (0.0f32, Overlap {})
-    for own in s.cells(t, i) {
-        if !own.is_foot { continue }
+    let (layer, o, cells) = (0.0f32, Overlap {}, s.cells(t, i))
+    let stands: Vec<Stand> = Vec.filled(cells.len() + 1, Stand {})
+    for own in cells { if own.foot > 0 {
+        stands[own.foot].layer += own.hard
+        if s.is_held(t, p, i, own.at, 1) { stands[own.foot].is_held = true }
+    } }
+    let is_hanging = stands.any({ x => x.is_held }) && stands.any({ x => x.layer > 0.0 && !x.is_held })
+    for own in cells {
+        if own.foot == 0 { continue }
         // Of a strewn heap some lie on others.
         if s.other_at(i, [own.at[0], own.at[1] - 1, own.at[2]]) is .Some(other) && t.things[other.0].line == t.things[i].line { return .None }
         layer += own.hard + own.leaf
-        if s.is_held(t, p, i, own.at, EDGE) { continue }
+        if if is_hanging { stands[own.foot].is_held } else { s.is_held(t, p, i, own.at, EDGE) } { continue }
         o.volume += own.hard + own.leaf
         o.extent.add(Speck { at: middle(own.at[0], own.at[1], own.at[2]), size: 1.0, firm: .Hard })
     }
-    if o.volume <= layer * OVER || o.volume >= layer * 0.999 { return .None }
+    if !is_hanging && o.volume <= layer * OVER || o.volume >= layer * 0.999 { return .None }
     .Some(Misfit { wrong: .Juts, thing: i, share: o.volume / layer, low: cell_of(o.extent.low), high: last_of_extent(o.extent), way: s.way_out(t, p, i, ways) })
 }
 

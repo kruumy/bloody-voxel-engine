@@ -113,7 +113,7 @@ struct Object {
     tint: vec4<f32>,   // a color, and how much of it
     look: vec4<f32>,   // glow, outline, 1 if it is ground or -1 if the drop shadow is its own, and a seed
     lights: vec4<u32>, // a bit for each light that reaches it
-    growth: vec4<f32>, // where the ground is in `soils` that goes up it, where that ends, how far up it goes, and nothing
+    growth: vec4<f32>, // where the ground is in `soils` that goes up it, where that ends, how far up it goes, and the opacity
 };
 @group(0) @binding(1) var<storage, read> faces: array<vec2<u32>>;
 @group(0) @binding(2) var<storage, read> objects: array<Object>;
@@ -205,8 +205,9 @@ const SOLID: str = "
 @group(1) @binding(1) var shadow_sampler: sampler_comparison;
 @group(1) @binding(2) var lamp_shadows: texture_depth_2d_array;
 
+// What can be seen through is drawn twice, and has to be at the very same depth both times.
 struct Seen {
-    @builtin(position) clip: vec4<f32>,
+    @builtin(position) @invariant clip: vec4<f32>,
     @location(0) at: vec3<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) light: f32,
@@ -406,6 +407,11 @@ fn grown_over(o: Object, local: vec3<f32>, n: vec3<f32>) -> u32 {
     if (v.look.y == 2u && o.row0.x >= 1.0 && is_hollow(placed(o, floor(v.local) + 0.5))) { discard; }
     return seen(v);
 }
+
+// What can be seen through: first where it is, so that only what is nearest of it is drawn, and then its color over what is there. It is
+// neither ground nor has it an outline, so that no lines are drawn around it.
+@fragment fn fs_veil(v: Seen) -> @location(0) vec4<f32> { return vec4<f32>(0.0, 0.0, 0.0, -1.0); }
+@fragment fn fs_sheer(v: Seen) -> @location(0) vec4<f32> { return vec4<f32>(seen(v).rgb, objects[v.instance].growth.w); }
 
 fn seen(v: Seen) -> vec4<f32> {
     let o = objects[v.instance];

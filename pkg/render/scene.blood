@@ -51,6 +51,9 @@ pub fn Mesh.is_empty(m: Mesh) -> bool { m.count() == 0 }
     pub casts: bool = true
     /// Whether it is seen itself, and not only its shadow.
     pub shows: bool = true
+    /// How little of what is behind it can be seen through it, from 0 to 1. Of itself, and of others like it, nothing is seen through it. It has
+    /// no outline while that is less than 1. A liquid in front of it hides it, and dust there does not.
+    pub opacity: f32 = 1.0
     /// Farther than this from the eye it is left out. 0 is no limit.
     pub far: f32 = 0.0
     /// Whether it is a piece of the ground: its voxels differ by where they are in the world.
@@ -287,6 +290,24 @@ pub fn Camera.before(c: Camera, far: f32) -> math.Transform {
     math.Transform.from_cols(right.scale(tall), right.cross(c.way).scale(tall), c.way.scale(-deep), c.eye.add(c.way.scale(far)))
 }
 
+/// An arrow that is a part of the picture as in [[Camera.before]] and points some way of the world: so far to the right and up from the middle
+/// of the picture, and so large for each 1 of its model, in heights of the picture. The model points along z where that gets less, and its flat
+/// side is up, which is turned to whoever looks. What is ahead is a little farther up than it is, as nobody could tell an arrow from its end.
+pub fn Camera.arrow(c: Camera, way: math.Vec3, right: f32, up: f32, size: f32) -> math.Transform {
+    let side = c.way.cross(c.up).normalize_or_zero()
+    let high = side.cross(c.way)
+    let ahead = way.dot(c.way)
+    let to = math.Vec3.new(way.dot(side), way.dot(high) + ahead * AHEAD_IS_UP, -ahead).normalize_or_zero()
+    // No way at all is up, and what points right at whoever looks can have any side up.
+    let to = if to == math.Vec3.ZERO { math.Vec3.Y } else { to }
+    let across = to.cross(math.Vec3.new(0.0, 0.6, 1.0)).normalize_or_zero()
+    let across = if across == math.Vec3.ZERO { math.Vec3.X } else { across }
+    math.Transform.mul(c.before(AT_HAND), math.Transform.from_cols(across.scale(size), across.cross(to).scale(size), to.scale(-size), math.Vec3.new(right, up, 0.0)))
+}
+priv const AHEAD_IS_UP: f32 = 0.8
+/// How far from the eye that is: nearer than anything that could be in front of it.
+priv const AT_HAND: f32 = 0.5
+
 /// Where to mark something in a picture of this size: at its own place, or at the edge if that is out of the picture, and then also
 /// which way it is from there. `edge` is how far the marks stay from the border.
 pub fn Camera.mark(c: Camera, at: math.Vec3, w: f32, h: f32, edge: f32) -> (math.Vec2, Option<math.Vec2>) {
@@ -407,17 +428,18 @@ priv fn Sight.reaches(v: Sight, middle: math.Vec3, radius: f32) -> bool {
 
 const OBJECT_SIZE: u64 = 112
 
-/// The pictures that a scene is drawn into: three for the sun, and then what is solid, liquids, dust, and what is solid but for a [[Hollow]] in it.
+/// The pictures that a scene is drawn into: three for the sun, and then what is solid, liquids, dust, what is solid but for a [[Hollow]] in it, and what can be seen through.
 const SOLID_PASS: u64 = 3
 const WATER_PASS: u64 = 4
 const DUST_PASS: u64 = 5
 const HOLLOW_PASS: u64 = 6
-const PASSES: u64 = 7
+const SHEER_PASS: u64 = 7
+const PASSES: u64 = 8
 /// What of a scene the GPU gets to know: the things, of which there can be room for more than `count`, and what of them is drawn in
 /// each pass.
 struct Order {
     objects: Vec<u8> = []
-    draws: [Vec<bgpu_types.DrawIndexedIndirectArgs>; 7] = [[], [], [], [], [], [], []]
+    draws: [Vec<bgpu_types.DrawIndexedIndirectArgs>; 8] = [[], [], [], [], [], [], [], []]
     lights: Vec<Light> = []
     balls: Balls = Balls {}
     shades: Vec<Shade> = []
@@ -463,7 +485,7 @@ priv fn Order.fill(mut o: Order, s: Scene, sight: Sight, most: u64) {
         let t = s.things[i]
         if s.is_too_far(t) { continue }
         let radius = s.radius_of(t)
-        let is_seen = t.paint.shows && sight.view.holds(t.middle, radius)
+        let is_seen = t.paint.shows && t.paint.opacity > 0.0 && sight.view.holds(t.middle, radius)
         let shades = [false; 3]
         let is_needed = is_seen || has_wanted && o.wanted[i] != 0
         if t.paint.casts && t.mesh.solid > 0 {
@@ -484,7 +506,7 @@ priv fn Order.fill(mut o: Order, s: Scene, sight: Sight, most: u64) {
         if !is_seen { continue }
         o.seen += 1
         let is_open = if s.hollow is .Some(h) { m.sways && t.paint.is_ground && h.meets(s.camera.eye, t.middle, radius) } else { false }
-        put_solid(mut o.draws[if is_open { HOLLOW_PASS } else { SOLID_PASS }], t, object, toward(s.camera.eye.sub(t.middle), m.half.scale(t.radius / m.radius.max(0.001)).add(math.Vec3.splat(radius - t.radius + SOFT))))
+        put_solid(mut o.draws[if t.paint.opacity < 1.0 { SHEER_PASS } else if is_open { HOLLOW_PASS } else { SOLID_PASS }], t, object, toward(s.camera.eye.sub(t.middle), m.half.scale(t.radius / m.radius.max(0.001)).add(math.Vec3.splat(radius - t.radius + SOFT))))
         put(mut o.draws[WATER_PASS], m.first + m.solid, m.water, object)
         put(mut o.draws[DUST_PASS], m.first, m.soft, object)
     }
@@ -539,7 +561,7 @@ priv fn Order.push(mut o: Order, thing: Thing, lit: [u32; 4]) {
         t.x_axis.x, t.y_axis.x, t.z_axis.x, t.translation.x, t.x_axis.y, t.y_axis.y, t.z_axis.y, t.translation.y, t.x_axis.z, t.y_axis.z, t.z_axis.z, t.translation.z,
         p.tint.x, p.tint.y, p.tint.z, p.tint.w, p.glow, p.outline.to_f32(), ground, p.seed,
         f32.from_bits(lit[0]), f32.from_bits(lit[1]), f32.from_bits(lit[2]), f32.from_bits(lit[3]),
-        p.growth.soil.to_f32(), p.growth.floor, p.growth.high, 0.0,
+        p.growth.soil.to_f32(), p.growth.floor, p.growth.high, p.opacity,
     ]
     let at = o.count * OBJECT_SIZE
     if o.objects.len() < at + OBJECT_SIZE { o.objects.push_bytes(Vec.filled(std.num.max(at, 256 * OBJECT_SIZE), 0u8)) }
@@ -596,6 +618,21 @@ test "what is before the camera looks the same whatever that sees" {
     }
 }
 
+test "an arrow of the picture points where it should, with its flat side to the eye" {
+    let c = Camera { eye: math.Vec3.new(3.0, 2.0, 1.0), way: math.Vec3.NEG_Z }
+    for way in [math.Vec3.X, math.Vec3.NEG_X, math.Vec3.Y, math.Vec3.NEG_Y, math.Vec3.NEG_Z, math.Vec3.Z, math.Vec3.new(0.6, 0.0, -0.8), math.Vec3.new(0.0, 0.6, 0.8)] {
+        let a = c.arrow(way, 0.0, 0.25, 0.1)
+        let .Some(tail) = c.project(a.transform_point3(math.Vec3.Z), 800.0, 600.0) else { assert false }
+        let .Some(tip) = c.project(a.transform_point3(math.Vec3.NEG_Z), 800.0, 600.0) else { assert false }
+        assert tail.lerp(tip, 0.5).distance(math.Vec3.new(400.0, 150.0, tail.z)) < 25.0
+        // To the side and up as it is, and up for what is ahead.
+        let seen = tip.sub(tail)
+        assert seen.x * way.x >= 0.0 && (way.x == 0.0 || seen.x.abs() > 40.0) && (way.y == 0.0 || way.z > 0.0 || seen.y * way.y < -30.0)
+        if way == math.Vec3.NEG_Z { assert seen.y < -40.0 }
+        assert a.y_axis.dot(c.way) <= 0.0001 && a.x_axis.cross(a.y_axis).dot(a.z_axis) > 0.0
+    }
+}
+
 test "a wide picture has more in it, and what is out of it goes but for its shadow" {
     let s = Scene { width: 1600.0, height: 900.0 }
     let o = Order {}
@@ -642,6 +679,13 @@ test "what does not show still throws its shadow" {
     s.light(Light { at: math.Vec3.new(0.0, 3.0, -10.0), shadows: true })
     s.arrange(100, mut o)
     assert o.seen == 0 && o.draws[SOLID_PASS].is_empty() && o.draws[0].len() == 1 && o.redraws.len() == 1
+}
+
+test "what can be seen through is drawn after all else, and not at all if there is nothing of it" {
+    let (s, o) = (Scene {}, Order {})
+    for opacity in [1.0f32, 0.3, 0.0] { s.cube(math.Transform.from_translation(math.Vec3.new(opacity, 0.0, -10.0)), Paint { opacity, casts: false }) }
+    s.arrange(100, mut o)
+    assert o.seen == 2 && o.draws[SOLID_PASS].len() == 1 && o.draws[SHEER_PASS].len() == 1 && o.draws[SHEER_PASS][0].first_instance == 1
 }
 
 test "of the ground only the sides that can be seen are drawn" {
