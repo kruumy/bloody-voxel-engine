@@ -177,6 +177,17 @@ priv const TOUCHES: f32 = 0.0005
 /// How far a place is from a column of voxels, along x and z. That is nothing within it.
 @inline priv fn off_column(at: math.Vec3, x: i32, z: i32) -> (f32, f32) { (at.x - at.x.clamp(x.to_f32(), x.to_f32() + 1.0), at.z - at.z.clamp(z.to_f32(), z.to_f32() + 1.0)) }
 
+/// Whether a column stops a body whose step gets it onto the layer `low`, and whose head is in `high`. To one with its head below that, it is a wall
+/// only if it goes on from there up to `low`: else the body climbs what is lower, and goes under what is higher.
+priv fn is_wall(g: Grid, p: Palette, x: i32, z: i32, low: i32, high: i32) -> bool {
+    if high < low {
+        for y in high..low + 1 { if !is_solid(g, p, x, y, z) { return false } }
+        return true
+    }
+    for y in low..high + 1 { if is_solid(g, p, x, y, z) { return true } }
+    false
+}
+
 /// The way out of the wall that a body is deepest in.
 priv fn wall_push(g: Grid, p: Palette, b: Body, at: math.Vec3) -> Option<math.Vec3> {
     let (low, high) = (floor_of(at.y + b.step), floor_of(at.y + b.height - 0.05))
@@ -184,9 +195,7 @@ priv fn wall_push(g: Grid, p: Palette, b: Body, at: math.Vec3) -> Option<math.Ve
     let deepest = TOUCHES
     for z in floor_of(at.z - b.radius)..floor_of(at.z + b.radius) + 1 {
         for x in floor_of(at.x - b.radius)..floor_of(at.x + b.radius) + 1 {
-            let is_wall = false
-            for y in low..high + 1 { if is_solid(g, p, x, y, z) { is_wall = true } }
-            if !is_wall { continue }
+            if !is_wall(g, p, x, z, low, high) { continue }
             let (fx, fz) = (x.to_f32(), z.to_f32())
             let (dx, dz) = off_column(at, x, z)
             let far = (dx * dx + dz * dz).sqrt()
@@ -202,9 +211,7 @@ priv fn wall_push(g: Grid, p: Palette, b: Body, at: math.Vec3) -> Option<math.Ve
             let sides: [(f32, f32, f32); 4] = [(at.x - fx, -1.0, 0.0), (fx + 1.0 - at.x, 1.0, 0.0), (at.z - fz, 0.0, -1.0), (fz + 1.0 - at.z, 0.0, 1.0)]
             let least: f32 = 9.0
             for (d, sx, sz) in sides {
-                let is_open = true
-                for y in low..high + 1 { if is_solid(g, p, x + sx.to_i32(), y, z + sz.to_i32()) { is_open = false } }
-                if is_open && d < least {
+                if d < least && !is_wall(g, p, x + sx.to_i32(), z + sz.to_i32(), low, high) {
                     least = d
                     best = .Some(math.Vec3.new(sx * (d + b.radius), 0.0, sz * (d + b.radius)))
                 }
