@@ -55,13 +55,53 @@ test "a talk can be left at any time, and one without answers ends by itself" {
     assert t.is_open && hears(mut t, mut a, [(2, 1.0)]) is .Over
 }
 
-test "a pointer hangs over what is in the picture, and else at the edge" {
+test "a pointer has its tip on what is in the picture, and else at the edge" {
     let (ui, c) = (bve.render.Ui.new(), bve.render.Camera { eye: math.Vec3.ZERO, way: math.Vec3.NEG_Z })
-    let ahead = Pointer { at: math.Vec3.new(0.0, 0.0, -20.0), over: 3.0 }.draw(mut ui, c, 640.0, 360.0, 1.0, 0.0, "there")
-    assert (ahead.x - 320.0).abs() < 0.01 && ahead.y < 180.0 && ahead.y > 40.0
-    let right = Pointer { at: math.Vec3.new(50.0, 0.0, -1.0) }.draw(mut ui, c, 640.0, 360.0, 1.0, 0.0, "there")
-    assert (right.x - 606.0).abs() < 0.01
-    // What is not told takes nothing.
+    let p = Pointer { at: math.Vec3.new(0.0, -2.0, -20.0), over: 3.0 }
+    let .Some(top) = c.project(math.Vec3.new(0.0, 1.0, -20.0), 640.0, 360.0) else { assert false }
+    let (tip, from_tip) = p.place(c, 640.0, 360.0, 1.0)
+    assert (tip.x - top.x).abs() < 0.01 && (tip.y - top.y).abs() < 0.01 && from_tip.x.abs() < 0.01 && (from_tip.y + p.long).abs() < 0.01
+    // However large it is and whenever that is, its badge is right over the tip: it grows out of there.
+    for (much, clock) in [(0.1f32, 0.0f32), (0.5, 1.0), (1.0, 2.5)] {
+        let at = Pointer { much, ..p }.draw(mut ui, c, 640.0, 360.0, 1.0, clock, "there")
+        assert (at.x - tip.x).abs() < 0.01 && ((tip.y - at.y) / (p.long * much) - 1.0).abs() < 0.08
+    }
+    let (right, inward) = Pointer { at: math.Vec3.new(50.0, 0.0, -1.0) }.place(c, 640.0, 360.0, 1.0)
+    assert (right.x - 630.0).abs() < 0.01 && (inward.x + p.long).abs() < 0.1
+}
+
+test "a pointer stays in the picture, and never jumps as somebody looks around" {
+    let p = Pointer { at: math.Vec3.new(0.0, -3.0, -30.0), over: 9.0 }
+    // Up, down and aside, past the place and away from it.
+    for (yaw, pitch) in [(0.0f32, 1.0f32), (0.0, -1.0), (1.0, 0.0), (-1.0, 0.1), (0.7, 0.7), (0.6, -0.8)] {
+        let was: Option<(math.Vec2, math.Vec2)> = .None
+        for i in 0..1000u64 {
+            let u = i.to_f32() * 0.001
+            let way = math.Quat.from_rotation_y(yaw * u).mul(math.Quat.from_rotation_x(pitch * u)).mul_vec3(math.Vec3.NEG_Z)
+            let (tip, off) = p.place(bve.render.Camera { eye: math.Vec3.ZERO, way }, 640.0, 360.0, 1.0)
+            assert tip.x > 9.9 && tip.x < 630.1 && tip.y > 9.9 && tip.y < 350.1
+            assert tip.x + off.x > p.half.x && tip.x + off.x < 640.0 - p.half.x && tip.y + off.y > p.half.y && tip.y + off.y < 360.0 - p.half.y
+            if was is .Some((t, o)) { assert (tip.x - t.x).abs() < 3.0 && (tip.y - t.y).abs() < 3.0 && (off.x - o.x).abs() < 3.0 && (off.y - o.y).abs() < 3.0 }
+            was = .Some((tip, off))
+        }
+    }
+}
+
+test "a pointer never jumps close to its place, where the spot over that can be behind somebody who looks down" {
+    for (at, over, from, to) in [(math.Vec3.new(1.5, -3.0, -4.0), 9.0f32, (0.0f32, 0.0f32), (0.0f32, -1.2f32)), (math.Vec3.new(1.5, -6.0, -3.0), 9.0, (0.0, 1.2), (0.0, 0.0)), (math.Vec3.new(3.0, -6.0, -0.5), 1.0, (-0.5, -1.2), (0.5, -1.2))] {
+        let was: Option<(math.Vec2, math.Vec2)> = .None
+        for i in 0..10000u64 {
+            let u = i.to_f32() * 0.0001
+            let way = math.Quat.from_rotation_y(from.0 + (to.0 - from.0) * u).mul(math.Quat.from_rotation_x(from.1 + (to.1 - from.1) * u)).mul_vec3(math.Vec3.NEG_Z)
+            let (tip, off) = Pointer { at, over }.place(bve.render.Camera { eye: math.Vec3.ZERO, way }, 640.0, 360.0, 1.0)
+            if was is .Some((t, o)) { assert (tip.x - t.x).abs() < 3.0 && (tip.y - t.y).abs() < 3.0 && (off.x - o.x).abs() < 3.0 && (off.y - o.y).abs() < 3.0 }
+            was = .Some((tip, off))
+        }
+    }
+}
+
+test "the text of a pointer that is not told takes nothing" {
+    let c = bve.render.Camera { eye: math.Vec3.ZERO, way: math.Vec3.NEG_Z }
     let (told, untold) = (bve.render.Ui.new(), bve.render.Ui.new())
     let p = Pointer { at: math.Vec3.new(0.0, 0.0, -20.0) }
     let _ = p.draw(mut told, c, 640.0, 360.0, 1.0, 0.0, "there")
