@@ -283,9 +283,9 @@ priv fn draw_boat(mut s: bve.render.Scene, b: Boat, between: f32) {
 priv struct Sounds { loops: bve.sound.Loops = bve.sound.Loops {}, much: f32 = 0.0, turn: u32 = 0 }
 priv fn Sounds.smash(mut s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3) {
     s.turn = (s.turn + 1) % 5
-    m.play_afar(at, 140.0, "smash", 1.0, 0.8 + s.turn.to_f32() * 0.09)
+    m.play_afar(at, "smash", 1.0, 0.8 + s.turn.to_f32() * 0.09)
 }
-priv fn Sounds.knock(s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3) { m.play_afar(at, 140.0, "knock") }
+priv fn Sounds.knock(s: Sounds, mut m: bve.sound.Mixer, at: math.Vec3) { m.play_afar(at, "knock") }
 priv fn Sounds.step(mut s: Sounds, mut m: bve.sound.Mixer, falls: f32) {
     s.much = bve.motion.ease(s.much, (falls / 90.0).min(1.0), 1.5, bve.app.DT)
     s.loops.play(mut m, "roar", bve.sound.How { gain: 0.12 + s.much * 0.8, rate: 0.75 + s.much * 0.3 }, bve.app.DT)
