@@ -20,20 +20,25 @@ pub fn ways_of(marks: [Mark], what: str) -> Vec<Way> {
     out
 }
 
-/// `apart WHO WHAT FAR`, and only for those that have these values.
-struct Apart { line: u64, who: str, what: str, far: f32, values: Map<str, str> }
+/// `apart WHO WHAT FAR`, and only for those that have these values. `rule` is how that is written.
+struct Apart { line: u64, rule: str, who: str, what: str, far: f32, values: Map<str, str> }
 priv fn Apart.is_about(a: Apart, m: Mark) -> bool { m.name == a.who && a.values.keys_view().all({ key => m.values.lookup_str(key) == a.values.lookup_str(key) }) }
 /// As exact as anybody puts a mark.
 priv fn tenths(x: f32) -> f32 { (x * 10.0).round() / 10.0 }
-/// Tells each that is nearer than it may be, by its line.
-fn Apart.check(a: Apart, marks: [Mark], mut faults: Vec<SculptError>) {
-    let ways = ways_of(marks, a.what)
+/// Tells each that is nearer than it may be, by its line, and a name that no mark has, for then it keeps nobody away. What it tells says no other line by its
+/// number: that is another one once something came before it, and a fault is known by its words.
+fn Apart.check(a: Apart, marks: [Mark], mut t: Trace) {
+    for name in [a.who.clone(), a.what.clone()] {
+        // It can be one of those that are hidden.
+        if t.hidden.len() == 0 && !marks.any({ m => m.name == name }) { t.tell(SculptError { line: a.line, message: "there is no `mark $name`" }) }
+    }
+    let ways = [(w.name.clone(), curve(w.places, SMOOTH)) for w in ways_of(marks, a.what)]
     for m in marks {
         if !a.is_about(m) { continue }
-        for w in ways {
-            let near = nearest_on(curve(w.places, SMOOTH), m.at)
+        for (name, points) in ways {
+            let near = nearest_on(points, m.at)
             let far = near.distance(m.at)
-            if far < a.far { faults.push(SculptError { line: m.line, message: "`${a.who}` is ${tenths(far)} from the `${a.what}`${if w.name.is_empty() { "" } else { " ${w.name}" }} at ${tenths(near.x)} ${tenths(near.y)} ${tenths(near.z)}: line ${a.line} keeps it ${a.far} away" }) }
+            if far < a.far { t.tell(SculptError { line: m.line, message: "`${a.who}` is ${tenths(far)} from the `${a.what}`${if name.is_empty() { "" } else { " $name" }} at ${tenths(near.x)} ${tenths(near.y)} ${tenths(near.z)}: `${a.rule}` keeps it farther away" }) }
         }
     }
 }
