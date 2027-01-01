@@ -32,32 +32,43 @@ pub struct Bare {
 }
 
 /// What hangs together and has fewer blocks than that is no island, but a scrap, unless nothing in the world is larger. Blocks hang together also by a corner, as the ropes of a steep bridge do.
-priv const SCRAP: i32 = 150
+priv const SCRAP: u64 = 150
+/// What is known of a block: that it is in a scrap, for all that was seen so far, or in something larger.
+priv const IN_SCRAP: u16 = 1
+priv const IN_ISLAND: u16 = 2
 /// Has the ground in each scrap of a world be a thing of its own.
 fn Trace.break_off(mut t: Trace, whole: Grid, palette: Palette) {
-    let (seen, scraps, largest): (Grid, Vec<(i32, Vec<[i32; 3]>)>, i32) = (Grid.new(), [], 0)
+    let (seen, scraps, has_island): (Grid, Vec<Vec<[i32; 3]>>, bool) = (Grid.new(), [], false)
     whole.each() { c, voxel =>
         if palette.firm(voxel).holds() && seen.at(c[0], c[1], c[2]) == AIR {
-            let (own, left, count): (Vec<[i32; 3]>, Vec<[i32; 3]>, i32) = ([], [c], 0)
-            seen.set(c[0], c[1], c[2], 1)
-            while !left.is_empty() {
-                let p = left.pop() ?? c
-                count += 1
-                // The water that a thing is in stays where it is.
-                if count < SCRAP && palette.firm(t.ground.grid.at(p[0], p[1], p[2])).holds() { own.push(p) }
+            let (own, done, is_small): (Vec<[i32; 3]>, u64, bool) = ([c], 0, true)
+            seen.set(c[0], c[1], c[2], IN_SCRAP)
+            // Whatever touches something large is large, too. So nearly all of an island is known after a look or two at each of its blocks.
+            while is_small && done < own.len() {
+                let p = own[done]
+                done += 1
                 for dy in -1..=1i32 { for dz in -1..=1i32 { for dx in -1..=1i32 {
+                    if !is_small { continue }
                     let (x, y, z) = (p[0] + dx, p[1] + dy, p[2] + dz)
-                    if seen.at(x, y, z) != AIR || !palette.firm(whole.at(x, y, z)).holds() { continue }
-                    seen.set(x, y, z, 1)
-                    left.push([x, y, z])
+                    let was = seen.at(x, y, z)
+                    if was == IN_ISLAND { is_small = false }
+                    if was != AIR || !palette.firm(whole.at(x, y, z)).holds() { continue }
+                    seen.set(x, y, z, IN_SCRAP)
+                    own.push([x, y, z])
                 } } }
+                is_small = is_small && own.len() < SCRAP
             }
-            largest = std.num.max(largest, count)
-            if count < SCRAP && !own.is_empty() { scraps.push((count, move own)) }
+            if is_small { scraps.push(move own) } else {
+                has_island = true
+                for p in own { seen.set(p[0], p[1], p[2], IN_ISLAND) }
+            }
         }
     }
-    for (count, own) in scraps {
-        if count == largest { continue }
+    let largest = if has_island { SCRAP } else { scraps.fold(0u64, { n, own => std.num.max(n, own.len()) }) }
+    for all in scraps {
+        // The water that a thing is in stays where it is.
+        let own = [c for c in all if palette.firm(t.ground.grid.at(c[0], c[1], c[2])).holds()]
+        if all.len() == largest || own.is_empty() { continue }
         let (low, line): ([i32; 3], u16) = (own[0], t.ground.by.at(own[0][0], own[0][1], own[0][2]))
         let cells: Vec<([i32; 3], u16)> = []
         for c in own {
@@ -490,22 +501,32 @@ priv fn Surveyor.hold(mut s: Surveyor, t: Trace, p: Palette) {
     let n = s.bodies.len()
     let on: Vec<u64> = [i for i in 0..n + 1]
     for i in 0..n {
-        let last = [std.i32.MAX; 3]
+        let (last, has_finer) = ([std.i32.MAX; 3], !s.bodies[i].fine.is_empty())
         for own in s.bodies[i].specks {
-            // Its own block comes first. Most voxels of a finer model have only others of it around them, in the block that was just looked at.
-            for way in [math.Vec3.ZERO, math.Vec3.NEG_Y, math.Vec3.Y, math.Vec3.X, math.Vec3.NEG_X, math.Vec3.Z, math.Vec3.NEG_Z] {
-                let c = cell_of(own.at.add(way.scale(own.size)))
-                if c == last { continue }
-                if way == math.Vec3.ZERO { last = c }
-                if !(p.firm(t.ground.grid.at(c[0], c[1], c[2])) is .Nothing) { join(mut on, i, n) }
-                let (k, _) = s.plots.at(c)
-                if k > 0 && k != i + 1 { join(mut on, i, k - 1) }
-            }
+            let c = cell_of(own.at)
+            if c != last { s.touch(t, p, mut on, i, c) }
+            last = c
+            // Whoever is beside blocks finds them by itself, so once these are held they look only for who else is in them.
+            if !has_finer && root_of(on, i) == root_of(on, n) { continue }
+            let by = math.Vec3.splat(own.size)
+            let (low, high) = (cell_of(own.at.sub(by)), cell_of(own.at.add(by)))
+            // Most voxels of a finer model have only others of it around them, in the same block.
+            for k in 0..3u64 { for to in [low[k], high[k]] { if to != c[k] {
+                let next = c
+                next[k] = to
+                s.touch(t, p, mut on, i, next)
+            } } }
         }
-        if s.bodies[i].fine.is_empty() { continue }
+        if !has_finer { continue }
         for j in 0..i { if !s.bodies[j].fine.is_empty() && s.bodies[i].extent.meets(s.bodies[j].extent, 0.05) { join(mut on, i, j) } }
     }
     s.on = move on
+}
+/// Has a thing hang on what is in a block: the ground, or another.
+priv fn Surveyor.touch(s: Surveyor, t: Trace, p: Palette, mut on: Vec<u64>, i: u64, c: [i32; 3]) {
+    if !(p.firm(t.ground.grid.at(c[0], c[1], c[2])) is .Nothing) { join(mut on, i, s.bodies.len()) }
+    let k = s.plots.owner.at(c[0], c[1], c[2]).to_u64()
+    if k > 0 && k != i + 1 { join(mut on, i, k - 1) }
 }
 /// Things that nothing holds: neither the ground, nor others that it holds. Of those that hang together the largest stands for all.
 priv fn Surveyor.floating(s: Surveyor) -> Vec<Misfit> {
