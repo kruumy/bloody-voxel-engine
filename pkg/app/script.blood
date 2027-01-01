@@ -17,7 +17,7 @@
 namespace bve.app
 
 /// How each cue is written, and what it does. What is in brackets can be left out.
-const CUES: [(str, str); 22] = [
+const CUES: [(str, str); 23] = [
     ("shot NAME", "a picture"),
     ("film NAME COUNT EVERY [ZOOM]", "COUNT pictures on one sheet, EVERY steps apart, of the middle if ZOOM is more than 1"),
     ("sound NAME", "all that was heard up to here, as a WAV file; not in a window"),
@@ -38,6 +38,7 @@ const CUES: [(str, str); 22] = [
     ("wheel LINES", "turns the wheel, away if it is more than 0"),
     ("type WORDS [...]", "writes a text"),
     ("copy FROM TO", "copies a file as another program would, from where the script is played"),
+    ("close", "closes the window as its own button does, for a program that stays and asks first"),
     ("say [WORDS ...]", "a line in what is printed"),
     ("end", "ends the script here, and closes the window; without it, whoever watches plays on"),
 ]
@@ -243,6 +244,7 @@ fn Script.look<G: Game, T: Tools<G>>(mut s: Script, mut g: Running<G>, mut tools
             "wheel" => s.hands.wheel = number(words, 1),
             "type" => s.hands.written = .Some(std.text.join(words.slice(1, words.len()), " ")),
             "copy" => if (try { write(words[2], read_bytes(words[1])?)? }) is .Err(e) { s.fail_at(step, e.message) },
+            "close" => g.engine.desk.is_closing = true,
             "say" => print("$step ${std.text.join(words.slice(1, words.len()), " ")}"),
             "end" => s.is_ended = true,
             _ => (),

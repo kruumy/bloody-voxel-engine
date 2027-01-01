@@ -1,0 +1,282 @@
+/// How a text and its file come together, which is the same in every editor: what is opened, what others write, when it is saved, and what
+/// is asked before anything is lost.
+///
+/// It is saved when somebody says so, or at each change if [[Filing.is_auto]]. What others write is taken in at once in both cases, also beside
+/// what is not saved, and only if both changed the same somebody is asked.
+namespace bve.document
+
+/// What came of a look at the file: nothing, another document, or lines that are new, for the editor to show.
+pub enum Met { Nothing, Opened, Changed(Vec<u64>) }
+/// Where somebody wants to go: to another file, or away.
+priv enum Leaving { Not, To(str), Away }
+/// What was given to be written, and whether somebody asked for that.
+priv struct Sent { text: str, is_asked: bool }
+/// What is kept from one time to the next.
+@derive(std.Json) priv struct Settings { auto_save: bool = false }
+
+pub struct Filing {
+    priv ending: str
+    priv first: str
+    priv by_words: bool
+    /// Whether each change is saved by itself. Whoever has set it keeps it with [[Filing.settings]].
+    pub is_auto: bool = false
+    /// What is to be said. Whoever has seen that empties it.
+    pub said: str = ""
+    pub is_over: bool = false
+    priv leaves: Leaving = .Not
+    /// Whether what is not saved may be lost by that.
+    priv loses: bool = false
+    /// Whether somebody wants it to be saved, and to say where on the disk.
+    priv is_asked: bool = false
+    priv places: bool = false
+    /// Which version was written last, and what that is until the file has it.
+    priv wrote: u64 = 0
+    priv sent: Option<Sent> = .None
+    /// Whether it was said that a browser alone has what is saved.
+    priv has_told: bool = false
+    /// How many changes of the file were seen, and which version is held in case the page is closed.
+    priv changes: u64 = 0
+    priv held: u64 = 0
+}
+
+/// Opens a file first, if there is a path. `ending` is what the names of all of them end with, `first` what a new one begins with, and `by_words` whether
+/// changes of one line come together by its words.
+pub fn Filing.new(path: str, ending: str, first: str = "", by_words: bool = false) -> Filing {
+    Filing { ending: ending.clone(), first: first.clone(), by_words, leaves: if path.is_empty() { .Not } else { .To(path.clone()) } }
+}
+
+pub fn Filing.settings(f: Filing) -> str { std.json.encode(Settings { auto_save: f.is_auto }) }
+/// Takes what that was the last time, and says what is wrong with it.
+pub fn Filing.load(mut f: Filing, settings: str) -> str {
+    let s = std.json.decode<Settings>(settings) catch { _ => return "it is damaged" }
+    f.is_auto = s.auto_save
+    ""
+}
+
+/// Opens another file, once nothing is lost by that.
+pub fn Filing.open(mut f: Filing, path: str) {
+    f.leaves = .To(path.clone())
+    f.loses = false
+}
+/// Has it be written as soon as nothing is held any more.
+pub fn Filing.save(mut f: Filing) { f.is_asked = true }
+
+/// Whether somebody wants to go elsewhere, for which whoever writes in a field has to come to an end.
+pub fn Filing.is_leaving(f: Filing, k: bve.app.Desk) -> bool { k.is_closing || !k.dropped.is_empty() || !(f.leaves is .Not) }
+/// The same, or whether others have written something that is not taken in yet.
+pub fn Filing.is_due(f: Filing, d: Document, k: bve.app.Desk) -> bool { f.is_leaving(k) || f.is_behind(d, k) && f.sent is .None }
+priv fn Filing.is_behind(f: Filing, d: Document, k: bve.app.Desk) -> bool { k.file(d.path) is .Some(file) && file.changes != f.changes }
+
+/// To be called in each step. While something is held that knows its lines by their numbers all stays as it is, and while something is written in a field of
+/// `g` nothing is taken in, though what is done already is saved. `faults` are what is wrong with a text at a path, each with the line itself: if both changes
+/// together make something wrong, somebody has to see to it.
+pub fn Filing.meet(mut f: Filing, mut d: Document, mut k: bve.app.Desk, g: bve.gui.Gui, is_held: bool, faults: (bve.app.Desk, str, str) -> Vec<(str, str)>) -> Met {
+    if !k.dropped.is_empty() {
+        let path = std.mem.replace(mut k.dropped, "")
+        if path.ends_with(f.ending) { f.open(path) } else { f.said = "only a ${f.ending} can be opened here" }
+    }
+    if k.is_closing {
+        k.is_closing = false
+        f.leaves = .Away
+        f.loses = false
+    }
+    if !k.trouble.is_empty() {
+        f.said = std.mem.replace(mut k.trouble, "")
+        f.sent = .None
+        f.is_asked = false
+    }
+    if is_held || g.has_left() || !g.drag.is_empty() { return .Nothing }
+    f.see_sent(mut d, k)
+    let met: Met = if is_writing(g) { .Nothing } else { f.look(mut d, k, faults) }
+    f.write(mut d, mut k)
+    if f.held != d.version {
+        f.held = d.version
+        k.hold(d.path, if f.is_at_stake(d) { .Some(bve.app.Unsaved { of: d.saved.clone(), text: d.text() }) } else { .None })
+    }
+    if !is_writing(g) && f.leave(mut d, mut k, faults) { .Opened } else { met }
+}
+/// Which lines are new, and says so if nothing else is to be said.
+priv fn Filing.changed(mut f: Filing, was: [str], d: Document) -> Met {
+    if d.lines == was { return .Nothing }
+    let new = new_lines(was, d.lines)
+    if f.said.is_empty() { f.said = if new.is_empty() { "the file was changed: lines are gone" } else if new.len() == 1 { "line ${new[0]} was changed in the file" } else { "${new.len()} lines were changed in the file" } }
+    .Changed(new)
+}
+
+/// Sees whether the file has what was written.
+priv fn Filing.see_sent(mut f: Filing, mut d: Document, k: bve.app.Desk) {
+    let .Some(file) = k.file(d.path) else { return }
+    let .Some(sent) = f.sent else { return }
+    if !file.is_there || file.bytes != std.bytes.of_str(sent.text) { return }
+    d.saved = sent.text.clone()
+    d.is_there = true
+    f.changes = file.changes
+    if sent.is_asked && !f.has_told && can_place(d, k) {
+        f.has_told = true
+        f.said = "saved in this browser, and with \"To the disk\" in a file as well"
+    }
+    f.sent = .None
+    f.held = 0
+}
+/// Takes in what the file is now.
+priv fn Filing.look(mut f: Filing, mut d: Document, k: bve.app.Desk, faults: (bve.app.Desk, str, str) -> Vec<(str, str)>) -> Met {
+    let .Some(file) = k.file(d.path) else { return .Nothing }
+    if file.changes == f.changes { return .Nothing }
+    f.changes = file.changes
+    // It was not written over what others have, and whoever asked for it still wants it to be.
+    if f.sent is .Some(sent) {
+        f.is_asked = f.is_asked || sent.is_asked
+        f.wrote = 0
+    }
+    f.sent = .None
+    f.held = 0
+    if !file.is_there {
+        f.said = if f.is_auto { "the file is gone: the next change writes it again" } else { "the file is gone: saving writes it again" }
+        d.is_there = false
+        // Nor is there anything any more that it could clash with.
+        d.clash = .None
+        f.wrote = d.version
+        return .Nothing
+    }
+    let was = d.lines.clone()
+    let _ = d.take(std.text.from_utf8_lossy(file.bytes))
+    f.merge(mut d, k, faults)
+    f.changed(was, d)
+}
+/// Has both changes be in it, if that can be. What was wrong with one of them already is no reason to ask.
+priv fn Filing.merge(mut f: Filing, mut d: Document, k: bve.app.Desk, faults: (bve.app.Desk, str, str) -> Vec<(str, str)>) {
+    if d.clash is .Some(c) && c.merged is .Some(text) {
+        let wrong = faults(k, d.path, text)
+        if !wrong.is_empty() {
+            let known = faults(k, d.path, d.text())
+            known.append_move(move faults(k, d.path, c.theirs))
+            if !wrong.all({ x => known.contains(x) }) { return }
+        }
+        d.settle(.Merge)
+        f.said = if !d.is_dirty() || f.is_saving(d) { "both changes are in it" } else { "both changes are in it, and yours are not saved yet" }
+    }
+}
+/// Whether it is being saved, or will be without another word.
+priv fn Filing.is_saving(f: Filing, d: Document) -> bool { f.sent is .Some(_) || f.is_asked || f.is_auto && d.version != f.wrote }
+priv fn Filing.write(mut f: Filing, mut d: Document, mut k: bve.app.Desk) {
+    // What others have written comes first.
+    if d.path.is_empty() || d.clash is .Some(_) || f.sent is .Some(_) || f.is_behind(d, k) { return }
+    let is_dirty = d.is_dirty()
+    if !f.places && !(is_dirty && f.is_saving(d)) {
+        if !is_dirty { f.is_asked = false }
+        return
+    }
+    // What is done after somebody saved it is undone alone.
+    if f.is_asked { d.rest() }
+    f.wrote = d.version
+    f.sent = .Some(Sent { text: d.text(), is_asked: f.is_asked })
+    f.is_asked = false
+    k.write(d.path, std.bytes.of_str(d.text()), f.places)
+    f.places = false
+}
+/// Whether something would be lost without the document: not if it is a new one as it began.
+priv fn Filing.is_at_stake(f: Filing, d: Document) -> bool { d.clash is .Some(_) || d.is_dirty() && (d.is_there || d.text() != f.first) }
+/// Goes where somebody wants to, if nothing is lost by that. Answers whether there is another document now.
+priv fn Filing.leave(mut f: Filing, mut d: Document, mut k: bve.app.Desk, faults: (bve.app.Desk, str, str) -> Vec<(str, str)>) -> bool {
+    if f.leaves is .Not || !f.loses && f.is_at_stake(d) { return false }
+    let .To(path) = f.leaves.clone() else {
+        f.is_over = true
+        return false
+    }
+    if f.loses { k.hold(d.path, .None) }
+    k.watch(path)
+    let .Some(file) = k.file(path) else { return false }
+    if file.changes == 0 { return false }
+    let (text, is_there, changes, unsaved) = (std.text.from_utf8_lossy(file.bytes), file.is_there, file.changes, file.unsaved.clone())
+    f = Filing { ending: f.ending.clone(), first: f.first.clone(), by_words: f.by_words, is_auto: f.is_auto, said: f.said.clone(), has_told: f.has_told, changes }
+    d = Document.open(path, if unsaved is .Some(u) { u.of } else if is_there { text } else { f.first })
+    d.by_words = f.by_words
+    if unsaved is .Some(u) {
+        let _ = d.put("what was not saved", "", split(u.text))
+        f.said = "what you had not saved is here again"
+    }
+    if is_there {
+        let _ = d.take(text)
+        f.merge(mut d, k, faults)
+    } else {
+        d.is_there = false
+        if unsaved is .None { f.said = if f.is_auto { "$path is new" } else { "$path is new, and will be there once it is saved" } }
+    }
+    true
+}
+
+/// Whether something stands before everything else until it is answered.
+pub fn Filing.is_asking(f: Filing, d: Document) -> bool { d.clash is .Some(_) || !(f.leaves is .Not) && !f.loses && f.is_at_stake(d) && !f.is_saving(d) }
+/// Asks that: to be called for as long as [[Filing.is_asking]].
+pub fn Filing.ask(mut f: Filing, mut g: bve.gui.Gui, mut d: Document) -> Met {
+    if d.clash is .Some(_) { return if show_clash(mut g, d) is .Some(a) { f.answer(mut d, a) } else { .Nothing } }
+    let body = window_over(mut g, 430.0, 140.0)
+    g.label(body.cut_top(24.0, 8.0), "There are changes that are not saved", face: .Bold, size: 16.0)
+    g.label(body.cut_top(20.0), d.path, color: bve.gui.FAINT)
+    let buttons = body.cut_bottom(32.0)
+    if g.button(buttons.share(0, 3, 8.0), if f.leaves is .Away { "Save and close" } else { "Save and open" }, look: .Strong) { f.save() }
+    if g.button(buttons.share(1, 3, 8.0), "Lose them", look: .Harmful) { f.loses = true }
+    if g.button(buttons.share(2, 3, 8.0), "Go on") || g.tap(.Escape) { f.leaves = .Not }
+    g.below()
+    .Nothing
+}
+/// Settles a clash. What somebody wanted to be saved before is saved after it.
+pub fn Filing.answer(mut f: Filing, mut d: Document, a: Answer) -> Met {
+    let was = d.lines.clone()
+    d.settle(a)
+    f.wrote = 0
+    f.held = 0
+    f.said = match a { .Reload => "the file is as it was written by others: Ctrl+Z brings yours back", .Keep => if f.is_saving(d) { "kept yours" } else { "kept yours: saving writes over the other" }, .Merge => "both changes are in it" }
+    f.changed(was, d)
+}
+
+/// The name of the file, with a dot behind it if something is not saved, cut off the left of a bar.
+pub fn show_name(mut g: bve.gui.Gui, mut row: bve.gui.Area, d: Document) {
+    let name = std.path.file_name(d.path) ?? d.path.clone()
+    let title = row.cut_left(g.wide(name, 14.0, .Bold), 8.0)
+    g.label(title, name, face: .Bold, size: 14.0)
+    g.hint(title, d.path)
+    let dot = row.cut_left(7.0, 8.0)
+    if d.is_dirty() { g.fill(dot.middle(7.0, 7.0), bve.gui.GOLD, 3.5) }
+}
+/// The button to save with, and the switch for doing without it, cut off the right of a bar.
+pub fn Filing.show(mut f: Filing, mut g: bve.gui.Gui, mut row: bve.gui.Area, d: Document, mut e: bve.app.Engine) {
+    f.show_save(mut g, row.cut_right(82.0, 10.0), d)
+    f.show_switch(mut g, row.cut_right(100.0, 14.0), mut e)
+    if can_place(d, e.desk) { f.show_place(mut g, row.cut_right(92.0, 10.0)) }
+}
+/// Only its icon, if there is no room for more.
+pub fn Filing.show_save(mut f: Filing, mut g: bve.gui.Gui, a: bve.gui.Area, d: Document) {
+    let is_dirty = d.is_dirty()
+    let text = if a.w < 60.0 { "" } else if is_dirty { "Save" } else { "Saved" }
+    if g.button(a, text, icon: .Some(if is_dirty { bve.render.Icon.SAVE } else { bve.render.Icon.CHECK }), look: .Strong, is_off: !is_dirty, hint: "Save  Ctrl+S") { f.save() }
+}
+pub fn Filing.show_switch(mut f: Filing, mut g: bve.gui.Gui, a: bve.gui.Area, mut e: bve.app.Engine) {
+    let name = a
+    let is_clicked = g.switch(name.cut_right(28.0, 8.0), f.is_auto)
+    g.label(name, "Auto-save", color: bve.gui.FAINT, side: .Right)
+    g.hint(a, "Saves each change by itself")
+    if !is_clicked && !g.takes_click(a) { return }
+    f.is_auto = !f.is_auto
+    // What is not saved yet is from now on.
+    f.wrote = 0
+    e.save(f.settings())
+}
+/// Whether a browser alone has the file, and can put it on the disk.
+pub fn can_place(d: Document, k: bve.app.Desk) -> bool { bve.app.can_pick() && !(k.file(d.path) is .Some(x) && x.on_disk) }
+pub fn Filing.show_place(mut f: Filing, mut g: bve.gui.Gui, a: bve.gui.Area) { if g.button(a, "To the disk", look: .Bare, hint: "This browser alone has it. Puts it on the disk as well") { f.places = true } }
+
+/// What the window is to do: it stays as long as something would be lost, which may still be in a field of `g`.
+pub fn Filing.wishes(f: Filing, d: Document, g: bve.gui.Gui) -> bve.app.Wishes { bve.app.Wishes { is_over: f.is_over, stays: !f.is_over && !f.loses && (f.is_at_stake(d) || is_writing(g) && g.is_changed()) } }
+/// What the window is called.
+pub fn title(d: Document, program: str) -> str { if d.path.is_empty() { "" } else { "${std.path.file_name(d.path) ?? d.path}${if d.is_dirty() { " *" } else { "" }} - $program" } }
+/// What scripts can check.
+pub fn Filing.facts(f: Filing, d: Document, mut out: bve.app.Facts) {
+    out.word("file", if d.path.is_empty() { "none" } else { d.path })
+    out.number("lines", d.lines.len().to_f32())
+    out.whether("is_saved", !d.is_dirty())
+    out.whether("is_auto", f.is_auto)
+    out.whether("is_asking", f.is_asking(d))
+    out.whether("is_over", f.is_over)
+    out.word("clash", if d.clash is .Some(c) { if c.merged is .Some(_) { "merges" } else { "overlaps" } } else { "none" })
+}

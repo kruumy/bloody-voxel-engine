@@ -22,7 +22,7 @@ pub fn show_clash(mut g: bve.gui.Gui, d: Document) -> Option<Answer> {
     let buttons = body.cut_bottom(32.0)
     let _ = g.paragraph(body.cut_top(40.0, 6.0), "Something else has written ${std.path.file_name(d.path) ?? d.path}, and you have changes that are not in it.", bve.gui.FAINT)
     let named = std.text.join(["$n" for n in c.lines.slice(0, std.num.min(c.lines.len(), 8))], ", ")
-    let _ = g.paragraph(body.cut_top(24.0, 4.0), if can_merge { "Both changed other lines, so they can be put together." } else { "Both changed the same: of yours that is line $named${if c.lines.len() > 8 { " and more" } else { "" }}." }, if can_merge { bve.gui.GREEN } else { bve.gui.GOLD })
+    let _ = g.paragraph(body.cut_top(24.0, 4.0), if can_merge { "Both changed other lines, but put together something in it would be wrong." } else { "Both changed the same: of yours that is line $named${if c.lines.len() > 8 { " and more" } else { "" }}." }, bve.gui.GOLD)
     let (theirs, moved) = (split(c.theirs), moved_lines(d.lines, split(c.theirs)))
     for i in 0..shown {
         let n = c.lines[i]
@@ -56,6 +56,16 @@ pub fn show_keys(mut g: bve.gui.Gui, all: [(str, str)]) -> bool {
     if is_over { g.clicked = [false; 3] }
     g.below()
     is_over
+}
+
+/// Whether something is written that goes into the text. Fields for what is only looked for have names that end with `find`.
+pub fn is_writing(g: bve.gui.Gui) -> bool { !g.field.is_empty() && !g.field.ends_with("find") }
+/// Which line was left that was written in, in a field called `line N`, and what it is to say, whether it is still to be seen or not. Whoever shows lines
+/// asks that first in each step.
+pub fn take_line(mut g: bve.gui.Gui, d: Document) -> Option<(u64, str)> {
+    let .Some((id, text)) = g.take_left("line ") else { return .None }
+    let n = std.num.parse_u64(id[5..]) ?? 0
+    if n >= 1 && n <= d.lines.len() { .Some((n, text)) } else { .None }
 }
 
 /// What there is to be opened, and what of it is looked for.

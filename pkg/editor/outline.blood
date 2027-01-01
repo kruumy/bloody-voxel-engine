@@ -102,12 +102,7 @@ fn Editor.leave(mut e: Editor) {
     e.gui.leave()
     e.take_line()
 }
-/// What was written of a line that was left with a click elsewhere, whether it is still to be seen or not.
-fn Editor.take_line(mut e: Editor) {
-    let .Some((id, text)) = e.gui.take_left("line ") else { return }
-    let n = std.num.parse_u64(id[5..]) ?? 0
-    if n >= 1 && n <= e.doc.lines.len() { e.take_text(n, text) }
-}
+fn Editor.take_line(mut e: Editor) { if bve.document.take_line(mut e.gui, e.doc) is .Some((n, text)) { e.take_text(n, text) } }
 /// A line without what it begins and ends with.
 fn Editor.bare(e: Editor, n: u64) -> str { e.doc.lines[n - 1].trim() }
 /// A line once it was written.
