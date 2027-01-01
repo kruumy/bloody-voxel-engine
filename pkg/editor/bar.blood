@@ -13,11 +13,11 @@ priv const KEYS: [(str, str); 24] = [
 
 fn Editor.keys(mut e: Editor) {
     // What is held with the mouse knows its lines by their numbers.
-    if !(e.asking is .Nothing) || e.doc.clash is .Some(_) || e.is_held() { return }
+    if !(e.asking is .Nothing) || e.filing.is_asking(e.doc) || e.is_held() { return }
     // These work while something is written as well, which goes where it belongs first.
     if e.gui.tap_anywhere(.Char('S')) {
         e.leave()
-        e.saves = true
+        e.filing.save()
     }
     if e.gui.tap_anywhere(.Char('O')) {
         e.leave()
@@ -87,26 +87,20 @@ priv fn Editor.see_chosen(mut e: Editor) {
     e.eye.frame(low, high, view, height)
 }
 
-fn Editor.show_top(mut e: Editor) {
+fn Editor.show_top(mut e: Editor, mut g: bve.app.Engine) {
     let a = bve.gui.Area { w: e.gui.width, h: TOP }
     e.gui.fill(a, bve.gui.PANEL)
     e.gui.fill(bve.gui.Area { y: TOP - 1.0, h: 1.0, ..a }, bve.gui.EDGE)
     let row = a.within(8.0, 7.0)
     if e.gui.pick(row.cut_left(28.0, 4.0), bve.render.Icon.FOLDER, "Open  Ctrl+O") { e.asking = .Open }
-    let name = std.path.file_name(e.doc.path) ?? e.doc.path
-    let is_dirty = e.doc.is_dirty()
-    let w = e.gui.wide(name, 14.0, .Bold)
-    let title = row.cut_left(w, 8.0)
-    e.gui.label(title, name, face: .Bold, size: 14.0)
-    e.gui.hint(title, e.doc.path)
-    if is_dirty { e.gui.fill(row.cut_left(8.0, 6.0).middle(7.0, 7.0), bve.gui.GOLD, 3.5) } else { e.gui.label(row.cut_left(60.0, 6.0), "saved", color: bve.gui.DIM, size: bve.gui.SMALL) }
+    bve.document.show_name(mut e.gui, mut row, e.doc)
     let faults = e.stage.trace.faults.len() + e.shelf.troubles.len()
     if faults > 0 {
         if e.gui.button(row.cut_left(118.0, 8.0), if faults == 1 { "1 is wrong" } else { "$faults are wrong" }, icon: .Some(bve.render.Icon.WARNING), hint: if e.stage.trace.faults.is_empty() { "a model cannot be read" } else { e.stage.trace.faults[0].text() }) {
             if !e.stage.trace.faults.is_empty() { e.choose(e.stage.trace.faults[0].line) } else { for x in e.plan.entries.clone() { if x.line.name() == "model" && !e.fault_of(x.n).is_empty() { e.choose(x.n) } } }
         }
     }
-    if e.gui.button(row.cut_right(78.0, 10.0), "Save", icon: .Some(bve.render.Icon.SAVE), look: .Strong, is_off: !is_dirty, hint: "Ctrl+S") { e.saves = true }
+    e.filing.show(mut e.gui, mut row, e.doc, mut g)
     let (back, forth) = (e.doc.can_undo(), e.doc.can_redo())
     if e.gui.pick(row.cut_right(28.0, 14.0), bve.render.Icon.REDO, if forth.is_empty() { "" } else { "Again: $forth  Ctrl+Y" }, false, forth.is_empty()) { e.undo(false) }
     if e.gui.pick(row.cut_right(28.0, 2.0), bve.render.Icon.UNDO, if back.is_empty() { "" } else { "Undo $back  Ctrl+Z" }, false, back.is_empty()) { e.undo(true) }
@@ -117,39 +111,16 @@ fn Editor.show_top(mut e: Editor) {
     if e.gui.button(row.cut_right(28.0, 2.0), "?", look: .Bare, hint: "All keys  F1") { e.asking = .Help }
 }
 
-fn Editor.answer(mut e: Editor, a: bve.document.Answer) {
-    e.learn(match a { .Reload => "the file is as it was written by others: Ctrl+Z brings yours back", .Keep => "kept yours: saving writes over the other", .Merge => "both are in it now, and not saved yet" }, { x => {
-        x.doc.settle(a)
-        true
-    } })
-}
 fn Editor.show_asking(mut e: Editor, mut d: bve.app.Desk) {
-    if e.doc.clash is .Some(_) {
-        if bve.document.show_clash(mut e.gui, e.doc) is .Some(a) { e.answer(a) }
-        return
-    }
+    if e.filing.is_asking(e.doc) { return e.show_met(e.filing.ask(mut e.gui, mut e.doc)) }
     match e.asking {
         .Nothing => (),
-        .Close => {
-            let body = bve.document.window_over(mut e.gui, 430.0, 140.0)
-            e.gui.label(body.cut_top(24.0, 8.0), "There are changes that are not saved", face: .Bold, size: 16.0)
-            e.gui.label(body.cut_top(20.0), e.doc.path, color: bve.gui.FAINT)
-            let buttons = body.cut_bottom(32.0)
-            if e.gui.button(buttons.share(0, 3, 8.0), "Save and close", look: .Strong) {
-                e.saves = true
-                e.closes = true
-                e.asking = .Nothing
-            }
-            if e.gui.button(buttons.share(1, 3, 8.0), "Lose them", look: .Harmful) { e.is_over = true }
-            if e.gui.button(buttons.share(2, 3, 8.0), "Go on") || e.gui.tap(.Escape) { e.asking = .Nothing }
-            e.gui.below()
-        }
         .Open => match e.opens.show(mut e.gui, mut d, "Open a sculpture", ".sculpt", "", !e.doc.path.is_empty()) {
             .Nothing => (),
             .Left => e.asking = .Nothing,
             .Path(path) => {
                 if !e.doc.path.is_empty() { e.asking = .Nothing }
-                e.open(path)
+                e.filing.open(path)
             }
         },
         .Help => {

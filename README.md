@@ -216,10 +216,13 @@ blood build bve.editor.main -o sculpt --release
   that line, and all others stay as they are, with their comments.
 - **Shapes and voxels**: tools for shapes and a brush for single voxels. `X` turns a shape into boxes, to change those one by one.
 - **All of the format**: parts, joints, frames and moves on a timeline, and worlds with their stamps, streams and marks.
-- **It watches the file**: what an agent writes is there at once and shines for a moment, with the camera, the choice and what can be
-  undone as they were. With changes that are not saved it asks first: to lose them, to keep them, or to merge both.
+- **It watches the file**, once a second: what an agent writes is taken in and shines for a moment, with the camera, the choice and what can be
+  undone as they were. What is not saved stays so beside it, and only if both changed the same, or both together make something wrong, it asks.
+- **It saves when you say so**, with `Ctrl+S`, or each change by itself with the switch **Auto-save** on, which it remembers. Nothing that is not saved
+  is lost without a question. The studio for sound below does all of this in the same way.
 - **In a browser** it runs too, on the [website](https://kruumy.github.io/bloody-voxel-engine/play/editor/): `?open=URL` opens a sculpture from
-  elsewhere. Chrome and Edge let it hold a file on the disk, and then it watches that as well. Others keep a copy, and download it.
+  elsewhere. Chrome and Edge let it hold a file on the disk, which is then written and watched as elsewhere. What is on no disk the browser keeps once
+  it is saved, and **To the disk** puts it there, or downloads it. What was not saved when the page was closed is there again the next time, and still not saved.
 - **C** copies where the chosen line is, as `lantern.sculpt:12`, to tell an agent about it. `F1` lists all keys.
 
 ### Sound
@@ -271,8 +274,8 @@ sound jump 0.2 = slide(300, 700, 0.2) * fade(12) * 0.5
   it away, and the bars below say how loud each note is.
 - **Steps** for each drum, **the order** of the sections above, to be carried elsewhere, and **a mixer** with `M`.
 - **Only what was touched is written anew**, as it would be by hand: a note of the chord stays `$2`, a rhythm stays `x(5,16)`, and comments stay.
-  Whatever is done is in the file at once, and what an agent writes there is heard at once, while the song goes on. If both change the same line at
-  the same time, both changes are in it, and only if it is the same note somebody is asked.
+  It is saved, and what an agent writes is taken in, as in the editor above: that is heard while the song goes on, and if both change the same line
+  at the same time, both changes are in it. Only if it is the same note somebody is asked.
 - `U` shows the text beside the notes, `F1` lists the mouse and the keys, and `F2` all that a `.pulse` can say. `C` copies where a line is, as
   `walk.pulse:16`, to tell an agent about it. There is a slider for each input that the game tells.
 
@@ -293,9 +296,8 @@ A song that was made elsewhere can become one: `pulse trace` finds its instrumen
 `pkg/studio/songs` has ten short songs in as many styles, from techno and metal to jazz and an orchestra, to begin from or to learn from. In a
 browser it runs too, on the [website](https://kruumy.github.io/bloody-voxel-engine/play/studio/), where `?open=URL` opens a song from elsewhere.
 
-`./pulse pack studio.wasm out/studio data/*.pulse` makes such a page of your own, with your songs inside. There the browser keeps what is changed, and
-the button beside the name puts it on the disk. Chrome and Edge can hold a file on the disk, and then it is shared with an agent as elsewhere. With
-fingers there are buttons for what the right button and the keys do otherwise: draw, choose and take away.
+`./pulse pack studio.wasm out/studio data/*.pulse` makes such a page of your own, with your songs inside. With fingers
+there are buttons for what the right button and the keys do otherwise: draw, choose and take away.
 
 A note that comes again as it was is not worked out again but kept, so a song costs the least once it has been round. `pulse check` tells how much
 of a core one takes the first time. All of it is worked out on a thread of its own, so that no picture waits for a sound and no sound for a slow picture,

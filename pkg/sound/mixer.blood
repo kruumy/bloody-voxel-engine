@@ -82,6 +82,8 @@ pub struct Mixer {
     priv right: math.Vec3 = math.Vec3.X
     /// How much of an echo there is.
     pub echo: f32 = 0.12
+    /// How far from the ears what is big is heard: see [[Mixer.play_afar]].
+    pub afar: f32 = 150.0
     /// How much of the high tones to take away, up to 1: for being under water, or far from the world.
     pub dull: f32 = 0.0
     priv ring: Vec<f32> = []
@@ -176,7 +178,7 @@ pub fn Mixer.play_once(mut m: Mixer, name: str, gain: f32 = 1.0, rate: f32 = 1.0
 /// The same, from somewhere in the world.
 pub fn Mixer.play_at(mut m: Mixer, at: math.Vec3, name: str, gain: f32 = 1.0, rate: f32 = 1.0) { let _ = m.play_named(name, How { gain, rate, at: .Some(at) }) }
 /// The same for what is big, and so heard from farther away.
-pub fn Mixer.play_afar(mut m: Mixer, at: math.Vec3, reach: f32, name: str, gain: f32 = 1.0, rate: f32 = 1.0) { let _ = m.play_named(name, How { gain, rate, at: .Some(at), reach }) }
+pub fn Mixer.play_afar(mut m: Mixer, at: math.Vec3, name: str, gain: f32 = 1.0, rate: f32 = 1.0) { let _ = m.play_named(name, How { gain, rate, at: .Some(at), reach: m.afar }) }
 
 /// Tells all songs, and all sounds that follow the game, an input: now and those that come later. To be told each step what it is.
 pub fn Mixer.tell(mut m: Mixer, input: str, x: f32) {
@@ -551,6 +553,16 @@ priv fn sides_of(how: How) -> (f32, f32) {
     let _ = m.play(s, how)
     let out = m.mix(480)
     (out[100], out[101])
+}
+
+priv fn is_heard(far: f32, is_big: bool) -> bool {
+    let (m, at) = (Mixer.new(), math.Vec3.new(0.0, 0.0, -far))
+    let _ = m.name("roar", "a.wav", Kept { of: .Still { takes: [Wave { samples: Vec.filled(480, 0.5) }] } })
+    if is_big { m.play_afar(at, "roar") } else { m.play_at(at, "roar") }
+    m.mix(480).any({ x => x != 0.0 })
+}
+test "what is big is heard from farther away than all else, but not from everywhere" {
+    assert is_heard(20.0, false) && !is_heard(100.0, false) && is_heard(100.0, true) && !is_heard(160.0, true)
 }
 
 test "a sound in stereo keeps its sides, unless it comes from a place" {

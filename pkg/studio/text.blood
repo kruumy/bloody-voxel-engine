@@ -17,6 +17,13 @@ fn Window.change_line(mut w: Window, mut g: bve.app.Engine, n: u64, text: str) {
     let _ = w.put(mut g, "line $n", lines_with(w.doc.lines, n, "$text${w.doc.end_of_line(n)}"))
 }
 
+/// Ends what is written, which goes into its line.
+fn Window.leave(mut w: Window, mut g: bve.app.Engine) {
+    w.gui.leave()
+    w.take_line(mut g)
+}
+fn Window.take_line(mut w: Window, mut g: bve.app.Engine) { if bve.document.take_line(mut w.gui, w.doc) is .Some((n, text)) { w.change_line(mut g, n, text) } }
+
 /// The text. The lines glow whose notes are heard, and those that are new.
 fn Window.show_text(mut w: Window, mut g: bve.app.Engine) {
     let a = bve.gui.Area { y: TOP, w: w.text, h: w.gui.height - TOP }
@@ -63,7 +70,7 @@ fn Window.show_manual(mut w: Window) {
     let a = w.middle()
     w.gui.fill(a, bve.gui.PANEL)
     let body = a.within(14.0, 10.0)
-    w.gui.sought(body.cut_top(28.0, 8.0), "manual", mut w.asked, "All that can be said: find a word")
+    w.gui.sought(body.cut_top(28.0, 8.0), "manual find", mut w.asked, "All that can be said: find a word")
     let what = w.asked.trim().lower()
     let all = [x.clone() for x in entries() if x.0.lower().contains(what) || x.1.lower().contains(what)]
     let y = body.y - w.gui.scroll("manual $what", body, w.manual_high)

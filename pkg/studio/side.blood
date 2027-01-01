@@ -15,6 +15,7 @@ fn Window.show_side(mut w: Window, mut g: bve.app.Engine) {
     body.h = 9999.0
     let from = body.y
     w.gui.look_through(.Some(a))
+    if w.is_narrow() { w.show_file(mut g, mut body) }
     if w.pulse.is_song() {
         if !w.picked.is_empty() { w.show_notes(mut g, mut body) }
         w.show_keys_of_line(mut g, mut body)
@@ -30,6 +31,14 @@ priv fn Window.head(mut w: Window, mut body: bve.gui.Area, text: str) -> bve.gui
     let out = body.cut_top(20.0, 4.0)
     w.gui.label(out, text, face: .Bold, size: 12.0)
     out
+}
+
+/// What the bar at the top has no room for.
+priv fn Window.show_file(mut w: Window, mut g: bve.app.Engine, mut body: bve.gui.Area) {
+    let _ = w.head(mut body, std.path.file_name(w.doc.path) ?? w.doc.path)
+    let row = body.cut_top(FIELD, GAP)
+    w.filing.show_switch(mut w.gui, row.cut_left(100.0), mut g)
+    if bve.document.can_place(w.doc, g.desk) { w.filing.show_place(mut w.gui, row.cut_right(92.0)) }
 }
 
 /// What is said of all notes that are chosen.
