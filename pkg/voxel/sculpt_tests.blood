@@ -167,6 +167,7 @@ test "a model brings its marks, and a stamp says what is its own of them" {
         stamp cart 0 0 0 0 flip", mut p, m.all)?
     // What is marked in a part is left out as the part is.
     assert s.marks.len() == 4 && s.marks.all({ x => x.name == "drum" })
+    assert s.mark("drum") is .Some(first) && first.at == s.marks[0].at && s.mark("rail") is .None
     assert [x.at for x in s.marks] == [math.Vec3.new(11.5, 2.0, 0.5), math.Vec3.new(14.5, 2.0, 1.5), math.Vec3.new(4.0, 9.0, 0.0), math.Vec3.new(-3.0, 9.0, 0.0)]
     assert [x.number("up", 0.0) for x in s.marks] == [20.0, 30.0, 25.0, 25.0] && [x.turns for x in s.marks] == [0.0, 1.0, 0.0, 0.0]
     assert [x.word("kind", "") for x in s.marks] == ["big", "big", "small", "big"]

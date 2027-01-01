@@ -102,6 +102,8 @@ pub fn Sculpture.part(s: Sculpture, name: str) -> Option<u64> {
     for i in 0..s.parts.len() { if s.parts[i].name == name { return .Some(i) } }
     .None
 }
+/// The first mark of this name, such as the one that says what a model is to a game.
+pub fn Sculpture.mark(s: Sculpture, name: str) -> Option<view Mark> from { s } { s.marks.get_view(s.marks.find_index({ m => m.name == name }) ?? s.marks.len()) }
 /// Puts the parts in the order of these names, which has parents first, so that a game can know them by number. A
 /// `.vox` has them in an order of its own. Those that go along with one of them come after these.
 pub fn Sculpture.arrange(mut s: Sculpture, names: [str]) fails { ModelError } {
