@@ -745,18 +745,21 @@ test "a ball is in the picture as long as any of it is" {
     assert !c.sees(math.Vec3.new(0.0, 0.0, 10.0), 2.0, 0.0, 3.0) && c.sees(math.Vec3.new(0.0, 0.0, 1.0), 2.0, 0.0, 3.0)
 }
 
-/// Where the faces begin and how many there are of each draw of a mesh with 1000 to each side, in thousands.
+/// One with 1000 faces to each side.
+priv const CHUNK: Mesh = Mesh { ends: [1000, 2000, 3000, 4000, 5000, 6000], solid: 6000, middle: math.Vec3 { x: 16.0, y: 16.0, z: 16.0 }, half: math.Vec3 { x: 16.0, y: 16.0, z: 16.0 }, radius: 28.0 }
+/// Where the faces of it begin and how many there are, in thousands, for each time that it is drawn.
 priv fn sides_drawn(at: math.Transform, pass: u64) -> Vec<(i32, u32)> {
     let (s, o) = (Scene.new(), Order {})
     s.look.sun = math.Vec3.new(0.5, 0.7, -0.5).normalize_or_zero()
-    s.draw(Mesh { ends: [1000, 2000, 3000, 4000, 5000, 6000], solid: 6000, middle: math.Vec3.splat(16.0), half: math.Vec3.splat(16.0), radius: 28.0 }, at)
+    s.draw(CHUNK, at)
     s.arrange(100, mut o)
     [(d.base_vertex / 4000, d.index_count / 6000) for d in o.draws[pass]]
 }
 test "only the sides that can be seen are drawn, however a thing stands" {
     let (place, half) = (math.Vec3.new(10.0, -40.0, -80.0), math.Vec3.splat(16.0))
     // Ahead, to the right and below: its left, its top and its front.
-    let to = math.Transform.from_translation(place)
+    let (s, to) = (Scene.new(), math.Transform.from_translation(place))
+    assert s.sight().has(CHUNK, place) && !s.sight().has(CHUNK, math.Vec3.new(10.0, -40.0, 800.0))
     assert sides_drawn(to, SOLID_PASS) == [(0i32, 1u32), (3, 1), (5, 1)]
     // The sun sees its right, its top and its back.
     assert sides_drawn(to, 2) == [(1i32, 1u32), (3, 2)]
@@ -779,8 +782,7 @@ test "what has few faces is drawn whole, and those of one mesh in a row at once"
 
 test "many of one mesh in a row take as few draws as one, also if only some of their sides are drawn" {
     let (s, o) = (Scene.new(), Order {})
-    let m = Mesh { ends: [1000, 2000, 3000, 4000, 5000, 6000], solid: 6000, middle: math.Vec3.splat(16.0), half: math.Vec3.splat(16.0), radius: 28.0 }
-    for x in 0..3u64 { s.draw(m, math.Transform.from_translation(math.Vec3.new(10.0 + x.to_f32() * 40.0, -40.0, -180.0))) }
+    for x in 0..3u64 { s.draw(CHUNK, math.Transform.from_translation(math.Vec3.new(10.0 + x.to_f32() * 40.0, -40.0, -180.0))) }
     s.arrange(100, mut o)
     assert [(d.base_vertex / 4000, d.first_instance, d.instance_count) for d in o.draws[SOLID_PASS]] == [(0i32, 0u32, 3u32), (3, 0, 3), (5, 0, 3)]
 }
