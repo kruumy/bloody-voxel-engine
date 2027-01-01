@@ -111,7 +111,7 @@ const FACES: str = "
 struct Object {
     row0: vec4<f32>, row1: vec4<f32>, row2: vec4<f32>,
     tint: vec4<f32>,   // a color, and how much of it
-    look: vec4<f32>,   // glow, outline, 1 if it is ground or -1 if the drop shadow is its own, and a seed
+    look: vec4<f32>,   // glow, outline, 1 if it is ground, -1 if the drop shadow is its own or -2 if it is only light, and a seed
     lights: vec4<u32>, // a bit for each light that reaches it
     growth: vec4<f32>, // where the ground is in `soils` that goes up it, where that ends, how far up it goes, and the opacity
 };
@@ -408,10 +408,37 @@ fn grown_over(o: Object, local: vec3<f32>, n: vec3<f32>) -> u32 {
     return seen(v);
 }
 
-// What can be seen through: first where it is, so that only what is nearest of it is drawn, and then its color over what is there. It is
-// neither ground nor has it an outline, so that no lines are drawn around it.
+// What can be seen through: first where it is, so that only what is nearest of it is drawn, and then its color over what is there. It is no
+// ground, nor has it an outline, so that no lines are drawn around it.
 @fragment fn fs_veil(v: Seen) -> @location(0) vec4<f32> { return vec4<f32>(0.0, 0.0, 0.0, -1.0); }
-@fragment fn fs_sheer(v: Seen) -> @location(0) vec4<f32> { return vec4<f32>(seen(v).rgb, objects[v.instance].growth.w); }
+@fragment fn fs_sheer(v: Seen) -> @location(0) vec4<f32> {
+    let o = objects[v.instance];
+    if (o.look.z < -1.5) { return projected(v, o); }
+    return vec4<f32>(seen(v).rgb, o.growth.w);
+}
+
+// What is made of light alone: no sun and no lamp changes it. Its voxels keep their colors, drawn in by the tint, with bright edges, and lines go through
+// it, a few of them always on their way up. Between these it is darker than a bright sky, or nobody could see it there.
+fn projected(v: Seen, o: Object) -> vec4<f32> {
+    let far = distance(v.at, w.eye.xyz);
+    let way = normalize(w.eye.xyz - v.at);
+    let t = w.eye.w;
+    let own = color_of(v.look.x);
+    let light = to_linear(o.tint.rgb);
+    var color = mix(own, light * (0.12 + 1.5 * dot(own, vec3<f32>(0.3, 0.6, 0.1))), o.tint.a);
+    // As many lines as can be told apart from there.
+    let pixel = far / w.screen.y;
+    let high = exp2(ceil(log2(max(pixel * 7.0, 0.11))));
+    let line = smoothstep(0.25, 0.45, abs(fract(v.at.y / high - t * 0.35) - 0.5));
+    let band = smoothstep(0.86, 1.0, 1.0 - abs(fract(v.at.y * 0.06 - t * 0.45) - 0.5) * 2.0);
+    let inside = min(fract(v.uv), 1.0 - fract(v.uv));
+    let wide = max(fwidth(v.uv.x), fwidth(v.uv.y));
+    let edge = (1.0 - smoothstep(0.06, 0.06 + max(wide, 0.06), min(inside.x, inside.y))) * clamp(1.0 - wide * 2.5, 0.0, 1.0);
+    let rim = pow(1.0 - abs(dot(v.normal, way)), 2.0);
+    let much = 0.6 + 0.3 * line + 0.5 * edge + 0.35 * rim + 0.4 * band + o.look.x;
+    color = color * much + light * (0.25 * edge + 0.22 * rim + 0.3 * band);
+    return vec4<f32>(color * w.matter.y, o.growth.w * clamp(0.78 + 0.17 * line + 0.2 * edge + 0.15 * rim + 0.1 * band, 0.0, 1.0));
+}
 
 fn seen(v: Seen) -> vec4<f32> {
     let o = objects[v.instance];

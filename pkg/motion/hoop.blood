@@ -1,14 +1,12 @@
 /// A ring to go through, for races and for tricks.
 namespace bve.motion
 
-/// Its middle, the way through it, with length 1, and how far it is from the middle to the rim.
-@derive(Copy, bve.inspect.Inspect) pub struct Hoop { pub at: math.Vec3 = math.Vec3.ZERO, pub way: math.Vec3 = math.Vec3.NEG_Z, pub wide: f32 = 1.0 }
-/// Where somebody went through one: after what part of their step, and how far from the middle, from 0 to 1 at the rim.
-@derive(Copy) pub struct Crossing { pub part: f32, pub off: f32 }
+/// Its middle, the way through it, with length 1, how far it is from the middle to the rim, and how thick that is, from its own middle on.
+@derive(Copy, bve.inspect.Inspect) pub struct Hoop { pub at: math.Vec3 = math.Vec3.ZERO, pub way: math.Vec3 = math.Vec3.NEG_Z, pub wide: f32 = 1.0, pub thick: f32 = 0.0 }
 
-/// Hoops at places in a row, each across the way that comes from the one before, or from `from`, and leads to the next. They tilt with it: one at the
-/// top of a shaft lies flat.
-pub fn Hoop.along(from: math.Vec3, places: [(math.Vec3, f32)]) -> Vec<Hoop> {
+/// Hoops at places in a row, each so wide, and with a rim that is so thick for each 1 of that. Each is across the way that comes from the one
+/// before, or from `from`, and leads to the next. They tilt with it: one at the top of a shaft lies flat.
+pub fn Hoop.along(from: math.Vec3, places: [(math.Vec3, f32)], thick: f32 = 0.0) -> Vec<Hoop> {
     let out: Vec<Hoop> = []
     for i in 0..places.len() {
         let (at, wide) = places[i]
@@ -16,40 +14,63 @@ pub fn Hoop.along(from: math.Vec3, places: [(math.Vec3, f32)]) -> Vec<Hoop> {
         let goes = if i + 1 < places.len() { places[i + 1].0.sub(at).normalize_or_zero() } else { comes }
         let way = comes.add(goes).normalize_or_zero()
         // Where it turns right back it is crossed the way that it was come to.
-        out.push(Hoop { at, way: if way.length_sq() > 0.5 { way } else { comes }, wide })
+        out.push(Hoop { at, way: if way.length_sq() > 0.5 { way } else { comes }, wide, thick: wide * thick })
     }
     out
 }
 
-/// Whether somebody goes through it on their way between two places, however fast, and in either direction. `room` is how much of them there is around
-/// that way, so that whoever only brushes the rim is through as well.
-pub fn Hoop.crossed(h: Hoop, from: math.Vec3, to: math.Vec3, room: f32 = 0.0) -> Option<Crossing> {
-    let (a, b) = (from.sub(h.at).dot(h.way), to.sub(h.at).dot(h.way))
-    // Whoever ends right on it is through, and not once more with the next step.
-    if a == b || a == 0.0 || a * b > 0.0 { return .None }
-    let part = a / (a - b)
-    let off = from.lerp(to, part).distance(h.at) / h.wide
-    if off <= 1.0 + room / h.wide { .Some(Crossing { part, off: off.min(1.0) }) } else { .None }
+/// How far a place is from its rim, or from what is between that.
+fn Hoop.far(h: Hoop, p: math.Vec3) -> f32 {
+    let d = p.sub(h.at)
+    let along = d.dot(h.way)
+    let out = (d.sub(h.way.scale(along)).length() - h.wide).max(0.0)
+    ((out * out + along * along).sqrt() - h.thick).max(0.0)
 }
+/// Whether somebody goes through it on their way between two places, or only touches it, be it from outside: then it says after what part of that way.
+/// `reach` is how far they reach from there to all sides. However fast they are, nothing is missed.
+pub fn Hoop.touched(h: Hoop, from: math.Vec3, to: math.Vec3, reach: f32 = 0.0) -> Option<f32> {
+    if h.far(from) <= reach { return .Some(0.0) }
+    if h.far(from) > reach + from.distance(to) { return .None }
+    // On a straight way it only comes nearer until it is nearest, and then only goes away. So first that place is found, and then where it began to touch.
+    let (a, b) = (0.0f32, 1.0f32)
+    for _ in 0..HALVES * 2 {
+        let (u, v) = (a + (b - a) / 3.0, b - (b - a) / 3.0)
+        if h.far(from.lerp(to, u)) <= h.far(from.lerp(to, v)) { b = v } else { a = u }
+    }
+    if h.far(from.lerp(to, b)) > reach + 0.0001 { return .None }
+    let (out, touches) = (0.0f32, b)
+    for _ in 0..HALVES {
+        let u = (out + touches) * 0.5
+        if h.far(from.lerp(to, u)) <= reach { touches = u } else { out = u }
+    }
+    .Some(touches)
+}
+/// So often a step is halved, to tell where something happened in it.
+priv const HALVES: u32 = 16
 /// How it is turned, for a model of one that is looked through along z.
 pub fn Hoop.turn(h: Hoop) -> math.Quat { facing(h.way) }
 
-test "a hoop is crossed through its middle and past its rim, by whoever is fast, and not beside it" {
-    let h = Hoop { at: math.Vec3.new(2.0, 5.0, 0.0), way: math.Vec3.X, wide: 4.0 }
-    let .Some(c) = h.crossed(math.Vec3.new(-28.0, 5.0, 2.0), math.Vec3.new(12.0, 5.0, 2.0)) else { assert false }
-    assert (c.part - 0.75).abs() < 0.0001 && (c.off - 0.5).abs() < 0.0001
-    for (y, room, is_in) in [(8.5f32, 0.0f32, true), (9.5, 0.0, false), (9.5, 0.8, true), (-4.0, 0.8, false)] {
-        for (a, b) in [(0.0f32, 4.0f32), (4.0, 0.0)] { assert (h.crossed(math.Vec3.new(a, y, 0.0), math.Vec3.new(b, y, 0.0), room) is .Some(_)) == is_in }
+test "a hoop is touched through its middle and at its rim, from any side, by whoever is fast, and not beside it" {
+    let h = Hoop { at: math.Vec3.new(2.0, 5.0, 0.0), way: math.Vec3.X, wide: 4.0, thick: 0.5 }
+    // Through it, in one step from far away: half of a block before it, as it is so thick.
+    let .Some(part) = h.touched(math.Vec3.new(-28.0, 5.0, 2.0), math.Vec3.new(12.0, 5.0, 2.0)) else { assert false }
+    assert (part - 29.5 / 40.0).abs() < 0.0001
+    // Up to 4.5 from its middle it is there, and somebody reaches 0.8 farther.
+    for (y, reach, is_in) in [(9.4f32, 0.0f32, true), (9.6, 0.0, false), (10.2, 0.8, true), (-0.2, 0.8, true), (10.4, 0.8, false), (-0.4, 0.8, false)] {
+        for (from, to) in [(math.Vec3.new(-9.0, y, 0.0), math.Vec3.new(9.0, y, 0.0)), (math.Vec3.new(9.0, y, 0.0), math.Vec3.new(-9.0, y, 0.0)), (math.Vec3.new(2.0, y, -30.0), math.Vec3.new(2.0, y, 30.0))] { assert (h.touched(from, to, reach) is .Some(_)) == is_in }
     }
-    // Along it, up to it, and once for whoever stops right on it.
-    assert h.crossed(math.Vec3.new(2.0, 0.0, 0.0), math.Vec3.new(2.0, 9.0, 0.0)) is .None && h.crossed(math.Vec3.new(0.0, 5.0, 0.0), math.Vec3.new(1.9, 5.0, 0.0)) is .None
-    assert h.crossed(math.Vec3.new(0.0, 5.0, 0.0), h.at) is .Some(_) && h.crossed(h.at, math.Vec3.new(4.0, 5.0, 0.0)) is .None
+    // Beside it along all of it, from outside down to it, and not yet.
+    assert h.touched(math.Vec3.new(3.2, -20.0, 0.0), math.Vec3.new(3.2, 30.0, 0.0), 0.8) is .Some(_) && h.touched(math.Vec3.new(3.4, -20.0, 0.0), math.Vec3.new(3.4, 30.0, 0.0), 0.8) is .None
+    assert h.touched(math.Vec3.new(2.0, 20.0, 0.0), math.Vec3.new(2.0, 10.2, 0.0), 0.8) is .Some(_) && h.touched(math.Vec3.new(2.0, 20.0, 0.0), math.Vec3.new(2.0, 10.4, 0.0), 0.8) is .None
+    // Whoever is there already, and whoever stands still.
+    let .Some(now) = h.touched(h.at, math.Vec3.new(9.0, 5.0, 0.0)) else { assert false }
+    assert now == 0.0 && h.touched(math.Vec3.new(9.0, 5.0, 0.0), math.Vec3.new(9.0, 5.0, 0.0)) is .None
 }
 
 test "hoops stand across the way through them, and lie flat where that goes up" {
     let p = [(math.Vec3.new(10.0, 0.0, 0.0), 2.0f32), (math.Vec3.new(10.0, 0.0, 10.0), 2.0), (math.Vec3.new(10.0, 20.0, 10.0), 3.0), (math.Vec3.new(10.0, 40.0, 10.0), 3.0), (math.Vec3.new(10.0, 20.0, 10.0), 3.0)]
-    let all = Hoop.along(math.Vec3.ZERO, p)
-    assert all.len() == 5 && all[0].way.distance(math.Vec3.new(0.7071, 0.0, 0.7071)) < 0.001 && all[2].way.distance(math.Vec3.Y) < 0.001 && all[2].wide == 3.0
+    let all = Hoop.along(math.Vec3.ZERO, p, 0.1)
+    assert all.len() == 5 && all[0].way.distance(math.Vec3.new(0.7071, 0.0, 0.7071)) < 0.001 && all[2].way.distance(math.Vec3.Y) < 0.001 && all[2].wide == 3.0 && all[2].thick == 3.0 * 0.1
     // The last leads on as it was come to, and one where the way turns back is still across it.
     assert all[3].way.distance(math.Vec3.Y) < 0.001 && all[4].way.distance(math.Vec3.NEG_Y) < 0.001
     for h in all { assert (h.way.length() - 1.0).abs() < 0.001 && h.turn().mul_vec3(math.Vec3.NEG_Z).distance(h.way) < 0.01 }

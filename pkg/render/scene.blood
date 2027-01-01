@@ -51,9 +51,12 @@ pub fn Mesh.is_empty(m: Mesh) -> bool { m.count() == 0 }
     pub casts: bool = true
     /// Whether it is seen itself, and not only its shadow.
     pub shows: bool = true
-    /// How little of what is behind it can be seen through it, from 0 to 1. Of itself, and of others like it, nothing is seen through it. It has
-    /// no outline while that is less than 1. A liquid in front of it hides it, and dust there does not.
+    /// How little of what is behind it can be seen through it, from 0 to 1. Of itself, and of others like it, nothing is seen through it. A liquid in
+    /// front of it hides it, and dust there does not.
     pub opacity: f32 = 1.0
+    /// Whether it is a hologram: a picture of itself made of light, with `tint` as the color of that, as far as `w` says. Nothing shines on it, it
+    /// throws no shadow, and it can be told from a bright sky as well as at night.
+    pub is_hologram: bool = false
     /// Farther than this from the eye it is left out. 0 is no limit.
     pub far: f32 = 0.0
     /// Whether it is a piece of the ground: its voxels differ by where they are in the world.
@@ -259,10 +262,11 @@ pub fn Camera.project(c: Camera, p: math.Vec3, width: f32, height: f32) -> Optio
     .Some(math.Vec3.new(width * 0.5 + d.dot(right) * k, height * 0.5 - d.dot(up) * k, far))
 }
 
-/// Whether a point is in a picture that is `aspect` times as wide as high, or nearly: `margin` is a part of its height.
-pub fn Camera.sees(c: Camera, p: math.Vec3, aspect: f32, margin: f32 = 0.05) -> bool {
+/// Whether a point, or any of a ball around it, is in a picture that is `aspect` times as wide as high, or nearly: `margin` is a part of its height.
+pub fn Camera.sees(c: Camera, p: math.Vec3, aspect: f32, margin: f32 = 0.05, radius: f32 = 0.0) -> bool {
     let .Some(q) = c.project(p, aspect, 1.0) else { return false }
-    q.x > -margin && q.x < aspect + margin && q.y > -margin && q.y < 1.0 + margin
+    let more = margin + radius * 0.5 / (c.angle * 0.5).tan() / q.z
+    q.x > -more && q.x < aspect + more && q.y > -more && q.y < 1.0 + more
 }
 /// How far a ball is from the middle of the picture: 0 if it covers that, and 1 where it just touches an oval around it. `wide` and `high`
 /// are how far that goes to the sides and up, as parts of the height of the picture. `.None` if it is behind.
@@ -290,23 +294,24 @@ pub fn Camera.before(c: Camera, far: f32) -> math.Transform {
     math.Transform.from_cols(right.scale(tall), right.cross(c.way).scale(tall), c.way.scale(-deep), c.eye.add(c.way.scale(far)))
 }
 
-/// An arrow that is a part of the picture as in [[Camera.before]] and points some way of the world: so far to the right and up from the middle
-/// of the picture, and so large for each 1 of its model, in heights of the picture. The model points along z where that gets less, and its flat
-/// side is up, which is turned to whoever looks. What is ahead is a little farther up than it is, as nobody could tell an arrow from its end.
-pub fn Camera.arrow(c: Camera, way: math.Vec3, right: f32, up: f32, size: f32) -> math.Transform {
-    let side = c.way.cross(c.up).normalize_or_zero()
-    let high = side.cross(c.way)
-    let ahead = way.dot(c.way)
-    let to = math.Vec3.new(way.dot(side), way.dot(high) + ahead * AHEAD_IS_UP, -ahead).normalize_or_zero()
+/// An arrow in the world, at a place where somebody looks, that shows them which way it goes on from there. The model points along z where that gets
+/// less, and its flat side is up, which is turned to the eye. So it can be read from wherever it is seen: what goes to a side, up or down is as long as it
+/// can be, and what goes straight on leans away and up, as nobody could tell an arrow from its end.
+pub fn Camera.arrow(c: Camera, at: math.Vec3, way: math.Vec3, size: f32) -> math.Transform {
+    let view = at.sub(c.eye).normalize_or_zero()
+    let side = view.cross(c.up).normalize_or_zero()
+    let high = side.cross(view)
+    let ahead = way.dot(view)
+    let to = math.Vec3.new(way.dot(side), way.dot(high) + ahead.max(0.0) * AHEAD_IS_UP, -ahead * AHEAD_LEANS).normalize_or_zero()
     // No way at all is up, and what points right at whoever looks can have any side up.
     let to = if to == math.Vec3.ZERO { math.Vec3.Y } else { to }
-    let across = to.cross(math.Vec3.new(0.0, 0.6, 1.0)).normalize_or_zero()
+    let across = to.cross(math.Vec3.new(0.0, 0.5, 1.0)).normalize_or_zero()
     let across = if across == math.Vec3.ZERO { math.Vec3.X } else { across }
-    math.Transform.mul(c.before(AT_HAND), math.Transform.from_cols(across.scale(size), across.cross(to).scale(size), to.scale(-size), math.Vec3.new(right, up, 0.0)))
+    math.Transform.mul(math.Transform.from_cols(side, high, view.neg(), at), math.Transform.from_cols(across.scale(size), across.cross(to).scale(size), to.scale(-size), math.Vec3.ZERO))
 }
-priv const AHEAD_IS_UP: f32 = 0.8
-/// How far from the eye that is: nearer than anything that could be in front of it.
-priv const AT_HAND: f32 = 0.5
+/// How much of what goes straight on is up in it, and how much it leans away.
+priv const AHEAD_IS_UP: f32 = 0.3
+priv const AHEAD_LEANS: f32 = 0.35
 
 /// Where to mark something in a picture of this size: at its own place, or at the edge if that is out of the picture, and then also
 /// which way it is from there. `edge` is how far the marks stay from the border.
@@ -488,7 +493,7 @@ priv fn Order.fill(mut o: Order, s: Scene, sight: Sight, most: u64) {
         let is_seen = t.paint.shows && t.paint.opacity > 0.0 && sight.view.holds(t.middle, radius)
         let shades = [false; 3]
         let is_needed = is_seen || has_wanted && o.wanted[i] != 0
-        if t.paint.casts && t.mesh.solid > 0 {
+        if t.paint.casts && !t.paint.is_hologram && t.mesh.solid > 0 {
             for k in 0..3u64 {
                 shades[k] = sight.shaded[k].holds(t.middle, radius + SOFT)
                 is_needed = is_needed || shades[k]
@@ -506,7 +511,7 @@ priv fn Order.fill(mut o: Order, s: Scene, sight: Sight, most: u64) {
         if !is_seen { continue }
         o.seen += 1
         let is_open = if s.hollow is .Some(h) { m.sways && t.paint.is_ground && h.meets(s.camera.eye, t.middle, radius) } else { false }
-        put_solid(mut o.draws[if t.paint.opacity < 1.0 { SHEER_PASS } else if is_open { HOLLOW_PASS } else { SOLID_PASS }], t, object, toward(s.camera.eye.sub(t.middle), m.half.scale(t.radius / m.radius.max(0.001)).add(math.Vec3.splat(radius - t.radius + SOFT))))
+        put_solid(mut o.draws[if t.paint.opacity < 1.0 || t.paint.is_hologram { SHEER_PASS } else if is_open { HOLLOW_PASS } else { SOLID_PASS }], t, object, toward(s.camera.eye.sub(t.middle), m.half.scale(t.radius / m.radius.max(0.001)).add(math.Vec3.splat(radius - t.radius + SOFT))))
         put(mut o.draws[WATER_PASS], m.first + m.solid, m.water, object)
         put(mut o.draws[DUST_PASS], m.first, m.soft, object)
     }
@@ -556,7 +561,7 @@ fn Scene.radius_of(s: Scene, t: Thing) -> f32 { t.radius + if t.paint.is_ground 
 
 priv fn Order.push(mut o: Order, thing: Thing, lit: [u32; 4]) {
     let (t, p) = (thing.at, thing.paint)
-    let ground: f32 = if p.is_ground { 1.0 } else if p.drops { -1.0 } else { 0.0 }
+    let ground: f32 = if p.is_hologram { -2.0 } else if p.is_ground { 1.0 } else if p.drops { -1.0 } else { 0.0 }
     let numbers: [f32; 28] = [
         t.x_axis.x, t.y_axis.x, t.z_axis.x, t.translation.x, t.x_axis.y, t.y_axis.y, t.z_axis.y, t.translation.y, t.x_axis.z, t.y_axis.z, t.z_axis.z, t.translation.z,
         p.tint.x, p.tint.y, p.tint.z, p.tint.w, p.glow, p.outline.to_f32(), ground, p.seed,
@@ -618,18 +623,21 @@ test "what is before the camera looks the same whatever that sees" {
     }
 }
 
-test "an arrow of the picture points where it should, with its flat side to the eye" {
-    let c = Camera { eye: math.Vec3.new(3.0, 2.0, 1.0), way: math.Vec3.NEG_Z }
-    for way in [math.Vec3.X, math.Vec3.NEG_X, math.Vec3.Y, math.Vec3.NEG_Y, math.Vec3.NEG_Z, math.Vec3.Z, math.Vec3.new(0.6, 0.0, -0.8), math.Vec3.new(0.0, 0.6, 0.8)] {
-        let a = c.arrow(way, 0.0, 0.25, 0.1)
-        let .Some(tail) = c.project(a.transform_point3(math.Vec3.Z), 800.0, 600.0) else { assert false }
-        let .Some(tip) = c.project(a.transform_point3(math.Vec3.NEG_Z), 800.0, 600.0) else { assert false }
-        assert tail.lerp(tip, 0.5).distance(math.Vec3.new(400.0, 150.0, tail.z)) < 25.0
-        // To the side and up as it is, and up for what is ahead.
-        let seen = tip.sub(tail)
-        assert seen.x * way.x >= 0.0 && (way.x == 0.0 || seen.x.abs() > 40.0) && (way.y == 0.0 || way.z > 0.0 || seen.y * way.y < -30.0)
-        if way == math.Vec3.NEG_Z { assert seen.y < -40.0 }
-        assert a.y_axis.dot(c.way) <= 0.0001 && a.x_axis.cross(a.y_axis).dot(a.z_axis) > 0.0
+test "an arrow in the world shows which way it goes on, with its flat side to the eye, wherever that is" {
+    let at = math.Vec3.new(4.0, 7.0, -3.0)
+    for (eye, up) in [(math.Vec3.new(4.0, 7.0, 17.0), math.Vec3.Y), (math.Vec3.new(-12.0, 12.0, 5.0), math.Vec3.Y), (math.Vec3.new(4.0, 30.0, -3.0), math.Vec3.X)] {
+        let c = Camera { eye, way: at.sub(eye).normalize_or_zero(), up }
+        let (right, high) = (c.way.cross(up).normalize_or_zero(), c.way.cross(up).normalize_or_zero().cross(c.way))
+        for (x, y, ahead) in [(1.0f32, 0.0f32, 0.0f32), (-1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, 1.0), (0.0, 0.0, -1.0), (0.6, 0.0, 0.8), (-0.6, 0.0, -0.8), (0.0, -0.8, 0.6)] {
+            let a = c.arrow(at, right.scale(x).add(high.scale(y)).add(c.way.scale(ahead)), 2.0)
+            let .Some(tail) = c.project(a.transform_point3(math.Vec3.Z), 800.0, 600.0) else { assert false }
+            let .Some(tip) = c.project(a.transform_point3(math.Vec3.NEG_Z), 800.0, 600.0) else { assert false }
+            assert tail.lerp(tip, 0.5).distance(math.Vec3.new(400.0, 300.0, tail.lerp(tip, 0.5).z)) < 15.0
+            // To the side, up and down as it is, also if most of it goes on or comes back, and up for what is straight ahead.
+            let seen = tip.sub(tail)
+            assert (x == 0.0 || seen.x * x > 30.0) && (y == 0.0 || seen.y * y < -30.0) && (ahead != 1.0 || seen.y < -30.0)
+            assert a.y_axis.dot(c.way) <= 0.0001 && a.x_axis.cross(a.y_axis).dot(a.z_axis) > 0.0
+        }
     }
 }
 
@@ -686,6 +694,18 @@ test "what can be seen through is drawn after all else, and not at all if there 
     for opacity in [1.0f32, 0.3, 0.0] { s.cube(math.Transform.from_translation(math.Vec3.new(opacity, 0.0, -10.0)), Paint { opacity, casts: false }) }
     s.arrange(100, mut o)
     assert o.seen == 2 && o.draws[SOLID_PASS].len() == 1 && o.draws[SHEER_PASS].len() == 1 && o.draws[SHEER_PASS][0].first_instance == 1
+    // A hologram always can, and it throws no shadow.
+    let (s, o) = (Scene {}, Order {})
+    s.cube(math.Transform.from_translation(math.Vec3.new(0.0, 0.0, -10.0)), Paint { is_hologram: true })
+    s.arrange(100, mut o)
+    assert o.seen == 1 && o.draws[SOLID_PASS].is_empty() && o.draws[SHEER_PASS].len() == 1 && o.draws[0].is_empty()
+}
+
+test "a ball is in the picture as long as any of it is" {
+    let c = Camera { eye: math.Vec3.ZERO, way: math.Vec3.NEG_Z, angle: std.f32.PI * 0.5 }
+    // At 10 away the picture goes 10 up and, twice as wide as high, 20 to the sides.
+    for (x, y, radius, is_seen) in [(0.0f32, 9.0f32, 0.0f32, true), (0.0, 11.0, 0.0, false), (0.0, 11.0, 1.5, true), (-23.0, 0.0, 3.5, true), (-23.0, 0.0, 2.5, false)] { assert c.sees(math.Vec3.new(x, y, -10.0), 2.0, 0.0, radius) == is_seen }
+    assert !c.sees(math.Vec3.new(0.0, 0.0, 10.0), 2.0, 0.0, 3.0)
 }
 
 test "of the ground only the sides that can be seen are drawn" {
