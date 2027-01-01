@@ -17,19 +17,8 @@ pub fn Path.bowed(from: math.Vec3, to: math.Vec3, side: f32, up: f32, pieces: u6
     Path { points: move points }
 }
 
-/// The ways that a world marks with this name, such as `mark rail 4 9 0 name=creek`: each `name=` is another one, through its marks in their order.
-pub fn Path.all(marks: [bve.voxel.Mark], what: str) -> Vec<Path> {
-    let (names, ways): (Vec<str>, Vec<Vec<math.Vec3>>) = ([], [])
-    for m in marks {
-        if m.name != what { continue }
-        let name = m.word("name", "")
-        if names.find_index({ n => n == name }) is .Some(i) { ways[i].push(m.at) } else {
-            names.push(name)
-            ways.push([m.at])
-        }
-    }
-    [Path.through(w) for w in ways]
-}
+/// The ways that a world marks with this name, such as `mark rail 4 9 0 name=creek`: see [[bve.voxel.ways_of]].
+pub fn Path.all(marks: [bve.voxel.Mark], what: str) -> Vec<Path> { [Path.through(w.places) for w in bve.voxel.ways_of(marks, what)] }
 
 /// Where to go from a place, by the shortest way, to be at least so `far` from all of that way: beside a pole, or whoever stands there.
 pub fn beside(from: math.Vec3, to: math.Vec3, far: f32, p: math.Vec3) -> math.Vec3 {
