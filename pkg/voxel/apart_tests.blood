@@ -14,6 +14,10 @@ test "a mark that is too near to a way of others is told, and where that is, but
 test "marks without a name are places by themselves, and no way goes between them" {
     assert told_of("mark nest 0 50 0\nmark nest 40 50 0\napart bee nest 4\nmark bee 20 50 0\nmark bee 38 50 0") == ["line 10: `bee` is 2.0 from the `nest` at 40.0 50.0 0.0: `apart bee nest 4` keeps it farther away"]
 }
+test "what a ramp marks is one way, also without a name, and each ramp has its own" {
+    let (shape, _) = trace("color a FFFFFF\nramp 0 9 0 20 5 0 2 a mark=walk\nramp 0 9 50 20 5 50 2 a mark=walk\nmark walk 0 0 90", mut Palette.new(), [], Set.new())
+    assert [w.places.len() for w in ways_of(shape.marks, "walk")] == [2, 2, 1]
+}
 test "a mark that comes with a stamp goes by the line of that, and one of a ramp by the line of the ramp" {
     assert told_of("color a FFFFFF\nramp 90 7 5 90 7 15 2 a mark=walk name=up\napart walk rail 2") == [
         "line 7: `walk` is 1.0 from the `rail` b at 90.0 9.0 5.0: `apart walk rail 2` keeps it farther away", "line 7: `walk` is 1.0 from the `rail` b at 90.0 9.0 15.0: `apart walk rail 2` keeps it farther away",
