@@ -3,7 +3,7 @@
 /// ```text
 /// g.coins.step(dt)
 /// g.coins.next(e.sound)                                          // One more of them.
-/// e.sound.play_named("coin", How { rate: g.coins.rate() })
+/// e.sound.play_once("coin", 1.0, g.coins.rate())
 /// ```
 namespace bve.sound
 

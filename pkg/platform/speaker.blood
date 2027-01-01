@@ -24,7 +24,8 @@ pub linear struct Speaker {
     /// How much more waits because of that, as not every computer is quick at all times, and for how long there was none.
     priv more: u64 = 0
     priv calm: u64 = 0
-    priv has_begun: bool = false
+    /// Whether as much waited as is to since the last gap, so that one is counted once however long it takes to catch up.
+    priv has_enough: bool = false
 }
 
 pub fn Speaker.open() -> Speaker needs { Native } { Speaker { at: if bve.sdl.Sdl.init(bve.sdl.AUDIO) { usual() } else { .None } } }
@@ -55,9 +56,13 @@ pub fn Speaker.feed(mut s: Speaker, mut m: bve.sound.Mixer, ahead: u64, blocks: 
         return true
     }
     let waiting = std.num.max(bve.sdl.Speakers.waiting(at), 0).to_u64()
-    if waiting / BYTES * LENGTH >= most + s.more { return false }
+    if waiting / BYTES * LENGTH >= most + s.more {
+        s.has_enough = true
+        return false
+    }
     s.calm += blocks * LENGTH
-    if waiting == 0 && s.has_begun {
+    if waiting == 0 && s.has_enough {
+        s.has_enough = false
         s.gaps += 1
         s.more = std.num.min(s.more + STEP, MOST.saturating_sub(most))
         s.calm = 0
@@ -65,8 +70,12 @@ pub fn Speaker.feed(mut s: Speaker, mut m: bve.sound.Mixer, ahead: u64, blocks: 
         s.more = s.more.saturating_sub(STEP)
         s.calm = 0
     }
-    s.has_begun = true
-    let _ = bve.sdl.Speakers.play(at, m.mix(blocks * bve.sound.BLOCK), (blocks * BYTES).to_i32())
+    if !bve.sdl.Speakers.play(at, m.mix(blocks * bve.sound.BLOCK), (blocks * BYTES).to_i32()) {
+        // They take nothing any more, and would never have enough: it goes on without, until others come.
+        bve.sdl.Speakers.close_speaker(at)
+        s.at = .None
+        s.has_enough = false
+    }
     true
 }
 

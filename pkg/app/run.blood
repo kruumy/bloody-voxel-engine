@@ -66,7 +66,7 @@ priv fn named_in(text: str) -> Vec<str> {
 fn run_window<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, asked: Option<Script>, mut tools: T) -> bool needs { System } fails { Trouble, bve.platform.Error } {
     let window = bve.platform.Window.open(g.setup.title, g.setup.width, g.setup.height)?
     defer window.close()
-    with_stage(bve.platform.Speaker.open()) { stage =>
+    with_stage(bve.platform.Speaker.open(), has_room_beside()) { stage =>
         try { std.Result<bool, Trouble>.Ok(run_in(mut window, stage, mut g, l, asked, mut tools)?) } catch { Trouble { message } | bgpu.Error { message, .. } => .Err(Trouble { message }) }
     }?
 }

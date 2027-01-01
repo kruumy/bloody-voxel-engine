@@ -173,8 +173,10 @@ pub fn Mixer.play_named(mut m: Mixer, name: str, how: How = How {}) -> Voice {
 }
 /// The same, for what is only to be heard once.
 pub fn Mixer.play_once(mut m: Mixer, name: str, gain: f32 = 1.0, rate: f32 = 1.0) { let _ = m.play_named(name, How { gain, rate }) }
-/// The same, from somewhere in the world. What is big is heard from farther away.
-pub fn Mixer.play_at(mut m: Mixer, at: math.Vec3, name: str, gain: f32 = 1.0, rate: f32 = 1.0, reach: f32 = 30.0) { let _ = m.play_named(name, How { gain, rate, at: .Some(at), reach }) }
+/// The same, from somewhere in the world.
+pub fn Mixer.play_at(mut m: Mixer, at: math.Vec3, name: str, gain: f32 = 1.0, rate: f32 = 1.0) { let _ = m.play_named(name, How { gain, rate, at: .Some(at) }) }
+/// The same for what is big, and so heard from farther away.
+pub fn Mixer.play_afar(mut m: Mixer, at: math.Vec3, reach: f32, name: str, gain: f32 = 1.0, rate: f32 = 1.0) { let _ = m.play_named(name, How { gain, rate, at: .Some(at), reach }) }
 
 /// Tells all songs, and all sounds that follow the game, an input: now and those that come later. To be told each step what it is.
 pub fn Mixer.tell(mut m: Mixer, input: str, x: f32) {

@@ -48,6 +48,7 @@ priv fn tenth(x: f32) -> str {
 test "the times fit into the panel, and stay in their places, however long they are" {
     let c = Cost { step: 9.94, ground: 9.96, sound: 0.51, scene: 123.4, send: 0.04, gpu: bve.render.Took { world: 12.3 } }
     assert c.text() == "step 9.9 ground  10 sound 0.5 scene 123 send 0.0 gpu  12"
+    assert bve.render.Face.Mono.width(c.text(), 10.0) <= LEAST - 20.0
 }
 
 /// The milliseconds since a time, which becomes now.

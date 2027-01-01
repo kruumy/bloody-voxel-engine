@@ -33,7 +33,7 @@ priv struct Live {
 }
 /// How many blocks of one side a page has.
 priv const PAGE: u64 = 64
-/// So many samples of notes are kept at most, for each song: 64 megabytes.
+/// So many samples of notes are kept at most, for each song: 64 megabytes, besides what is still free in the last page of each.
 priv const KEPT: u64 = 33554432
 /// Voices with noise or luck in them have so many of the same note, if it comes again so soon.
 priv const VARIETY: u64 = 4
