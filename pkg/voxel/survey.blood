@@ -143,14 +143,12 @@ pub fn Trace.misfits(t: Trace, palette: Palette, models: [Model], text: str, mov
         if s.sunk(t, palette, i) is .Some(m) { out.push(m) }
         if s.jutting(t, palette, i) is .Some(m) { out.push(m) }
     }
-    for m in s.floating(t, palette) { out.push(m) }
+    for m in s.floating() { out.push(m) }
     let lines = text.lines()
     out.retain({ m => !is_meant(t, lines, m) })
-    // That takes the longest by far, and most that is odd in a world is meant to be so.
-    if !out.is_empty() {
-        let ways = all_ways()
-        for m in mut out { m.way = s.way_out(t, palette, m.thing, ways) }
-    }
+    // Only now: looking for ways takes the longest by far, and most that is odd in a world is meant to be so.
+    let ways = all_ways()
+    for m in mut out { m.way = s.way_out(t, palette, m.thing, ways) }
     out.sort_by({ a, b => if a.share > b.share { .Less } else if a.share < b.share { .Greater } else { .Equal } })
     out
 }
@@ -451,11 +449,10 @@ priv fn Surveyor.hold(mut s: Surveyor, t: Trace, p: Palette) {
     for i in 0..n {
         let last = [std.i32.MAX; 3]
         for own in s.bodies[i].specks {
-            let home = cell_of(own.at)
+            // Its own block comes first. Most voxels of a finer model have only others of it around them, in the block that was just looked at.
             for way in [math.Vec3.ZERO, math.Vec3.NEG_Y, math.Vec3.Y, math.Vec3.X, math.Vec3.NEG_X, math.Vec3.Z, math.Vec3.NEG_Z] {
-                // Most voxels of a finer model have only others of it around them, in a block that was just looked at.
                 let c = cell_of(own.at.add(way.scale(own.size)))
-                if c == last || c == home && way != math.Vec3.ZERO { continue }
+                if c == last { continue }
                 if way == math.Vec3.ZERO { last = c }
                 if !(p.firm(t.ground.grid.at(c[0], c[1], c[2])) is .Nothing) { join(mut on, i, n) }
                 let (k, _) = s.plots.at(c)
@@ -468,7 +465,7 @@ priv fn Surveyor.hold(mut s: Surveyor, t: Trace, p: Palette) {
     s.on = move on
 }
 /// Things that nothing holds: neither the ground, nor others that it holds. Of those that hang together the largest stands for all.
-priv fn Surveyor.floating(s: Surveyor, t: Trace, p: Palette) -> Vec<Misfit> {
+priv fn Surveyor.floating(s: Surveyor) -> Vec<Misfit> {
     let n = s.bodies.len()
     let largest: Map<u64, (u64, u64)> = Map.new()
     for i in 0..n {
