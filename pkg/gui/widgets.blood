@@ -62,6 +62,35 @@ pub fn Gui.slider(mut g: Gui, a: Area, id: str, now: f32, low: f32, high: f32, c
     if is_held { .Some(low + (high - low) * ((g.x - rail.x) / rail.w).clamp(0.0, 1.0)) } else { .None }
 }
 
+/// The same upright, as at a mixing desk, with how much of it there is now beside it, from 0 to 1. A double click has it be `usual` again.
+pub fn Gui.fader(mut g: Gui, a: Area, id: str, now: f32, low: f32, high: f32, usual: f32, much: f32 = 0.0, color: math.Vec4 = BLUE) -> Option<f32> {
+    let rail = a.within(0.0, 7.0)
+    let (bar, y) = (Area { x: a.x + a.w * 0.5 - 2.0, w: 4.0, ..rail }, rail.bottom() - rail.h * ((now - low) / (high - low)).clamp(0.0, 1.0))
+    let meter = Area { x: bar.x - 9.0, w: 4.0, ..rail }
+    g.fill(meter, SUNK, 2.0)
+    g.meter(meter, much, true)
+    g.fill(bar, SUNK, 2.0)
+    g.fill(Area { y, h: bar.bottom() - y, ..bar }, color, 2.0)
+    g.fill(Area { x: bar.right() + 3.0, y: rail.bottom() - rail.h * (usual - low) / (high - low), w: 5.0, h: 1.0 }, DIM)
+    let is_over = g.is_over(a)
+    let is_twice = g.is_twice && is_over && g.clicked[0]
+    let is_held = g.holds_on(id, a)
+    g.fill(Area { x: a.x + a.w * 0.5 - 10.0, y: y - 6.0, w: 20.0, h: 12.0 }, if is_held || is_over { INK } else { FAINT }, 3.0)
+    g.fill(Area { x: a.x + a.w * 0.5 - 7.0, y: y - 0.5, w: 14.0, h: 1.0 }, NIGHT)
+    if is_held || is_over { g.cursor = .Upright }
+    if is_twice {
+        g.drag = ""
+        return .Some(usual)
+    }
+    if is_held && g.is_moved { .Some(low + (high - low) * ((rail.bottom() - g.y) / rail.h).clamp(0.0, 1.0)) } else { .None }
+}
+/// How loud something is, from 0 to 1: green, then gold, and red where it is too much.
+pub fn Gui.meter(mut g: Gui, a: Area, much: f32, is_upright: bool = false) {
+    let x = much.clamp(0.0, 1.0)
+    let color = if much >= 0.995 { RED } else if much > 0.88 { GOLD } else { GREEN }
+    if x > 0.0 { g.fill(if is_upright { Area { y: a.bottom() - a.h * x, h: a.h * x, ..a } } else { Area { w: a.w * x, ..a } }, color, 2.0) }
+}
+
 /// A switch. Answers whether it was clicked.
 pub fn Gui.switch(mut g: Gui, a: Area, is_on: bool) -> bool {
     let body = Area { x: a.x, y: a.y + (a.h - 16.0) * 0.5, w: 28.0, h: 16.0 }
@@ -143,6 +172,16 @@ pub fn Gui.reveal(mut g: Gui, id: str, y: f32, h: f32, seen: f32) {
     if y < at { at = y - h }
     if y + h > at + seen { at = y + h * 2.0 - seen }
     g.scrolls.insert(id.clone(), at.max(0.0))
+}
+
+/// Says something for a while in the middle of the top, and leaves by and by as `much` gets less than 1.
+pub fn Gui.notice(mut g: Gui, y: f32, text: str, much: f32) {
+    if much <= 0.0 || text.is_empty() { return }
+    let shown = g.fit(text.replace("\n", "  "), g.width * 0.6)
+    let w = g.wide(shown) + 28.0
+    let a = Area { x: (g.width - w) * 0.5, y, w, h: 30.0 }
+    g.fill(a, math.Vec4 { w: 0.95 * much.min(1.0), ..RAISED }, 15.0)
+    g.label(a, shown, color: math.Vec4 { w: much.min(1.0), ..INK }, side: .Middle)
 }
 
 /// The edge between two panels, to be moved. Answers how far it goes in this frame.

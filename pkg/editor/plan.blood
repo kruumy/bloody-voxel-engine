@@ -128,12 +128,12 @@ fn alone(lines: [str], p: Plan, define: str) -> str {
 }
 
 test "lines know what they belong to" {
-    let text = split("color a FF0000\ndefine hut\nbox 1 1 1 1 1 1 a\nend\nbox 0 0 0 1 1 1 a\n\npart body - 0 1 0\nball 0 0 0 1 1 1 a\npart _tail body 0 0 1\nbox 0 0 0 1 1 1 a\nframe 2\nbox 0 0 0 1 2 1 a\n// that is all\n")
+    let text = bve.document.split("color a FF0000\ndefine hut\nbox 1 1 1 1 1 1 a\nend\nbox 0 0 0 1 1 1 a\n\npart body - 0 1 0\nball 0 0 0 1 1 1 a\npart _tail body 0 0 1\nbox 0 0 0 1 1 1 a\nframe 2\nbox 0 0 0 1 2 1 a\n// that is all\n")
     let p = plan_of(text)
     assert [e.depth for e in p.entries] == [0, 0, 1, 0, 0, 1, 1, 2, 2, 3] && p.spot(12) == Spot { part: "_tail", cel: 2 } && p.spot(3).define == "hut"
     assert p.whole([2]) == [2, 3, 4] && p.whole([9]) == [9, 10, 11, 12] && p.whole([7, 8]) == [7, 8]
     assert p.end_of(Spot {}) == 5 && p.end_of(Spot { part: "body" }) == 8 && p.end_of(Spot { part: "_tail", cel: 2 }) == 12 && p.end_of(Spot { define: "hut" }) == 3
-    assert p.head_of("color") == 1 && p.head_of("define") == 4 && plan_of(split("// a post\nbox 0 0 0 1 1 1 a\ncolor a FF0000\n")).head_of("color") == 1
-    let t = split(alone(text, p, "hut"))
+    assert p.head_of("color") == 1 && p.head_of("define") == 4 && plan_of(bve.document.split("// a post\nbox 0 0 0 1 1 1 a\ncolor a FF0000\n")).head_of("color") == 1
+    let t = bve.document.split(alone(text, p, "hut"))
     assert t.len() == text.len() && t[2] == text[2] && t[4] == "\n" && t[1] == "\n"
 }

@@ -133,7 +133,7 @@ fn Editor.do_with_lines(mut e: Editor, what: str) {
         "Edit as text" => e.edit_line(n),
         "Hide or show" => {
             let is_hidden = e.hidden.contains(n)
-            for x in all { if is_hidden { let _ = e.hidden.remove(x) } else if e.doc.line(x).is_shape() || ["stamp", "strew", "fringe"].to_vec().contains(e.doc.line(x).name()) { let _ = e.hidden.insert(x) } }
+            for x in all { if is_hidden { let _ = e.hidden.remove(x) } else if e.line(x).is_shape() || ["stamp", "strew", "fringe"].to_vec().contains(e.line(x).name()) { let _ = e.hidden.insert(x) } }
             if !is_hidden { let _ = e.hidden.insert(n) }
             e.redo_stage()
         }
@@ -167,7 +167,7 @@ fn Editor.do_with_lines(mut e: Editor, what: str) {
 }
 
 /// The chosen lines that can be taken apart.
-priv fn Editor.makers(e: Editor) -> Vec<u64> { [n for n in e.doc.chosen if (e.doc.line(n).is_shape() || e.doc.line(n).name() == "stamp") && e.plan.spot(n).define == e.focus] }
+priv fn Editor.makers(e: Editor) -> Vec<u64> { [n for n in e.doc.chosen if (e.line(n).is_shape() || e.line(n).name() == "stamp") && e.plan.spot(n).define == e.focus] }
 /// The line that leaves this mark.
 priv fn line_of(m: bve.voxel.Mark) -> str {
     let out = "mark ${m.name} ${bve.gui.short(m.at.x)} ${bve.gui.short(m.at.y)} ${bve.gui.short(m.at.z)}"
@@ -259,7 +259,7 @@ priv fn Editor.settle_carry(mut e: Editor) {
 /// What is wrong with a line, or nothing.
 fn Editor.fault_of(e: Editor, n: u64) -> str {
     for f in e.stage.trace.faults { if f.line == n { return f.message.clone() } }
-    let l = e.doc.line(n)
+    let l = e.line(n)
     if l.name() == "model" { return e.shelf.troubles.lookup_str(l.word(2)) ?? "" }
     ""
 }

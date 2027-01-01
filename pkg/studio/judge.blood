@@ -1,0 +1,328 @@
+/// `pulse read` and `pulse judge`: a song as a musician would tell it, and what one would say about it, for whoever cannot hear it.
+///
+/// What is found is most likely not meant, but it can be: a song that breaks a rule on purpose is as good as any.
+namespace bve.studio
+
+/// Something that is worth a look: which line it is about, where it is heard first, and what it is, with the voices that it is about in the
+/// middle. The same `kind` in a section is told once, with in how many bars it is, from the first `bar` to the `last`.
+struct Remark { line: u64, section: str, at: f64 = 0.0, kind: str = "", text: str, who: Vec<str> = [], rest: str = "", bar: f64 = -1.0, last: f64 = -1.0, times: u64 = 1 }
+fn Remark.told(r: Remark) -> str {
+    let last = if r.who.len() > 1 { " and ${r.who[r.who.len() - 1]}" } else { "" }
+    "${r.text}${if r.who.is_empty() { "" } else { std.text.join(r.who.slice(0, if r.who.len() > 1 { r.who.len() - 1 } else { 1 }), ", ") }}$last${r.rest}${if r.times > 1 { ", and in ${r.times - 1} more bars" } else { "" }}"
+}
+
+priv struct Judged { path: str, key: str, whole: Level, notes: f32, tempo: f32, long: f32, remarks: u64 }
+
+/// `pulse judge FILE ... [WORD ...]`
+fn judge() -> bool needs { bve.app.System } fails { bve.app.Trouble } {
+    let words = words_from(1)
+    let files = [w.clone() for w in words if w.ends_with(".pulse")]
+    if files.is_empty() { fail bve.app.Trouble { message: "`judge` needs a `.pulse`, or several to compare" } }
+    let want = Request.of([w.clone() for w in words if !w.ends_with(".pulse")])?
+    let all: Vec<Judged> = []
+    for path in files { all.push(judged(pulse_at(path)?, path, want)?) }
+    if all.len() < 2 { return true }
+    say("\nside by side        loud  <200hz  middle  >2.5khz  a beat  bpm  seconds  remarks  key")
+    for x in all {
+        let row = std.path.file_name(x.path) ?? x.path.clone()
+        for (text, wide) in [(tenths(x.whole.loud), 24u64), (percent(x.whole.low), 32), (percent(x.whole.middle), 40), (percent(x.whole.high), 49), (tenths(x.notes), 57), (tenths(x.tempo), 62), ("${x.long.round().to_i32()}", 71), ("${x.remarks}", 80)] { row = "${padded(row, wide - text.len())}$text" }
+        say("$row  ${x.key}")
+    }
+    true
+}
+priv fn percent(x: f32) -> str { "${(x * 100.0).round().to_i32()}%" }
+priv fn padded(text: str, wide: u64) -> str {
+    let out = text.clone()
+    while out.len() < wide { out.push(" ") }
+    out
+}
+
+priv fn judged(p: bve.sound.Pulse, path: str, want: Request) -> Judged needs { bve.app.System } fails { bve.app.Trouble } {
+    if !p.is_song() { fail bve.app.Trouble { message: "$path has no song in it: `check` tells about its effects" } }
+    let whole = Take.of(p, want)?
+    let (keys, sections) = (keys_of(p), p.sections())
+    let (form, _) = p.form()
+    let beats: f64 = 0.0
+    for name in form { for s in sections { if s.0 == name { beats += s.1 } } }
+    say("\n$path: ${std.text.join(form, " ")}, ${bve.app.short(whole.seconds().round())} s")
+    say("  key    ${std.text.join(["${x.0} (${percent(x.1)} of its notes)" for x in keys.slice(0, std.num.min(keys.len(), 2))], ", or ")}")
+
+    // Section by section, to see whether anything happens from one to the next.
+    say("\n  section           bars  a beat  voices    loud  >2.5khz  as the one before")
+    for i in 0..sections.len() {
+        let (name, long) = sections[i]
+        let notes = p.notes(name)
+        let of = set_of([n.voice for n in notes])
+        let l = Take.of(p, Request { from: name.clone(), seconds: (long * 60.0 / whole.tempo_in(name).to_f64()).to_f32().clamp(1.0, 60.0), inputs: want.inputs.clone() })?.level()
+        let row = "  ${name}"
+        for (text, wide) in [("${bve.app.short((long / p.meter(name)).to_f32())}", 24u64), (tenths((notes.len().to_f64() / long.max(0.1)).to_f32()), 32), ("${of.len()}", 40), (tenths(l.loud), 48), (percent(l.high), 57), (if i == 0 { "" } else { percent(alike(p.notes(sections[i - 1].0), notes)) }, 77)] { row = "${padded(row, wide - text.len())}$text" }
+        say(row)
+    }
+
+    let found: Vec<Remark> = []
+    for (name, _) in sections { for x in remarks_in(p, name) { found.push(x.clone()) } }
+    for x in of_the_form(p) { found.push(x.clone()) }
+    say("\n  voice             lowest  highest  largest leap  rests  a beat    loud  to be heard")
+    let heard = [i for i in 0..whole.voices.len() if whole.notes.any({ n => n.voice == i })]
+    let parts = std.tasks.par_map_dynamic(heard, 1, |i: u64| -> Vec<f32> {
+        let t = Take.of(p, Request { alone: [whole.voices[i].clone()], seconds: whole.seconds(), from: want.from.clone(), inputs: want.inputs.clone() }) catch { _ => return [] }
+        let out = t.spectrum(JUDGED_COLUMNS, JUDGED_BANDS)
+        out.push(t.level().loud)
+        out
+    })
+    for k in 0..heard.len() {
+        let name = whole.voices[heard[k]].clone()
+        let line = line_of(p, heard[k])
+        let (much, by, band) = left_of(parts, k)
+        let v = Reach.of(p, heard[k])
+        let loud = if parts[k].is_empty() { -99.0f32 } else { parts[k][parts[k].len() - 1] }
+        let row = "  $name"
+        for (text, wide) in [(if v.is_hit { "" } else { bve.sound.name_of(v.low) }, 26u64), (if v.is_hit { "" } else { bve.sound.name_of(v.high) }, 35), (if v.is_hit || v.has_chords { "" } else { bve.app.short(v.leap) }, 49), (percent(v.rests), 56), (tenths(v.often), 64), (tenths(loud), 72), (percent(much), 85)] { row = "${padded(row, wide - text.len())}$text" }
+        say(row)
+        if much < 0.25 && loud > -60.0 { found.push(Remark { line, section: "", text: "`$name` is hardly to be heard: `${whole.voices[heard[by]]}` covers it around ${bve.app.short((band / 10.0).round() * 10.0)} hz. One of them louder, elsewhere between the ears, higher or lower, or without what it does not need there" }) }
+    }
+    let l = whole.level()
+    if l.peak > LOUD { found.push(Remark { line: 0, section: "", text: "it is too loud: at most it should be $LOUD decibels, and is ${tenths(l.peak)}" }) }
+    say(if found.is_empty() { "\n  nothing to remark" } else { "" })
+    for r in found {
+        let meter = if r.section.is_empty() { 4.0 } else { p.meter(r.section) }
+        let place = if r.section.is_empty() { "" } else if r.bar < 0.0 { "${r.section}: " } else { "${r.section} bar ${r.bar.to_u64() + 1} beat ${beats_text(((r.at - r.bar * meter + 1.0) * 100.0).round() / 100.0)}: " }
+        say("$path:${r.line}: $place${r.told()}")
+    }
+    Judged { path: path.clone(), key: if keys.is_empty() { "" } else { keys[0].0.clone() }, whole: l, notes: (whole.notes.len().to_f64() / beats.max(1.0)).to_f32(), tempo: whole.tempo_in(form[0]), long: whole.seconds(), remarks: found.len() }
+}
+priv const JUDGED_COLUMNS: u64 = 160
+priv const JUDGED_BANDS: u64 = 28
+
+/// How fast a section was.
+priv fn Take.tempo_in(t: Take, section: str) -> f32 {
+    let from = t.sections.find_index({ x => x.1 == section }) ?? return if t.tempos.is_empty() { 120.0 } else { t.tempos[0].1 }
+    let out = 120.0f32
+    for (at, x) in t.tempos { if at <= t.sections[from].0 + 0.1 { out = x } }
+    out
+}
+priv fn line_of(p: bve.sound.Pulse, voice: u64) -> u64 { for (name, _) in p.sections() { for n in p.notes(name) { if n.voice == voice { return n.line } } }; 0 }
+
+/// How much of a voice can be heard among the others, which one covers it most, and where. Each band of each moment counts for as much as
+/// there is of the voice, and is lost if another one is 12 decibels louder there.
+fn left_of(parts: [Vec<f32>], k: u64) -> (f32, u64, f32) {
+    let (all, left): (f32, f32) = (0.0, 0.0)
+    let (by, bands): (Vec<f32>, Vec<f32>) = (Vec.filled(parts.len(), 0.0), Vec.filled(JUDGED_BANDS, 0.0))
+    if parts[k].is_empty() { return (1.0, 0, 0.0) }
+    for i in 0..JUDGED_COLUMNS * JUDGED_BANDS {
+        let own = parts[k][i]
+        if own < -70.0 { continue }
+        let much = (own * 0.1151292).exp()
+        let (most, which): (f32, u64) = (-99.0, 0)
+        for o in 0..parts.len() { if o != k && !parts[o].is_empty() && parts[o][i] > most {
+            most = parts[o][i]
+            which = o
+        } }
+        all += much
+        if most > own + 12.0 {
+            by[which] += much
+            bands[i % JUDGED_BANDS] += much
+        } else { left += much }
+    }
+    let (worst, band): (u64, u64) = (0, 0)
+    for o in 0..by.len() { if by[o] > by[worst] { worst = o } }
+    for b in 0..JUDGED_BANDS { if bands[b] > bands[band] { band = b } }
+    (if all > 0.0 { left / all } else { 1.0 }, worst, row_hz(band.to_f32() + 0.5, JUDGED_BANDS))
+}
+
+/// What a voice plays in all of the song.
+priv struct Reach { low: f32 = 127.0, high: f32 = 0.0, leap: f32 = 0.0, rests: f32 = 0.0, often: f32 = 0.0, is_hit: bool = false, has_chords: bool = false }
+priv fn Reach.of(p: bve.sound.Pulse, voice: u64) -> Reach {
+    let (out, count, beats, sounds): (Reach, f64, f64, f64) = (Reach { is_hit: p.is_hit(voice) }, 0.0, 0.0, 0.0)
+    for (name, long) in p.sections() {
+        let notes = [n for n in p.notes(name) if n.voice == voice]
+        if notes.is_empty() { continue }
+        beats += long
+        count += notes.len().to_f64()
+        let end: f64 = 0.0
+        for i in 0..notes.len() {
+            let n = notes[i]
+            out.low = out.low.min(n.note)
+            out.high = out.high.max(n.note)
+            sounds += (n.at + n.held - n.at.max(end)).max(0.0)
+            end = end.max(n.at + n.held)
+            if i == 0 { continue }
+            if n.at < notes[i - 1].at + notes[i - 1].held - 0.05 { out.has_chords = true } else { out.leap = out.leap.max((n.note - notes[i - 1].note).abs()) }
+        }
+    }
+    out.rests = (1.0 - sounds / beats.max(0.1)).to_f32().clamp(0.0, 1.0)
+    out.often = (count / beats.max(0.1)).to_f32()
+    out
+}
+
+/// Which keys it can be in, the best first, and how much of what is played is in them: by how long each note is there, and whether chords
+/// begin and end on it.
+fn keys_of(p: bve.sound.Pulse) -> Vec<(str, f32)> {
+    let much: [f64; 12] = [0.0; 12]
+    for name in p.form().0 {
+        for n in p.notes(name) { if !p.is_hit(n.voice) { much[(n.note.round().to_i32() % 12).to_u64()] += n.held * n.said.max(0.1).to_f64() } }
+        for (from, to, _, chord) in p.chords(name) { if !chord.is_empty() { much[(chord[0].round().to_i32() % 12).to_u64()] += (to - from) * 0.25 } }
+    }
+    let all: f64 = 0.0
+    for x in much { all += x }
+    if all <= 0.0 { return [] }
+    // What listeners say of how well each note fits a key, by Krumhansl and Kessler.
+    let major = [6.35f64, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
+    let minor = [6.33f64, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
+    let out: Vec<(str, f32, f64)> = []
+    for root in 0..12u64 { for (mode, fits) in [("major", major), ("minor", minor)] {
+        let (sum, middle, square, own): (f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0)
+        for x in fits { middle += x / 12.0 }
+        for i in 0..12u64 {
+            sum += (fits[i] - middle) * (much[(i + root) % 12] - all / 12.0)
+            square += (fits[i] - middle) * (fits[i] - middle)
+            own += (much[i] - all / 12.0) * (much[i] - all / 12.0)
+        }
+        let scale = bve.sound.Scale.of(bve.sound.class_name(root.to_f32()), mode) ?? continue
+        let is_in: f64 = 0.0
+        for i in 0..12u64 { if scale.has(i.to_f32()) { is_in += much[i] } }
+        out.push(("${bve.sound.class_name(root.to_f32())} $mode", (is_in / all).to_f32(), sum / (square * own).sqrt().max(0.0001)))
+    } }
+    out.sort_by({ (a: (str, f32, f64), b: (str, f32, f64)) -> std.Ordering => if a.2 > b.2 { .Less } else if a.2 < b.2 { .Greater } else { .Equal } })
+    [(x.0.clone(), x.1) for x in out]
+}
+
+/// How many notes of a section are the same in another one: the same voice, at the same beat, at the same pitch.
+fn alike(a: [bve.sound.Note], b: [bve.sound.Note]) -> f32 {
+    let key = set_of([note_key(n) for n in a])
+    if b.is_empty() || a.is_empty() { return 0.0 }
+    let same: u64 = 0
+    for n in b { if key.contains(note_key(n)) { same += 1 } }
+    same.to_f32() / std.num.max(a.len(), b.len()).to_f32()
+}
+priv fn set_of<T: Eq + Hash + Clone>(all: [T]) -> Set<T> { let out: Set<T> = Set.new(); for x in all { let _ = out.insert(x.clone()) }; out }
+priv fn note_key(n: bve.sound.Note) -> (u64, i64, i64) { (n.voice, (n.at * 48.0).round().to_i64(), (n.note * 10.0).round().to_i64()) }
+
+/// What there is to say about the notes of a section.
+fn remarks_in(p: bve.sound.Pulse, section: str) -> Vec<Remark> {
+    let (out, voices, meter): (Vec<Remark>, Vec<str>, f64) = ([], [], p.meter(section))
+    for x in p.voices() { voices.push("`$x`") }
+    let notes = [n for n in p.notes(section) if !p.is_hit(n.voice) && n.said > 0.15]
+    let chords = p.chords(section)
+    for i in 0..notes.len() {
+        let a = notes[i]
+        let (own, name) = (chord_at(chords, a.at), bve.sound.class_name(a.note))
+        // A chord may have more than the scale has: so do most that lead back home.
+        if p.scale(section) is .Some(s) && !s.has(a.note) && !has_class(own, a.note) { remark(mut out, meter, Remark { line: a.line, section: section.clone(), at: a.at, kind: "scale $name ${a.voice}", text: "${bve.sound.name_of(a.note)} of ${voices[a.voice]} is not in the scale${if own.is_empty() { "" } else { ", nor in the chord" }}" }) }
+        for k in i + 1..notes.len() {
+            let b = notes[k]
+            if b.at >= a.at + a.held { break }
+            let (together, chord) = ((a.at + a.held).min(b.at + b.held) - b.at, chord_at(chords, b.at))
+            let (low, high) = if a.note < b.note { (a, b) } else { (b, a) }
+            let far = high.note - low.note
+            // Further apart they rub less, and one that only passes does not matter.
+            if far > 0.5 && is_octave(far - 1.0) && together >= (if far > 14.0 { 0.9f64 } else { 0.4 }) && !(has_class(chord, a.note) && has_class(chord, b.note)) {
+                // The one that is not in the chord is the one that does it, or the one that comes later.
+                let (one, other) = if has_class(chord, b.note) && !has_class(chord, a.note) { (a, b) } else { (b, a) }
+                remark(mut out, meter, Remark { line: one.line, section: section.clone(), at: b.at, kind: "rub ${one.voice} ${bve.sound.class_name(one.note)} ${bve.sound.class_name(other.note)}", text: "${bve.sound.name_of(one.note)} of ${voices[one.voice]} rubs against ${bve.sound.class_name(other.note)} of ", who: [voices[other.voice].clone()], rest: ", which is half a tone away${if far > 2.0 { " but for octaves" } else { "" }}" })
+            }
+            if together >= 0.75 && high.note < 48.0 && far > 0.5 && far < 4.5 { remark(mut out, meter, Remark { line: high.line, section: section.clone(), at: b.at, kind: "mud ${bve.sound.class_name(low.note)} ${bve.sound.class_name(high.note)}", text: "${bve.sound.name_of(low.note)} and ${bve.sound.name_of(high.note)} are muddy in ", who: if low.voice == high.voice { [voices[low.voice].clone()] } else { [voices[low.voice].clone(), voices[high.voice].clone()] }, rest: ": so low, notes need a fifth or more between them" }) }
+        }
+    }
+    let patterns = p.patterns(section)
+    for i in 0..patterns.len() {
+        let x = patterns[i].clone()
+        let own = [n for n in p.notes(section) if n.pattern == i]
+        let often = own.len().to_f64() / (x.to - x.from).max(0.1)
+        if own.len() >= 16 && often >= 1.9 && p.is_hit(x.voice) && own.all({ n => (n.said - own[0].said).abs() < 0.005 && (n.vel - n.said).abs() < 0.0001 && n.is_on_time() }) { out.push(Remark { line: x.line, section: section.clone(), text: "all ${own.len()} hits of ${voices[x.voice]} are as loud as each other and exactly on time, as only machines are: `vary=0.2`, `loose=0.008` or `!0.5` on some make it a player" }) }
+    }
+    out
+}
+priv fn has_class(chord: [f32], note: f32) -> bool { chord.any({ c => is_octave(c - note) }) }
+priv fn is_octave(x: f32) -> bool { (x / 12.0 - (x / 12.0).round()).abs() < 0.02 }
+priv fn chord_at(chords: [(f64, f64, str, Vec<f32>)], at: f64) -> Vec<f32> {
+    for (from, to, _, notes) in chords { if at >= from - SAME && at < to - SAME { return notes.clone() } }
+    []
+}
+/// Adds one, or counts it to the one of the same kind.
+priv fn remark(mut all: Vec<Remark>, meter: f64, move r: Remark) {
+    r.bar = (r.at / meter + 0.0001).floor()
+    r.last = r.bar
+    for x in mut all { if x.kind == r.kind {
+        if x.bar == r.bar && x.times == 1 { for name in r.who { if !x.who.contains(name) { x.who.push(name.clone()) } } }
+        if r.bar > x.last {
+            x.last = r.bar
+            x.times += 1
+        }
+        return
+    } }
+    all.push(move r)
+}
+
+/// What there is to say about the order.
+fn of_the_form(p: bve.sound.Pulse) -> Vec<Remark> {
+    let (out, (form, _)): (Vec<Remark>, (Vec<str>, Option<u64>)) = ([], p.form())
+    for i in 1..form.len() {
+        let much = alike(p.notes(form[i - 1]), p.notes(form[i]))
+        // One voice more is something, even if it has few notes.
+        if form[i] != form[i - 1] && much > 0.9 && set_of([n.voice for n in p.notes(form[i])]) == set_of([n.voice for n in p.notes(form[i - 1])]) { out.push(Remark { line: 0, section: form[i].clone(), kind: "form", text: "it is nearly all as `${form[i - 1]}` before it: a voice more or less, a fill or a melody that goes higher would tell that something begins" }) }
+        if i > 2 && form[i] == form[i - 1] && form[i] == form[i - 2] && form[i] == form[i - 3] { out.push(Remark { line: 0, section: form[i].clone(), kind: "form", text: "it comes four times in a row" }) }
+    }
+    out
+}
+
+/// `pulse read FILE [SECTION ...]`: which notes there are in each bar, whatever way they are written.
+fn read() -> bool needs { bve.app.System } fails { bve.app.Trouble } {
+    let words = words_from(1)
+    if words.is_empty() || !words[0].ends_with(".pulse") { fail bve.app.Trouble { message: "`read` needs a `.pulse`, and maybe the names of sections" } }
+    let p = pulse_at(words[0])?
+    for x in words[1..] { if !p.sections().any({ s => s.0 == x }) { fail bve.app.Trouble { message: "there is no section `$x`, only ${std.text.join([s.0.clone() for s in p.sections()], ", ")}" } } }
+    for (name, _) in p.sections() { if words.len() == 1 || words[1..].any({ x => x == name }) { say(told_of(p, name)) } }
+    true
+}
+/// A section bar by bar: its chords, and for each voice when it plays what. A `*` is after what is not in the chord.
+fn told_of(p: bve.sound.Pulse, section: str) -> str {
+    let (notes, chords, meter, voices) = (p.notes(section), p.chords(section), p.meter(section), p.voices())
+    let long: f64 = 0.0
+    for (name, beats) in p.sections() { if name == section { long = beats } }
+    let bars = (long / meter - 0.001).ceil().to_u64()
+    let (out, seen): (str, Vec<str>) = ("section $section: $bars bars of ${beats_text(meter)}", [])
+    for bar in 0..bars {
+        let (from, to, text) = (bar.to_f64() * meter, (bar + 1).to_f64() * meter, "")
+        for v in 0..voices.len() {
+            let words: Vec<str> = []
+            let last: f64 = -1.0
+            for n in notes {
+                if n.voice != v || n.at < from - 0.002 || n.at >= to - 0.002 { continue }
+                let own = chord_at(chords, n.at)
+                let name = if p.is_hit(v) { "x" } else { "${bve.sound.name_of(n.note)}${if own.is_empty() || has_class(own, n.note) { "" } else { "*" }}" }
+                // Those that begin together are one word, however they are strummed.
+                if n.at - last < 0.03 { words[words.len() - 1] = "${words[words.len() - 1]} $name" } else { words.push(if p.is_hit(v) { beats_text(((n.at - from + 1.0) * 100.0).round() / 100.0) } else { "${beats_text(((n.at - from + 1.0) * 100.0).round() / 100.0)}:$name" }) }
+                last = n.at
+            }
+            if !words.is_empty() { text.push("\n    ${padded(voices[v], 12)} ${std.text.join(words, if p.is_hit(v) { " " } else { "  " })}") }
+        }
+        let now = std.text.join([name.clone() for (a, b, name, _) in chords if b > from + 0.001 && a < to - 0.001], " ")
+        text = "${if now.is_empty() { "" } else { "  $now" }}$text"
+        let was = seen.find_index({ x => x == text })
+        out.push(if was is .Some(k) { "\n  bar ${bar + 1}  as bar ${k + 1}" } else { "\n  bar ${bar + 1}$text" })
+        seen.push(text)
+    }
+    out
+}
+
+priv fn remarks_on(text: str) -> Vec<str> fails { bve.sound.PulseError } {
+    let p = bve.sound.pulse("scale C major\nchord E7 E2 / G#3 B3 D4 E4\nvoice a = hz\nvoice b = hz * 2\nvoice hat = noise\nsection s 2\n$text")?
+    [r.told() for r in remarks_in(p, "s")]
+}
+test "what rubs, what is muddy and what is not in the scale is told, and what is meant is not" {
+    assert remarks_on("  play a: C4:4\n  play b: E4:4")? == [] && remarks_on("  play a: C4:4\n  play b: C#5:4")?.any({ x => x.starts_with("C#5 of `b` is not in the scale") })
+    assert remarks_on("  play a: E4:4\n  play b: (F4 F5):4 | .:4")? == ["F4 of `b` rubs against E of `a`, which is half a tone away"] && remarks_on("  chords E7\n  play a: $$:4")? == []
+    assert remarks_on("  play a: (C2 E2):4")?[0].contains("muddy") && remarks_on("  play a: (C2 E2):4")?[0].ends_with("in 1 more bars") && remarks_on("  play a: (C2 G2):4")? == []
+    assert remarks_on("  play hat step=1/4: x*16\n    | x*16")?.len() == 1
+    let all: Vec<Remark> = []
+    for at in [0.0f64, 16.0, 17.0, 18.0] { remark(mut all, 4.0, Remark { line: 1, section: "s", at, kind: "k", text: "" }) }
+    assert all.len() == 1 && all[0].times == 2
+    assert remarks_on("  play hat step=1/4: x*16")?.len() == 1 && remarks_on("  play hat step=1/4 vary=0.2: x*16")? == [] && remarks_on("  play hat: x")? == []
+}
+test "a key is found, and a section is told bar by bar" {
+    let p = bve.sound.pulse("voice a = hz\nvoice d = noise\nchord G G2 / G3 B3 D4\nsection s 2\n  chords G\n  play a once: G3 A3 (B3 D4) F#4 | G3:4\n  play d: x . x .")?
+    assert keys_of(p)[0].0 == "G major" && keys_of(p)[0].1 == 1.0
+    assert told_of(p, "s") == "section s: 2 bars of 4\n  bar 1  G\n    a            1:G3  2:A3*  3:B3 D4  4:F#4*\n    d            1 3\n  bar 2  G\n    a            1:G3\n    d            1 3"
+    assert alike(p.notes("s"), p.notes("s")) == 1.0 && alike(p.notes("s"), []) == 0.0
+}

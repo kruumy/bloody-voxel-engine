@@ -1,0 +1,155 @@
+/// The panel at the right: the notes that are chosen, the line that they are of, the section and the song in numbers and words, what the
+/// game tells, and the effects.
+namespace bve.studio
+
+priv const GAP: f32 = 6.0
+priv const FIELD: f32 = 24.0
+
+/// The panel is laid out from the top to the bottom.
+fn Window.show_side(mut w: Window, mut g: bve.app.Engine) {
+    let a = bve.gui.Area { x: w.gui.width - w.side(), y: TOP, w: w.side(), h: w.gui.height - TOP }
+    w.gui.fill(a, bve.gui.PANEL)
+    w.gui.fill(bve.gui.Area { w: 1.0, ..a }, bve.gui.EDGE)
+    let body = a.within(12.0, 0.0)
+    body.y += 8.0 - w.gui.scroll("side", a, w.side_high)
+    body.h = 9999.0
+    let from = body.y
+    w.gui.look_through(.Some(a))
+    if w.pulse.is_song() {
+        if !w.picked.is_empty() { w.show_notes(mut g, mut body) }
+        w.show_keys_of_line(mut g, mut body)
+        w.show_section(mut g, mut body)
+    }
+    w.show_inputs(mut g.sound, mut body)
+    w.show_effects(mut g.sound, mut body)
+    w.gui.look_through(.None)
+    w.side_high = body.y - from + 16.0
+}
+priv fn Window.head(mut w: Window, mut body: bve.gui.Area, text: str) -> bve.gui.Area {
+    let _ = body.cut_top(4.0)
+    let out = body.cut_top(20.0, 4.0)
+    w.gui.label(out, text, face: .Bold, size: 12.0)
+    out
+}
+
+/// What is said of all notes that are chosen.
+priv fn Window.show_notes(mut w: Window, mut g: bve.app.Engine, mut body: bve.gui.Area) {
+    let .Some(i) = w.keys.find_index({ k => k == w.picked[0] }) else { return }
+    let (n, at) = (w.base.notes[i], w.base.at(i))
+    let is_hit = w.pulse.is_hit(n.voice)
+    let head = w.head(mut body, if w.picked.len() > 1 { "${w.picked.len()} notes" } else if is_hit { "A hit" } else { "A note" })
+    w.gui.label(head, "bar ${(at / w.base.meter).floor().to_u64() + 1}", color: bve.gui.DIM, size: bve.gui.SMALL, side: .Right)
+    let gesture = "side ${w.gui.drag}"
+    let row = body.cut_top(FIELD, GAP)
+    if !is_hit {
+        let pitch = row.cut_left(72.0, GAP)
+        if w.gui.edited(pitch, "note pitch", bve.sound.name_of(n.note), "Pitch, such as C4") is .Some(text) {
+            let to = bve.sound.note_of(text.trim())
+            if to is .Some(x) { let _ = w.apply(mut g, "what was moved", w.base.pull(w.picked, w.picked[0], Pull { from: n.note, to: x, at: n.at })) } else { w.say("`$text` is no note: C4, F#3 or Bb2 are") }
+        }
+    }
+    let long = w.long_of(i)
+    if w.gui.number(row.share(0, 2, GAP), "note at", "at", (at + 1.0).to_f32(), 0.25) is .Some(x) { let _ = w.apply(mut g, "what was moved", w.base.pull(w.picked, w.picked[0], Pull { by: x.to.to_f64() - 1.0 - at, at: n.at }), gesture) }
+    if w.gui.number(row.share(1, 2, GAP), "note long", "long", long.to_f32(), 0.25) is .Some(x) {
+        w.long = x.to.to_f64().max(0.05)
+        let _ = w.apply(mut g, "how long notes are", w.base.stretch(w.picked, w.long - long, 0.05), gesture)
+    }
+    if w.slide(mut body, "note loud", "Loudness", n.said, 1.0) is .Some(x) {
+        w.vel = x.max(0.02)
+        let _ = w.apply(mut g, "how loud notes are", w.base.louder([(k, w.vel) for k in w.picked]), gesture)
+    }
+    if w.slide(mut body, "note chance", "How often", n.chance, 1.0) is .Some(x) { let _ = w.apply(mut g, "how often notes are heard", w.base.say(w.picked, '?', if x > 0.97 { "" } else { "?${loudness(x.max(0.05))}" }), gesture) }
+    if is_hit { return }
+    let last = body.cut_top(FIELD, GAP)
+    if w.gui.switch(last.cut_left(28.0, 8.0), n.is_slur) { let _ = w.apply(mut g, "how notes begin", w.base.say(w.picked, '~', if n.is_slur { "" } else { "~" })) }
+    w.gui.label(last, "Slides here from the note before", color: bve.gui.FAINT, size: 12.0)
+}
+/// A name, a number and a slider for that.
+priv fn Window.slide(mut w: Window, mut body: bve.gui.Area, id: str, name: str, now: f32, most: f32) -> Option<f32> {
+    let row = body.cut_top(22.0, 2.0)
+    w.gui.label(row.cut_left(74.0, 4.0), name, color: bve.gui.FAINT, size: 12.0)
+    w.gui.label(row.cut_right(34.0), bve.gui.short((now * 100.0).round() / 100.0), side: .Right, size: 12.0)
+    w.gui.slider(row, id, now, 0.0, most)
+}
+
+/// What a `play` can say of all of its notes, what it is if it does not, and what that is for.
+priv const LINE_KEYS: [(str, str, str); 10] = [
+    ("vel", "0.7", "How loud its notes are that do not say it. 0.3..0.8 grows from one to the other"),
+    ("step", "1", "How many beats a note is that does not say it, such as 1/4"),
+    ("hold", "0.95", "How much of its length a note is held"),
+    ("swing", "0.5", "Where the middle of a beat is, such as 0.58, and 0.58@1/2 that of each half beat"),
+    ("vary", "0", "How much louder and quieter notes are than they say, such as 0.2"),
+    ("loose", "0", "How many seconds they can be late by, such as 0.01"),
+    ("late", "0", "How many seconds they always are late by, such as 0.015"),
+    ("strum", "0", "How many seconds there are between the notes of a chord, such as 0.02"),
+    ("up", "0", "So many half tones higher"),
+    ("bars", "all", "In which bars it plays, such as 5..8"),
+]
+/// The numbers of the line that is worked on.
+priv fn Window.show_keys_of_line(mut w: Window, mut g: bve.app.Engine, mut body: bve.gui.Area) {
+    let own = if w.picked.is_empty() { w.base.patterns.find_index({ p => w.base.voices[p.voice] == w.voice }) } else { w.base.pattern(w.picked[0].line) }
+    let .Some(i) = own else { return }
+    let n = w.base.patterns[i].line
+    if n == 0 || n > w.doc.lines.len() { return }
+    let text = w.doc.lines[n - 1].clone()
+    let head = w.head(mut body, "All of its line")
+    w.gui.label(head, "$n", color: bve.gui.DIM, size: bve.gui.SMALL, side: .Right)
+    for k in 0..LINE_KEYS.len() {
+        if k % 2 == 1 { continue }
+        let row = body.cut_top(FIELD, 4.0)
+        for side in 0..2u64 {
+            let ((key, usual, hint), one) = (LINE_KEYS[k + side], row.share(side, 2, GAP))
+            w.gui.label(one.cut_left(34.0, 4.0), key, color: bve.gui.FAINT, size: bve.gui.SMALL)
+            w.gui.hint(one, hint)
+            if w.gui.edited(one, "key $key", key_in(text, key), usual) is .Some(new) { let _ = w.put_right(mut g, "a line", lines_with(w.doc.lines, n, with_key(text, key, new.trim()))) }
+        }
+    }
+    let last = body.cut_top(FIELD, GAP)
+    if w.gui.switch(last.cut_left(28.0, 8.0), w.base.patterns[i].is_once) { let _ = w.put_right(mut g, "a line", lines_with(w.doc.lines, n, if w.base.patterns[i].is_once { without_word(text, "once") } else { with_flag(text, "once") })) }
+    w.gui.label(last, "Only once in the section", color: bve.gui.FAINT, size: 12.0)
+}
+
+/// The section, and what is said of the whole song.
+priv fn Window.show_section(mut w: Window, mut g: bve.app.Engine, mut body: bve.gui.Area) {
+    let _ = w.head(mut body, "Section")
+    let (name, row) = (w.base.section.clone(), body.cut_top(FIELD, GAP))
+    if w.gui.edited(row.cut_left(118.0, GAP), "section name", name, "Name") is .Some(new) {
+        let to = new.trim().replace(" ", "_")
+        if !to.is_empty() && w.put_right(mut g, "a name", renamed(w.doc.lines, name, to)) { w.go(mut g.sound, to) }
+    }
+    let bars = (w.base.beats / w.base.meter).to_f32()
+    if w.gui.number(row, "section bars", "bars", bars, 1.0) is .Some(x) { if x.to >= 1.0 { let _ = w.put_right(mut g, "how long a section is", with_bars(w.doc.lines, name, x.to.round().to_u64()), "side ${w.gui.drag}") } }
+    let _ = w.head(mut body, "Song")
+    for (word, usual, hint) in SONG_WORDS {
+        let row = body.cut_top(FIELD, 4.0)
+        w.gui.label(row.cut_left(52.0, 4.0), word, color: bve.gui.FAINT, size: bve.gui.SMALL)
+        w.gui.hint(row, hint)
+        if w.gui.edited(row, "song $word", word_in(w.doc.lines, word), usual) is .Some(new) { let _ = w.put_right(mut g, "the $word", with_word(w.doc.lines, word, new)) }
+    }
+}
+priv const SONG_WORDS: [(str, str, str); 3] = [
+    ("tempo", "120", "Beats in a minute, also as a formula: 96 + danger * 30"),
+    ("scale", "such as D dorian", "The notes that the song is made of, such as A minor: their rows are lit, and Scale keeps to them"),
+    ("meter", "4", "How many beats a bar has"),
+]
+
+/// What the game would tell it.
+priv fn Window.show_inputs(mut w: Window, mut m: bve.sound.Mixer, mut body: bve.gui.Area) {
+    if w.pulse.inputs.is_empty() { return }
+    let _ = w.head(mut body, "What the game tells")
+    for i in 0..w.pulse.inputs.len() {
+        let (name, now, most) = (w.pulse.inputs[i].name.clone(), w.now.inputs.get(i) ?? w.pulse.inputs[i].usual, w.pulse.inputs[i].most)
+        if w.slide(mut body, "input $name", name, now, most) is .Some(x) { m.tell(name, x) }
+    }
+}
+priv fn Window.show_effects(mut w: Window, mut m: bve.sound.Mixer, mut body: bve.gui.Area) {
+    let sounds = w.pulse.sounds()
+    if sounds.is_empty() { return }
+    let _ = w.head(mut body, "Effects")
+    let i: u64 = 0
+    while i < sounds.len() {
+        let row = body.cut_top(FIELD, 2.0)
+        for k in 0..2u64 { if i + k < sounds.len() && w.gui.button(row.share(k, 2, 4.0), sounds[i + k]) { let _ = m.play_named(sounds[i + k], bve.sound.How { is_asked: true }) } }
+        i += 2
+    }
+}

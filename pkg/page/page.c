@@ -16,7 +16,7 @@ GIVEN(int, bve_page_kept, const void *, size)
 GIVEN(void, bve_page_take, void *, size)
 GIVEN(int, bve_page_keep, const void *, size, const void *, size)
 GIVEN(int, bve_page_look, const void *, size)
-GIVEN(int, bve_page_write, const void *, size, const void *, size)
+GIVEN(int, bve_page_write, const void *, size, const void *, size, int)
 GIVEN(int, bve_page_list, void)
 GIVEN(void, bve_page_pick, const void *, size)
 

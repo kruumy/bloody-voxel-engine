@@ -1,86 +1,192 @@
-/// The window: a `.pulse` as text beside the notes that it comes to, while it is heard.
+/// The window: a song to be changed by hand, while it is heard.
 ///
-/// Whatever is changed here is in the file at once, and whatever others write there is heard at once. So nobody has something that the
-/// other does not see, and there is nothing to be saved or merged.
+/// All that is done here is written into the file at once, and only where it is about: an agent works on the same file most of the time.
+/// What it writes is there at once as well, and if both change something at the same time, both have it. Only if they change the same note
+/// somebody is asked.
 namespace bve.studio
 
 /// What was wrong last, and in which line of the file that is open, if it is in that.
 priv struct Fault { message: str, line: u64 = 0 }
+/// What stands before everything else.
+@derive(Copy, Eq) enum Asking { Nothing, Open, Keys }
 
 struct Window {
     gui: bve.gui.Gui
     ui: bve.render.Ui
-    path: str = ""
-    lines: Vec<str> = []
-    /// What the text was before each change, also of those that others made.
-    past: Vec<Vec<str>> = []
+    doc: bve.document.Document = bve.document.Document.new()
+    asking: Asking = .Nothing
+    opens: bve.document.Opening = bve.document.Opening {}
+    /// The file to be opened once it was read.
+    opening: str = ""
+    /// How many changes of the file were seen, what was written into it last, and which version of the text that was.
+    changes: u64 = 0
+    priv sent: Option<str> = .None
+    priv wrote: u64 = 0
+    /// Which version of the text the song was made of, and what of the files that it uses.
+    priv made: u64 = 0
+    priv others: u64 = 0
+    priv uses: Vec<str> = []
     pulse: bve.sound.Pulse = bve.sound.Pulse {}
     fault: Option<Fault> = .None
-    /// How often the files were changed that it was read from.
-    seen: u64 = 0
-    /// How often it was read, and how long the lines that are new still glow.
+    /// The section that is seen, and which pitch each of its notes is.
+    base: Base = Base {}
+    keys: Vec<Key> = []
+    /// How often others have changed it, their lines, and how much these still glow.
     reads: u64 = 0
     fresh: Set<u64> = Set.new()
     glow: f32 = 0.0
-    chosen: u64 = 0
-    /// What there is to be opened, and what of it is looked for.
-    is_opening: bool = false
-    wanted: str = ""
-    /// Whether all that a `.pulse` can say is shown, and what is looked for in it.
-    is_asking: bool = false
-    asked: str = ""
-    manual_high: f32 = 0.0
+    said: str = "", said_for: f32 = 0.0
+
     is_paused: bool = false
-    repeats: bool = false
+    /// Whether it stays in the section that is seen, or goes on with the song.
+    stays: bool = true
     alone: Vec<str> = []
+    muted: Vec<str> = []
     /// Where it is: see [[Window.look]].
     now: Now = Now {}
-    said: str = "", said_for: f32 = 0.0
-    text: f32 = 560.0
-}
-/// Which section is heard, how many beats of it are over, and what the inputs are.
-priv struct Now { section: str = "", beat: f64 = 0.0, tempo: f32 = 0.0, voices: u64 = 0, inputs: Vec<f32> = [] }
 
-fn Window.new(path: str) -> Window { Window { gui: bve.gui.Gui.new(), ui: bve.render.Ui.new(), path: path.clone(), is_opening: path.is_empty() } }
+    /// The voice that is worked on, and of those that play tones the last.
+    voice: str = "", tune: str = ""
+    /// The notes that are chosen, and at which beat the one that was clicked is.
+    picked: Vec<Key> = []
+    near: f64 = 0.0
+    /// What is held with the mouse.
+    hold: Option<Hold> = .None
+    gestures: u64 = 0
+    tool: Tool = .Draw
+    /// Into how many beats time is divided, or 0 for what fits the voice, and what notes keep to when they are pulled.
+    grid: f64 = 0.0
+    snap: Snap = .Chord
+    /// How long and how loud a new note is: as the last one that was touched.
+    long: f64 = 0.0
+    vel: f32 = 0.7
+    /// Notes that were copied, from the first one on.
+    kept: Vec<Drawn> = []
+
+    sheet: Sheet = Sheet {}
+    has_text: bool = false
+    /// Whether the panel at the right is there although there is little room.
+    has_side: bool = false
+    has_mixer: bool = false
+    /// Whether all that a `.pulse` can say is shown, what is looked for in it, and how high that is.
+    has_manual: bool = false
+    asked: str = ""
+    manual_high: f32 = 0.0
+    text: f32 = 470.0
+    /// Where a menu is that was opened with the right button.
+    menu_at: bve.gui.Area = bve.gui.Area {}
+    /// Which section of the order it is about.
+    asked_of: u64 = 0
+    /// How high all of the panel at the right is.
+    side_high: f32 = 0.0
+}
+/// Which section is heard, which of the order that is, how many beats of it are over, and what the inputs are.
+priv struct Now { section: str = "", order: u64 = 0, beat: f64 = 0.0, tempo: f32 = 0.0, voices: u64 = 0, inputs: Vec<f32> = [], loud: Vec<f32> = [] }
+
+fn Window.new(path: str) -> Window { Window { gui: bve.gui.Gui.new(), ui: bve.render.Ui.new(), opening: path.clone(), asking: if path.is_empty() { .Open } else { .Nothing } } }
 
 fn Window.say(mut w: Window, what: str) {
     w.said = what.clone()
-    w.said_for = 3.0
+    w.said_for = 3.5
+}
+/// A name for the next thing that is done with the mouse, all of which is undone at once.
+fn Window.gesture(mut w: Window) -> str {
+    w.gestures += 1
+    "gesture ${w.gestures}"
 }
 
-fn Window.open(mut w: Window, mut g: bve.app.Engine, path: str) {
+// The file, which others write into as well.
+
+/// Opens the file that is wanted, once it is read.
+priv fn Window.open(mut w: Window, mut g: bve.app.Engine) {
+    if w.opening.is_empty() { return }
+    g.desk.watch(w.opening)
+    let .Some(f) = g.desk.file(w.opening) else { return }
+    if f.changes == 0 { return }
+    let (path, text, changes, is_there) = (std.mem.replace(mut w.opening, ""), std.text.from_utf8_lossy(f.bytes), f.changes, f.is_there)
     // Another file may have sounds of the same names.
     g.sound = bve.sound.Mixer.new()
-    let old = std.mem.replace(mut w, Window.new(path))
-    w.text = old.text
+    let old = std.mem.replace(mut w, Window.new(""))
     w.gui = old.gui
+    w.asking = .Nothing
+    w.text = old.text
+    w.has_text = old.has_text
+    w.has_mixer = old.has_mixer
+    w.snap = old.snap
+    w.tool = old.tool
+    w.doc = bve.document.Document.open(path, if is_there { text } else { FIRST })
+    w.doc.by_words = true
+    w.changes = changes
+    // It is a new one, which is there from now on.
+    if !is_there { w.doc.saved = "" } else { w.wrote = w.doc.version }
+}
+/// Takes in what others have written, and writes what was done here. Nothing moves away from under what is held or written.
+priv fn Window.meet(mut w: Window, mut d: bve.app.Desk) {
+    let .Some(f) = d.file(w.doc.path) else { return }
+    if f.changes != w.changes && w.sent is .Some(sent) && f.is_there && f.bytes == std.bytes.of_str(sent) {
+        w.changes = f.changes
+        w.doc.saved = sent.clone()
+        w.sent = .None
+    }
+    if w.hold is .Some(_) || !["", "manual", "open find"].to_vec().contains(w.gui.field) || w.gui.has_left() || !w.gui.drag.is_empty() { return }
+    if f.changes != w.changes {
+        w.changes = f.changes
+        if !f.is_there {
+            w.say("the file is gone: the next change writes it again")
+            w.doc.saved = ""
+            w.wrote = w.doc.version
+            return
+        }
+        let text = std.text.from_utf8_lossy(f.bytes)
+        w.learn("", { x => { let _ = x.doc.take(text) } })
+    }
+    if w.doc.clash is .Some(c) {
+        // Both can be in it, unless that makes no song.
+        if c.merged is .Some(text) && (try w.read(d, text)) is .Ok(_) { w.learn("both changes are in it", { x => x.doc.settle(.Merge) }) }
+        return
+    }
+    if w.doc.version != w.wrote && w.doc.is_dirty() {
+        w.wrote = w.doc.version
+        w.sent = .Some(w.doc.text())
+        d.write(w.doc.path, std.bytes.of_str(w.doc.text()), false)
+    }
+}
+/// Has the text become another one by what others wrote, and shows what is new in it.
+fn Window.learn(mut w: Window, said: str, f: (mut Window) -> ()) {
+    let was = w.doc.lines.clone()
+    f(mut w)
+    if w.doc.lines == was { return }
+    let new = bve.document.new_lines(was, w.doc.lines)
+    w.fresh = Set.new()
+    for n in new { let _ = w.fresh.insert(n) }
+    w.glow = 1.0
+    w.reads += 1
+    w.say(if !said.is_empty() { said } else if new.is_empty() { "the file was changed: lines are gone" } else if new.len() == 1 { "line ${new[0]} was changed in the file" } else { "${new.len()} lines were changed in the file" })
 }
 
-/// Reads the file again if it or one that it uses is another one than before.
-priv fn Window.read(mut w: Window, mut g: bve.app.Engine) {
-    if w.path.is_empty() { return }
-    g.desk.watch(w.path)
-    let bytes = if g.desk.file(w.path) is .Some(f) && f.changes > 0 { f.bytes.clone() } else { return }
-    let (r, waits) = (Rack {}, false)
-    r.gather(w.path, w.path, bytes, { place => if g.desk.file(place) is .Some(f) && f.is_there { .Some(f.bytes.clone()) } else { .None } })
-    for file in r.missing { for place in bve.app.around(w.path, file) {
+/// A text with all files that it uses, as far as they were read.
+priv fn Window.rack(w: Window, d: bve.app.Desk, text: str) -> Rack {
+    let r = Rack {}
+    r.gather(w.doc.path, w.doc.path, std.bytes.of_str(text), { place => if d.file(place) is .Some(f) && f.is_there { .Some(f.bytes.clone()) } else { .None } })
+    r
+}
+priv fn Window.read(w: Window, d: bve.app.Desk, text: str) -> bve.sound.Pulse fails { bve.app.Trouble } { w.rack(d, text).read()? }
+/// Makes the song anew if the text is another one, or a file that it uses.
+fn Window.make(mut w: Window, mut g: bve.app.Engine) {
+    if w.doc.path.is_empty() { return }
+    let others: u64 = 0
+    for x in w.uses { if g.desk.file(x) is .Some(f) { others += f.changes } }
+    if w.made == w.doc.version && w.others == others { return }
+    let r = w.rack(g.desk, w.doc.text())
+    let waits = false
+    for file in r.missing { for place in bve.app.around(w.doc.path, file) {
         g.desk.watch(place)
+        if !w.uses.contains(place) { w.uses.push(place.clone()) }
         if g.desk.file(place) is .Some(f) && f.changes == 0 { waits = true }
     } }
     if waits { return }
-    let seen: u64 = 7
-    for x in r.files { seen = std.hash.wymix(seen ^ std.hash.fnv1a(std.bytes.of_str(x.0)), std.hash.fnv1a(x.1) | 1) }
-    if seen == w.seen { return }
-    w.seen = seen
-    w.reads += 1
-    let lines = lines_of(bytes)
-    w.fresh = Set.new()
-    if w.reads > 1 {
-        for i in 0..lines.len() { if !w.lines.contains(lines[i]) { let _ = w.fresh.insert(i + 1) } }
-        w.glow = 1.0
-    }
-    if w.reads > 1 && w.lines != lines { w.past.push(w.lines.clone()) }
-    w.lines = lines
+    w.made = w.doc.version
+    w.others = others
     if !r.missing.is_empty() {
         w.fault = .Some(Fault { message: "it uses ${r.missing[0]}, which is neither beside it nor in a folder around it" })
         return
@@ -88,7 +194,7 @@ priv fn Window.read(mut w: Window, mut g: bve.app.Engine) {
     match try r.read() {
         // What was heard goes on until it is right again.
         .Err(e) => {
-            let start = "${w.path}:"
+            let start = "${w.doc.path}:"
             let rest = if e.message.starts_with(start) { e.message[start.len()..].clone() } else { "" }
             let line = std.num.parse_u64(rest.split(":")[0].trim()) ?? 0
             w.fault = .Some(Fault { message: if line > 0 { rest[(rest.find(":") ?? 0) + 1..].trim().clone() } else { e.message.clone() }, line })
@@ -97,345 +203,232 @@ priv fn Window.read(mut w: Window, mut g: bve.app.Engine) {
             w.fault = .None
             w.pulse = p.clone()
             for x in r.files { let _ = g.sound.take(x.0, x.1) }
-            g.sound.song(if p.is_song() { w.path } else { "" })
+            g.sound.song(if p.is_song() { w.doc.path } else { "" })
+            w.look(g.sound)
+            // Whatever is chosen stays so, wherever it is now.
+            let moved = bve.document.moved_lines(w.base.lines, w.doc.lines)
+            w.picked = [Key { line: moved[moved.find_index({ x => x.0 == k.line }) ?? 0].1, ..k } for k in w.picked if moved.any({ x => x.0 == k.line })]
+            w.see(w.seen_section())
         }
     }
 }
-priv fn lines_of(bytes: [u8]) -> Vec<str> { std.text.from_utf8_lossy(bytes).replace("\r\n", "\n").split("\n") }
-/// Changes a line, wherever it is by now if others wrote into the file meanwhile, and what the text was can be had back.
-priv fn Window.change(mut w: Window, mut d: bve.app.Desk, line: u64, text: str) {
-    if line == 0 || line > w.lines.len() || w.lines[line - 1] == text { return }
-    let (n, now) = (line, if d.file(w.path) is .Some(f) && f.is_there { lines_of(f.bytes) } else { w.lines.clone() })
-    if now != w.lines && (n > now.len() || now[n - 1] != w.lines[n - 1]) {
-        let was = w.lines[n - 1].clone()
-        // The nearest, if there are several that say the same.
-        let best: Option<u64> = .None
-        for k in 1..now.len() + 1 { if now[k - 1] == was && (best is .None || std.num.max(k, line) - std.num.min(k, line) < std.num.max(best ?? 0, line) - std.num.min(best ?? 0, line)) { best = .Some(k) } }
-        n = best ?? 0
-        if n == 0 {
-            w.say("somebody else has changed this line meanwhile")
-            return
-        }
-    }
-    w.lines = now
-    w.chosen = n
-    w.past.push(w.lines.clone())
-    w.lines[n - 1] = text.clone()
-    w.write(mut d)
+/// Which section is seen: the one that is heard, or the first.
+priv fn Window.seen_section(w: Window) -> str {
+    if w.pulse.sections().any({ s => s.0 == w.now.section }) { return w.now.section.clone() }
+    if w.pulse.sections().is_empty() { "" } else { w.pulse.form().0[0].clone() }
 }
-priv fn Window.write(w: Window, mut d: bve.app.Desk) { d.write(w.path, std.bytes.of_str(std.text.join(w.lines, "\n"))) }
-priv fn Window.undo(mut w: Window, mut d: bve.app.Desk) {
-    let .Ok(was) = try w.past.pop() else {
-        w.say("nothing was changed here")
-        return
+priv fn Window.see(mut w: Window, section: str) {
+    w.base = Base.of(w.doc.lines, w.pulse, section)
+    w.keys = [w.base.key(n) for n in w.base.notes]
+    w.picked = [k for k in w.picked if w.keys.contains(k)]
+    if !w.base.voices.contains(w.voice) { w.voice = "" }
+    if !w.base.voices.contains(w.tune) { w.tune = "" }
+    // One that there is something of to be seen.
+    if w.tune.is_empty() { for n in w.base.notes { if !w.pulse.is_hit(n.voice) { w.tune = w.base.voices[n.voice].clone(); break } } }
+    if w.voice.is_empty() { w.voice = if !w.tune.is_empty() { w.tune.clone() } else if w.base.voices.is_empty() { "" } else { w.base.voices[0].clone() } }
+}
+fn Window.choose_voice(mut w: Window, name: str) {
+    if w.voice != name {
+        w.picked = []
+        // What is new is as long as a step and as loud as others of its line, until somebody touches one.
+        w.long = 0.0
+        w.vel = 0.7
+        for p in w.base.patterns { if w.base.voices[p.voice] == name { w.vel = p.vel; break } }
     }
-    w.lines = was
-    w.write(mut d)
+    w.voice = name.clone()
+    if w.voice_index(name) is .Some(i) && !w.pulse.is_hit(i) { w.tune = name.clone() }
+}
+fn Window.voice_index(w: Window, name: str) -> Option<u64> { w.base.voices.find_index({ x => x == name }) }
+
+/// Has other lines from now on, and is heard with them. Answers whether anything is another at all.
+fn Window.put(mut w: Window, mut g: bve.app.Engine, what: str, lines: [str], gesture: str = "") -> bool {
+    if !w.doc.put(what, gesture, lines) { return false }
+    w.make(mut g)
+    true
+}
+/// Has notes be others, and chooses them where they are now.
+fn Window.apply(mut w: Window, mut g: bve.app.Engine, what: str, e: Edit, gesture: str = "") -> bool {
+    if w.fault is .Some(f) {
+        w.say(if f.line > 0 { "line ${f.line} is wrong: that comes first" } else { f.message })
+        return false
+    }
+    let was = w.doc.version
+    if !w.put_right(mut g, what, e.lines, gesture) {
+        // Nobody can do anything about a line that they did not write.
+        if w.doc.version != was { w.say("that cannot be written: ${w.said}") }
+        return false
+    }
+    w.pick_came(e.came)
+    if !e.came.is_empty() { w.doc.choose(e.came[0].line) }
+    true
+}
+/// Chooses the notes that are where these came to.
+fn Window.pick_came(mut w: Window, all: [Came]) {
+    let picked: Vec<Key> = []
+    for c in all { for i in 0..w.base.notes.len() {
+        let (n, k) = (w.base.notes[i], w.keys[i])
+        if k.line == c.line && is_same(w.base.patterns[n.pattern].written.strokes[k.stroke].at, c.at) && ((n.note - c.note).abs() < 0.02 || w.pulse.is_hit(n.voice)) && !picked.contains(k) { picked.push(k) }
+    } }
+    w.picked = picked
+}
+/// Whether nothing is heard of a voice now.
+fn Window.is_silent(w: Window, name: str) -> bool { w.muted.contains(name) || !w.alone.is_empty() && !w.alone.contains(name) }
+fn Window.undo(mut w: Window, is_back: bool) {
+    let what = w.doc.undo(is_back)
+    w.say(if what.is_empty() { if is_back { "there is nothing to undo" } else { "there is nothing to redo" } } else { "${if is_back { "undone" } else { "done again" }}: $what" })
 }
 
-priv fn Window.look(mut w: Window, m: bve.sound.Mixer) {
+fn Window.look(mut w: Window, m: bve.sound.Mixer) {
     if !w.pulse.is_song() { w.now = Now { inputs: [m.told(x.name) ?? x.usual for x in w.pulse.inputs] } } else if m.heard() is .Some(p) {
         let (section, beat) = p.place()
-        w.now = Now { section, beat, tempo: p.tempo, voices: p.notes(), inputs: [p.told(x.name) for x in w.pulse.inputs] }
+        w.now = Now { section, order: p.order(), beat, tempo: p.tempo, voices: p.notes(), inputs: [p.told(x.name) for x in w.pulse.inputs], loud: p.loud.clone() }
     }
 }
 /// Goes to a section at once.
-priv fn go(mut m: bve.sound.Mixer, section: str) { m.steer() { p => { let _ = p.go(section) } } }
-
+fn Window.go(mut w: Window, mut m: bve.sound.Mixer, section: str) {
+    m.steer() { p => { let _ = p.go(section) } }
+    w.look(m)
+}
 /// Which section a line is in, or none.
-priv fn Window.section_at(w: Window, line: u64) -> str {
-    let n = std.num.min(line, w.lines.len())
-    while n > 0 {
-        let words = w.lines[n - 1].split(" ")
-        if words[0] == "section" && words.len() > 1 { return words[1].clone() }
-        if !w.lines[n - 1].is_empty() && !w.lines[n - 1].starts_with(" ") { return "" }
-        n -= 1
-    }
+fn Window.section_at(w: Window, line: u64) -> str {
+    for (name, _) in w.pulse.sections() { if section_lines(w.doc.lines, name) is .Some((from, to)) && line > from && line <= to { return name.clone() } }
     ""
 }
+/// The line that is worked on: that of the notes that are chosen, or the one that was clicked.
+fn Window.line(w: Window) -> u64 { if w.picked.is_empty() { w.doc.main } else { w.picked[0].line } }
 
-priv const TOP: f32 = 42.0
-priv const SIDE: f32 = 268.0
-priv const LINE: f32 = 18.0
+/// The bar at the top, and the order below it.
+const TOP: f32 = 42.0
+const ORDER: f32 = 40.0
+priv const SIDE: f32 = 252.0
+/// Less than this and there is room for the notes alone, as on a phone: the panels beside them come over a part of them when they are asked for.
+priv const NARROW: f32 = 900.0
+priv const VOICES: f32 = 190.0
+priv const DESK: f32 = 196.0
 
-priv fn Window.show_top(mut w: Window, mut m: bve.sound.Mixer) {
+fn Window.is_narrow(w: Window) -> bool { w.gui.width < NARROW }
+fn Window.left(w: Window) -> f32 { if w.has_text { w.text.min(w.gui.width) } else if w.is_narrow() { 0.0 } else { VOICES } }
+fn Window.side(w: Window) -> f32 { if w.is_narrow() && !w.has_side { 0.0 } else { SIDE.min(w.gui.width) } }
+/// What is left for the notes.
+fn Window.middle(w: Window) -> bve.gui.Area {
+    let top = TOP + if w.pulse.is_song() { ORDER } else { 0.0 }
+    bve.gui.Area { x: w.left(), y: top, w: (w.gui.width - w.left() - w.side()).max(80.0), h: (w.gui.height - top - if w.has_mixer { DESK } else { 0.0 }).max(80.0) }
+}
+
+/// Shows all that can be said, or no more. It takes the place of the text where that leaves none.
+priv fn Window.turn_manual(mut w: Window) {
+    w.has_manual = !w.has_manual
+    if w.has_manual && w.left() >= w.gui.width { w.has_text = false }
+}
+priv fn Window.show_top(mut w: Window, mut g: bve.app.Engine) {
     let a = bve.gui.Area { w: w.gui.width, h: TOP }
     w.gui.fill(a, bve.gui.PANEL)
     w.gui.fill(bve.gui.Area { y: TOP - 1.0, h: 1.0, ..a }, bve.gui.EDGE)
     let row = a.within(8.0, 7.0)
-    if w.gui.pick(row.cut_left(28.0, 4.0), bve.render.Icon.FOLDER, "Open  Ctrl+O") { w.is_opening = true }
-    if w.gui.button(row.cut_left(26.0, 6.0), "?", look: .Bare, is_on: w.is_asking, hint: "All that can be said  F1") { w.is_asking = !w.is_asking }
-    let name = std.path.file_name(w.path) ?? w.path
-    let title = row.cut_left(w.gui.wide(name, 14.0, .Bold), 14.0)
-    w.gui.label(title, name, face: .Bold, size: 14.0)
-    w.gui.hint(title, w.path)
-    if !w.pulse.is_song() { return }
-    if w.gui.pick(row.cut_left(28.0, 2.0), if w.is_paused { bve.render.Icon.PLAY } else { bve.render.Icon.PAUSE }, "Play or pause  Space", w.is_paused) { w.is_paused = !w.is_paused }
-    if w.gui.pick(row.cut_left(28.0, 14.0), bve.render.Icon.LOOP, "Stay in this section  R", w.repeats) { w.repeats = !w.repeats }
-    w.gui.label(row.cut_right(70.0), "${w.now.tempo.round().to_i32()} bpm", color: bve.gui.FAINT, side: .Right)
-    w.gui.label(row.cut_right(70.0), "beat ${w.now.beat.floor().to_u64() + 1}", color: bve.gui.FAINT, side: .Right)
-    w.gui.label(row.cut_right(80.0, 8.0), "${w.now.voices} notes", color: bve.gui.DIM, side: .Right)
-    let meter = row.cut_right(84.0, 10.0).middle(84.0, 11.0)
+    if w.gui.pick(row.cut_left(28.0, 4.0), bve.render.Icon.FOLDER, "Open  Ctrl+O") { w.asking = .Open }
+    let (name, is_narrow) = (std.path.file_name(w.doc.path) ?? w.doc.path.clone(), w.is_narrow())
+    if !is_narrow {
+        let title = row.cut_left(w.gui.wide(name, 14.0, .Bold), 12.0)
+        w.gui.label(title, name, face: .Bold, size: 14.0)
+        w.gui.hint(title, w.doc.path)
+    }
+    // In a browser a file is on no disk until somebody says where.
+    if bve.app.can_pick() && w.gui.pick(row.cut_left(28.0, 6.0), bve.render.Icon.SAVE, "Keep it on the disk") { g.desk.write(w.doc.path, std.bytes.of_str(w.doc.text())) }
+    let (back, forth) = (w.doc.can_undo(), w.doc.can_redo())
+    if w.gui.pick(row.cut_left(28.0, 2.0), bve.render.Icon.UNDO, if back.is_empty() { "" } else { "Undo $back  Ctrl+Z" }, false, back.is_empty()) { w.undo(true) }
+    if w.gui.pick(row.cut_left(28.0, 14.0), bve.render.Icon.REDO, if forth.is_empty() { "" } else { "Again: $forth  Ctrl+Y" }, false, forth.is_empty()) { w.undo(false) }
+    if is_narrow && w.gui.button(row.cut_right(26.0, 2.0), "i", look: .Bare, is_on: w.has_side, hint: "The note, its line and the song in numbers") { w.has_side = !w.has_side }
+    if !is_narrow && w.gui.button(row.cut_right(26.0, 2.0), "?", look: .Bare, is_on: w.asking is .Keys, hint: "Mouse and keys  F1") { w.asking = .Keys }
+    if w.gui.pick(row.cut_right(28.0, 2.0), bve.render.Icon.SEARCH, "All that a .pulse can say  F2", w.has_manual) { w.turn_manual() }
+    if w.gui.button(row.cut_right(62.0, 2.0), "Mixer", look: .Bare, is_on: w.has_mixer, hint: "How loud each voice is  M") { w.has_mixer = !w.has_mixer }
+    if w.gui.button(row.cut_right(52.0, 10.0), "Text", look: .Bare, is_on: w.has_text, hint: "The file itself  U") { w.has_text = !w.has_text }
+    if !w.pulse.is_song() {
+        if !w.is_narrow() { w.show_fault(row) }
+        return
+    }
+    if w.gui.button(row.cut_left(34.0, 6.0), "", icon: .Some(if w.is_paused { bve.render.Icon.PLAY } else { bve.render.Icon.PAUSE }), look: if w.is_paused { .Strong } else { .Usual }, hint: "Play or pause  Space") { w.is_paused = !w.is_paused }
+    if is_narrow {
+        if w.gui.pick(row.cut_left(28.0, 6.0), bve.render.Icon.LOOP, "Stay in this section  R", w.stays) { w.stays = !w.stays }
+        return
+    }
+    if w.gui.choice(row.cut_left(124.0, 12.0), ["Section", "Song"], if w.stays { 0 } else { 1 }) is .Some(i) { w.stays = i == 0 }
+    let meter = w.base.meter
+    let place = row.cut_left(62.0, 6.0)
+    w.gui.label(place, "${(w.now.beat / meter).floor().to_u64() + 1}.${(w.now.beat - (w.now.beat / meter).floor() * meter).floor().to_u64() + 1}", face: .Bold, size: 15.0)
+    w.gui.hint(place, "Bar and beat")
+    w.gui.label(row.cut_left(64.0, 8.0), "${w.now.tempo.round().to_i32()} bpm", color: bve.gui.FAINT)
+    let bars = row.cut_right(84.0, 10.0).middle(84.0, 11.0)
     for side in 0..2u64 {
-        let one = bve.gui.Area { y: meter.y + side.to_f32() * 6.0, h: 5.0, ..meter }
+        let one = bve.gui.Area { y: bars.y + side.to_f32() * 6.0, h: 5.0, ..bars }
         w.gui.fill(one, bve.gui.SUNK, 2.0)
-        // From 48 decibels below the most up to it.
-        let much = (1.0 + m.peaks[side].max(0.00001).ln() / 5.526).clamp(0.0, 1.0)
-        w.gui.fill(bve.gui.Area { w: one.w * much, ..one }, if m.peaks[side] >= 0.98 { bve.gui.RED } else if much > 0.88 { bve.gui.GOLD } else { bve.gui.GREEN }, 2.0)
+        w.gui.meter(one, metered(g.sound.peaks[side]))
     }
-    for (name, _) in w.pulse.sections() {
-        let wide = w.gui.room(name) - 6.0
-        if wide > row.w { break }
-        if w.gui.button(row.cut_left(wide, 3.0), name, look: .Bare, is_on: name == w.now.section) { go(mut m, name) }
-    }
+    w.show_fault(row)
 }
-
-/// The text. The lines glow whose notes are heard, and those that are new.
-priv fn Window.show_text(mut w: Window, mut d: bve.app.Desk, notes: [bve.sound.Note]) {
-    let a = bve.gui.Area { y: TOP, w: w.text, h: w.gui.height - TOP }
-    w.gui.fill(a, bve.gui.NIGHT)
-    if w.fault is .Some(f) {
-        let box = a.cut_top(46.0)
-        w.gui.fill(box, bve.gui.RED.scale(0.35))
-        let body = box.within(10.0, 5.0)
-        w.gui.icon(body.cut_left(18.0, 8.0), bve.render.Icon.WARNING, bve.gui.RED)
-        let line = f.line
-        let _ = w.gui.paragraph(body, if line > 0 { "$line: ${f.message}" } else { f.message })
-        if w.gui.takes_click(box) && line > 0 {
-            w.chosen = line
-            w.gui.reveal("text", (line - 1).to_f32() * LINE, LINE, a.h)
-        }
-    }
-    let heard: Set<u64> = Set.new()
-    if !w.is_paused { for n in notes { if n.at <= w.now.beat && w.now.beat < n.at + n.held { let _ = heard.insert(n.line) } } }
-    let y = a.y + 6.0 - w.gui.scroll("text", a, w.lines.len().to_f32() * LINE + 12.0)
-    w.gui.look_through(.Some(a))
-    for i in 0..w.lines.len() {
-        let (n, row) = (i + 1, bve.gui.Area { x: a.x, y: y + i.to_f32() * LINE, w: a.w - 8.0, h: LINE })
-        if row.bottom() < a.y || row.y > a.bottom() { continue }
-        let is_bad = if w.fault is .Some(f) { f.line == n } else { false }
-        if n == w.chosen { w.gui.fill(row, bve.gui.CHOSEN) } else if is_bad { w.gui.fill(row, bve.gui.RED.scale(0.35)) } else if w.gui.is_over(row) { w.gui.fill(row, bve.gui.PANEL) }
-        if w.fresh.contains(n) && w.glow > 0.0 { w.gui.fill(row, math.Vec4 { w: 0.3 * w.glow, ..bve.gui.GOLD }) }
-        let (rest, is_heard) = (row, heard.contains(n))
-        let margin = rest.cut_left(40.0, 8.0)
-        if is_heard { w.gui.fill(bve.gui.Area { w: 3.0, ..margin }, bve.gui.GREEN) }
-        w.gui.label(margin, "$n", color: if is_heard { bve.gui.GREEN } else { bve.gui.DIM }, size: bve.gui.SMALL, side: .Right)
-        let (id, text) = ("line $n", w.lines[i].clone())
-        if w.gui.field == id {
-            if w.gui.written(rest, id, text, size: 12.0) is .Some(new) { w.change(mut d, n, new) }
-            continue
-        }
-        let first = text.trim().split(" ")[0].clone()
-        let color = if text.trim().starts_with("//") { bve.gui.DIM } else if ["section", "voice", "sound", "mix", "def", "input", "use", "chord", "form", "tempo", "then", "cut"].to_vec().contains(first) { bve.gui.BLUE } else { bve.gui.INK }
-        let indent = (text.len() - text.trim_start().len()).to_f32() * 7.0
-        let _ = rest.cut_left(indent)
-        w.gui.label(rest, text.trim_start(), color: color, size: 12.0)
-        let is_twice = w.gui.is_twice
-        if w.gui.takes_click(row) {
-            w.chosen = n
-            if is_twice { w.gui.write_in(id, text) }
-        }
-    }
-    w.gui.look_through(.None)
+/// What is wrong, if anything is: a click goes to its line.
+priv fn Window.show_fault(mut w: Window, a: bve.gui.Area) {
+    let .Some(f) = w.fault else { return }
+    let text = if f.line > 0 { "line ${f.line}: ${f.message}" } else { f.message.clone() }
+    if a.w > 60.0 && w.gui.button(a, text, icon: .Some(bve.render.Icon.WARNING), look: .Harmful, hint: text.clone()) && f.line > 0 { w.show_line(f.line) }
 }
+/// How far up a meter something is: from 48 decibels below the most up to it.
+fn metered(x: f32) -> f32 { (1.0 + x.max(0.00001).ln() / 5.526).clamp(0.0, 1.0) }
 
-/// All notes of the section, and where it is in them.
-priv fn Window.show_roll(mut w: Window, mut m: bve.sound.Mixer, notes: [bve.sound.Note]) {
-    let a = bve.gui.Area { x: w.text, y: TOP, w: w.gui.width - w.text - SIDE, h: w.gui.height - TOP }
-    w.gui.fill(a, bve.gui.PANEL)
-    let body = a.within(12.0, 10.0)
-    let beats: f64 = 0.0
-    for (name, long) in w.pulse.sections() { if name == w.now.section { beats = long } }
-    if beats == 0.0 {
-        let _ = w.gui.paragraph(body, if w.pulse.sounds().is_empty() { "" } else { "There is no song in it. Its effects are on the right." }, bve.gui.DIM)
-        return
-    }
-    let foot = body.cut_bottom(18.0)
-    let bars = [Bar { at: (n.at / beats).to_f32(), long: (n.held / beats).to_f32(), note: n.note, voice: n.voice, vel: if w.alone.is_empty() || w.alone.contains(w.pulse.voices()[n.voice]) { n.vel } else { 0.0 }, line: n.line, is_lit: n.line == w.chosen } for n in notes]
-    let under = draw_roll(mut w.gui, body, bars)
-    let inner = bve.gui.Area { x: body.x + KEYS_WIDE, w: body.w - KEYS_WIDE, ..body }
-    let x = inner.x + inner.w * (w.now.beat / beats).to_f32().min(1.0)
-    w.gui.line(x, inner.y, x, inner.bottom(), bve.gui.GOLD, 1.5)
-    w.gui.label(foot, if under > 0 && under <= w.lines.len() { "$under: ${w.lines[under - 1].trim()}" } else { "Click a note for its line" }, color: bve.gui.DIM, size: bve.gui.SMALL)
-    if under > 0 && w.gui.takes_click(inner) {
-        w.chosen = under
-        w.gui.reveal("text", (under - 1).to_f32() * LINE, LINE, w.gui.height - TOP)
-    }
-}
+/// All that the mouse and the keys do, for the help.
+priv const KEYS: [(str, str); 32] = [
+    ("B V E", "draw, choose, or take away with a click"), ("Drag a note", "elsewhere, along the chord or the scale"), ("Alt+drag", "to any pitch"), ("Shift+drag", "another one of it"),
+    ("Drag its end", "longer or shorter"), ("Right button", "take away, also by drawing"), ("Ctrl+click", "choose one more"), ("Ctrl+drag", "choose all in a frame"),
+    ("Drag below", "how loud notes are"), ("Click a step", "a hit, or none; go on for more"), ("Click the bars", "go there"), ("Middle button", "move the sheet"),
+    ("Wheel", "up and down"), ("Shift+wheel", "earlier and later"), ("Ctrl+wheel", "nearer in time"), ("Alt+wheel", "higher rows"),
+    ("Space", "play or pause"), ("R", "stay in this section, or go on"), ("Arrows", "move the notes that are chosen"), ("Shift+arrows", "an octave, or longer and shorter"),
+    ("Del", "take them away"), ("Ctrl+A C X V", "choose all, copy, cut, put there"), ("Ctrl+D", "the same again behind them"), ("Tab", "the next voice"),
+    ("S, Q", "hear this voice alone, or not at all"), ("1 to 6", "how fine the steps are; 0 as it fits"), ("Ctrl+Z Y", "undo, redo"), ("C", "copy where it is, for an agent"),
+    ("G", "to the section of the line"), ("U, M", "the text, the mixer"), ("F2", "all that a .pulse can say"), ("Ctrl+O", "open"),
+]
 
-/// What the game would tell it, who plays, and what else there is to be heard.
-priv fn Window.show_side(mut w: Window, mut m: bve.sound.Mixer, notes: [bve.sound.Note]) {
-    let a = bve.gui.Area { x: w.gui.width - SIDE, y: TOP, w: SIDE, h: w.gui.height - TOP }
-    w.gui.fill(a, bve.gui.PANEL)
-    w.gui.fill(bve.gui.Area { w: 1.0, ..a }, bve.gui.EDGE)
-    let (voices, sounds) = (w.pulse.voices(), w.pulse.sounds())
-    let used = [i for i in 0..voices.len() if w.pulse.sections().any({ s => w.pulse.notes(s.0).any({ n => n.voice == i }) })]
-    let high = w.pulse.inputs.len().to_f32() * 44.0 + used.len().to_f32() * 22.0 + sounds.len().to_f32() * 26.0 + 130.0
-    let body = a.within(12.0, 0.0)
-    body.y += 10.0 - w.gui.scroll("side", a, high)
-    body.h = high
-    w.gui.look_through(.Some(a))
-    if !w.pulse.inputs.is_empty() { w.gui.label(body.cut_top(20.0, 4.0), "What the game tells", face: .Bold, size: 12.0) }
-    for i in 0..w.pulse.inputs.len() {
-        let (name, now) = (w.pulse.inputs[i].name.clone(), w.now.inputs.get(i) ?? w.pulse.inputs[i].usual)
-        let head = body.cut_top(18.0)
-        w.gui.label(head, name, color: bve.gui.FAINT, size: 12.0)
-        w.gui.label(head, bve.gui.short((now * 100.0).round() / 100.0), side: .Right, size: 12.0)
-        if w.gui.slider(body.cut_top(20.0, 6.0), "input $name", now, 0.0, w.pulse.inputs[i].most) is .Some(x) { m.tell(name, x) }
-    }
-    if !used.is_empty() {
-        let head = body.cut_top(22.0, 2.0)
-        w.gui.label(head, "Voices", face: .Bold, size: 12.0)
-        if !w.alone.is_empty() && w.gui.button(head.cut_right(60.0), "Hear all", look: .Bare) { w.alone = [] }
-    }
-    for i in used {
-        let row = body.cut_top(22.0)
-        let (is_on, is_heard) = (w.alone.contains(voices[i]), !w.is_paused && notes.any({ n => n.voice == i && n.at <= w.now.beat && w.now.beat < n.at + n.held }))
-        if is_on { w.gui.fill(row, bve.gui.CHOSEN, 5.0) } else if w.gui.is_over(row) { w.gui.fill(row, bve.gui.LIT, 5.0) }
-        if w.gui.takes_click(row) { if is_on { w.alone.retain({ x => x != voices[i] }) } else { w.alone.push(voices[i].clone()) } }
-        let inner = row.within(6.0, 0.0)
-        w.gui.fill(inner.cut_left(10.0, 8.0).middle(if is_heard { 10.0 } else { 6.0 }, if is_heard { 10.0 } else { 6.0 }), hue_of(i), 5.0)
-        w.gui.label(inner, voices[i], size: 12.0, color: if w.alone.is_empty() || is_on { bve.gui.INK } else { bve.gui.DIM })
-    }
-    if !sounds.is_empty() { w.gui.label(body.cut_top(22.0, 2.0), "Effects", face: .Bold, size: 12.0) }
-    let i: u64 = 0
-    while i < sounds.len() {
-        let row = body.cut_top(24.0, 2.0)
-        for k in 0..2u64 { if i + k < sounds.len() && w.gui.button(row.share(k, 2, 4.0), sounds[i + k]) { let _ = m.play_named(sounds[i + k], bve.sound.How { is_asked: true }) } }
-        i += 2
-    }
-    w.gui.look_through(.None)
-}
-
-/// All that can be said, as in `pulse help`, instead of the notes.
-priv fn Window.show_manual(mut w: Window) {
-    let a = bve.gui.Area { x: w.text, y: TOP, w: w.gui.width - w.text - SIDE, h: w.gui.height - TOP }
-    w.gui.fill(a, bve.gui.PANEL)
-    let body = a.within(14.0, 10.0)
-    w.gui.sought(body.cut_top(28.0, 8.0), "manual", mut w.asked, "All that can be said: find a word")
-    let what = w.asked.trim().lower()
-    let all = [x.clone() for x in entries() if x.0.lower().contains(what) || x.1.lower().contains(what)]
-    let key = "manual ${what}"
-    let y = body.y - w.gui.scroll(key, body, w.manual_high)
-    let from = y
-    w.gui.look_through(.Some(body))
-    for (form, about) in all {
-        let line = bve.gui.Area { y, h: 18.0, w: body.w - 10.0, ..body }
-        // What is far out of sight is as high as it was, about.
-        if y > body.bottom() + 40.0 {
-            y += 30.0 + (about.len().to_f32() * 6.4 / line.w).ceil() * 16.0
-            continue
-        }
-        w.gui.label(line, form, face: .Bold, size: 12.5)
-        y += 19.0
-        y += w.gui.paragraph(bve.gui.Area { y, ..line }, about, bve.gui.FAINT, 11.5) + 10.0
-    }
-    w.manual_high = y - from + 12.0
-    w.gui.look_through(.None)
-    if w.gui.field.is_empty() && w.gui.tap(.Escape) { w.is_asking = false }
-}
-/// Every word, and what it does.
-priv fn entries() -> Vec<(str, str)> {
-    let out = [(x.form.clone(), x.what.clone()) for x in words()]
-    for (name, what) in bve.sound.NOTES { out.push((name.clone(), "in the notes of a `play`: $what")) }
-    for (name, what) in bve.sound.NAMES { out.push((name.clone(), what.clone())) }
-    for line in bve.sound.USUAL.lines() { let at = line.find(" = ") ?? continue
-        out.push((line[4..at].clone(), "is made of others: ${line[at + 3..]}"))
-    }
-    out
-}
-
-/// What a new song begins with: a beat, a bass and chords, to be changed.
-priv const FIRST: str = "// A new song. Press F1 for all that can be said, and click a line twice to write it.
-tempo 110
-chord Am A3 C4 E4 G4
-chord F F3 A3 C4 E4
-
-voice kick = tanh(sine(48 + 110 * fade(40)) * fade(12) * 1.6) * vel
-voice hat = high(noise, 7k) * fade(60) * vel
-voice bass = low(saw(hz), 300 + 900 * fade(8)) * adsr(3ms, 1, 1, 50ms) * vel
-voice keys = fm(hz, 1, 0.2 * fade(3)) * fade(1.2) * adsr(3ms, 1, 1, 0.3) * vel
-
-mix
-  far = reverb(keys * 0.4, 2)
-  out = limit(kick * 0.7 + pan(hat, 0.2) * 0.2 + duck(bass * 0.4 + keys * 0.2 + far * 0.3, kick))
-
-section verse 4
-  chords Am F
-  play kick: x
-  play hat step=1/2 vary=0.4: . x
-  play bass step=1/2: $$0(5,8)
-  play keys strum=0.02: $$:2 $$!0.5:2
-"
-/// Makes a file that is not there yet, and opens it.
-priv fn Window.begin(mut w: Window, mut g: bve.app.Engine) {
-    let (name, n) = ("song.pulse", 2u64)
-    while g.desk.found.any({ p => p == name || p.ends_with("/$name") }) {
-        name = "song$n.pulse"
-        n += 1
-    }
-    g.desk.write(name, std.bytes.of_str(FIRST))
-    w.open(mut g, name)
-}
-
-priv fn Window.show_opening(mut w: Window, mut g: bve.app.Engine) {
-    g.desk.find(".pulse")
-    w.gui.veil()
-    let a = bve.gui.Area { w: w.gui.width, h: w.gui.height }.middle(w.gui.width.min(560.0), w.gui.height.min(480.0))
-    w.gui.panel(a, 12.0)
-    let body = a.within(20.0, 18.0)
-    w.gui.label(body.cut_top(26.0, 8.0), "What do you want to hear?", face: .Bold, size: 16.0)
-    let low = body.cut_bottom(28.0, 8.0)
-    if w.gui.button(low.cut_left(110.0, 8.0), "A new one", icon: .Some(bve.render.Icon.PLUS)) {
-        w.gui.below()
-        w.begin(mut g)
-        return
-    }
-    if bve.app.can_pick() && w.gui.button(low.cut_left(140.0), "From the disk", icon: .Some(bve.render.Icon.FOLDER)) { g.desk.pick(".pulse") }
-    let _ = w.gui.sought(body.cut_top(28.0, 8.0), "find", mut w.wanted, "Find")
-    let what = w.wanted.trim().lower()
-    let all = [p.clone() for p in g.desk.found if p.lower().contains(what)]
-    let y = body.y - w.gui.scroll("found", body, all.len().to_f32() * 28.0)
-    let chosen: Option<str> = .None
-    w.gui.look_through(.Some(body))
-    for i in 0..all.len() {
-        let row = bve.gui.Area { y: y + i.to_f32() * 28.0, h: 28.0, w: body.w - 8.0, ..body }
-        if row.bottom() < body.y || row.y > body.bottom() { continue }
-        if w.gui.is_over(row) { w.gui.fill(row, bve.gui.LIT, 6.0) }
-        let inner = row.within(8.0, 0.0)
-        let name = std.path.file_name(all[i]) ?? all[i].clone()
-        w.gui.label(inner.cut_left(w.gui.wide(name), 10.0), name)
-        w.gui.label(inner, std.path.parent(all[i]) ?? "", color: bve.gui.DIM, size: bve.gui.SMALL)
-        if w.gui.takes_click(row) { chosen = .Some(all[i].clone()) }
-    }
-    if all.is_empty() { let _ = w.gui.paragraph(body.within(8.0, 8.0), "There is no .pulse here with that in its name. One can be dropped on this window as well.", bve.gui.DIM) }
-    w.gui.look_through(.None)
-    if !w.path.is_empty() && w.gui.field.is_empty() && w.gui.tap(.Escape) { w.is_opening = false }
-    w.gui.below()
-    if chosen is .Some(path) { w.open(mut g, path) }
-}
-
-priv fn Window.keys(mut w: Window, mut g: bve.app.Engine) {
-    if w.gui.tap_anywhere(.Char('O')) { w.is_opening = true }
-    if w.is_opening { return }
-    if w.gui.tap(.F(1)) { w.is_asking = !w.is_asking }
-    if w.gui.tap(.Char('Z'), true) { w.undo(mut g.desk) }
+priv fn Window.answer_keys(mut w: Window, mut g: bve.app.Engine) {
+    if w.gui.tap_anywhere(.Char('O')) { w.asking = .Open }
+    if !(w.asking is .Nothing) || w.doc.clash is .Some(_) || w.hold is .Some(_) || w.doc.path.is_empty() { return }
+    if w.gui.tap(.F(1)) { w.asking = .Keys }
+    if w.gui.tap(.F(2)) { w.turn_manual() }
+    if w.gui.tap(.Char('Z'), true) { w.undo(true) }
+    if w.gui.tap(.Char('Y'), true) || w.gui.tap(.Char('Z'), true, true) { w.undo(false) }
     if w.gui.tap(.Space) { w.is_paused = !w.is_paused }
-    if w.gui.tap(.Char('R')) { w.repeats = !w.repeats }
-    if w.chosen == 0 || w.chosen > w.lines.len() { return }
-    let text = w.lines[w.chosen - 1].clone()
-    if w.gui.tap(.Enter) { w.gui.write_in("line ${w.chosen}", text) }
-    if w.gui.tap(.Char('C')) {
-        w.gui.keep("${w.path}:${w.chosen}  ${text.trim()}")
-        w.say("copied where it is, for an agent")
+    if w.gui.tap(.Char('R')) { w.stays = !w.stays }
+    if w.gui.tap(.Char('U')) { w.has_text = !w.has_text }
+    if w.gui.tap(.Char('M')) { w.has_mixer = !w.has_mixer }
+    if w.gui.tap(.Char('S')) { w.toggle(true, w.voice.clone()) }
+    if w.gui.tap(.Char('Q')) { w.toggle(false, w.voice.clone()) }
+    for (key, tool) in [(bve.input.Key.Char('B'), Tool.Draw), (.Char('V'), .Choose), (.Char('E'), .Wipe)] { if w.gui.tap(key) { w.tool = tool } }
+    if w.gui.tap(.Tab) && !w.base.voices.is_empty() { w.choose_voice(w.base.voices[((w.voice_index(w.voice) ?? 0) + 1) % w.base.voices.len()].clone()) }
+    for i in 0..GRIDS.len() { if w.gui.tap(.Char('0' + i.to_u8())) { w.grid = GRIDS[i].1 } }
+    let line = w.line()
+    if line > 0 && line <= w.doc.lines.len() {
+        let text = w.doc.lines[line - 1].trim()
+        if w.gui.tap(.Char('C')) {
+            w.gui.keep("${w.doc.path}:$line  $text")
+            w.say("copied where it is, for an agent")
+        }
+        if w.gui.tap(.Char('G')) {
+            let section = w.section_at(line)
+            if !section.is_empty() { w.go(mut g.sound, section) }
+        }
+        if w.picked.is_empty() && w.has_text {
+            if w.gui.tap(.Enter) { w.gui.write_in("line $line", w.doc.lines[line - 1].trim_end()) }
+            if w.gui.tap(.Up) && line > 1 { w.doc.choose(line - 1) }
+            if w.gui.tap(.Down) && line < w.doc.lines.len() { w.doc.choose(line + 1) }
+        }
     }
-    if w.gui.tap(.Char('G')) { go(mut g.sound, w.section_at(w.chosen)) }
-    if w.gui.tap(.Up) && w.chosen > 1 { w.chosen -= 1 }
-    if w.gui.tap(.Down) && w.chosen < w.lines.len() { w.chosen += 1 }
+    w.answer_note_keys(mut g)
+}
+/// Hears a voice alone, or not at all, or as it was.
+fn Window.toggle(mut w: Window, is_alone: bool, name: str) {
+    if name.is_empty() { return }
+    if is_alone { if w.alone.contains(name) { w.alone.retain({ x => x != name }) } else { w.alone.push(name.clone()) } } else if w.muted.contains(name) { w.muted.retain({ x => x != name }) } else { w.muted.push(name.clone()) }
 }
 
 impl bve.inspect.Inspect for Window {
-    fn inspect(mut x: Window, mut p: bve.inspect.Probe) { p.note(.Sealed, "Window", x.path) }
+    fn inspect(mut x: Window, mut p: bve.inspect.Probe) { p.note(.Sealed, "Window", x.doc.path) }
 }
 impl bve.app.Game for Window {
     fn take(mut w: Window, mut g: bve.app.Engine, path: str, bytes: [u8]) -> str { "" }
@@ -444,32 +437,42 @@ impl bve.app.Game for Window {
         w.gui.take(g.desk.devices, g.desk.width, g.desk.height, bve.app.DT)
         if !g.desk.dropped.is_empty() {
             let path = std.mem.replace(mut g.desk.dropped, "")
-            if path.ends_with(".pulse") { w.open(mut g, path) } else { w.say("only a .pulse can be heard here") }
+            if path.ends_with(".pulse") { w.opening = path } else { w.say("only a .pulse can be heard here") }
         }
         if !g.desk.trouble.is_empty() { w.say(std.mem.replace(mut g.desk.trouble, "")) }
-        // Nothing moves away from under what is being written.
-        if w.gui.field.is_empty() { w.read(mut g) }
+        w.open(mut g)
+        w.meet(mut g.desk)
+        w.make(mut g)
         w.look(g.sound)
+        if w.hold is .None && w.base.section != w.seen_section() {
+            w.picked = []
+            w.see(w.seen_section())
+        }
+        // What is held in one of the panels has ended.
+        if w.hold is .None && w.gui.drag.is_empty() && !w.doc.is_gesture(STEP) { w.doc.rest() }
         w.glow = (w.glow - bve.app.DT / 2.5).max(0.0)
         w.said_for -= bve.app.DT
-        w.keys(mut g)
-        let notes = w.pulse.notes(w.now.section)
-        w.show_text(mut g.desk, notes)
-        if w.is_asking { w.show_manual() } else { w.show_roll(mut g.sound, notes) }
-        w.show_side(mut g.sound, notes)
-        w.show_top(mut g.sound)
-        let by = w.gui.splitter("text wide", bve.gui.Area { x: w.text - 3.0, y: TOP, w: 6.0, h: w.gui.height - TOP })
-        w.text = (w.text + by).clamp(200.0, (w.gui.width - SIDE - 200.0).max(200.0))
-        if w.is_opening { w.show_opening(mut g) }
-        if w.said_for > 0.0 {
-            let a = bve.gui.Area { x: w.text + 20.0, y: w.gui.height - 62.0, w: w.gui.wide(w.said) + 28.0, h: 30.0 }
-            w.gui.panel(a, 8.0)
-            w.gui.label(a, w.said, side: .Middle)
+        w.answer_keys(mut g)
+        w.gui.fill(bve.gui.Area { w: w.gui.width, h: w.gui.height }, bve.gui.NIGHT)
+        if !w.doc.path.is_empty() {
+            // The text can take all of a phone.
+            let has_room = w.left() < w.gui.width
+            if !has_room { w.has_manual = false } else if w.has_manual { w.show_manual() } else { w.show_sheet(mut g) }
+            if w.has_text { w.show_text(mut g) } else if w.left() > 0.0 { w.show_voices(mut g) }
+            if w.side() > 0.0 { w.show_side(mut g) }
+            if w.has_mixer { w.show_mixer(mut g) }
+            if w.pulse.is_song() && has_room { w.show_order(mut g) }
+            w.show_top(mut g)
+            // On a phone the bar has no room for it.
+            if w.is_narrow() { w.show_fault(bve.gui.Area { x: 8.0, y: w.middle().bottom() - 56.0, w: w.gui.width - 16.0, h: 28.0 }) }
         }
-        g.sound.is_paused = w.is_paused
+        w.show_asking(mut g)
+        w.gui.notice(w.middle().bottom() - 140.0, w.said, w.said_for)
         g.sound.steer() { p => {
             p.alone = w.alone.clone()
-            p.repeats = w.repeats
+            p.muted = w.muted.clone()
+            p.repeats = w.stays
+            p.is_still = w.is_paused
         } }
         w.ui.clear()
         w.gui.show(mut w.ui)
@@ -477,51 +480,101 @@ impl bve.app.Game for Window {
         g.desk.writes = !w.gui.field.is_empty()
         g.desk.cursor = w.gui.cursor
         w.gui.settle()
-        g.desk.title = if w.path.is_empty() { "" } else { "${std.path.file_name(w.path) ?? w.path} - pulse" }
+        g.desk.title = if w.doc.path.is_empty() { "" } else { "${std.path.file_name(w.doc.path) ?? w.doc.path} - pulse" }
     }
     fn draw(w: Window, g: bve.app.Engine, mut s: bve.render.Scene, between: f32) { s.ui.add(w.ui) }
 
-    fn orders(w: Window) -> Vec<str> { ["open \"PATH\"", "choose LINE", "line N \"WORDS_WITH_THESE_BETWEEN\"", "input N X", "go \"SECTION\""] }
+    fn orders(w: Window) -> Vec<str> { ["open \"PATH\"", "choose LINE", "line N \"WORDS_WITH_THESE_BETWEEN\"", "input N X", "go \"SECTION\"", "voice \"NAME\"", "snap chord|scale|any", "answer reload|keep|merge"] }
     fn tell(mut w: Window, mut g: bve.app.Engine, o: bve.app.Order) -> str {
         match o.name {
-            "open" => w.open(mut g, o.words[0]),
-            "choose" => w.chosen = o.number(0).to_u64(),
-            "line" => w.change(mut g.desk, o.number(0).to_u64(), o.words[0].replace("_", " ")),
+            "open" => w.opening = o.words[0].clone(),
+            "choose" => w.show_line(o.number(0).to_u64()),
+            "line" => w.change_line(mut g, o.number(0).to_u64(), o.words[0].replace("_", " ")),
             "input" => if w.pulse.inputs.get_view(o.number(0).to_u64()) is .Some(x) { g.sound.tell(x.name, o.number(1)) },
-            "go" => go(mut g.sound, o.words[0]),
+            "go" => w.go(mut g.sound, o.words[0]),
+            "voice" => w.choose_voice(o.words[0]),
+            "snap" => w.snap = match o.words[0] { "chord" => .Chord, "scale" => .Scale, _ => .Any },
+            "answer" => w.answer(match o.words[0] { "reload" => .Reload, "keep" => .Keep, _ => .Merge }),
             _ => (),
         }
         ""
     }
     fn facts(w: Window, g: bve.app.Engine, mut f: bve.app.Facts) {
-        f.word("file", w.path)
-        f.number("lines", w.lines.len().to_f32())
+        f.word("file", w.doc.path)
+        f.number("lines", w.doc.lines.len().to_f32())
         f.number("reads", w.reads.to_f32())
-        f.number("chosen", w.chosen.to_f32())
+        f.whether("is_saved", !w.doc.is_dirty())
+        f.number("chosen", w.line().to_f32())
+        f.word("line", std.text.join(words_of(if w.line() > 0 && w.line() <= w.doc.lines.len() { w.doc.lines[w.line() - 1] } else { "" }), "_"))
         f.number("fault", if w.fault is .Some(x) { x.line.to_f32() } else { -1.0 })
+        f.word("clash", if w.doc.clash is .Some(c) { if c.merged is .Some(_) { "merges" } else { "overlaps" } } else { "none" })
         f.word("section", if w.now.section.is_empty() { "none" } else { w.now.section })
         f.number("beat", w.now.beat.to_f32())
         f.number("tempo", w.now.tempo)
         f.whether("is_paused", w.is_paused)
+        f.word("voice", if w.voice.is_empty() { "none" } else { w.voice })
+        f.number("notes", w.base.notes.len().to_f32())
+        f.number("picked", w.picked.len().to_f32())
+        f.word("undo", if w.doc.can_undo().is_empty() { "nothing" } else { w.doc.can_undo().replace(" ", "_") })
+        f.word("form", std.text.join(w.pulse.form().0, ","))
         f.word("alone", if w.alone.is_empty() { "none" } else { std.text.join(w.alone, ",") })
         f.word("copied", std.text.join(g.desk.clipboard.split(" "), "_"))
+    }
+}
+fn Window.answer(mut w: Window, a: bve.document.Answer) {
+    w.learn(match a { .Reload => "the file is as it was written by others: Ctrl+Z brings yours back", .Keep => "kept yours", .Merge => "both changes are in it" }, { x => x.doc.settle(a) })
+    // Whatever was chosen is what the file is to be.
+    w.wrote = 0
+}
+priv fn Window.show_asking(mut w: Window, mut g: bve.app.Engine) {
+    if w.doc.clash is .Some(_) {
+        if bve.document.show_clash(mut w.gui, w.doc) is .Some(a) { w.answer(a) }
+        return
+    }
+    match w.asking {
+        .Nothing => (),
+        .Keys => if bve.document.show_keys(mut w.gui, KEYS) { w.asking = .Nothing },
+        .Open => match w.opens.show(mut w.gui, mut g.desk, "What do you want to hear?", ".pulse", "song.pulse", !w.doc.path.is_empty()) {
+            .Nothing => (),
+            .Left => w.asking = .Nothing,
+            .Path(path) => w.opening = path.clone(),
+        },
     }
 }
 
 /// What the program is to `bve.app`. It has no files of its own.
 fn setup() -> bve.app.Setup { bve.app.Setup { title: "pulse", actions: [] } }
 
-test "a line is changed where it is by now, and not at all if others changed it" {
-    let (w, d) = (Window.new("a.pulse"), bve.app.Desk.new())
-    w.lines = ["one", "two", ""]
-    d.watch("a.pulse")
-    let _ = d.fetch({ _ => .Some(std.bytes.of_str("new\none\ntwo\n")) })
-    w.change(mut d, 2, "three")
-    assert w.lines == ["new", "one", "three", ""] && w.chosen == 3
-    w.lines = ["one", "four", ""]
-    w.change(mut d, 2, "five")
-    assert w.lines == ["one", "four", ""] && !w.said.is_empty()
-}
+/// What a new song begins with: a beat, a bass, chords and a melody, to be changed.
+priv const FIRST: str = "// A new song.
+tempo 110
+scale A minor
+chord Am A2 / A3 C4 E4
+chord F F2 / A3 C4 F4
+
+voice kick = tanh(sine(48 + 110 * fade(40)) * fade(12) * 1.6) * vel
+voice snare = band(noise, 1.8k, 0.5) * fade(20) * vel
+voice hat = high(noise, 7k) * fade(60) * vel
+voice bass = low(saw(hz), 300 + 900 * fade(8)) * adsr(3ms, 1, 1, 50ms) * vel
+voice keys = fm(hz, 1, 0.2 * fade(3)) * fade(1.2) * adsr(3ms, 1, 1, 0.3) * vel
+voice lead = low(square(hz) + saw(hz * 1.005), 2.4k) * adsr(8ms, 0.2, 0.5, 0.15) * vel
+
+mix
+  far = reverb(keys * 0.4 + lead * 0.2, 2)
+  out = limit(kick * 0.7 + snare * 0.7 + pan(hat, 0.2) * 0.35 + duck(bass * 0.4 + keys * 0.2 + lead * 0.16 + far * 0.3, kick))
+
+section verse 4
+  chords Am F
+  play kick step=1/4 vel=0.9: x . . . . . . . x . . . . . . .
+  play snare step=1/4: . . . . x . . . . . . . x . . .
+  play hat step=1/4 vary=0.4: . . x . . . x . . . x . . . x .
+  play bass step=1/2: $$0(5,8)
+  play keys strum=0.02: $$:2 $$!0.5:2
+  play lead step=1/2 vel=0.6 once: . $$3 $$2 $$1:1 . . . | . $$3 $$2 $$4:1 . . . | . $$3 $$2 $$1 $$2 $$3:1.5 | $$2:3 .
+
+form verse
+"
+
 test "without a song the inputs are what they were told" {
     let (w, m) = (Window.new("a.pulse"), bve.sound.Mixer.new())
     w.pulse = bve.sound.pulse("input danger 0\nsound roar 1 loop = noise * danger")?

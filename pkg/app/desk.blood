@@ -14,7 +14,7 @@ pub struct Watched {
 }
 
 /// Something to be written.
-priv struct Writing { path: str, bytes: Vec<u8>, over: Option<Vec<u8>> }
+priv struct Writing { path: str, bytes: Vec<u8>, over: Option<Vec<u8>>, asks: bool }
 
 pub struct Desk {
     /// What the devices say in this step, whatever the actions of the program are.
@@ -42,6 +42,8 @@ pub struct Desk {
     priv was_sought: str = ""
     priv picks: str = ""
     files: Vec<Watched> = []
+    /// Files that came inside the program: each is there until one of its name is written.
+    brought: Map<str, Vec<u8>> = Map.new()
     priv writings: Vec<Writing> = []
     priv waited: u32 = 0
 }
@@ -64,10 +66,11 @@ pub fn Desk.file(d: Desk, path: str) -> Option<view Watched> from { d } {
     .None
 }
 /// Writes a file after this step. If it is watched, it is only written if it is still as it was seen last: else it changes in
-/// [[Desk.file]], and what was to be written is lost.
-pub fn Desk.write(mut d: Desk, path: str, move bytes: Vec<u8>) {
+/// [[Desk.file]], and what was to be written is lost. In browsers the person is asked for a place on the disk, if it has none yet and it `asks`:
+/// else the browser alone keeps it.
+pub fn Desk.write(mut d: Desk, path: str, move bytes: Vec<u8>, asks: bool = true) {
     let over: Option<Vec<u8>> = if d.file(path) is .Some(f) { if f.is_there { .Some(f.bytes.clone()) } else { .None } } else { .None }
-    d.writings.push(Writing { path: path.clone(), bytes, over })
+    d.writings.push(Writing { path: path.clone(), bytes, over, asks })
 }
 
 /// Looks for all files whose names end so, in the folder that the program was started in and below. They are in `found` after this step.
@@ -82,8 +85,9 @@ pub fn Desk.pick(mut d: Desk, ending: str) { d.picks = ending.clone() }
 // The files themselves: on the disk, or those that a page in a browser was given.
 
 priv fn read_now(path: str) -> Option<Vec<u8>> needs { Shelf } { if std.os.target() is .Wasm { bve.page.look(path) } else { (try std.sys.Fs.read(path)).ok() } }
-priv fn write_now(path: str, bytes: Vec<u8>) -> bool needs { Shelf } {
-    if std.os.target() is .Wasm { return bve.page.write(path, bytes) }
+priv fn Desk.read(d: Desk, path: str) -> Option<Vec<u8>> needs { Shelf } { if read_now(path) is .Some(bytes) { .Some(bytes) } else { d.brought.get_cloned_str(path) } }
+priv fn write_now(path: str, bytes: Vec<u8>, asks: bool) -> bool needs { Shelf } {
+    if std.os.target() is .Wasm { return bve.page.write(path, bytes, asks) }
     try {
         make_folder_of(path)?
         std.sys.Fs.write_atomic(path, bytes)?
@@ -136,20 +140,24 @@ pub fn Desk.serve(mut d: Desk) needs { Shelf } {
     if !d.picks.is_empty() { bve.page.pick(std.mem.replace(mut d.picks, "")) }
     if d.sought != d.was_sought {
         d.was_sought = d.sought.clone()
-        if !d.sought.is_empty() { d.found = all_now(d.sought) }
+        if !d.sought.is_empty() {
+            d.found = all_now(d.sought)
+            for name in d.brought.keys_view() { if name.ends_with(d.sought) && !d.found.contains(name) { d.found.push(name.clone()) } }
+            d.found.sort()
+        }
     }
     d.sought = ""
     for w in std.mem.replace(mut d.writings, []) {
-        if w.over is .Some(was) && (read_now(w.path) ?? []) != was {
+        if w.over is .Some(was) && (d.read(w.path) ?? []) != was {
             d.waited = LOOKS
             continue
         }
-        if write_now(w.path, w.bytes) { for i in 0..d.files.len() { if d.files[i].path == w.path { d.files[i].see(.Some(w.bytes.clone())) } } } else { d.trouble = "${w.path} cannot be written" }
+        if write_now(w.path, w.bytes, w.asks) { for i in 0..d.files.len() { if d.files[i].path == w.path { d.files[i].see(.Some(w.bytes.clone())) } } } else { d.trouble = "${w.path} cannot be written" }
     }
     d.waited += 1
     if d.waited < LOOKS { return }
     d.waited = 0
-    for i in 0..d.files.len() { d.files[i].see(read_now(d.files[i].path)) }
+    for i in 0..d.files.len() { d.files[i].see(d.read(d.files[i].path)) }
 }
 priv fn Watched.see(mut f: Watched, move now: Option<Vec<u8>>) {
     let is_there = now is .Some(_)
@@ -180,6 +188,20 @@ pub fn around(beside: str, file: str) -> Vec<str> {
 test "a file is looked for in all folders around" {
     assert around("/games/flood/data/town.sculpt", "data/lamp.sculpt") == ["/games/flood/data/data/lamp.sculpt", "/games/flood/data/lamp.sculpt", "/games/data/lamp.sculpt", "/data/lamp.sculpt"]
     assert around("town.sculpt", "lamp.sculpt") == ["lamp.sculpt"]
+}
+
+test "a file that came inside is there until one of its name is written" {
+    provide { std.sys.MemFs, bve.page.Page } {
+        let d = Desk {}
+        d.brought.insert("b.pulse", std.bytes.of_str("old"))
+        d.watch("b.pulse")
+        d.find(".pulse")
+        d.serve()
+        assert d.found == ["b.pulse"] && d.file("b.pulse") is .Some(f) && f.is_there && f.bytes == std.bytes.of_str("old")
+        d.write("b.pulse", std.bytes.of_str("new"))
+        d.serve()
+        assert std.sys.Fs.read_text("b.pulse")? == "new" && d.file("b.pulse") is .Some(f) && f.bytes == std.bytes.of_str("new")
+    }
 }
 
 test "files are looked for anew each time that somebody begins to" {

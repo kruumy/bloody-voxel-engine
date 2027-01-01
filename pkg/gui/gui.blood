@@ -222,6 +222,8 @@ pub fn Gui.holds_on(mut g: Gui, id: str, a: Area) -> bool {
 }
 /// Whether it was let go in this frame. `is_moved` is whether the mouse had to go elsewhere meanwhile, or not to.
 pub fn Gui.let_go(g: Gui, id: str, is_moved: bool) -> bool { g.drag == id && !g.buttons[0] && g.is_moved == is_moved }
+/// Whether the mouse went on from where it was clicked.
+pub fn Gui.has_moved(g: Gui) -> bool { g.is_moved }
 /// How far the mouse went since it was clicked.
 pub fn Gui.pulled(g: Gui) -> (f32, f32) { if g.is_moved { (g.x - g.from_x, g.y - g.from_y) } else { (0.0, 0.0) } }
 

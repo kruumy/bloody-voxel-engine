@@ -31,7 +31,7 @@ fn tools() -> Vec<ToolFace> {
 
 struct Editor {
     gui: bve.gui.Gui
-    doc: Document = Document {}
+    doc: bve.document.Document = bve.document.Document.new()
     plan: Plan = Plan {}
     stage: Stage
     shelf: Shelf = Shelf {}
@@ -93,11 +93,11 @@ struct Editor {
     /// The line that the outline was scrolled to, and how high all fields of a line are.
     revealed: u64 = 0
     line_high: f32 = 0.0
-    /// What is looked for among the files, whether it is saved at the end of this step, and whether it ends once that is done.
-    wanted: str = ""
+    /// Which file to open next, whether it is saved at the end of this step, and whether it ends once that is done.
+    opens: bve.document.Opening = bve.document.Opening {}
     saves: bool = false
     closes: bool = false
-    /// What there is to be opened, and what of it is looked for.
+    /// What is looked for in the outline.
     find: str = ""
     hover: Option<Hit> = .None
     /// Which buttons turn and move the view.
@@ -118,7 +118,8 @@ fn Editor.say(mut e: Editor, what: str) {
     e.said = what.clone()
     e.said_for = 3.5
 }
-fn Editor.main(e: Editor) -> Line { e.doc.line(e.doc.main) }
+fn Editor.line(e: Editor, n: u64) -> Line { Line.of(if n >= 1 && n <= e.doc.lines.len() { e.doc.lines[n - 1] } else { "" }) }
+fn Editor.main(e: Editor) -> Line { e.line(e.doc.main) }
 /// Where new things go: into the definition that is open, or into the part of what was chosen last, as it is at this frame.
 fn Editor.spot(e: Editor) -> Spot {
     if !e.focus.is_empty() { return Spot { define: e.focus.clone() } }
@@ -140,7 +141,7 @@ fn Editor.follow(mut e: Editor) {
     e.dressed = false
     e.doc.rest()
     let n = e.doc.main
-    let l = e.doc.line(n)
+    let l = e.line(n)
     if n > 0 { e.home = e.plan.spot(n) }
     if l.name() == "move" || l.is_frame() {
         // It can be further than what is seen has frames, for that is made anew after this.
@@ -197,7 +198,7 @@ fn Editor.add_head(mut e: Editor, what: str, texts: [str], gesture: str = "") ->
 /// Changes a line. All changes with the same gesture are one.
 fn Editor.change(mut e: Editor, what: str, n: u64, l: Line, gesture: str = "") {
     e.doc.begin(what, gesture)
-    e.doc.set(n, l)
+    e.doc.set(n, l.text)
 }
 
 /// The material for what is new. There is always one.
@@ -219,7 +220,7 @@ fn Editor.replan(mut e: Editor) {
     e.plan = plan_of(e.doc.lines)
     // What is hidden, folded or new stays so, wherever it is now.
     if e.hidden.len() + e.folded.len() + e.fresh.len() > 0 {
-        let moved = moved_lines(e.seen, e.doc.lines)
+        let moved = bve.document.moved_lines(e.seen, e.doc.lines)
         e.hidden = followed(e.hidden, moved)
         e.folded = followed(e.folded, moved)
         e.fresh = followed(e.fresh, moved)
@@ -259,7 +260,7 @@ priv fn Editor.look_at_file(mut e: Editor, mut d: bve.app.Desk) {
         let text = std.text.from_utf8_lossy(f.bytes)
         e.opening = ""
         e.changes = changes
-        e.doc = Document.open(path, text)
+        e.doc = bve.document.Document.open(path, text)
         e.doc.version = e.shown + 1
         e.shown = 0
         e.focus = ""
@@ -297,7 +298,7 @@ priv fn Editor.look_at_file(mut e: Editor, mut d: bve.app.Desk) {
 fn Editor.learn(mut e: Editor, said: str, f: (mut Editor) -> bool) {
     let was = e.doc.lines.clone()
     if !f(mut e) { return }
-    let new = new_lines(was, e.doc.lines)
+    let new = bve.document.new_lines(was, e.doc.lines)
     e.replan()
     e.fresh = Set.new()
     for n in new { let _ = e.fresh.insert(n) }
@@ -393,7 +394,7 @@ impl bve.app.Game for Editor {
             e.show_top()
         } else { e.gui.fill(bve.gui.Area { w: e.gui.width, h: e.gui.height }, bve.gui.NIGHT) }
         e.show_asking(mut g.desk)
-        e.show_said()
+        e.gui.notice(TOP + 12.0, e.said, e.said_for)
         e.replan()
         if e.saves {
             e.saves = false

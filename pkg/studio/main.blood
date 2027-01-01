@@ -9,6 +9,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         if bve.app.help_asked() is .Some(word) { return if word == "scripts" { bve.app.run_dev(Window.new(""), setup()) } else { help(word) } }
         let went = match first {
             "check" => try check(),
+            "read" => try read(),
+            "judge" => try judge(),
             "render" => try render(),
             "picture" => try picture(),
             "trace" => try trace(),

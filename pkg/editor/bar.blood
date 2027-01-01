@@ -63,7 +63,7 @@ fn Editor.keys(mut e: Editor) {
     for (key, by) in [(bve.input.Key.Left, math.Vec3.NEG_X), (.Right, math.Vec3.X), (.Up, math.Vec3.NEG_Z), (.Down, math.Vec3.Z), (.PageUp, math.Vec3.Y), (.PageDown, math.Vec3.NEG_Y)] {
         if !e.gui.tap(key) { continue }
         for n in e.moved_together() {
-            let l = e.doc.line(n).moved(by)
+            let l = e.line(n).moved(by)
             if l.text != e.doc.lines[n - 1] { e.change("a step", n, l, "step") }
         }
     }
@@ -117,42 +117,21 @@ fn Editor.show_top(mut e: Editor) {
     if e.gui.button(row.cut_right(28.0, 2.0), "?", look: .Bare, hint: "All keys  F1") { e.asking = .Help }
 }
 
-fn Editor.answer(mut e: Editor, a: Answer) {
+fn Editor.answer(mut e: Editor, a: bve.document.Answer) {
     e.learn(match a { .Reload => "the file is as it was written by others: Ctrl+Z brings yours back", .Keep => "kept yours: saving writes over the other", .Merge => "both are in it now, and not saved yet" }, { x => {
         x.doc.settle(a)
         true
     } })
 }
-/// A window over everything, and what is in it.
-priv fn Editor.window(mut e: Editor, w: f32, h: f32) -> bve.gui.Area {
-    let (width, height) = (e.gui.width, e.gui.height)
-    e.gui.veil()
-    let a = bve.gui.Area { w: width, h: height }.middle(w.min(width - 20.0), h.min(height - 20.0))
-    e.gui.panel(a, 12.0)
-    a.within(20.0, 18.0)
-}
-
 fn Editor.show_asking(mut e: Editor, mut d: bve.app.Desk) {
-    if e.doc.clash is .Some(c) {
-        let (lines, can_merge) = (c.lines.clone(), c.merged is .Some(_))
-        let body = e.window(520.0, 214.0)
-        let head = body.cut_top(24.0, 8.0)
-        e.gui.icon(head.cut_left(22.0, 8.0), bve.render.Icon.WARNING, bve.gui.GOLD, 20.0)
-        e.gui.label(head, "The file has changed", face: .Bold, size: 16.0)
-        let buttons = body.cut_bottom(32.0)
-        let _ = e.gui.paragraph(body.cut_top(40.0, 6.0), "Something else has written ${std.path.file_name(e.doc.path) ?? e.doc.path}, and you have changes that are not saved.", bve.gui.FAINT)
-        let named = std.text.join(["$n" for n in lines.slice(0, std.num.min(lines.len(), 8))], ", ")
-        let _ = e.gui.paragraph(body, if can_merge { "Both changed other lines, so they can be put together." } else { "Both changed the same: of yours that is line $named${if lines.len() > 8 { " and more" } else { "" }}." }, if can_merge { bve.gui.GREEN } else { bve.gui.GOLD })
-        if e.gui.button(buttons.cut_left(200.0, 8.0), "Reload, lose my changes", look: if can_merge { .Usual } else { .Harmful }) { e.answer(.Reload) }
-        if e.gui.button(buttons.cut_left(110.0, 8.0), "Keep mine") { e.answer(.Keep) }
-        if e.gui.button(buttons, "Merge both", look: .Strong, is_off: !can_merge) { e.answer(.Merge) }
-        e.gui.below()
+    if e.doc.clash is .Some(_) {
+        if bve.document.show_clash(mut e.gui, e.doc) is .Some(a) { e.answer(a) }
         return
     }
     match e.asking {
         .Nothing => (),
         .Close => {
-            let body = e.window(430.0, 140.0)
+            let body = bve.document.window_over(mut e.gui, 430.0, 140.0)
             e.gui.label(body.cut_top(24.0, 8.0), "There are changes that are not saved", face: .Bold, size: 16.0)
             e.gui.label(body.cut_top(20.0), e.doc.path, color: bve.gui.FAINT)
             let buttons = body.cut_bottom(32.0)
@@ -165,75 +144,16 @@ fn Editor.show_asking(mut e: Editor, mut d: bve.app.Desk) {
             if e.gui.button(buttons.share(2, 3, 8.0), "Go on") || e.gui.tap(.Escape) { e.asking = .Nothing }
             e.gui.below()
         }
-        .Open => e.show_opening(mut d),
+        .Open => match e.opens.show(mut e.gui, mut d, "Open a sculpture", ".sculpt", "", !e.doc.path.is_empty()) {
+            .Nothing => (),
+            .Left => e.asking = .Nothing,
+            .Path(path) => {
+                if !e.doc.path.is_empty() { e.asking = .Nothing }
+                e.open(path)
+            }
+        },
         .Help => {
-            let body = e.window(720.0, 24.0 * 12.0 + 90.0)
-            e.gui.label(body.cut_top(24.0, 10.0), "Keys", face: .Bold, size: 16.0)
-            for i in 0..KEYS.len() {
-                let half = body.share(i / 12, 2, 24.0)
-                let row = bve.gui.Area { y: half.y + (i % 12).to_f32() * 24.0, h: 24.0, ..half }
-                e.gui.label(row.cut_left(128.0, 6.0), KEYS[i].0, color: bve.gui.BLUE)
-                e.gui.label(row, KEYS[i].1, color: bve.gui.FAINT)
-            }
-            if e.gui.tap(.Escape) || e.gui.tap(.F(1)) || e.gui.clicked[0] {
-                e.asking = .Nothing
-                e.gui.clicked = [false; 3]
-            }
-            e.gui.below()
+            if bve.document.show_keys(mut e.gui, KEYS) { e.asking = .Nothing }
         }
     }
-}
-
-/// What can be opened: all sculptures in the folder that the editor was started in, and below.
-priv fn Editor.show_opening(mut e: Editor, mut d: bve.app.Desk) {
-    d.find(".sculpt")
-    let body = e.window(620.0, 520.0)
-    let head = body.cut_top(26.0, 10.0)
-    let can_leave = !e.doc.path.is_empty()
-    if can_leave && (e.gui.pick(head.cut_right(26.0), bve.render.Icon.CLOSE, "") || e.gui.field.is_empty() && e.gui.tap(.Escape)) { e.asking = .Nothing }
-    e.gui.label(head, "Open a sculpture", face: .Bold, size: 16.0)
-    let _ = e.gui.sought(body.cut_top(28.0, 8.0), "open find", mut e.wanted, "Find, or write the path of a new one")
-    let low = body.cut_bottom(30.0)
-    let _ = body.cut_bottom(8.0)
-    let what = e.wanted.trim().lower()
-    let all = [p.clone() for p in d.found if what.is_empty() || p.lower().contains(what)]
-    let y = body.y - e.gui.scroll("found", body, all.len().to_f32() * 28.0)
-    e.gui.look_through(.Some(body))
-    let chosen: Option<str> = .None
-    for i in 0..all.len() {
-        let row = bve.gui.Area { y: y + i.to_f32() * 28.0, h: 28.0, w: body.w - 8.0, ..body }
-        if row.bottom() < body.y || row.y > body.bottom() { continue }
-        if e.gui.is_over(row) { e.gui.fill(row, bve.gui.LIT, 6.0) }
-        let inner = row.within(8.0, 0.0)
-        e.gui.icon(inner.cut_left(18.0, 8.0), bve.render.Icon.FILE, bve.gui.BLUE)
-        let name = std.path.file_name(all[i]) ?? all[i].clone()
-        let w = e.gui.wide(name)
-        e.gui.label(inner.cut_left(w, 10.0), name)
-        e.gui.label(inner, std.path.parent(all[i]) ?? "", color: bve.gui.DIM, size: bve.gui.SMALL)
-        if e.gui.takes_click(row) { chosen = .Some(all[i].clone()) }
-    }
-    if all.is_empty() { let _ = e.gui.paragraph(body.within(8.0, 8.0), "There is none here with that in its name. A file can be dropped on this window as well.", bve.gui.DIM) }
-    e.gui.look_through(.None)
-    if bve.app.can_pick() && e.gui.button(low.cut_left(160.0), "From the disk", icon: .Some(bve.render.Icon.FOLDER)) { d.pick(".sculpt") }
-    let path = e.wanted.trim()
-    let is_new = path.ends_with(".sculpt") && !all.contains(path)
-    if e.gui.button(low.cut_right(160.0), if is_new { "Make a new one" } else { "Open" }, look: .Strong, is_off: !is_new && all.len() != 1) { chosen = .Some(if is_new { path.clone() } else { all[0].clone() }) }
-    e.gui.below()
-    if chosen is .Some(p) {
-        e.gui.give_up()
-        e.wanted = ""
-        e.open(p)
-        if can_leave { e.asking = .Nothing }
-    }
-}
-
-/// What was done last, for a moment.
-fn Editor.show_said(mut e: Editor) {
-    if e.said_for <= 0.0 || e.said.is_empty() { return }
-    let much = e.said_for.min(1.0)
-    let text = e.gui.fit(e.said.replace("\n", "  "), e.gui.width * 0.6)
-    let w = e.gui.wide(text) + 28.0
-    let a = bve.gui.Area { x: (e.gui.width - w) * 0.5, y: TOP + 12.0, w, h: 30.0 }
-    e.gui.fill(a, math.Vec4 { w: 0.95 * much, ..bve.gui.RAISED }, 15.0)
-    e.gui.label(a, text, color: math.Vec4 { w: much, ..bve.gui.INK }, side: .Middle)
 }

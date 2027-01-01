@@ -38,6 +38,7 @@ pub fn letter_of(level: f32) -> str {
     let n = std.num.min(35 + (level / STEP).round().to_i32(), 35)
     if n < 0 { "." } else { "0123456789abcdefghijklmnopqrstuvwxyz"[n.to_u64()..n.to_u64() + 1].clone() }
 }
+fn Picture.hash(p: Picture) -> u64 { std.hash.fnv1a(std.bytes.of_str(std.text.join(p.rows, " "))) }
 /// Adds a row, or tells what is wrong with it.
 fn Picture.draw(mut p: Picture, row: str) fails { Unclear } {
     if row.is_empty() { fail Unclear { message: "there is nothing after `|`" } }

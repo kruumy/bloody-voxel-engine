@@ -17,7 +17,7 @@ const BLOCK: u64 = 64
 fn Do.remembers(d: Do) -> bool { !(d is .Add | .Sub | .Mul | .Div | .Mod | .Pow | .Min | .Max | .Less | .Most | .Same | .Pick | .Abs | .Floor | .Root | .Exp | .Log | .Sin | .Cos | .Bend | .Db | .Half | .Hash) }
 
 /// One machine: `of` are the registers that it reads, and `at` is where in the memory of whoever runs it its own begins.
-@derive(Copy) struct Op { what: Do, of: [u64; 6], out: u64, at: u64 = 0, rest: u64 = 0, room: u64 = 0, extra: u64 = 0, is_flat: bool = false }
+@derive(Copy, Eq) struct Op { what: Do, of: [u64; 6], out: u64, at: u64 = 0, rest: u64 = 0, room: u64 = 0, extra: u64 = 0, is_flat: bool = false }
 
 /// What is told to a program from outside, before each block.
 @derive(Copy, Eq) enum Told {
@@ -70,6 +70,8 @@ fn Program.tell_time(mut p: Program, age: u64) {
         p.regs[r].is_even = false
     } }
 }
+/// Whether it is the same row of machines and only says other numbers, so that whoever runs one can go on with the other.
+fn Program.is_like(p: Program, o: Program) -> bool { p.memory == o.memory && p.regs.len() == o.regs.len() && p.left == o.left && p.right == o.right && p.ops == o.ops && p.flats == o.flats && p.terms == o.terms && p.told == o.told }
 fn Program.asks(p: Program, what: Told) -> bool { p.told.any({ x => x.0 == what }) }
 /// Whether it is the same number at all times.
 fn Program.stays(p: Program) -> bool { p.ops.is_empty() && p.told.is_empty() }

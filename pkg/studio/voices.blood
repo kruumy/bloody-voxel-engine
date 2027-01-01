@@ -1,0 +1,136 @@
+/// The instruments: at the left as a list, and below as a mixing desk.
+namespace bve.studio
+
+/// Who plays, each to be heard alone or not at all, and new ones to be added.
+fn Window.show_voices(mut w: Window, mut g: bve.app.Engine) {
+    let a = bve.gui.Area { y: TOP, w: w.left(), h: w.gui.height - TOP }
+    w.gui.fill(a, bve.gui.PANEL)
+    w.gui.fill(bve.gui.Area { x: a.right() - 1.0, w: 1.0, ..a }, bve.gui.EDGE)
+    let body = a.within(8.0, 8.0)
+    let head = body.cut_top(22.0, 4.0)
+    w.gui.label(head.within(4.0, 0.0), "Voices", face: .Bold, size: 12.0)
+    if (!w.alone.is_empty() || !w.muted.is_empty()) && w.gui.button(head.cut_right(64.0), "Hear all", look: .Bare) {
+        w.alone = []
+        w.muted = []
+    }
+    let low = body.cut_bottom(26.0, 6.0)
+    let y = body.y - w.gui.scroll("voices", body, w.base.voices.len().to_f32() * bve.gui.ROW)
+    w.gui.look_through(.Some(body))
+    for i in 0..w.base.voices.len() {
+        let (name, row) = (w.base.voices[i].clone(), bve.gui.Area { y: y + i.to_f32() * bve.gui.ROW, h: bve.gui.ROW, w: body.w - 4.0, ..body })
+        if row.bottom() < body.y || row.y > body.bottom() { continue }
+        let (is_over, plays) = (w.gui.is_over(row), w.base.notes.any({ n => n.voice == i }))
+        w.gui.fill(row.within(0.0, 1.0), if name == w.voice { bve.gui.CHOSEN } else if is_over { bve.gui.LIT } else { bve.gui.PANEL }, 5.0)
+        let inner = row.within(6.0, 0.0)
+        if w.gui.button(inner.cut_right(20.0, 2.0).within(0.0, 3.0), "M", look: .Bare, is_on: w.muted.contains(name), hint: "Not heard  Q") { w.toggle(false, name) }
+        if w.gui.button(inner.cut_right(20.0, 4.0).within(0.0, 3.0), "S", look: .Bare, is_on: w.alone.contains(name), hint: "Heard alone  S") { w.toggle(true, name) }
+        let much = metered(w.voice_loud(i))
+        w.gui.fill(inner.cut_left(12.0, 6.0).middle(6.0 + 5.0 * much, 6.0 + 5.0 * much), hue_of(i), 6.0)
+        w.gui.label(inner, name, size: 12.5, color: if w.is_silent(name) || !plays { bve.gui.DIM } else { bve.gui.INK })
+        if !plays { w.gui.hint(inner, "Does not play in this section") }
+        if w.gui.takes_click(row) { w.choose_voice(name) }
+    }
+    w.gui.look_through(.None)
+    if w.gui.button(low, "A voice", icon: .Some(bve.render.Icon.PLUS), hint: "One of many instruments, for you to change") {
+        w.menu_at = bve.gui.Area { y: low.y, w: 150.0, h: 0.0, ..low }
+        w.gui.menu = "new voice"
+    }
+    if w.gui.menu == "new voice" { if w.gui.list(w.menu_at, "new voice", [x.0.clone() for x in VOICES_TO_ADD]) is .Some(i) { w.add_voice(mut g, i) } }
+}
+priv fn Window.add_voice(mut w: Window, mut g: bve.app.Engine, i: u64) {
+    let (title, text, much) = VOICES_TO_ADD[i]
+    let (base, n) = (title.lower().replace(" ", "_"), 2u64)
+    let name = base.clone()
+    while w.base.voices.contains(name) || w.pulse.sounds().contains(name) {
+        name = "$base$n"
+        n += 1
+    }
+    if w.put_right(mut g, "a voice", with_voice(w.doc.lines, name, text, much)) {
+        w.choose_voice(name)
+        w.say(if text.contains("hz") { "click between the lines for its first note" } else { "click its steps for its first hit" })
+    }
+}
+
+/// How loud a voice is now. By itself it can be louder than all of them together may be, for the mix has only a part of it.
+priv fn Window.voice_loud(w: Window, i: u64) -> f32 { (w.now.loud.get(i) ?? 0.0) * 0.5 }
+
+/// How loud a fader can make a voice, and how quiet, in decibels.
+priv const LOUDEST: f32 = 12.0
+priv const QUIETEST: f32 = -36.0
+/// A strip for each voice, and one for all of them.
+fn Window.show_mixer(mut w: Window, mut g: bve.app.Engine) {
+    let m = w.middle()
+    let a = bve.gui.Area { y: m.bottom(), h: w.gui.height - m.bottom(), ..m }
+    w.gui.fill(a, bve.gui.PANEL)
+    w.gui.fill(bve.gui.Area { h: 1.0, ..a }, bve.gui.EDGE)
+    let body = a.within(8.0, 8.0)
+    let all = body.cut_right(54.0, 10.0)
+    w.gui.fill(all, bve.gui.RAISED, 6.0)
+    let inner = all.within(6.0, 6.0)
+    w.gui.label(inner.cut_top(16.0, 4.0), "All", face: .Bold, size: bve.gui.SMALL, side: .Middle)
+    for side in 0..2u64 {
+        let one = inner.share(side, 2, 4.0).middle(8.0, inner.h)
+        w.gui.fill(one, bve.gui.SUNK, 2.0)
+        w.gui.meter(one, metered(g.sound.peaks[side]), true)
+    }
+    let count = w.base.voices.len()
+    let wide = ((body.w + 4.0) / std.num.max(count, 1).to_f32() - 4.0).clamp(50.0, 84.0)
+    let x = body.x
+    if (wide + 4.0) * count.to_f32() > body.w {
+        // More than there is room for: the one that is worked on is seen, and Tab goes on.
+        x -= (((w.voice_index(w.voice) ?? 0).to_f32() + 0.5) * (wide + 4.0) - body.w * 0.5).clamp(0.0, (wide + 4.0) * count.to_f32() - body.w)
+    }
+    w.gui.look_through(.Some(body))
+    for i in 0..count {
+        let (name, one) = (w.base.voices[i].clone(), bve.gui.Area { x: x + i.to_f32() * (wide + 4.0), w: wide, ..body })
+        if one.right() < body.x || one.x > body.right() { continue }
+        w.gui.fill(one, if name == w.voice { bve.gui.CHOSEN } else { bve.gui.RAISED }, 6.0)
+        let inner = one.within(5.0, 5.0)
+        let head = inner.cut_top(16.0, 2.0)
+        w.gui.label(head, name, size: bve.gui.SMALL, face: .Bold, side: .Middle, color: if w.is_silent(name) { bve.gui.DIM } else { bve.gui.INK })
+        let (loud, pan) = level_in(w.doc.lines, name)
+        let gesture = "side ${w.gui.drag}"
+        let buttons = inner.cut_bottom(20.0)
+        if w.gui.button(buttons.share(0, 2, 2.0), "S", look: .Bare, is_on: w.alone.contains(name), hint: "Heard alone") { w.toggle(true, name) }
+        if w.gui.button(buttons.share(1, 2, 2.0), "M", look: .Bare, is_on: w.muted.contains(name), hint: "Not heard") { w.toggle(false, name) }
+        let side = inner.cut_bottom(20.0, 4.0)
+        if w.gui.number(side, "pan $name", if wide > 62.0 { "side" } else { "" }, pan, 0.05) is .Some(p) { let _ = w.put_right(mut g, "where a voice is", with_level(w.doc.lines, name, loud, p.to.clamp(-1.0, 1.0)), gesture) }
+        w.gui.hint(side, "Which side it is on: -1 is left, and 1 right")
+        w.gui.label(inner.cut_bottom(14.0, 2.0), "${bve.gui.short((loud * 10.0).round() / 10.0)} dB", color: bve.gui.FAINT, size: 10.0, side: .Middle)
+        if w.gui.fader(inner, "loud $name", loud, QUIETEST, LOUDEST, 0.0, metered(w.voice_loud(i)).min(0.99), hue_of(i)) is .Some(db) { let _ = w.put_right(mut g, "how loud a voice is", with_level(w.doc.lines, name, (db * 2.0).round() * 0.5, pan), gesture) }
+        if w.gui.takes_click(one) { w.choose_voice(name) }
+    }
+    w.gui.look_through(.None)
+}
+
+/// Instruments to begin with: a name, what they are, and how much of them there is in the mix.
+const VOICES_TO_ADD: [(str, str, str); 16] = [
+    ("Kick", "tanh(sine(46 + 130 * fade(40)) * fade(9) * 1.7 + high(noise, 3k) * fade(300) * 0.3) * vel", "0.6"),
+    ("Snare", "(band(noise, 1.8k, 0.5) * fade(22) + sine(190) * fade(30) * 0.6) * vel", "0.6"),
+    ("Clap", "band(noise, 1.4k, 1) * (fade(140) + fade(140, 11ms) + fade(16, 22ms)) * vel", "0.5"),
+    ("Hat", "high(noise, 8k) * fade(60) * vel", "0.25"),
+    ("Open hat", "high(noise, 7k) * fade(9) * adsr(1ms, 1, 1, 30ms) * vel", "0.2"),
+    ("Tom", "sine(90 + 60 * fade(14)) * fade(8) * vel", "0.5"),
+    ("Bass", "low(saw(hz), 250 + 1200 * fade(9)) * adsr(3ms, 1, 1, 50ms) * vel", "0.4"),
+    ("Sub", "tanh(sine(hz) * 1.4) * adsr(6ms, 1, 1, 60ms) * vel", "0.4"),
+    ("Pluck", "string(noise * fade(90), hz, 1.5) * adsr(1ms, 1, 1, 80ms) * vel", "0.35"),
+    ("Keys", "fm(hz, 1, 0.25 * vel * fade(3)) * fade(1.2) * adsr(3ms, 1, 1, 0.25) * vel", "0.25"),
+    ("Bell", "fm(hz, 3.5, 0.5 * fade(4)) * fade(2) * adsr(1ms, 1, 1, 0.8) * vel", "0.2"),
+    ("Organ", "(sine(hz) + sine(hz * 2) * 0.5 + sine(hz * 3) * 0.3) * adsr(8ms, 1, 1, 40ms) * vel", "0.18"),
+    ("Pad", "low(supersaw(hz, 0.15), 900 + 700 * vel) * adsr(0.4, 1, 1, 0.8) * vel", "0.2"),
+    ("Strings", "low(supersaw(hz, 0.08), 2.4k) * adsr(0.12, 0.4, 0.8, 0.35) * vel", "0.2"),
+    ("Lead", "low(square(hz) + saw(hz * 1.005), 2.6k) * adsr(8ms, 0.2, 0.6, 0.15) * vel", "0.16"),
+    ("Brass", "low(saw(hz) + saw(hz * 0.997), 400 + 2600 * vel * soft(t * 14)) * adsr(30ms, 0.2, 0.8, 0.12) * vel", "0.2"),
+]
+
+test "a new song is right, and each instrument that can be added to it is heard, and not too loud" {
+    let lines = bve.document.split(FIRST)
+    assert remarks_in(bve.sound.pulse(FIRST)?, "verse").is_empty()
+    for (title, text, much) in VOICES_TO_ADD {
+        let all = with_line(with_voice(lines, "new", text, much), "verse", "play new vel=0.8: ${if text.contains("hz") { "A2 $$1 $$2 $$3" } else { "x" }}")
+        let p = bve.sound.pulse(std.text.join(all, ""))?
+        assert p.doubts.is_empty()
+        let own = Take.of(p, Request { alone: ["new"], seconds: 4.0 })?.level()
+        if own.peak < -24.0 || own.peak > -3.0 { assert "$title" == "${own.peak}" }
+    }
+}

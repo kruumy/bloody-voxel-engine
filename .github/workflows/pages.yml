@@ -47,7 +47,7 @@ jobs:
         run: |
           blood build bve.studio.main -o studio.wasm --target wasm32-unknown-unknown
           blood build bve.studio.main -o pulse --dev
-          ./pulse pack studio.wasm site/play/studio
+          ./pulse pack studio.wasm site/play/studio pkg/studio/songs/*.pulse
           cp pkg/studio/songs/*.pulse site/play/studio
       - name: Put the licenses of all that is in them beside them
         run: |

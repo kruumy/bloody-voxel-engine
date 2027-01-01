@@ -108,7 +108,7 @@ priv fn Editor.names_for(e: Editor, kind: Kind) -> Vec<str> {
 /// What can be stamped within a definition: all but itself.
 fn Editor.stampable(e: Editor, define: str) -> Vec<str> { [x.1.clone() for x in e.plan.pieces() if x.1 != define] }
 priv fn Editor.set_word(mut e: Editor, n: u64, i: u64, to: str) {
-    e.change("a value", n, e.doc.line(n).with(i, to))
+    e.change("a value", n, e.line(n).with(i, to))
     e.doc.rest()
 }
 priv fn Editor.show_group(mut e: Editor, mut rows: bve.gui.Area, n: u64, l: Line, g: Group, at: u64) {
@@ -130,7 +130,7 @@ priv fn Editor.show_group(mut e: Editor, mut rows: bve.gui.Area, n: u64, l: Line
             if e.gui.number(one, "field $k", if name == "n" { "" } else { name }, now, if is_whole || g.title == "Turns" { 1.0 } else if g.title == "Degrees" { 5.0 } else { 0.5 }, color) is .Some(c) {
                 let to = if is_whole { c.to.round() } else { c.to }
                 if is_size { to = to.max(if is_whole { 1.0 } else { 0.0 }) }
-                e.change("a number", n, e.doc.line(n).with(k, bve.gui.short(to)), "number $k")
+                e.change("a number", n, e.line(n).with(k, bve.gui.short(to)), "number $k")
                 if !c.is_held { e.doc.rest() }
             }
         }
@@ -155,7 +155,7 @@ priv fn Editor.show_group(mut e: Editor, mut rows: bve.gui.Area, n: u64, l: Line
             for x in if names_part { e.names_for(.Part) } else { e.stampable(e.plan.spot(n).define) } { if !is_part || !names_part || x != l.word(1) { all.push(x.clone()) } }
             if e.gui.menu(row, id, all, if is_there { word } else { "-" }) is .Some(i) {
                 if !names_part && is_part && i == 0 {
-                    e.change("what a part is", n, e.doc.line(n).cut(at))
+                    e.change("what a part is", n, e.line(n).cut(at))
                     e.doc.rest()
                 } else { e.set_word(n, at, all[i]) }
             }
@@ -163,13 +163,13 @@ priv fn Editor.show_group(mut e: Editor, mut rows: bve.gui.Area, n: u64, l: Line
         .ColorKind => {
             let all = bve.voxel.Kind.words()
             if e.gui.menu(row, id, all, l.kind()) is .Some(i) {
-                if all[i] != l.kind() { e.change("a kind of color", n, e.doc.line(n).with_kind(all[i])) }
+                if all[i] != l.kind() { e.change("a kind of color", n, e.line(n).with_kind(all[i])) }
                 e.doc.rest()
             }
         }
         .OnOff => if e.gui.switch(row, word == "on") { e.set_word(n, at, if word == "on" { "off" } else { "on" }) },
         .Flip => if e.gui.switch(row, word == "flip") {
-            let now = e.doc.line(n)
+            let now = e.line(n)
             e.change("a flip", n, if word == "flip" { now.without(at) } else { now.with(at, "flip") })
             e.doc.rest()
         },
@@ -273,7 +273,7 @@ priv fn Editor.show_colors(mut e: Editor, a: bve.gui.Area) {
 priv fn Editor.color_chosen(mut e: Editor, name: str) {
     let gesture = e.gesture()
     for n in e.doc.chosen.clone() {
-        let l = e.doc.line(n)
+        let l = e.line(n)
         for (g, at) in l.groups() {
             if g.kind is .Material && at < l.len() {
                 e.change("a color", n, l.with(at, name), gesture)
@@ -289,7 +289,7 @@ fn Editor.named(mut e: Editor, p: bve.voxel.Palette, voxel: u16, gesture: str = 
     let (name, m) = (p.name_of(voxel), p.material(voxel))
     if !name.contains(" ") { return name }
     let (hex, kind) = (hex_of(m.color), m.words())
-    for (n, x) in e.plan.colors() { if e.doc.line(n).word(2).upper() == hex && std.text.join(e.doc.line(n).words_all().slice(3, std.num.max(e.doc.line(n).len(), 3)), " ") == kind { return x.clone() } }
+    for (n, x) in e.plan.colors() { if e.line(n).word(2).upper() == hex && std.text.join(e.line(n).words_all().slice(3, std.num.max(e.line(n).len(), 3)), " ") == kind { return x.clone() } }
     let own = e.free_name("color", e.plan.colors())
     let _ = e.add_head("a color of a model", ["color $own $hex $kind".trim_end()], gesture)
     own
@@ -298,7 +298,7 @@ fn Editor.named(mut e: Editor, p: bve.voxel.Palette, voxel: u16, gesture: str = 
 /// Begins to change a color.
 fn Editor.tint_of(mut e: Editor, name: str) {
     e.tint = name.clone()
-    if e.color_line(name) is .Some(n) { e.tone = bve.gui.Tone.of(hex_in(e.doc.line(n).word(2))) }
+    if e.color_line(name) is .Some(n) { e.tone = bve.gui.Tone.of(hex_in(e.line(n).word(2))) }
 }
 priv fn Editor.color_line(e: Editor, name: str) -> Option<u64> {
     for (n, x) in e.plan.colors() { if x == name { return .Some(n) } }
@@ -317,7 +317,7 @@ priv fn Editor.show_tint(mut e: Editor, a: bve.gui.Area) {
         e.tint = ""
         return
     }
-    let l = e.doc.line(n)
+    let l = e.line(n)
     let body = a
     let head = body.cut_top(26.0, 8.0)
     if e.gui.pick(head.cut_right(26.0, 4.0), bve.render.Icon.CHECK, "Back to all colors") { e.tint = "" }

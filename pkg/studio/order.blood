@@ -1,0 +1,127 @@
+/// The order of the sections, as blocks that can be carried elsewhere.
+namespace bve.studio
+
+priv const ORDER_MENU: str = "order"
+priv const ADD_MENU: str = "add section"
+
+/// One block for each section that comes, as wide as it is long, and then those that nothing but the game leads to.
+fn Window.show_order(mut w: Window, mut g: bve.app.Engine) {
+    let a = bve.gui.Area { x: w.left(), y: TOP, w: w.gui.width - w.left() - w.side(), h: ORDER }
+    w.gui.fill(a, bve.gui.NIGHT)
+    w.gui.fill(bve.gui.Area { y: a.bottom() - 1.0, h: 1.0, ..a }, bve.gui.EDGE)
+    let ((names, again), body) = (w.pulse.form(), a.within(8.0, 6.0))
+    if w.gui.pick(body.cut_right(28.0, 6.0), bve.render.Icon.PLUS, "Another section at the end") {
+        w.menu_at = bve.gui.Area { x: body.right() - 120.0, y: a.bottom(), w: 150.0, h: 0.0 }
+        w.gui.menu = ADD_MENU
+    }
+    let all = w.pulse.sections()
+    let others = [s.0.clone() for s in all if !names.contains(s.0)]
+    let long: f64 = 0.0
+    for n in names { for s in all { if s.0 == n { long += s.1 } } }
+    let room = body.w - others.len().to_f32() * 70.0
+    let each = (room / long.max(1.0).to_f32()).min(9.0)
+    let (x, starts, chosen, held): (f32, Vec<(f32, f32)>, Option<u64>, Option<u64>) = (body.x, [], .None, .None)
+    for k in 0..names.len() + others.len() {
+        let is_other = k >= names.len()
+        let name = if is_other { others[k - names.len()].clone() } else { names[k].clone() }
+        let beats = all[all.find_index({ s => s.0 == name }) ?? 0].1
+        if is_other && k == names.len() { x += 14.0 }
+        let one = bve.gui.Area { x, w: if is_other { 60.0 } else { (beats.to_f32() * each).max(26.0) - 3.0 }, ..body }
+        x += one.w + 3.0
+        starts.push((one.x, one.w))
+        let (is_seen, is_heard) = (name == w.base.section, !is_other && k == w.now.order && name == w.now.section)
+        let color = bve.gui.seen(bve.gui.color_of(section_hue(all, name), 0.5, 0.75))
+        w.gui.fill(one, math.Vec4 { w: if is_other { 0.12 } else if is_seen { 0.6 } else if w.gui.is_over(one) { 0.42 } else { 0.26 }, ..color }, 5.0)
+        if is_heard { w.gui.fill(bve.gui.Area { y: one.bottom() - 3.0, h: 3.0, w: one.w * (w.now.beat / beats.max(1.0)).to_f32().clamp(0.0, 1.0), ..one }, bve.gui.GOLD, 1.5) }
+        if is_seen { w.gui.rim(one, if is_heard { bve.gui.INK } else { bve.gui.FAINT }, 5.0) }
+        let inner = one.within(6.0, 0.0)
+        if again == .Some(k) && names.len() > 1 { w.gui.icon(inner.cut_right(12.0), bve.render.Icon.LOOP, bve.gui.FAINT, 11.0) }
+        w.gui.label(inner, name, size: 12.0, face: if is_seen { .Bold } else { .Regular }, color: if is_other { bve.gui.FAINT } else { bve.gui.INK })
+        w.gui.hint(one, if is_other { "$name: nothing in the order leads there" } else { "$name: click to go there, drag it elsewhere, right button for more" })
+        if w.gui.takes_click(one, 1) {
+            chosen = .Some(k)
+            w.menu_at = bve.gui.Area { x: one.x, y: a.bottom(), w: 210.0, h: 0.0 }
+            w.gui.menu = ORDER_MENU
+        }
+        if w.gui.holds_on("order $k", one) { held = .Some(k) }
+    }
+    if held is .Some(k) {
+        let is_other = k >= names.len()
+        let name = if is_other { others[k - names.len()].clone() } else { names[k].clone() }
+        // Before the first block whose middle is behind the mouse.
+        let to: u64 = 0
+        for i in 0..names.len() { if w.gui.x > starts[i].0 + starts[i].1 * 0.5 { to = i + 1 } }
+        if w.gui.let_go("order $k", false) { if is_other { w.go(mut g.sound, name) } else {
+            g.sound.steer() { p => { let _ = p.go_to(k) } }
+            w.look(g.sound)
+        } } else if w.gui.let_go("order $k", true) {
+            let (list, at) = (names.clone(), if !is_other && to > k { to - 1 } else { to })
+            if !is_other { let _ = try list.remove(k) }
+            let _ = try list.insert(at, name)
+            if list != names { let _ = w.put_right(mut g, "the order", with_form(w.doc.lines, list, loop_with(if is_other { again } else { loop_without(again, k) }, at))) }
+        } else if w.gui.has_moved() {
+            let at = if to < names.len() { starts[to].0 - 2.0 } else { starts[to - 1].0 + starts[to - 1].1 + 1.0 }
+            w.gui.fill(bve.gui.Area { x: at - 1.0, y: a.y + 2.0, w: 3.0, h: a.h - 4.0 }, bve.gui.BLUE, 1.5)
+        }
+    }
+    if chosen is .Some(k) { w.asked_of = k }
+    w.show_order_menus(mut g, names, others, again)
+}
+priv fn section_hue(all: [(str, f64)], name: str) -> f32 { ((all.find_index({ s => s.0 == name }) ?? 0).to_f32() * 0.381966 + 0.58) - ((all.find_index({ s => s.0 == name }) ?? 0).to_f32() * 0.381966 + 0.58).floor() }
+
+priv fn Window.show_order_menus(mut w: Window, mut g: bve.app.Engine, names: [str], others: [str], again: Option<u64>) {
+    let at = w.menu_at
+    if w.gui.menu == ORDER_MENU {
+        let k = std.num.min(w.asked_of, names.len() + others.len() - 1)
+        let is_other = k >= names.len()
+        let name = if is_other { others[k - names.len()].clone() } else { names[k].clone() }
+        let deeds = if is_other { ["Put it into the order", "A new one like this", "Delete the section"].to_vec() } else { ["A new one like this behind it", "Once more", "Take it out of the order", if again == .Some(k) { "End after the last" } else { "Go on here after the last" }, "Delete the section"].to_vec() }
+        if w.gui.list(at, ORDER_MENU, deeds) is .Some(i) {
+            let list = names.to_vec()
+            match deeds[i] {
+                "Put it into the order" => { list.push(name); let _ = w.put_right(mut g, "the order", with_form(w.doc.lines, list, again)) }
+                "Once more" => { let _ = try list.insert(k + 1, name); let _ = w.put_right(mut g, "the order", with_form(w.doc.lines, list, loop_with(again, k + 1))) }
+                "Take it out of the order" => if list.len() > 1 { let _ = try list.remove(k); let _ = w.put_right(mut g, "the order", with_form(w.doc.lines, list, loop_without(again, k))) } else { w.say("something has to be heard") },
+                "Go on here after the last" => { let _ = w.put_right(mut g, "the order", with_form(w.doc.lines, list, .Some(k))) }
+                "End after the last" => { let _ = w.put_right(mut g, "the order", with_form(w.doc.lines, list, .None)) }
+                "Delete the section" => if w.pulse.sections().len() > 1 {
+                    let rest = [x.clone() for x in list if x != name]
+                    let next: Option<u64> = if again is .Some(n) { .Some([i for i in 0..n if list[i] != name].len()) } else { .None }
+                    let _ = w.put_right(mut g, "a section", without_section(if rest.is_empty() { w.doc.lines.clone() } else { with_form(w.doc.lines, rest, next) }, name))
+                } else { w.say("a song needs one") },
+                _ => w.add_section(mut g, name, if is_other { names.len() } else { k + 1 }),
+            }
+        }
+    }
+    if w.gui.menu == ADD_MENU {
+        let list = [s.0.clone() for s in w.pulse.sections()]
+        let deeds = list.clone()
+        deeds.push("A new one like ${w.base.section}")
+        deeds.push("An empty one")
+        if w.gui.list(at, ADD_MENU, deeds) is .Some(i) {
+            if i < list.len() {
+                let form = names.to_vec()
+                form.push(list[i].clone())
+                let _ = w.put_right(mut g, "the order", with_form(w.doc.lines, form, again))
+            } else if i == list.len() { w.add_section(mut g, w.base.section.clone(), names.len()) } else { w.add_section(mut g, "", names.len()) }
+        }
+    }
+}
+/// Where the order goes on after the last once one of it is gone.
+priv fn loop_without(again: Option<u64>, gone: u64) -> Option<u64> { if again is .Some(n) { .Some(if n > gone { n - 1 } else { n }) } else { .None } }
+/// The same once there is one more at a place. If all of it is heard again, that is so with the new one too.
+priv fn loop_with(again: Option<u64>, new: u64) -> Option<u64> { if again is .Some(n) { .Some(if n >= new && n > 0 { n + 1 } else { n }) } else { .None } }
+/// Another section, with all that one has, or an empty one, at a place of the order.
+priv fn Window.add_section(mut w: Window, mut g: bve.app.Engine, like: str, at: u64) {
+    let (names, again) = w.pulse.form()
+    let of = if like.is_empty() { w.base.section.clone() } else { like.clone() }
+    let beats = w.pulse.sections()[w.pulse.sections().find_index({ s => s.0 == of }) ?? 0].1
+    let (lines, name) = doubled(w.doc.lines, of, "${(beats / w.pulse.meter(of)).round().to_u64()}", !like.is_empty())
+    let _ = try names.insert(std.num.min(at, names.len()), name.clone())
+    if w.put_right(mut g, "a section", with_form(lines, names, loop_with(again, at))) { w.go(mut g.sound, name) }
+}
+
+test "the order goes on at the same section again, whatever comes before it" {
+    assert loop_with(.Some(1), 1) == .Some(2) && loop_with(.Some(0), 0) == .Some(0) && loop_with(.Some(1), 2) == .Some(1) && loop_with(.None, 0) == .None
+    assert loop_without(.Some(2), 0) == .Some(1) && loop_without(.Some(1), 1) == .Some(1)
+}

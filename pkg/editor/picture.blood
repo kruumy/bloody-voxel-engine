@@ -59,7 +59,7 @@ fn picture() -> u8 needs { bve.app.System } {
         let (stage, meshes) = (Stage.new(), bve.render.Store.new())
         stage.take(text, shelf.models.all, Set.new(), mut meshes)
         let chosen: Set<u64> = Set.new()
-        for n in plan_of(split(text)).whole(want.lines) { let _ = chosen.insert(n) }
+        for n in plan_of(bve.document.split(text)).whole(want.lines) { let _ = chosen.insert(n) }
         stage.dress(chosen, Set.new(), mut meshes)
         let count = if want.frames > 0 { want.frames } else { want.sides.len() }
         let pictures = bve.app.pictures(mut meshes, want.width, want.height, count) { i, mut s => {
