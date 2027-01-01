@@ -15,6 +15,8 @@ namespace bve.ui
     /// How large it is, from 0 to 1, and how far it has come down into its place.
     pub much: f32 = 1.0
     pub here: f32 = 1.0
+    /// How much of its text is there.
+    pub told: f32 = 1.0
 }
 
 /// Shows it with a text, and answers where its middle is, for what the game draws on it. `k` is how many pixels a point has.
@@ -35,6 +37,32 @@ pub fn Pointer.draw(p: Pointer, mut ui: bve.render.Ui, c: bve.render.Camera, w: 
     ui.rect(at.x - long, y - high, long * 2.0, high * 2.0, p.fill, high)
     // Not where the way leads.
     let under = if to.y > 0.5 { -high - 15.0 * k } else { high + 8.0 * k }
-    ui.caption(at.x, y + under, k, bve.render.fainter(math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }, p.much), text, w)
+    if p.told > 0.0 { ui.caption(at.x, y + under, k, bve.render.fainter(math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }, p.much * p.told), text, w) }
     math.Vec2 { x: at.x, y }
+}
+
+/// Leads somebody to the nearest of several places, for as long as they are in its area: to which one, for how long it has, and how much of
+/// what shows that is there, which can be the `much` of a [[Pointer]].
+@derive(Copy, bve.inspect.Inspect) pub struct Lead { pub to: u64 = 0, pub time: f32 = 0.0, pub much: f32 = 0.0 }
+
+/// Leads whoever is at `whom`, or nobody. An area goes as far as `near`, and one has to go `more` than that to be out of it again. It never goes
+/// over to another place while it can be seen.
+pub fn Lead.step(mut l: Lead, places: [math.Vec3], whom: Option<math.Vec3>, near: f32, more: f32, dt: f32) {
+    if l.much < 0.01 { l.time = 0.0 }
+    let is_led = false
+    if whom is .Some(at) {
+        if l.time > 0.0 { is_led = l.to < places.len() && places[l.to].distance(at) < near + more } else {
+            let least = near
+            for i in 0..places.len() {
+                let far = places[i].distance(at)
+                if far < least {
+                    least = far
+                    l.to = i
+                    is_led = true
+                }
+            }
+        }
+    }
+    if is_led { l.time += dt }
+    l.much = bve.motion.ease(l.much, if is_led { 1.0 } else { 0.0 }, 6.0, dt)
 }
