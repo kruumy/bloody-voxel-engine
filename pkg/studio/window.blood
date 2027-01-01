@@ -89,15 +89,11 @@ fn Window.gesture(mut w: Window) -> str {
     "gesture ${w.gestures}"
 }
 
-/// Whether something is written that goes into the text, and is not only looked for.
-priv fn Window.is_writing(w: Window) -> bool { !["", "manual", "open find"].to_vec().contains(w.gui.field) }
 /// Opens what is to be opened, and takes in what others have written. Nothing moves away from under what is held or written.
 priv fn Window.meet(mut w: Window, mut g: bve.app.Engine) {
     // Before it is closed, what is written goes where it belongs.
-    if g.desk.is_closing && w.is_writing() { w.leave(mut g) }
-    let is_busy = w.hold is .Some(_) || w.is_writing() || w.gui.has_left() || !w.gui.drag.is_empty()
-    let path = w.doc.path.clone()
-    w.show_met(w.filing.meet(mut w.doc, mut g.desk, is_busy) { d, text => (try rack_of(path, d, text).read()) is .Ok(_) }, mut g)
+    if g.desk.is_closing && bve.document.is_writing(w.gui) { w.leave(mut g) }
+    w.show_met(w.filing.meet(mut w.doc, mut g.desk, w.gui, w.hold is .Some(_)) { k, d, text => (try rack_of(d.path, k, text).read()) is .Ok(_) }, mut g)
 }
 priv fn Window.show_met(mut w: Window, met: bve.document.Met, mut g: bve.app.Engine) {
     match met {
@@ -454,7 +450,7 @@ impl bve.app.Game for Window {
     }
     fn draw(w: Window, g: bve.app.Engine, mut s: bve.render.Scene, between: f32) { s.ui.add(w.ui) }
     fn load(mut w: Window, mut g: bve.app.Engine, saved: str) -> str { w.filing.load(saved) }
-    fn wishes(w: Window) -> bve.app.Wishes { w.filing.wishes(w.doc, w.is_writing()) }
+    fn wishes(w: Window) -> bve.app.Wishes { w.filing.wishes(w.doc, w.gui) }
 
     fn orders(w: Window) -> Vec<str> { ["open \"PATH\"", "choose LINE", "line N \"WORDS_WITH_THESE_BETWEEN\"", "input N X", "go \"SECTION\"", "voice \"NAME\"", "snap chord|scale|any", "answer reload|keep|merge"] }
     fn tell(mut w: Window, mut g: bve.app.Engine, o: bve.app.Order) -> str {

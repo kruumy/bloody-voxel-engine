@@ -1,13 +1,13 @@
 /// A person and somebody else who work on one file, without a window.
 namespace bve.document
 
-priv struct Table { filing: Filing, doc: Document = Document.new(), desk: bve.app.Desk }
-priv fn table(path: str) -> Table { Table { filing: Filing.new(path, ".txt", "new\n"), desk: bve.app.Desk.new() } }
+priv struct Table { filing: Filing, doc: Document = Document.new(), desk: bve.app.Desk, gui: bve.gui.Gui }
+priv fn table(path: str) -> Table { Table { filing: Filing.new(path, ".txt", "new\n"), desk: bve.app.Desk.new(), gui: bve.gui.Gui.new() } }
 /// Goes on until nothing more comes of it, which takes less than the second from one look at the files to the next, or until after that.
 priv fn Table.go_on(mut t: Table, steps: u64 = 4) -> u64 needs { std.sys.Fs, bve.page.Page } {
     let seen: u64 = 0
     for _ in 0..steps {
-        if t.filing.meet(mut t.doc, mut t.desk, false, { _, text => !text.contains("nonsense") }) is .Changed(_) { seen += 1 }
+        if t.filing.meet(mut t.doc, mut t.desk, t.gui, false, { _, _, text => !text.contains("nonsense") }) is .Changed(_) { seen += 1 }
         t.desk.serve()
     }
     seen
@@ -28,10 +28,10 @@ test "it is saved when somebody says so, or at each change with the switch on" {
         assert t.doc.text() == "1\n2\n" && !t.doc.is_dirty() && !t.filing.is_auto
         t.type_in(1, "one\n")
         let _ = t.go_on(WHILE)
-        assert file("/a.txt") == "1\n2\n" && t.doc.is_dirty() && t.filing.wishes(t.doc).stays
+        assert file("/a.txt") == "1\n2\n" && t.doc.is_dirty() && t.filing.wishes(t.doc, t.gui).stays
         t.filing.save()
         let _ = t.go_on()
-        assert file("/a.txt") == "one\n2\n" && !t.doc.is_dirty() && !t.filing.wishes(t.doc).stays
+        assert file("/a.txt") == "one\n2\n" && !t.doc.is_dirty() && !t.filing.wishes(t.doc, t.gui).stays
         // Only that was to be saved, and not what comes after it.
         t.type_in(1, "uno\n")
         let _ = t.go_on()
@@ -56,7 +56,7 @@ test "what is saved again before the file has the first is not forgotten, and no
         let _ = t.go_on()
         t.type_in(1, "one\n")
         t.filing.save()
-        let _ = t.filing.meet(mut t.doc, mut t.desk, false, { _, _ => true })
+        let _ = t.filing.meet(mut t.doc, mut t.desk, t.gui, false, { _, _, _ => true })
         assert !t.filing.is_due(t.doc, t.desk)
         t.type_in(1, "two\n")
         t.filing.save()
@@ -152,13 +152,13 @@ test "what cannot be written is not lost, and is not tried again and again" {
         let _ = t.go_on()
         t.filing.is_auto = true
         t.type_in(1, "one\n")
-        let _ = t.filing.meet(mut t.doc, mut t.desk, false, { _, _ => true })
+        let _ = t.filing.meet(mut t.doc, mut t.desk, t.gui, false, { _, _, _ => true })
         // As if the disk were full.
         t.desk.trouble = "no"
-        let _ = t.filing.meet(mut t.doc, mut t.desk, false, { _, _ => true })
+        let _ = t.filing.meet(mut t.doc, mut t.desk, t.gui, false, { _, _, _ => true })
         assert t.filing.said == "no" && t.doc.is_dirty()
         t.desk.is_closing = true
-        let _ = t.filing.meet(mut t.doc, mut t.desk, false, { _, _ => true })
+        let _ = t.filing.meet(mut t.doc, mut t.desk, t.gui, false, { _, _, _ => true })
         assert t.filing.is_asking(t.doc) && !t.filing.is_over
     }
 }
@@ -168,6 +168,11 @@ test "a new file is there once it is saved, and one that is gone as well" {
         let t = table("/a.txt")
         let _ = t.go_on()
         assert t.doc.text() == "new\n" && t.doc.is_dirty() && file("/a.txt") == "gone"
+        // Nothing is lost without it, until something was done to it.
+        assert !t.filing.wishes(t.doc, t.gui).stays
+        t.type_in(1, "newer\n")
+        assert t.filing.wishes(t.doc, t.gui).stays
+        let _ = t.doc.undo()
         t.filing.save()
         let _ = t.go_on()
         assert file("/a.txt") == "new\n" && !t.doc.is_dirty()
@@ -177,6 +182,13 @@ test "a new file is there once it is saved, and one that is gone as well" {
         t.filing.save()
         let _ = t.go_on()
         assert file("/a.txt") == "new\n" && !t.doc.is_dirty()
+        // An empty one can be saved as well.
+        let none = Table { filing: Filing.new("/b.txt", ".txt"), desk: bve.app.Desk.new(), gui: bve.gui.Gui.new() }
+        let _ = none.go_on()
+        assert none.doc.is_dirty()
+        none.filing.save()
+        let _ = none.go_on()
+        assert file("/b.txt").is_empty() && !none.doc.is_dirty()
     }
 }
 

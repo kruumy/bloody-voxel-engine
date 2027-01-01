@@ -30,6 +30,8 @@ pub fn Gui.give_up(mut g: Gui) {
 pub fn Gui.take_left(mut g: Gui, like: str) -> Option<(str, str)> { if g.left is .Some(was) && was.0.starts_with(like) { std.mem.replace(mut g.left, .None) } else { .None } }
 /// Whether a field was left that did not say yet what was written there.
 pub fn Gui.has_left(g: Gui) -> bool { g.left is .Some(_) }
+/// Whether another text is in the field that is written in than at first.
+pub fn Gui.is_changed(g: Gui) -> bool { !g.field.is_empty() && g.text != g.began }
 /// Whether Enter ends this field now, and not a click elsewhere.
 pub fn Gui.is_entered(g: Gui, id: str) -> bool { g.field == id && g.tapped[bve.input.Key.Enter.index()] }
 

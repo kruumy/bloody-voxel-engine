@@ -76,6 +76,21 @@ priv fn count_of(g: bve.voxel.Grid) -> u64 {
 /// To be called when the models are others than before.
 fn Stage.forget(mut t: Stage) { t.tracer = bve.voxel.Tracer.new() }
 /// Makes all anew from a text.
+/// Whether nothing is wrong with a text that came of others but what is wrong with one of them already, such as a shape whose color somebody took away.
+fn adds_no_fault(text: str, of: [str], models: [bve.voxel.Model]) -> bool {
+    let faults = faults_in(text, models)
+    if faults.is_empty() { return true }
+    let known: Vec<(str, str)> = []
+    for x in of { known.append_move(move faults_in(x, models)) }
+    faults.all({ f => known.contains(f) })
+}
+/// What is wrong, with the lines themselves, for their numbers are others in each text.
+priv fn faults_in(text: str, models: [bve.voxel.Model]) -> Vec<(str, str)> {
+    let (_, trace) = bve.voxel.trace(text, mut bve.voxel.Palette.new(), models, Set.new())
+    let lines = text.lines()
+    [(if f.line >= 1 && f.line <= lines.len() { lines[f.line - 1].clone() } else { "" }, f.message.clone()) for f in trace.faults]
+}
+
 fn Stage.take(mut t: Stage, text: str, models: [bve.voxel.Model], hidden: Set<u64>, mut meshes: bve.render.Store) {
     let palette = bve.voxel.Palette.new()
     let (shape, trace) = t.tracer.trace(text, mut palette, models, hidden)

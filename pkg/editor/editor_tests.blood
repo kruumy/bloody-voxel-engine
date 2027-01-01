@@ -103,3 +103,24 @@ test "a line is written where it can be seen, and what was written finds it" {
     e.edit_line(1)
     assert e.has_source
 }
+
+test "two changes come together by themselves, unless that makes something wrong" {
+    let (red, blue, box): (str, str, str) = ("color red FF0000\n", "color blue 0000FF\n", "box 0 0 0 1 1 1 blue\n")
+    provide { std.sys.MemFs, bve.page.Page } {
+        // What was wrong before is no reason to ask, wherever it is now.
+        for (theirs, is_asked) in [("// red\n$red$blue", false), (red.clone(), true), ("wobble\n$red$blue", false)] {
+            std.sys.Fs.write("/a.sculpt", std.bytes.of_str("$red$blue"))?
+            let (e, d) = (Editor.new("/a.sculpt"), bve.app.Desk.new())
+            for i in 0..140u64 {
+                if i == 9 {
+                    e.add("a box", Spot {}, [box.trim()])
+                    std.sys.Fs.write("/a.sculpt", std.bytes.of_str(theirs))?
+                }
+                e.meet(mut d)
+                e.replan()
+                d.serve()
+            }
+            assert e.filing.is_asking(e.doc) == is_asked && e.doc.text() == "${if is_asked { "$red$blue" } else { theirs }}$box"
+        }
+    }
+}

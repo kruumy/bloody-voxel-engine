@@ -64,9 +64,9 @@ pub fn Filing.save(mut f: Filing) { f.is_asked = true }
 /// Whether there is something to be taken in or to be saved, or the window is to be closed, for which whoever writes in a field has to come to an end.
 pub fn Filing.is_due(f: Filing, d: Document, k: bve.app.Desk) -> bool { k.is_closing || f.is_asked || k.file(d.path) is .Some(file) && file.changes != f.changes && f.sent is .None }
 
-/// To be called in each step, and with `is_busy` while something is held or written that knows its lines by their numbers. `is_sound` is whether
-/// a text makes sense that came of two changes: if not, somebody has to see to it.
-pub fn Filing.meet(mut f: Filing, mut d: Document, mut k: bve.app.Desk, is_busy: bool, is_sound: (bve.app.Desk, str) -> bool) -> Met {
+/// To be called in each step. While something is held that knows its lines by their numbers, or is written in `g`, all stays as it is. `is_sound` is
+/// whether a text makes sense that came of both changes to this one, which has the clash: if not, somebody has to see to it.
+pub fn Filing.meet(mut f: Filing, mut d: Document, mut k: bve.app.Desk, g: bve.gui.Gui, is_held: bool, is_sound: (bve.app.Desk, Document, str) -> bool) -> Met {
     if !k.dropped.is_empty() {
         let path = std.mem.replace(mut k.dropped, "")
         if path.ends_with(f.ending) { f.open(path) } else { f.said = "only a ${f.ending} can be opened here" }
@@ -81,12 +81,12 @@ pub fn Filing.meet(mut f: Filing, mut d: Document, mut k: bve.app.Desk, is_busy:
         f.sent = .None
         f.is_asked = false
     }
-    if is_busy { return .Nothing }
+    if is_held || is_writing(g) || g.has_left() || !g.drag.is_empty() { return .Nothing }
     let met = f.look(mut d, k, is_sound)
     f.write(mut d, mut k)
     if f.held != d.version {
         f.held = d.version
-        k.hold(d.path, if d.is_dirty() { .Some(bve.app.Unsaved { of: d.saved.clone(), text: d.text() }) } else { .None })
+        k.hold(d.path, if f.is_at_stake(d) { .Some(bve.app.Unsaved { of: (d.saved ?? "").clone(), text: d.text() }) } else { .None })
     }
     if f.leave(mut d, mut k, is_sound) { return .Opened }
     met
@@ -100,10 +100,10 @@ priv fn Filing.changed(mut f: Filing, was: [str], d: Document) -> Met {
 }
 
 /// Takes in what the file is now.
-priv fn Filing.look(mut f: Filing, mut d: Document, k: bve.app.Desk, is_sound: (bve.app.Desk, str) -> bool) -> Met {
+priv fn Filing.look(mut f: Filing, mut d: Document, k: bve.app.Desk, is_sound: (bve.app.Desk, Document, str) -> bool) -> Met {
     let .Some(file) = k.file(d.path) else { return .Nothing }
     if f.sent is .Some(sent) && file.is_there && file.bytes == std.bytes.of_str(sent.text) {
-        d.saved = sent.text.clone()
+        d.saved = .Some(sent.text.clone())
         f.changes = file.changes
         if sent.is_asked && !f.has_told && can_place(d, k) {
             f.has_told = true
@@ -116,12 +116,15 @@ priv fn Filing.look(mut f: Filing, mut d: Document, k: bve.app.Desk, is_sound: (
     if file.changes == f.changes { return .Nothing }
     f.changes = file.changes
     // It was not written over what others have, and whoever asked for it still wants it to be.
-    if f.sent is .Some(sent) && sent.is_asked { f.is_asked = true }
+    if f.sent is .Some(sent) {
+        f.is_asked = f.is_asked || sent.is_asked
+        f.wrote = 0
+    }
     f.sent = .None
     f.held = 0
     if !file.is_there {
         f.said = if f.is_auto { "the file is gone: the next change writes it again" } else { "the file is gone: saving writes it again" }
-        d.saved = ""
+        d.saved = .None
         // Nor is there anything any more that it could clash with.
         d.clash = .None
         f.wrote = d.version
@@ -133,8 +136,8 @@ priv fn Filing.look(mut f: Filing, mut d: Document, k: bve.app.Desk, is_sound: (
     f.changed(was, d)
 }
 /// Has both changes be in it, if that can be.
-priv fn Filing.merge(mut f: Filing, mut d: Document, k: bve.app.Desk, is_sound: (bve.app.Desk, str) -> bool) {
-    if d.clash is .Some(c) && c.merged is .Some(text) && is_sound(k, text) {
+priv fn Filing.merge(mut f: Filing, mut d: Document, k: bve.app.Desk, is_sound: (bve.app.Desk, Document, str) -> bool) {
+    if d.clash is .Some(c) && c.merged is .Some(text) && is_sound(k, d, text) {
         d.settle(.Merge)
         f.said = if f.is_saving(d) { "both changes are in it" } else { "both changes are in it, and yours are not saved yet" }
     }
@@ -156,22 +159,20 @@ priv fn Filing.write(mut f: Filing, mut d: Document, mut k: bve.app.Desk) {
     k.write(d.path, std.bytes.of_str(d.text()), f.places)
     f.places = false
 }
+/// Whether something would be lost without the document: not if it is a new one as it began.
+priv fn Filing.is_at_stake(f: Filing, d: Document) -> bool { d.clash is .Some(_) || d.is_dirty() && !(d.saved is .None && d.text() == f.first) }
 /// Goes where somebody wants to, if nothing is lost by that. Answers whether there is another document now.
-priv fn Filing.leave(mut f: Filing, mut d: Document, mut k: bve.app.Desk, is_sound: (bve.app.Desk, str) -> bool) -> bool {
-    if f.leaves is .Not || !f.loses && (d.is_dirty() || d.clash is .Some(_)) { return false }
+priv fn Filing.leave(mut f: Filing, mut d: Document, mut k: bve.app.Desk, is_sound: (bve.app.Desk, Document, str) -> bool) -> bool {
+    if f.leaves is .Not || !f.loses && f.is_at_stake(d) { return false }
     let .To(path) = f.leaves.clone() else {
         f.is_over = true
         return false
     }
+    if f.loses { k.hold(d.path, .None) }
     k.watch(path)
     let .Some(file) = k.file(path) else { return false }
     if file.changes == 0 { return false }
     let (text, is_there, changes, unsaved) = (std.text.from_utf8_lossy(file.bytes), file.is_there, file.changes, file.unsaved.clone())
-    if f.loses {
-        k.hold(d.path, .None)
-        // It can be the same file.
-        if path == d.path { unsaved = .None }
-    }
     f = Filing { ending: f.ending.clone(), first: f.first.clone(), by_words: f.by_words, is_auto: f.is_auto, said: f.said.clone(), has_told: f.has_told, changes }
     d = Document.open(path, if unsaved is .Some(u) { u.of } else if is_there { text } else { f.first })
     d.by_words = f.by_words
@@ -183,14 +184,14 @@ priv fn Filing.leave(mut f: Filing, mut d: Document, mut k: bve.app.Desk, is_sou
         let _ = d.take(text)
         f.merge(mut d, k, is_sound)
     } else {
-        d.saved = ""
+        d.saved = .None
         if unsaved is .None { f.said = if f.is_auto { "$path is new" } else { "$path is new, and will be there once it is saved" } }
     }
     true
 }
 
 /// Whether something stands before everything else until it is answered.
-pub fn Filing.is_asking(f: Filing, d: Document) -> bool { d.clash is .Some(_) || !(f.leaves is .Not) && !f.loses && d.is_dirty() && !f.is_saving(d) }
+pub fn Filing.is_asking(f: Filing, d: Document) -> bool { d.clash is .Some(_) || !(f.leaves is .Not) && !f.loses && f.is_at_stake(d) && !f.is_saving(d) }
 /// Asks that: to be called for as long as [[Filing.is_asking]].
 pub fn Filing.ask(mut f: Filing, mut g: bve.gui.Gui, mut d: Document) -> Met {
     if d.clash is .Some(_) { return if show_clash(mut g, d) is .Some(a) { f.answer(mut d, a) } else { .Nothing } }
@@ -250,8 +251,8 @@ pub fn Filing.show_switch(mut f: Filing, mut g: bve.gui.Gui, a: bve.gui.Area, mu
 pub fn can_place(d: Document, k: bve.app.Desk) -> bool { bve.app.can_pick() && !(k.file(d.path) is .Some(x) && x.on_disk) }
 pub fn Filing.show_place(mut f: Filing, mut g: bve.gui.Gui, a: bve.gui.Area) { if g.button(a, "To the disk", look: .Bare, hint: "This browser alone has it. Puts it on the disk as well") { f.places = true } }
 
-/// What the window is to do: it stays as long as something would be lost, which may still be in a field.
-pub fn Filing.wishes(f: Filing, d: Document, is_writing: bool = false) -> bve.app.Wishes { bve.app.Wishes { is_over: f.is_over, stays: !f.is_over && !f.loses && (d.is_dirty() || is_writing) } }
+/// What the window is to do: it stays as long as something would be lost, which may still be in a field of `g`.
+pub fn Filing.wishes(f: Filing, d: Document, g: bve.gui.Gui) -> bve.app.Wishes { bve.app.Wishes { is_over: f.is_over, stays: !f.is_over && !f.loses && (f.is_at_stake(d) || is_writing(g) && g.is_changed()) } }
 /// What the window is called.
 pub fn title(d: Document, program: str) -> str { if d.path.is_empty() { "" } else { "${std.path.file_name(d.path) ?? d.path}${if d.is_dirty() { " *" } else { "" }} - $program" } }
 /// What scripts can check.

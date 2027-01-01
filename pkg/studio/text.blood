@@ -70,7 +70,7 @@ fn Window.show_manual(mut w: Window) {
     let a = w.middle()
     w.gui.fill(a, bve.gui.PANEL)
     let body = a.within(14.0, 10.0)
-    w.gui.sought(body.cut_top(28.0, 8.0), "manual", mut w.asked, "All that can be said: find a word")
+    w.gui.sought(body.cut_top(28.0, 8.0), "manual find", mut w.asked, "All that can be said: find a word")
     let what = w.asked.trim().lower()
     let all = [x.clone() for x in entries() if x.0.lower().contains(what) || x.1.lower().contains(what)]
     let y = body.y - w.gui.scroll("manual $what", body, w.manual_high)

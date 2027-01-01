@@ -35,7 +35,7 @@ test "a line is edited, and undone with all of its gesture" {
     assert d.text() == "one\r\n22\r\nthree" && d.is_dirty()
     d.insert(3, ["four"])
     assert d.text() == "one\r\n22\r\nthree\r\nfour\r\n" && d.chosen == [4]
-    assert d.undo() == "a number" && d.text() == d.saved && d.undo() == ""
+    assert d.undo() == "a number" && d.saved == .Some(d.text()) && d.undo() == ""
     assert d.undo(false) == "a number" && d.lines.len() == 4
     d.carry([1, 2], 3)
     assert d.text() == "three\r\none\r\n22\r\nfour\r\n" && d.chosen == [2, 3]

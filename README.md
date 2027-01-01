@@ -215,7 +215,7 @@ blood build bve.editor.main -o sculpt --release
 - **Shapes and voxels**: tools for shapes and a brush for single voxels. `X` turns a shape into boxes, to change those one by one.
 - **All of the format**: parts, joints, frames and moves on a timeline, and worlds with their stamps, streams and marks.
 - **It watches the file**, once a second: what an agent writes is taken in and shines for a moment, with the camera, the choice and what can be
-  undone as they were. What is not saved stays so beside it, and only if both changed the same it asks which of the two is to stay.
+  undone as they were. What is not saved stays so beside it, and only if both changed the same, or both together make something wrong, it asks.
 - **It saves when you say so**, with `Ctrl+S`, or each change by itself with the switch **Auto-save** on, which it remembers. Nothing that is not saved
   is lost without a question. The studio for sound below does all of this in the same way.
 - **In a browser** it runs too, on the [website](https://kruumy.github.io/bloody-voxel-engine/play/editor/): `?open=URL` opens a sculpture from
