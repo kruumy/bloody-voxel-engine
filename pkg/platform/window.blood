@@ -110,7 +110,8 @@ priv fn text_at(at: u64) -> str needs { Native } {
     let _ = bve.sdl.Sdl.read(mut all, at, n + 1)
     std.text.from_utf8_lossy(all.view_of()[..n])
 }
-fn Window.is_front(w: Window) -> bool needs { Native } { bve.sdl.Sdl.flags(w.at) & bve.sdl.INPUT_FOCUS != 0 }
+/// Whether the keys go to it, and not to another window.
+pub fn Window.is_front(w: Window) -> bool needs { Native } { bve.sdl.Sdl.flags(w.at) & bve.sdl.INPUT_FOCUS != 0 }
 
 /// The size of what is drawn in, in pixels, which is zero while it is minimized.
 pub fn Window.size(w: Window) -> (u32, u32) needs { Native } {

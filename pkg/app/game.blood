@@ -115,11 +115,25 @@ priv fn show_ground<G: Game>(g: G, mut e: Engine, mut s: bve.render.Scene) { e.t
     pub quality: bve.render.Quality = bve.render.Quality {}
     /// How many pictures there are in a second at most, or 0 for as many as there can be.
     pub most_pictures: u32 = 0
+    /// The same while another window is in front, if that is fewer. All else goes on as fast as before.
+    pub most_behind: u32 = 0
     /// What is shown in the lower right of how fast it runs.
     pub meter: Meter = .Off
     pub is_over: bool = false
     /// Whether it stays when somebody closes the window, and asks first: see `Desk.is_closing`.
     pub stays: bool = false
+}
+/// How many pictures there are in a second at most, or 0 for as many as there can be.
+fn Wishes.most(w: Wishes, is_front: bool) -> u32 {
+    if is_front || w.most_behind == 0 { return w.most_pictures }
+    if w.most_pictures == 0 { w.most_behind } else { std.num.min(w.most_pictures, w.most_behind) }
+}
+
+test "behind another window there are no more pictures than before it" {
+    for (most, behind, now) in [(0u32, 0u32, 0u32), (0, 30, 30), (144, 30, 30), (20, 30, 20), (60, 0, 60)] {
+        let w = Wishes { most_pictures: most, most_behind: behind }
+        assert w.most(true) == most && w.most(false) == now
+    }
 }
 
 pub struct Setup {
