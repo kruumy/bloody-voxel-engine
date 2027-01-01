@@ -172,18 +172,23 @@ pub fn Grid.move_body(g: Grid, p: Palette, b: Body, mut at: math.Vec3, by: math.
     touch
 }
 
+/// A body that is no deeper in something than this only touches it.
+priv const TOUCHES: f32 = 0.0005
+/// How far a place is from a column of voxels, along x and z. That is nothing within it.
+@inline priv fn off_column(at: math.Vec3, x: i32, z: i32) -> (f32, f32) { (at.x - at.x.clamp(x.to_f32(), x.to_f32() + 1.0), at.z - at.z.clamp(z.to_f32(), z.to_f32() + 1.0)) }
+
 /// The way out of the wall that a body is deepest in.
 priv fn wall_push(g: Grid, p: Palette, b: Body, at: math.Vec3) -> Option<math.Vec3> {
     let (low, high) = (floor_of(at.y + b.step), floor_of(at.y + b.height - 0.05))
     let best: Option<math.Vec3> = .None
-    let deepest: f32 = 0.0005
+    let deepest = TOUCHES
     for z in floor_of(at.z - b.radius)..floor_of(at.z + b.radius) + 1 {
         for x in floor_of(at.x - b.radius)..floor_of(at.x + b.radius) + 1 {
             let is_wall = false
             for y in low..high + 1 { if is_solid(g, p, x, y, z) { is_wall = true } }
             if !is_wall { continue }
             let (fx, fz) = (x.to_f32(), z.to_f32())
-            let (dx, dz) = (at.x - at.x.clamp(fx, fx + 1.0), at.z - at.z.clamp(fz, fz + 1.0))
+            let (dx, dz) = off_column(at, x, z)
             let far = (dx * dx + dz * dz).sqrt()
             if far > 0.0001 {
                 let deep = b.radius - far

@@ -26,6 +26,8 @@ pub fn pushed(v: math.Vec3, push: math.Vec3, most: f32) -> math.Vec3 {
     let (far, limit) = (flat_length(next), flat_length(v).max(most))
     if far > limit { next.scale(limit / far) } else { next }
 }
+/// The speed that goes along a way at such a pace, and in a step of `dt` no farther than to its end.
+pub fn speed_along(way: math.Vec3, pace: f32, dt: f32) -> math.Vec3 { way.scale((1.0 / dt).min(pace / way.length().max(0.0001))) }
 /// A model at a place, turned around and of this size.
 pub fn placed(at: math.Vec3, yaw: f32, size: f32) -> math.Transform { math.Transform.from_scale_rotation_translation(math.Vec3.splat(size), math.Quat.from_rotation_y(yaw), at) }
 /// The same for one that is turned any way.
@@ -54,6 +56,22 @@ pub fn comes_to(time: f32, moment: f32, dt: f32) -> bool { time >= moment && tim
 pub fn beats(time: f32, rate: f32, dt: f32) -> bool { (time * rate).floor() != ((time - dt) * rate).floor() }
 /// From 1 to 0 and a little too far, as whatever comes in on a spring.
 pub fn settling(time: f32) -> f32 { (-time.max(0.0) * 5.0).exp() * (time.max(0.0) * 13.0).cos() }
+
+test "whoever goes somewhere gets there and not past it, however fast" {
+    let (to, at) = (math.Vec3.new(3.0, 1.0, -2.0), math.Vec3.ZERO)
+    for pace in [2.0f32, 90.0] {
+        at = math.Vec3.ZERO
+        let n: u64 = 0
+        while at.distance(to) > 0.001 && n < 400 {
+            let speed = speed_along(to.sub(at), pace, 0.05)
+            assert speed.length() < pace + 0.001
+            at = at.add(speed.scale(0.05))
+            n += 1
+        }
+        assert n == (to.length() / pace / 0.05).ceil().to_u64()
+    }
+    assert speed_along(math.Vec3.ZERO, 5.0, 0.05) == math.Vec3.ZERO
+}
 
 test "a moment comes once, and a beat as often as it should" {
     let (moments, all) = (0u64, 0u64)
