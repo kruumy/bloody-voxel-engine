@@ -25,7 +25,7 @@ pub const WORDS: [Word; 31] = [
     Word { kind: "Shapes", form: "ball X Y Z RX RY RZ MAT", what: "from its middle, with half its size each way, which can have fractions", example: "ball 4 5 4  3 3 2.5  grass|dirt" },
     Word { kind: "Shapes", form: "cone X Y Z R0 R1 H MAT", what: "from the middle of its bottom, with the radius at the bottom and at the top", example: "cone 0 0 0  3 0.5 8  stone" },
     Word { kind: "Shapes", form: "line X Y Z X Y Z R MAT", what: "a round bar between two places", example: "line 0 0 0  6 9 2  0.8  dirt" },
-    Word { kind: "Shapes", form: "island X Y Z RX RZ DEPTH TOP SOIL ROCK", what: "ground that is flat above, and ragged below", example: "island 0 0 0  12 10  9  grass dirt stone" },
+    Word { kind: "Shapes", form: "island X Y Z RX RZ DEPTH TOP SOIL ROCK", what: "ground in one piece that is flat above, and ragged below", example: "island 0 0 0  12 10  9  grass dirt stone" },
     Word { kind: "Shapes", form: "hill X Y Z RX RZ H TOP SOIL ROCK", what: "ground in terraces, each one voxel high", example: "hill 0 1 0  6 6  4  grass dirt stone" },
     Word { kind: "Shapes", form: "bridge X Y Z X Y Z SAG W DECK ROPE [POST]", what: "planks that hang between two places, W wide without the beams at both sides, with ropes from post to post; without POST all but the planks is of ROPE", example: "bridge 0 8 0  20 8 0  2 3  dirt stone" },
     Word { kind: "Shapes", form: "ramp X Y Z X Y Z W MAT", what: "an even slope between two places, to slide down on; the way above it is cleared", example: "ramp 0 9 0  16 1 0  4  stone" },

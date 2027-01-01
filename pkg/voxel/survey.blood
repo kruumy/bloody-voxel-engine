@@ -2,8 +2,9 @@
 /// in the air, or that stick out over an edge.
 ///
 /// A thing is whatever one `stamp` puts there, and each that a `strew` or a `fringe` does. All else is ground, whose shapes are meant to
-/// go into each other. A thing stands on the lowest layer that is not below its origin: what it has below that, such as roots, is
-/// meant to be in what it stands on, and is no fault. Each of its feet has to stand, if it has several with a gap between them.
+/// go into each other. Only a scrap of it that touches no other ground is a thing too, of the line that left it there. A thing stands on
+/// the lowest layer that is not below its origin: what it has below that, such as roots, is meant to be in what it stands on, and is no
+/// fault. Each of its feet has to stand, if it has several with a gap between them.
 ///
 /// What is meant to be so says it in a comment, on its own line or on that of its `define` or `model`: `// may clip`, `// may sink`,
 /// `// may float` or `// may jut`.
@@ -16,6 +17,8 @@ pub struct Thing {
     pub at: [i32; 3]
     /// Whether it is of a `fringe`, which holds on to the ground with some of its voxels.
     pub hangs: bool = false
+    /// Whether it is ground that is not with the rest of it.
+    pub is_scrap: bool = false
     /// In the order they were put, with air for what was carved out again.
     cells: Vec<([i32; 3], u16)> = []
     props: Vec<Prop> = []
@@ -26,6 +29,44 @@ pub struct Bare {
     pub by: Grid = Grid.new()
     /// How many things there were when a voxel was carved away last: these have it no more.
     carved: Grid = Grid.new()
+}
+
+/// What hangs together and has fewer blocks than that is no island, but a scrap, unless nothing in the world is larger. Blocks hang together also by a corner, as the ropes of a steep bridge do.
+priv const SCRAP: i32 = 150
+/// Has the ground in each scrap of a world be a thing of its own.
+fn Trace.break_off(mut t: Trace, whole: Grid, palette: Palette) {
+    let (seen, scraps, largest): (Grid, Vec<(i32, Vec<[i32; 3]>)>, i32) = (Grid.new(), [], 0)
+    whole.each() { c, voxel =>
+        if palette.firm(voxel).holds() && seen.at(c[0], c[1], c[2]) == AIR {
+            let (own, left, count): (Vec<[i32; 3]>, Vec<[i32; 3]>, i32) = ([], [c], 0)
+            seen.set(c[0], c[1], c[2], 1)
+            while !left.is_empty() {
+                let p = left.pop() ?? c
+                count += 1
+                // The water that a thing is in stays where it is.
+                if count < SCRAP && palette.firm(t.ground.grid.at(p[0], p[1], p[2])).holds() { own.push(p) }
+                for dy in -1..=1i32 { for dz in -1..=1i32 { for dx in -1..=1i32 {
+                    let (x, y, z) = (p[0] + dx, p[1] + dy, p[2] + dz)
+                    if seen.at(x, y, z) != AIR || !palette.firm(whole.at(x, y, z)).holds() { continue }
+                    seen.set(x, y, z, 1)
+                    left.push([x, y, z])
+                } } }
+            }
+            largest = std.num.max(largest, count)
+            if count < SCRAP && !own.is_empty() { scraps.push((count, move own)) }
+        }
+    }
+    for (count, own) in scraps {
+        if count == largest { continue }
+        let (low, line): ([i32; 3], u16) = (own[0], t.ground.by.at(own[0][0], own[0][1], own[0][2]))
+        let cells: Vec<([i32; 3], u16)> = []
+        for c in own {
+            for k in 0..3u64 { low[k] = std.num.min(low[k], c[k]) }
+            cells.push((c, t.ground.grid.at(c[0], c[1], c[2])))
+            t.ground.grid.set(c[0], c[1], c[2], AIR)
+        }
+        t.things.push(Thing { line: line.to_u64(), name: "scrap", at: low, is_scrap: true, cells: move cells })
+    }
 }
 
 @derive(Copy, Eq) pub enum Wrong { Clips, Sinks, Floats, Juts }
@@ -160,6 +201,8 @@ priv fn is_meant(t: Trace, lines: [str], m: Misfit) -> bool {
     if m.other is .Some(o) { own.push(o) }
     for i in own {
         if says(lines, t.things[i].line, m.wrong) { return true }
+        // Nothing defines a scrap.
+        if t.things[i].is_scrap { continue }
         for n in 0..lines.len() {
             let words = words_of(lines[n])
             if words.len() > 1 && (words[0] == "define" || words[0] == "model") && words[1] == t.things[i].name && says(lines, n + 1, m.wrong) { return true }

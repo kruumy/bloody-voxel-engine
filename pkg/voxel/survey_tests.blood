@@ -33,9 +33,24 @@ test "a thing in the air is found once, with all that it holds" {
     assert wrong_in("stamp hut 10 3 10\nstamp post 12 7 12") == ["floats 1 0 0,-3,0"]
     assert wrong_in("define cloud\nball 0 9 0 3 2 3 fog\nend\nstamp cloud 9 9 9").is_empty()
 }
+test "ground that touches no other is found, unless it is large enough to be an island" {
+    assert wrong_in("box 10 3 10 2 1 2 stone") == ["floats 1 0 0,-3,0"]
+    // A corner is enough to hold on to, and so is a thing.
+    assert wrong_in("box 10 0 10 1 1 1 stone\nbox 11 1 11 1 1 1 stone").is_empty() && wrong_in("stamp post 10 0 10\nbox 11 5 10 3 1 1 stone").is_empty()
+    assert wrong_in("box 10 9 10 9 2 9 stone").is_empty() && wrong_in("ball 10 9 10 2 1 2 fog").is_empty()
+    assert wrong_in("box 10 3 10 2 1 2 stone // may float").is_empty()
+    assert wrong_in("define scrap // may float\nbox 0 0 0 1 1 1 stone\nend\nbox 10 3 10 2 1 2 stone").len() == 1
+    // What stands on it hangs in the air with it.
+    assert wrong_in("box 10 3 10 3 1 3 stone\nstamp post 11 4 11").len() == 1
+}
+test "an island is in one piece, however ragged its rim is" {
+    assert wrong_in("island 84 -60 122 23 21 32 stone stone stone").is_empty()
+    // One with no size is none.
+    for size in ["-3 4", "0 4", "-3 -4"] { assert wrong_in("island 20.5 9 20.5 $size 5 stone stone stone").is_empty() }
+}
 test "roots and an empty lowest layer say nothing about where a thing stands" {
     assert wrong_in("stamp post 10 9 10") == ["floats 1 0 0,-9,0"]
-    let arch = "define arch\nbox 0 1 0 9 4 2 stone\nend\nbox 10 1 10 1 1 1 stone\n"
+    let arch = "define arch\nbox 0 1 0 9 4 2 stone\nend\nbox 10 0 10 1 2 1 stone\n"
     assert wrong_in("${arch}stamp arch 10 0 10").is_empty() && wrong_in("${arch}box 10 1 10 9 1 2 stone\nstamp arch 10 0 10").len() == 1
 }
 test "a thing over an edge is found, but not on a slope, nor what hangs on a wall" {
