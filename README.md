@@ -23,7 +23,7 @@ Each is a toy that shows one thing, and plays by itself until somebody touches i
 - `examples/endless`: a flight over land without an end, seen to the horizon, through days and nights.
 
 ```sh
-blood build lanterns.dev.main -o examples/lanterns/run --dev
+blood build lanterns.dev.main -o examples/lanterns/run
 examples/lanterns/run             # or `play examples/lanterns/check.track`, or anything else that `help` tells
 ```
 
@@ -447,6 +447,10 @@ An agent checks its work with a script, which plays the game and fails if someth
 
 For this, a game changes only by steps, never by the clock. `Game.facts` tells scripts what no field has, such as how far it is to something,
 and `Game.orders` and `Game.tell` let them begin anywhere.
+
+At its end `play` tells how long the parts of a step and of a picture took, and how many faces the GPU was given in how many draws, which is the
+same on every computer. In a window the inspector shows the parts of each picture, and `Meter.Graph` shows players what the processor and the GPU
+take of it. Measure a build without `--dev`, and play one: it takes hardly longer to make, and is about five times as fast.
 
 ## Giving a game to players
 

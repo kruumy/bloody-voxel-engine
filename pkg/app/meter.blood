@@ -5,12 +5,13 @@ namespace bve.app
     Off,
     /// How many pictures there are in a second.
     Rate,
-    /// Also how long each of the last ones took, and with how many pixels the world is drawn.
+    /// Also how long each of the last ones took, how much of that the processor and the GPU worked on it, and with how many pixels the world is
+    /// drawn. What takes as long as a picture is what holds it up.
     Graph,
 }
 
-/// How long the last pictures took, in seconds. A new one takes the place of the oldest, which is at `next`.
-struct Tape { times: Vec<f32> = [], next: u64 = 0, rate: str = "", worst: str = "", since: f32 = 9.0 }
+/// How long the last pictures took, in seconds. A new one takes the place of the oldest, which is at `next`. `cost` is what goes into one.
+struct Tape { times: Vec<f32> = [], next: u64 = 0, cost: Cost = Cost {}, rate: str = "", worst: str = "", work: str = "", since: f32 = 9.0 }
 priv const KEPT: u64 = 120
 
 fn Tape.take(mut t: Tape, passed: f32) {
@@ -27,19 +28,24 @@ fn Tape.take(mut t: Tape, passed: f32) {
     }
     let usual = sum / t.times.len().to_f32()
     t.rate = "${(1.0 / usual.max(0.0001)).round().to_u64()} fps"
-    t.worst = "${short((usual * 10000.0).round() / 10.0)} ms, worst ${short((worst * 10000.0).round() / 10.0)}"
+    t.worst = "${tenths(usual * 1000.0)} ms, worst ${tenths(worst * 1000.0)}"
+    let gpu = t.cost.gpu.all()
+    t.work = "cpu ${tenths(t.cost.cpu())}${if gpu > 0.0 { ", gpu ${tenths(gpu)}" } else { "" }}"
 }
+
+priv fn tenths(ms: f32) -> str { short((ms * 10.0).round() / 10.0) }
 
 fn Tape.show(t: Tape, mut ui: bve.render.Ui, m: Meter, w: f32, h: f32, drawn: (u32, u32)) {
     if m is .Off || t.times.is_empty() { return }
     let k = (h / 400.0).max(1.0)
-    let (wide, tall): (f32, f32) = if m is .Graph { (KEPT.to_f32() + 12.0, 72.0) } else { (52.0, 16.0) }
+    let (wide, tall): (f32, f32) = if m is .Graph { (KEPT.to_f32() + 12.0, 83.0) } else { (52.0, 16.0) }
     let (x, y) = (w - (wide + 8.0) * k, h - (tall + 8.0) * k)
     ui.rect(x, y, wide * k, tall * k, math.Vec4 { x: 0.03, y: 0.03, z: 0.06, w: 0.6 }, 4.0 * k)
     ui.label(x + 6.0 * k, y + 4.0 * k, k, WHITE, t.rate)
     if !(m is .Graph) { return }
     ui.label(x + 6.0 * k, y + 15.0 * k, k, WHITE, t.worst)
-    ui.label(x + 6.0 * k, y + 26.0 * k, k, WHITE, "${drawn.0} x ${drawn.1}")
+    ui.label(x + 6.0 * k, y + 26.0 * k, k, WHITE, t.work)
+    ui.label(x + 6.0 * k, y + 37.0 * k, k, WHITE, "${drawn.0} x ${drawn.1}")
     let floor = y + (tall - 4.0) * k
     for i in 0..t.times.len() {
         let ms = t.times[if t.times.len() < KEPT { i } else { (t.next + i) % KEPT }] * 1000.0
@@ -55,8 +61,9 @@ test "the meter tells the rate of the last pictures only, and shows no more than
     for _ in 0..KEPT { t.take(0.1) }
     for _ in 0..KEPT { t.take(0.01) }
     t.since = 1.0
+    t.cost = Cost { step: 1.0, scene: 2.04, gpu: bve.render.Took { world: 5.5 } }
     t.take(0.01)
-    assert t.rate == "100 fps" && t.worst == "10 ms, worst 10" && t.times.len() == KEPT
+    assert t.rate == "100 fps" && t.worst == "10 ms, worst 10" && t.work == "cpu 3, gpu 5.5" && t.times.len() == KEPT
     t.show(mut ui, .Off, 1280.0, 720.0, (1280, 720))
     assert ui.count() == 0
     t.show(mut ui, .Rate, 1280.0, 720.0, (1280, 720))

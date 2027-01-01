@@ -26,7 +26,13 @@ fn Cost.over(c: Cost, n: u64) -> Cost {
     let gpu = bve.render.Took { shadows: c.gpu.shadows * k, world: c.gpu.world * k, glow: c.gpu.glow * k, screen: c.gpu.screen * k }
     Cost { step: c.step * k, ground: c.ground * k, sound: c.sound * k, scene: c.scene * k, send: c.send * k, gpu }
 }
-fn Cost.to_text(c: Cost) -> str { "step ${short(c.step)}, ground ${short(c.ground)}, sound ${short(c.sound)}, scene ${short(c.scene)}, send ${short(c.send)}, shadows ${short(c.gpu.shadows)}, world ${short(c.gpu.world)}, glow ${short(c.gpu.glow)}, screen ${short(c.gpu.screen)}" }
+/// All parts that took any time.
+fn Cost.to_text(c: Cost) -> str {
+    let all = [("step", c.step), ("ground", c.ground), ("sound", c.sound), ("scene", c.scene), ("send", c.send), ("shadows", c.gpu.shadows), ("world", c.gpu.world), ("glow", c.gpu.glow), ("screen", c.gpu.screen)]
+    std.text.join(["${x.0} ${short(x.1)}" for x in all if x.1 > 0.0], ", ")
+}
+/// All that the processor does.
+fn Cost.cpu(c: Cost) -> f32 { c.step + c.ground + c.sound + c.scene + c.send }
 /// Goes over to what the last frame took, slowly enough to be read.
 fn Cost.follow(mut c: Cost, to: Cost) {
     let k: f32 = 0.08

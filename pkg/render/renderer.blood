@@ -25,12 +25,11 @@ pub fn adapter_for(i: bgpu.Instance, wanted: Option<bgpu_types.Backend>, on: Opt
     }
     i.request_adapter(power_preference: .HighPerformance, compatible_surface: on)?
 }
-/// What a device is to have for a [[Renderer]], as far as the adapter has it. It does without, but slower or with less. `is_timed`
-/// is whether it should tell how long it takes.
-pub fn needs_of(a: bgpu.Adapter, is_timed: bool = true) -> bgpu_types.DeviceDescriptor {
+/// What a device is to have for a [[Renderer]], as far as the adapter has it. It does without, but slower or with less.
+pub fn needs_of(a: bgpu.Adapter) -> bgpu_types.DeviceDescriptor {
+    let wanted = bgpu_types.Features.TIMESTAMP_QUERY
     // Without the checks that [[instance_for]] leaves out, Direct3D is not told where such draws begin.
-    let wanted = if a.get_info().backend is .Dx12 { bgpu_types.Features {} } else { bgpu_types.Features.INDIRECT_FIRST_INSTANCE }
-    if is_timed { wanted = wanted.union(bgpu_types.Features.TIMESTAMP_QUERY) }
+    if !(a.get_info().backend is .Dx12) { wanted = wanted.union(bgpu_types.Features.INDIRECT_FIRST_INSTANCE) }
     let limits = bgpu_types.Limits {}
     limits.max_storage_buffer_binding_size = a.limits().max_storage_buffer_binding_size
     limits.max_buffer_size = a.limits().max_buffer_size
@@ -143,9 +142,9 @@ pub fn Quality.shadow_width(q: Quality, l: Look, width: f32, height: f32) -> u32
     out
 }
 
-/// What the last frame had in it: things in the scene, those that are in the picture, lights, pictures of lamps that were drawn anew, and what was too much for the GPU:
-/// things and marks, and lights.
-@derive(Copy, bve.inspect.Inspect) pub struct Shown { pub things: u64 = 0, pub seen: u64 = 0, pub lights: u64 = 0, pub redrawn: u64 = 0, pub left_out: u64 = 0, pub unlit: u64 = 0 }
+/// What the last frame had in it: things in the scene, those that are in the picture, the faces that the GPU was given for it and for all shadows, in
+/// how many draws, lights, pictures of lamps that were drawn anew, and what was too much for the GPU: things and marks, and lights.
+@derive(Copy, bve.inspect.Inspect) pub struct Shown { pub things: u64 = 0, pub seen: u64 = 0, pub faces: u64 = 0, pub draws: u64 = 0, pub lights: u64 = 0, pub redrawn: u64 = 0, pub left_out: u64 = 0, pub unlit: u64 = 0 }
 
 /// What depends on the size of the picture.
 @derive(Copy) priv struct Targets {
@@ -227,6 +226,8 @@ pub struct Renderer {
     priv order: Order = Order {}
     pub shown: Shown = Shown {}
     priv watch: Option<Watch> = .None
+    /// Whether it is to find out how long the GPU takes.
+    pub is_timed: bool = true
     /// How long the GPU took for one of the last frames, if the device can tell: see [[needs_of]].
     pub took: Took = Took {}
 }
@@ -419,8 +420,8 @@ priv fn solid_pipeline(d: bgpu.Device, name: view str, layout: bgpu.PipelineLayo
 /// keeps the old one. It is WGSL, with any of these functions:
 ///
 /// ```wgsl
-/// // Moves what is in the world. Say in `Look.loose` how far the ground goes at most. It should not turn it: sides of the ground that
-/// // look away from the eye or the sun are not drawn.
+/// // Moves what is in the world. Say in `Look.loose` how far the ground goes at most. It should turn nothing: sides of a thing that
+/// // look away from the eye or a light are not drawn.
 /// fn own_place(p: vec3<f32>, is_ground: bool) -> vec3<f32>
 /// // Colors the edges of a voxel, before `own_color`. `uv` is the place on its face, from 0 to 1, `n` the way that the face looks, and
 /// // `wide` how much of the face a pixel covers: what is finer than that flickers.
@@ -749,7 +750,8 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
     let suns = r.suns(s)
     s.arrange(MOST / OBJECT_SIZE, mut r.order, r.quality)
     let marks = std.num.min(s.ui.count(), MOST / MARK_SIZE)
-    r.shown = Shown { things: s.count(), seen: r.order.seen, lights: r.order.lights.len(), redrawn: r.order.redraws.len(), left_out: r.order.left_out + (s.ui.count() - marks), unlit: r.order.unlit }
+    let (faces, draws) = r.order.load()
+    r.shown = Shown { things: s.count(), seen: r.order.seen, faces, draws, lights: r.order.lights.len(), redrawn: r.order.redraws.len(), left_out: r.order.left_out + (s.ui.count() - marks), unlit: r.order.unlit }
     d.write_buffer(r.world, 0, r.world_bytes(s, suns))
     if s.ripples is .Some(p) { d.write_buffer(r.ripples, 0, p.high) }
     let size = r.order.count * OBJECT_SIZE
@@ -777,7 +779,7 @@ pub fn Renderer.draw(mut r: Renderer, d: bgpu.Device, s: Scene, to: bgpu.Texture
         d.write_buffer(r.marks.buffer, 0, s.ui.bytes.view_of()[0..marks * MARK_SIZE])
         d.write_buffer(r.marks_size, 0, bgpu.bytes_of([r.width.to_f32(), r.height.to_f32(), 0.0, 0.0]))
     }
-    let watch = begin_watch(r.watch, d, mut r.took)
+    let watch: Option<Watch> = if r.is_timed { begin_watch(r.watch, d, mut r.took) } else { .None }
     let t = r.targets
     let e = d.create_command_encoder("frame")
     let has_new = !r.order.redraws.is_empty()

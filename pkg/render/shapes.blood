@@ -4,7 +4,7 @@ namespace bve.render
 /// The first mesh of every [[Store]]: 2 by 2 by 2 white voxels, with the middle where it is drawn.
 const CUBE: Mesh = Mesh { solid: 6, ends: [1, 2, 3, 4, 5, 6], pivot: math.Vec3 { x: 16.0, y: 16.0, z: 16.0 }, middle: math.Vec3 { x: 16.0, y: 16.0, z: 16.0 }, radius: 1.75, half: math.Vec3 { x: 1.0, y: 1.0, z: 1.0 } }
 /// The box around a ball of dust.
-const PUFF: Mesh = Mesh { solid: 0, soft: 6, ..CUBE }
+const PUFF: Mesh = Mesh { solid: 0, ends: [0; 6], soft: 6, ..CUBE }
 fn cube_faces() -> bve.voxel.Mesh {
     let (g, p) = (bve.voxel.Grid.new(), bve.voxel.Palette.new())
     let white = p.define("white", bve.voxel.Material { color: 0xFFFFFF })

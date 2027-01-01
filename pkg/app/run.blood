@@ -86,7 +86,7 @@ priv fn run_in<G: Game, T: Tools<G>>(mut window: bve.platform.Window, stage: Sta
     defer surface.close()
     let adapter = bve.render.adapter_for(instance, s.graphics, .Some(surface))?
     defer adapter.close()
-    let device = adapter.request_device(bve.render.needs_of(adapter, is_dev))?
+    let device = adapter.request_device(bve.render.needs_of(adapter))?
     defer device.close()
     let (width, height) = window.size()
     let .Some(config) = surface.get_default_config(adapter, width, height) else { fail Trouble { message: "nothing can be drawn in this window" } }
@@ -137,6 +137,7 @@ priv fn run_in<G: Game, T: Tools<G>>(mut window: bve.platform.Window, stage: Sta
             surface.configure(device, config)
         }
         r.set_quality(device, wishes.quality)
+        r.is_timed = is_dev || wishes.meter is .Graph
         window.fill_screen(wishes.is_full)
         window.let_drag(wishes.drags)
         window.hold(wishes.stays)
@@ -223,6 +224,8 @@ priv fn run_in<G: Game, T: Tools<G>>(mut window: bve.platform.Window, stage: Sta
         cost.send = lap(mut since)
         cost.gpu = r.took
         tools.took(cost)
+        // No picture waits for a sound that is worked out beside it.
+        tape.cost.follow(if has_room_beside() { Cost { sound: 0.0, ..cost } } else { cost })
         if frames > FIRST_FRAMES { all = all.add(cost) }
         frame.present(surface, device)
         frames += 1

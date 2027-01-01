@@ -147,7 +147,7 @@ priv fn check_shader(bytes: [u8], graphics: Option<bgpu_types.Backend>) -> str n
     defer instance.close()
     let adapter = bve.render.adapter_for(instance, graphics)?
     defer adapter.close()
-    let device = adapter.request_device(bve.render.needs_of(adapter, false))?
+    let device = adapter.request_device(bve.render.needs_of(adapter))?
     defer device.close()
     let r = bve.render.Renderer.new(device, 64, 64, .Rgba8Unorm)
     r.take_shader(device, std.text.from_utf8_lossy(bytes))
