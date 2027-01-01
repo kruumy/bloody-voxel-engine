@@ -19,6 +19,17 @@ pub fn Path.through(p: [math.Vec3], pieces: u64 = 6) -> Path {
     Path { points: out }
 }
 
+/// A way from one place to another, bent to its right and up by so much in its middle.
+pub fn Path.bowed(from: math.Vec3, to: math.Vec3, side: f32, up: f32, pieces: u64 = 12) -> Path {
+    let bend = right_of(flat(to.sub(from)).normalize_or_zero()).scale(side).add(math.Vec3.new(0.0, up, 0.0))
+    let points: Vec<math.Vec3> = []
+    for i in 0..pieces + 1 {
+        let u = i.to_f32() / pieces.to_f32()
+        points.push(from.lerp(to, u).add(bend.scale(4.0 * u * (1.0 - u))))
+    }
+    Path { points: move points }
+}
+
 /// The ways that a world marks with this name, such as `mark rail 4 9 0 name=creek`: each `name=` is another one, through its marks in their order.
 pub fn Path.all(marks: [bve.voxel.Mark], what: str) -> Vec<Path> {
     let (names, ways): (Vec<str>, Vec<Vec<math.Vec3>>) = ([], [])
@@ -88,6 +99,11 @@ test "a path goes through its points" {
     // One that stands still for a moment has a nearest place too.
     let still = Path { points: [math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.X] }
     assert still.nearest(math.Vec3.new(1.0, 2.0, 0.0)) == (1.0, 2.0)
+}
+test "a bowed path bends to its right and up, and keeps its ends" {
+    let p = Path.bowed(math.Vec3.ZERO, math.Vec3.new(0.0, 0.0, -12.0), 3.0, 2.0)
+    assert p.points.len() == 13 && p.points[0] == math.Vec3.ZERO && p.points[12] == math.Vec3.new(0.0, 0.0, -12.0)
+    assert p.points[6].distance(math.Vec3.new(3.0, 2.0, -6.0)) < 0.001
 }
 priv fn marked(what: str, name: str, x: f32) -> bve.voxel.Mark {
     let values: Map<str, str> = Map.new()
