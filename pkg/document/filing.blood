@@ -9,6 +9,8 @@ namespace bve.document
 pub enum Met { Nothing, Opened, Changed(Vec<u64>) }
 /// Where somebody wants to go: to another file, or away.
 priv enum Leaving { Not, To(str), Away }
+/// What was given to be written, and whether somebody asked for that.
+priv struct Sent { text: str, is_asked: bool }
 /// What is kept from one time to the next.
 @derive(std.Json) priv struct Settings { auto_save: bool = false }
 
@@ -29,7 +31,7 @@ pub struct Filing {
     priv places: bool = false
     /// Which version was written last, and what that is until the file has it.
     priv wrote: u64 = 0
-    priv sent: Option<str> = .None
+    priv sent: Option<Sent> = .None
     /// Whether it was said that a browser alone has what is saved.
     priv has_told: bool = false
     /// How many changes of the file were seen, and which version is held in case the page is closed.
@@ -59,8 +61,8 @@ pub fn Filing.open(mut f: Filing, path: str) {
 /// Has it be written as soon as nothing is held any more.
 pub fn Filing.save(mut f: Filing) { f.is_asked = true }
 
-/// Whether there is something to be taken in or to be saved, for which whoever writes in a field has to come to an end.
-pub fn Filing.is_due(f: Filing, d: Document, k: bve.app.Desk) -> bool { f.is_asked || k.file(d.path) is .Some(file) && file.changes != f.changes && f.sent is .None }
+/// Whether there is something to be taken in or to be saved, or the window is to be closed, for which whoever writes in a field has to come to an end.
+pub fn Filing.is_due(f: Filing, d: Document, k: bve.app.Desk) -> bool { k.is_closing || f.is_asked || k.file(d.path) is .Some(file) && file.changes != f.changes && f.sent is .None }
 
 /// To be called in each step, and with `is_busy` while something is held or written that knows its lines by their numbers. `is_sound` is whether
 /// a text makes sense that came of two changes: if not, somebody has to see to it.
@@ -80,15 +82,14 @@ pub fn Filing.meet(mut f: Filing, mut d: Document, mut k: bve.app.Desk, is_busy:
         f.is_asked = false
     }
     if is_busy { return .Nothing }
-    let was = d.lines.clone()
-    f.look(mut d, k, is_sound)
+    let met = f.look(mut d, k, is_sound)
     f.write(mut d, mut k)
     if f.held != d.version {
         f.held = d.version
         k.hold(d.path, if d.is_dirty() { .Some(bve.app.Unsaved { of: d.saved.clone(), text: d.text() }) } else { .None })
     }
     if f.leave(mut d, mut k, is_sound) { return .Opened }
-    f.changed(was, d)
+    met
 }
 /// Which lines are new, and says so if nothing else is to be said.
 priv fn Filing.changed(mut f: Filing, was: [str], d: Document) -> Met {
@@ -99,32 +100,37 @@ priv fn Filing.changed(mut f: Filing, was: [str], d: Document) -> Met {
 }
 
 /// Takes in what the file is now.
-priv fn Filing.look(mut f: Filing, mut d: Document, k: bve.app.Desk, is_sound: (bve.app.Desk, str) -> bool) {
-    let .Some(file) = k.file(d.path) else { return }
-    if f.sent is .Some(sent) && file.is_there && file.bytes == std.bytes.of_str(sent) {
-        d.saved = sent.clone()
+priv fn Filing.look(mut f: Filing, mut d: Document, k: bve.app.Desk, is_sound: (bve.app.Desk, str) -> bool) -> Met {
+    let .Some(file) = k.file(d.path) else { return .Nothing }
+    if f.sent is .Some(sent) && file.is_there && file.bytes == std.bytes.of_str(sent.text) {
+        d.saved = sent.text.clone()
         f.changes = file.changes
-        if f.is_asked && !f.has_told && can_place(d, k) {
+        if sent.is_asked && !f.has_told && can_place(d, k) {
             f.has_told = true
             f.said = "saved in this browser, and with \"To the disk\" in a file as well"
         }
         f.sent = .None
-        f.is_asked = false
         f.held = 0
-        return
+        return .Nothing
     }
-    if file.changes == f.changes { return }
+    if file.changes == f.changes { return .Nothing }
     f.changes = file.changes
+    // It was not written over what others have, and whoever asked for it still wants it to be.
+    if f.sent is .Some(sent) && sent.is_asked { f.is_asked = true }
     f.sent = .None
     f.held = 0
     if !file.is_there {
         f.said = if f.is_auto { "the file is gone: the next change writes it again" } else { "the file is gone: saving writes it again" }
         d.saved = ""
+        // Nor is there anything any more that it could clash with.
+        d.clash = .None
         f.wrote = d.version
-        return
+        return .Nothing
     }
+    let was = d.lines.clone()
     let _ = d.take(std.text.from_utf8_lossy(file.bytes))
     f.merge(mut d, k, is_sound)
+    f.changed(was, d)
 }
 /// Has both changes be in it, if that can be.
 priv fn Filing.merge(mut f: Filing, mut d: Document, k: bve.app.Desk, is_sound: (bve.app.Desk, str) -> bool) {
@@ -145,7 +151,8 @@ priv fn Filing.write(mut f: Filing, mut d: Document, mut k: bve.app.Desk) {
     // What is done after somebody saved it is undone alone.
     if f.is_asked { d.rest() }
     f.wrote = d.version
-    f.sent = .Some(d.text())
+    f.sent = .Some(Sent { text: d.text(), is_asked: f.is_asked })
+    f.is_asked = false
     k.write(d.path, std.bytes.of_str(d.text()), f.places)
     f.places = false
 }
@@ -243,8 +250,8 @@ pub fn Filing.show_switch(mut f: Filing, mut g: bve.gui.Gui, a: bve.gui.Area, mu
 pub fn can_place(d: Document, k: bve.app.Desk) -> bool { bve.app.can_pick() && !(k.file(d.path) is .Some(x) && x.on_disk) }
 pub fn Filing.show_place(mut f: Filing, mut g: bve.gui.Gui, a: bve.gui.Area) { if g.button(a, "To the disk", look: .Bare, hint: "This browser alone has it. Puts it on the disk as well") { f.places = true } }
 
-/// What the window is to do: it stays as long as something would be lost.
-pub fn Filing.wishes(f: Filing, d: Document) -> bve.app.Wishes { bve.app.Wishes { is_over: f.is_over, stays: !f.is_over && !f.loses && d.is_dirty() } }
+/// What the window is to do: it stays as long as something would be lost, which may still be in a field.
+pub fn Filing.wishes(f: Filing, d: Document, is_writing: bool = false) -> bve.app.Wishes { bve.app.Wishes { is_over: f.is_over, stays: !f.is_over && !f.loses && (d.is_dirty() || is_writing) } }
 /// What the window is called.
 pub fn title(d: Document, program: str) -> str { if d.path.is_empty() { "" } else { "${std.path.file_name(d.path) ?? d.path}${if d.is_dirty() { " *" } else { "" }} - $program" } }
 /// What scripts can check.

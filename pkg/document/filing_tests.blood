@@ -49,6 +49,23 @@ test "it is saved when somebody says so, or at each change with the switch on" {
     }
 }
 
+test "what is saved again before the file has the first is not forgotten, and nobody is kept from writing meanwhile" {
+    provide { std.sys.MemFs, bve.page.Page } {
+        write("/a.txt", "1\n")
+        let t = table("/a.txt")
+        let _ = t.go_on()
+        t.type_in(1, "one\n")
+        t.filing.save()
+        let _ = t.filing.meet(mut t.doc, mut t.desk, false, { _, _ => true })
+        assert !t.filing.is_due(t.doc, t.desk)
+        t.type_in(1, "two\n")
+        t.filing.save()
+        t.desk.serve()
+        let _ = t.go_on()
+        assert file("/a.txt") == "two\n" && !t.doc.is_dirty()
+    }
+}
+
 test "what others write is there within a second, also beside what is not saved" {
     provide { std.sys.MemFs, bve.page.Page } {
         write("/a.txt", "1\n2\n3\n")
@@ -82,6 +99,17 @@ test "only what both changed is asked about, and nothing is written before the a
             let _ = t.go_on()
             assert !t.filing.is_asking(t.doc) && file("/a.txt") == in_file && t.doc.text() == in_text
         }
+        // If the file is gone meanwhile there is nothing left to ask, and yours is not taken for saved.
+        write("/a.txt", "1\n")
+        let gone = table("/a.txt")
+        let _ = gone.go_on()
+        gone.type_in(1, "mine\n")
+        write("/a.txt", "theirs\n")
+        let _ = gone.go_on(WHILE)
+        assert gone.filing.is_asking(gone.doc)
+        std.sys.Fs.remove("/a.txt")?
+        let _ = gone.go_on(WHILE)
+        assert !gone.filing.is_asking(gone.doc) && gone.doc.text() == "mine\n" && gone.doc.is_dirty()
         // Two changes that make no sense together are asked about as well.
         write("/a.txt", "1\n2\n")
         let t = table("/a.txt")

@@ -216,6 +216,18 @@
 +0 !tap ctrl+z
 +3 !expect is_saved = 1
 
+// What is still being written counts as well.
++0 !tell choose 20
++1 !tap enter
++2 !type box 0 0 0 1 1 1 iron
++2 !close
++3 !expect is_asking = 1
++0 !expect is_over = 0
++0 !tap escape
++2 !expect line = box_0_0_0_1_1_1_iron
++0 !tap ctrl+z
++3 !expect is_saved = 1
+
 // A line can be told to an agent.
 +0 !tap c
 +2 !expect copied = lantern.sculpt:20_ball_-2.5_1_2.5__2_1.5_2__leaf

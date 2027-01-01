@@ -192,7 +192,20 @@
 +0 !tap escape
 +2 !expect is_asking = 0
 +0 !expect is_over = 0
-+0 !tell open pkg/studio/check/knock.pulse
+// What is still being written counts as well.
++0 !tap ctrl+s
++0 !until is_saved = 1 60
++0 !tell choose 3
++2 !tap enter
++2 !type tempo 150
++2 !close
++3 !expect is_asking = 1
++0 !expect is_over = 0
++0 !tap escape
++2 !expect is_asking = 0
++0 !tap u
++0 !tell line 3 tempo_200
++2 !tell open pkg/studio/check/knock.pulse
 +2 !point 510 410
 +1 !tap mouse.left
 +0 !until file = pkg/studio/check/knock.pulse 60

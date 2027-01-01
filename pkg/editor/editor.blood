@@ -227,10 +227,12 @@ priv fn followed(lines: Set<u64>, moved: [(u64, u64)]) -> Set<u64> {
     out
 }
 
+/// Whether something is written that goes into the text, and is not only looked for.
+priv fn Editor.is_writing(e: Editor) -> bool { !["", "find", "open find"].to_vec().contains(e.gui.field) }
 /// Opens what is to be opened, and takes in what others have written. Whatever is held or was just left knows its lines by their numbers, so that they
 /// stay what they are for as long.
 priv fn Editor.meet(mut e: Editor, mut d: bve.app.Desk) {
-    let is_writing = !["", "find", "open find"].to_vec().contains(e.gui.field)
+    let is_writing = e.is_writing()
     // What is written now goes into its line first.
     if is_writing && e.filing.is_due(e.doc, d) { e.leave() }
     e.show_met(e.filing.meet(mut e.doc, mut d, is_writing || e.is_held() || e.gui.has_left()) { _, _ => true })
@@ -368,7 +370,7 @@ impl bve.app.Game for Editor {
     }
 
     fn load(mut e: Editor, mut g: bve.app.Engine, saved: str) -> str { e.filing.load(saved) }
-    fn wishes(e: Editor) -> bve.app.Wishes { e.filing.wishes(e.doc) }
+    fn wishes(e: Editor) -> bve.app.Wishes { e.filing.wishes(e.doc, e.is_writing()) }
 
     fn orders(e: Editor) -> Vec<str> { ["open \"PATH\"", "choose LINE", "tool \"NAME\"", "look YAW PITCH [FAR]", "frame N", "source on|off", "time on|off", "answer reload|keep|merge"] }
     fn tell(mut e: Editor, mut g: bve.app.Engine, o: bve.app.Order) -> str {

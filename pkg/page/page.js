@@ -116,7 +116,8 @@ class Desk {
     const text = this.kept(name)
     return text === null ? null : new TextEncoder().encode(text)
   }
-  isOnDisk(name) { const f = this.files.get(name); return !!(f?.handle && f.bytes) }
+  /** One that the disk does not take is as good as not there: then the person can find another place for it. */
+  isOnDisk(name) { const f = this.files.get(name); return !!(f?.handle && f.bytes && !f.isStuck) }
   names() {
     let kept = []
     try { kept = Object.keys(localStorage).flatMap(k => [KEPT, UNSAVED].filter(as => k.startsWith(as)).map(as => k.slice(as.length))) } catch {}
@@ -186,10 +187,12 @@ class Desk {
       await to.close()
       // It is saved once the disk has it, and not before. Somebody else may even have been there again.
       f.stamp = undefined
+      f.isStuck = false
       await this.read(f)
       if (this.kept(name) !== null) this.keep(name, bytes)
     } catch (e) {
       console.error(e)
+      f.isStuck = true
       this.news |= FAILED
     }
   }
@@ -197,8 +200,13 @@ class Desk {
   async place(name, bytes, isKept) {
     try {
       const f = { handle: await showSaveFilePicker({ suggestedName: name }) }
-      // It can have become another one while the person was looking for a place.
-      await this.busy(f, () => this.save(name, f, this.files.get(name)?.bytes ?? bytes))
+      // It can have become another one while the person was looking for a place, or while it was written.
+      const newest = () => this.files.get(name)?.bytes ?? bytes
+      let last
+      do {
+        last = newest()
+        await this.busy(f, () => this.save(name, f, last))
+      } while (f.bytes && newest() !== last)
       if (!f.bytes) return
       this.files.set(name, f)
       this.news |= CHANGED
