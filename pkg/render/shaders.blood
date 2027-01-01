@@ -122,7 +122,8 @@ struct Object {
 
 struct Corner { local: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, light: f32, look: u32, kind: u32 };
 
-fn corner_of(nth: u32) -> Corner {
+// In a mirror the corners go around the other way, so that a face still looks out.
+fn corner_of(nth: u32, is_mirrored: bool) -> Corner {
     let vertex = nth_corner(nth);
     let face = faces[vertex / 4u];
     let d = (face.x >> 15u) & 7u;
@@ -138,7 +139,7 @@ fn corner_of(nth: u32) -> Corner {
     } else if (kind == 3u) { l = vec4<u32>(face.y & 7u); }
     // The two triangles share the diagonal along which the light is more even.
     var c = vertex & 3u;
-    if (d == 1u || d == 3u || d == 4u) { c = 2u - c; }
+    if ((d == 1u || d == 3u || d == 4u) != is_mirrored) { c = 2u - c; }
     if (l.x + l.z < l.y + l.w) { c += 1u; }
     c &= 3u;
     let far_side = vec2<f32>(select(0.0, 1.0, c == 1u || c == 2u), select(0.0, 1.0, c >= 2u));
@@ -189,7 +190,7 @@ const SHADOW: str = "
 struct Which { at: vec4<u32> };
 @group(1) @binding(0) var<uniform> which: Which;
 @vertex fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> @builtin(position) vec4<f32> {
-    let c = corner_of(vertex);
+    let c = corner_of(vertex, false);
     let o = objects[instance];
     return w.shadow_proj[which.at.x] * vec4<f32>(own_place(stirred(windy(placed(o, c.local), c.kind), c.kind, o), o.look.z > 0.5), 1.0);
 }
@@ -217,16 +218,18 @@ struct Seen {
     @location(6) local: vec3<f32>,
 };
 
+fn is_mirrored(o: Object) -> bool { return dot(o.row0.xyz, cross(o.row1.xyz, o.row2.xyz)) < 0.0; }
+
 // Which way a side of an object looks. It stands on that side also if the object is stretched aslant, or mirrored.
 fn turned(o: Object, n: vec3<f32>) -> vec3<f32> {
     let across = cross(o.row1.xyz, o.row2.xyz);
     let way = vec3<f32>(dot(across, n), dot(cross(o.row2.xyz, o.row0.xyz), n), dot(cross(o.row0.xyz, o.row1.xyz), n));
-    return normalize(select(way, -way, dot(o.row0.xyz, across) < 0.0));
+    return normalize(select(way, -way, is_mirrored(o)));
 }
 
 @vertex fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Seen {
-    let c = corner_of(vertex);
     let o = objects[instance];
+    let c = corner_of(vertex, is_mirrored(o));
     var out: Seen;
     out.at = own_place(stirred(windy(placed(o, c.local), c.kind), c.kind, o), o.look.z > 0.5);
     out.clip = w.view_proj * vec4<f32>(out.at, 1.0);

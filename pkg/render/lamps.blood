@@ -244,7 +244,8 @@ priv fn Order.note(mut o: Order, s: Scene, t: Thing, thing: u64, radius: f32, li
             let far = from.abs().sub(half).max(math.Vec3.ZERO).length_sq()
             if far >= reach * reach { continue }
             let own = t.mark(s, o.shades[i].texel * far.sqrt().max(o.lights[i].clear))
-            let sides = t.sides(from.neg(), slack)
+            // Where a near side throws no shadow, as it is not clear of the light, the one behind it does.
+            let sides = t.sides(from.neg(), slack + o.lights[i].clear)
             for k in o.shades[i].first..o.shades[i].end {
                 if !(if o.lights[i].cone > 0.0 { o.sides[k].space.holds_box(t.middle, half) } else { is_beside(o.sides[k].nth, from, half, o.shades[i].spread) }) { continue }
                 let mark = mixed(o.sides[k].mark, own)
@@ -445,4 +446,18 @@ test "lights are found eight at once as they are one by one" {
             assert (found[i / 32] >> (i % 32).to_u32() & 1 == 1) == is_near
         }
     }
+}
+
+test "a wall that is nearer to a lamp than what is clear of it still has a shadow, which its far side throws" {
+    let (s, o) = (Scene {}, Order {})
+    let wall = Mesh { ends: [1000, 2000, 3000, 4000, 5000, 6000], solid: 6000, half: math.Vec3.new(8.0, 8.0, 1.0), radius: 12.0 }
+    s.draw(wall, math.Transform.from_translation(math.Vec3.new(0.0, 0.0, -10.0)))
+    let lamp = Light { at: math.Vec3.new(0.0, 0.0, -8.8), reach: 20.0, shadows: true }
+    s.light(lamp)
+    s.arrange(100, mut o)
+    assert !o.redraws.is_empty() && o.redraws.all({ r => !r.casters[0].sides[4] })
+    s.lights.clear()
+    s.light(Light { clear: 0.5, ..lamp })
+    s.arrange(100, mut o)
+    assert !o.redraws.is_empty() && o.redraws.all({ r => r.casters[0].sides[4] })
 }

@@ -86,7 +86,7 @@ priv fn run_in<G: Game, T: Tools<G>>(mut window: bve.platform.Window, stage: Sta
     defer surface.close()
     let adapter = bve.render.adapter_for(instance, s.graphics, .Some(surface))?
     defer adapter.close()
-    let device = adapter.request_device(bve.render.needs_of(adapter, is_dev))?
+    let device = adapter.request_device(bve.render.needs_of(adapter))?
     defer device.close()
     let (width, height) = window.size()
     let .Some(config) = surface.get_default_config(adapter, width, height) else { fail Trouble { message: "nothing can be drawn in this window" } }
@@ -137,6 +137,7 @@ priv fn run_in<G: Game, T: Tools<G>>(mut window: bve.platform.Window, stage: Sta
             surface.configure(device, config)
         }
         r.set_quality(device, wishes.quality)
+        r.is_timed = is_dev || wishes.meter is .Graph
         window.fill_screen(wishes.is_full)
         window.let_drag(wishes.drags)
         window.hold(wishes.stays)

@@ -104,7 +104,7 @@ fn play_script<G: Game, T: Tools<G>>(mut g: Running<G>, l: Loader, mut tools: T,
     }
     let (steps, pictures) = (all.over(step), Cost { scene: all.scene, ..Cost {} }.over(drawn).add(gpu.over(timed)))
     print("a step took, in ms: ${Cost { scene: 0.0, ..steps }.to_text()}; the first ${short(first)}, and after it at most ${short(slowest)} at $slowest_at, with sound of at most ${short(longest)} at $longest_at")
-    if drawn > 0 { print("a picture took, in ms: ${pictures.to_text()}; it had ${seen / drawn} things, and with shadows ${faces / drawn} faces in ${draws / drawn} draws and ${redrawn / drawn} pictures of lamps") }
+    if drawn > 0 { print("a picture took, in ms: ${pictures.to_text()}; it had ${seen / drawn} things, and with shadows ${faces / drawn} faces in ${draws / drawn} draws and ${short(redrawn.to_f32() / drawn.to_f32())} pictures of lamps drawn anew") }
     script.finish(step, "$step steps in ${(std.sys.Clock.now() - began) / 1000000} ms")
 }
 

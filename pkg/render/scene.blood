@@ -492,6 +492,8 @@ fn Scene.arrange(s: Scene, most: u64, mut o: Order, q: Quality = Quality {}) {
 fn Order.load(o: Order) -> (u64, u64) {
     let (faces, draws): (u64, u64) = (0, 0)
     for all in o.draws { add_load(all, mut faces, mut draws) }
+    // What can be seen through is drawn twice.
+    add_load(o.draws[SHEER_PASS], mut faces, mut draws)
     for r in o.redraws { add_load(r.draws, mut faces, mut draws) }
     (faces, draws)
 }
@@ -541,12 +543,13 @@ priv fn Order.fill(mut o: Order, s: Scene, sight: Sight, most: u64) {
 /// How far a shadow is wider than what throws it, as its edge is soft.
 const SOFT: f32 = 0.5
 
-/// So few faces are drawn whole, as one more draw takes longer than those that look away.
+/// A thing of so few faces is drawn whole, as one more draw takes longer than those that look away.
 priv const FEW: u32 = 200
 /// From as far away as this the sun shines, in blocks.
 priv const AWAY: f32 = 10000.0
-/// Which of its sides can be seen from a place that is so far from its middle, if what moves it does so by at most `slack` blocks.
+/// Which of its sides to draw for a place that is so far from its middle: those that can be seen from there, or from up to `slack` blocks beside it.
 fn Thing.sides(t: Thing, from: math.Vec3, slack: f32) -> [bool; 6] {
+    if t.mesh.solid <= FEW { return [true; 6] }
     let (x, y, z, h) = (t.at.x_axis, t.at.y_axis, t.at.z_axis, t.mesh.half)
     // The way each side looks, and as long as the other two axes are wide.
     let (across, up, along) = (y.cross(z), z.cross(x), x.cross(y))
@@ -559,7 +562,6 @@ fn Thing.sides(t: Thing, from: math.Vec3, slack: f32) -> [bool; 6] {
 }
 /// Draws these sides of a thing, as few times as it takes.
 fn put_solid(mut out: Vec<bgpu_types.DrawIndexedIndirectArgs>, m: Mesh, object: u32, sides: [bool; 6]) {
-    if m.solid <= FEW { return put(mut out, m.first, m.solid, object) }
     let (from, to): (u32, u32) = (0, 0)
     for i in 0..6u64 {
         if !sides[i] {
@@ -570,12 +572,13 @@ fn put_solid(mut out: Vec<bgpu_types.DrawIndexedIndirectArgs>, m: Mesh, object: 
     }
     put(mut out, m.first + from, to - from, object)
 }
-/// Draws some faces of a thing, together with those before if they are the same of the thing before.
+/// The sides of a thing take no more draws than this, as there is one left out between any two.
+priv const RUNS: u64 = 3
+/// Draws some faces of a thing, together with the same of the thing before if that has them.
 priv fn put(mut out: Vec<bgpu_types.DrawIndexedIndirectArgs>, first: u32, count: u32, object: u32) {
     if count == 0 { return }
     let base = (first * 4).to_i32()
-    if !out.is_empty() {
-        let i = out.len() - 1
+    for i in out.len().saturating_sub(RUNS)..out.len() {
         let was = out[i]
         if was.base_vertex == base && was.index_count == count * 6 && was.first_instance + was.instance_count == object {
             out[i].instance_count += 1
@@ -772,6 +775,14 @@ test "what has few faces is drawn whole, and those of one mesh in a row at once"
     for x in 0..3u64 { s.cube(math.Transform.from_translation(math.Vec3.new(x.to_f32() * 3.0, 0.0, -20.0))) }
     s.arrange(100, mut o)
     assert [(d.index_count, d.instance_count) for d in o.draws[SOLID_PASS]] == [(36u32, 3u32)] && o.load().0 >= 18
+}
+
+test "many of one mesh in a row take as few draws as one, also if only some of their sides are drawn" {
+    let (s, o) = (Scene.new(), Order {})
+    let m = Mesh { ends: [1000, 2000, 3000, 4000, 5000, 6000], solid: 6000, middle: math.Vec3.splat(16.0), half: math.Vec3.splat(16.0), radius: 28.0 }
+    for x in 0..3u64 { s.draw(m, math.Transform.from_translation(math.Vec3.new(10.0 + x.to_f32() * 40.0, -40.0, -180.0))) }
+    s.arrange(100, mut o)
+    assert [(d.base_vertex / 4000, d.first_instance, d.instance_count) for d in o.draws[SOLID_PASS]] == [(0i32, 0u32, 3u32), (3, 0, 3), (5, 0, 3)]
 }
 
 test "a ray meets the nearest box, and nothing it starts in" {
