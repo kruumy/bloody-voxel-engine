@@ -129,7 +129,7 @@ pub fn Trace.misfits(t: Trace, palette: Palette, models: [Model], text: str, mov
     for i in 0..count { s.settle(t.things, i) }
     for i in 0..count { s.meet_finer(t.things, i) }
     s.hold(t, palette)
-    let (out, ways): (Vec<Misfit>, Vec<[i32; 3]>) = ([], all_ways())
+    let out: Vec<Misfit> = []
     for k in 0..s.pairs.len() {
         let ((a, b), o) = (s.pairs.keys_view()[k], s.pairs.values_view()[k])
         let (small, large) = if s.bodies[a].volume < s.bodies[b].volume { (a, b) } else { (b, a) }
@@ -137,15 +137,20 @@ pub fn Trace.misfits(t: Trace, palette: Palette, models: [Model], text: str, mov
         // What hangs from a rim may touch what is there, and nobody can move one of a strewn heap by itself.
         if share < TOUCH || t.things[a].hangs || t.things[b].hangs || t.things[a].line == t.things[b].line { continue }
         let (thing, other) = if movable.contains(t.things[large].line) && !movable.contains(t.things[small].line) { (large, small) } else { (small, large) }
-        out.push(Misfit { wrong: .Clips, thing, other: .Some(other), share, low: cell_of(o.extent.low), high: last_of_extent(o.extent), way: s.way_out(t, palette, thing, ways) })
+        out.push(Misfit { wrong: .Clips, thing, other: .Some(other), share, low: cell_of(o.extent.low), high: last_of_extent(o.extent) })
     }
     for i in 0..count {
-        if s.sunk(t, palette, i, ways) is .Some(m) { out.push(m) }
-        if s.jutting(t, palette, i, ways) is .Some(m) { out.push(m) }
+        if s.sunk(t, palette, i) is .Some(m) { out.push(m) }
+        if s.jutting(t, palette, i) is .Some(m) { out.push(m) }
     }
-    for m in s.floating(t, palette, ways) { out.push(m) }
+    for m in s.floating(t, palette) { out.push(m) }
     let lines = text.lines()
     out.retain({ m => !is_meant(t, lines, m) })
+    // That takes the longest by far, and most that is odd in a world is meant to be so.
+    if !out.is_empty() {
+        let ways = all_ways()
+        for m in mut out { m.way = s.way_out(t, palette, m.thing, ways) }
+    }
     out.sort_by({ a, b => if a.share > b.share { .Less } else if a.share < b.share { .Greater } else { .Equal } })
     out
 }
@@ -290,7 +295,7 @@ priv fn is_buried(stands: [Stand]) -> bool {
 }
 
 /// How much of a thing is in the ground, if it is too much.
-priv fn Surveyor.sunk(s: Surveyor, t: Trace, p: Palette, i: u64, ways: [[i32; 3]]) -> Option<Misfit> {
+priv fn Surveyor.sunk(s: Surveyor, t: Trace, p: Palette, i: u64) -> Option<Misfit> {
     if t.things[i].hangs { return .None }
     let (o, lines): (Overlap, Map<u16, u64>) = (Overlap {}, Map.new())
     let (foot, feet) = (s.foot(t, i), s.feet(t, i))
@@ -311,7 +316,7 @@ priv fn Surveyor.sunk(s: Surveyor, t: Trace, p: Palette, i: u64, ways: [[i32; 3]
     if lines.len() == 0 || share < SUNK && !is_buried(stands[1..]) { return .None }
     let most: u64 = 0
     for k in 0..lines.len() { if lines.values_view()[k] > lines.values_view()[most] { most = k } }
-    .Some(Misfit { wrong: .Sinks, thing: i, ground: lines.keys_view()[most].to_u64(), share, low: cell_of(o.extent.low), high: last_of_extent(o.extent), way: s.way_out(t, p, i, ways) })
+    .Some(Misfit { wrong: .Sinks, thing: i, ground: lines.keys_view()[most].to_u64(), share, low: cell_of(o.extent.low), high: last_of_extent(o.extent) })
 }
 
 /// What a thing has in one block, and which of its feet that is, if any, counted from 1.
@@ -417,7 +422,7 @@ priv fn Surveyor.meets_finer(s: Surveyor, i: u64, by: [i32; 3]) -> bool {
     false
 }
 /// Whether too much of what a thing stands on is over an edge, or a whole foot over nothing near. One that has nothing below it at all hangs on what is beside or above it.
-priv fn Surveyor.jutting(s: Surveyor, t: Trace, p: Palette, i: u64, ways: [[i32; 3]]) -> Option<Misfit> {
+priv fn Surveyor.jutting(s: Surveyor, t: Trace, p: Palette, i: u64) -> Option<Misfit> {
     if t.things[i].hangs || s.is_in_air(i) { return .None }
     let (layer, o, cells) = (0.0f32, Overlap {}, s.cells(t, i))
     let stands: Vec<Stand> = Vec.filled(cells.len() + 1, Stand {})
@@ -436,7 +441,7 @@ priv fn Surveyor.jutting(s: Surveyor, t: Trace, p: Palette, i: u64, ways: [[i32;
         o.extent.add(Speck { at: middle(own.at[0], own.at[1], own.at[2]), size: 1.0, firm: .Hard })
     }
     if !is_hanging && o.volume <= layer * OVER || o.volume >= layer * 0.999 { return .None }
-    .Some(Misfit { wrong: .Juts, thing: i, share: o.volume / layer, low: cell_of(o.extent.low), high: last_of_extent(o.extent), way: s.way_out(t, p, i, ways) })
+    .Some(Misfit { wrong: .Juts, thing: i, share: o.volume / layer, low: cell_of(o.extent.low), high: last_of_extent(o.extent) })
 }
 
 /// Finds what each thing hangs on.
@@ -444,9 +449,14 @@ priv fn Surveyor.hold(mut s: Surveyor, t: Trace, p: Palette) {
     let n = s.bodies.len()
     let on: Vec<u64> = [i for i in 0..n + 1]
     for i in 0..n {
+        let last = [std.i32.MAX; 3]
         for own in s.bodies[i].specks {
-            for way in [[0i32, 0, 0], [0, -1, 0], [0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] {
-                let c = cell_of(own.at.add(math.Vec3.new(way[0].to_f32(), way[1].to_f32(), way[2].to_f32()).scale(own.size)))
+            let home = cell_of(own.at)
+            for way in [math.Vec3.ZERO, math.Vec3.NEG_Y, math.Vec3.Y, math.Vec3.X, math.Vec3.NEG_X, math.Vec3.Z, math.Vec3.NEG_Z] {
+                // Most voxels of a finer model have only others of it around them, in a block that was just looked at.
+                let c = cell_of(own.at.add(way.scale(own.size)))
+                if c == last || c == home && way != math.Vec3.ZERO { continue }
+                if way == math.Vec3.ZERO { last = c }
                 if !(p.firm(t.ground.grid.at(c[0], c[1], c[2])) is .Nothing) { join(mut on, i, n) }
                 let (k, _) = s.plots.at(c)
                 if k > 0 && k != i + 1 { join(mut on, i, k - 1) }
@@ -458,7 +468,7 @@ priv fn Surveyor.hold(mut s: Surveyor, t: Trace, p: Palette) {
     s.on = move on
 }
 /// Things that nothing holds: neither the ground, nor others that it holds. Of those that hang together the largest stands for all.
-priv fn Surveyor.floating(s: Surveyor, t: Trace, p: Palette, ways: [[i32; 3]]) -> Vec<Misfit> {
+priv fn Surveyor.floating(s: Surveyor, t: Trace, p: Palette) -> Vec<Misfit> {
     let n = s.bodies.len()
     let largest: Map<u64, (u64, u64)> = Map.new()
     for i in 0..n {
@@ -471,7 +481,7 @@ priv fn Surveyor.floating(s: Surveyor, t: Trace, p: Palette, ways: [[i32; 3]]) -
     let out: Vec<Misfit> = []
     for (i, count) in largest.values_view() {
         let e = s.bodies[i].extent
-        out.push(Misfit { wrong: .Floats, thing: i, low: cell_of(e.low), high: last_of_extent(e), way: s.way_out(t, p, i, ways), along: count - 1 })
+        out.push(Misfit { wrong: .Floats, thing: i, low: cell_of(e.low), high: last_of_extent(e), along: count - 1 })
     }
     out
 }
