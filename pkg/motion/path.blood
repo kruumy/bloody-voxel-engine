@@ -6,6 +6,31 @@ namespace bve.motion
 /// A smooth way through all of these points, with so many pieces between two of them.
 pub fn Path.through(p: [math.Vec3], pieces: u64 = 6) -> Path { Path { points: bve.voxel.curve(p, pieces) } }
 
+/// A way from one place to another, bent to its right and up by so much in its middle.
+pub fn Path.bowed(from: math.Vec3, to: math.Vec3, side: f32, up: f32, pieces: u64 = 12) -> Path {
+    let bend = right_of(flat(to.sub(from)).normalize_or_zero()).scale(side).add(math.Vec3.new(0.0, up, 0.0))
+    let points: Vec<math.Vec3> = []
+    for i in 0..pieces + 1 {
+        let u = i.to_f32() / pieces.to_f32()
+        points.push(from.lerp(to, u).add(bend.scale(4.0 * u * (1.0 - u))))
+    }
+    Path { points: move points }
+}
+
+/// The ways that a world marks with this name, such as `mark rail 4 9 0 name=creek`: each `name=` is another one, through its marks in their order.
+pub fn Path.all(marks: [bve.voxel.Mark], what: str) -> Vec<Path> {
+    let (names, ways): (Vec<str>, Vec<Vec<math.Vec3>>) = ([], [])
+    for m in marks {
+        if m.name != what { continue }
+        let name = m.word("name", "")
+        if names.find_index({ n => n == name }) is .Some(i) { ways[i].push(m.at) } else {
+            names.push(name)
+            ways.push([m.at])
+        }
+    }
+    [Path.through(w) for w in ways]
+}
+
 /// Where to go from a place, by the shortest way, to be at least so `far` from all of that way: beside a pole, or whoever stands there.
 pub fn beside(from: math.Vec3, to: math.Vec3, far: f32, p: math.Vec3) -> math.Vec3 {
     let near = bve.voxel.nearest_between(from, to, p)
@@ -29,6 +54,8 @@ pub fn Path.length(r: Path) -> f32 {
     for i in 1..r.points.len() { sum += r.points[i].distance(r.points[i - 1]) }
     sum
 }
+/// How loose it is so far along, if something holds it at both ends, as it does a pole or a rope: not at all there, and wholly from `reach` away on.
+pub fn Path.slack(r: Path, far: f32, reach: f32) -> f32 { smooth(far.min(r.length() - far) / reach) }
 /// The place on it that is nearest: how far along, and how far away.
 pub fn Path.nearest(r: Path, q: math.Vec3) -> (f32, f32) {
     let (best, far, sum): (f32, f32, f32) = (std.f32.INFINITY, 0.0, 0.0)
@@ -54,4 +81,23 @@ test "a path goes through its points" {
     // One that stands still for a moment has a nearest place too.
     let still = Path { points: [math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.X] }
     assert still.nearest(math.Vec3.new(1.0, 2.0, 0.0)) == (1.0, 2.0)
+}
+test "a bowed path bends to its right and up, and keeps its ends" {
+    let p = Path.bowed(math.Vec3.ZERO, math.Vec3.new(0.0, 0.0, -12.0), 3.0, 2.0)
+    assert p.points.len() == 13 && p.points[0] == math.Vec3.ZERO && p.points[12] == math.Vec3.new(0.0, 0.0, -12.0)
+    assert p.points[6].distance(math.Vec3.new(3.0, 2.0, -6.0)) < 0.001
+}
+priv fn marked(what: str, name: str, x: f32) -> bve.voxel.Mark {
+    let values: Map<str, str> = Map.new()
+    values.insert("name", name.clone())
+    bve.voxel.Mark { name: what.clone(), at: math.Vec3.new(x, 0.0, 0.0), turns: 0.0, values }
+}
+test "marks make a path for each name, whatever is between them" {
+    let all = Path.all([marked("rail", "b", 1.0), marked("rail", "a", 5.0), marked("lamp", "b", 2.0), marked("rail", "b", 3.0), marked("rail", "a", 9.0)], "rail")
+    assert all.len() == 2 && all[0].points == [math.Vec3.X, math.Vec3.new(3.0, 0.0, 0.0)] && all[1].length() == 4.0
+}
+test "what is held at its ends is loose between them" {
+    let r = Path { points: [math.Vec3.ZERO, math.Vec3.new(20.0, 0.0, 0.0)] }
+    assert r.slack(0.0, 6.0) == 0.0 && r.slack(20.0, 6.0) == 0.0 && r.slack(10.0, 6.0) == 1.0
+    assert r.slack(3.0, 6.0) == 0.5 && r.slack(17.0, 6.0) == 0.5 && r.slack(-1.0, 6.0) == 0.0
 }
