@@ -43,9 +43,9 @@ examples/lanterns/run             # or `play examples/lanterns/check.track`, or 
   finds where it can be seen from. What a rig wears is a model of its own, with parts named as those of the rig that they go with
   (`Rig.worn_on`). A `Cord` hangs between two places, slack or tight, and may lie on water, or from one with something heavy at its end. A
   `Sway` has the parts of a model that `hang` in its `.sculpt` swing with all that it does. A `Swimmer` goes where it wants to and never
-  leaves its liquid. A `Bow` is the way of what is thrown, and
-  `join` bends the way of somebody into another, such as a rail that they leap onto, without ever being slow. An `Egg` is the body of somebody large, and tells who is hidden behind it and how
-  far it is to its skin. A `Shiver` runs off along a path both ways, as along a pole that somebody lands on. A `Path` comes from the marks of a
+  leaves its liquid. A `Bow` is the way of what is thrown, and `join` bends the way of somebody into another, such as a rail that they leap
+  onto, without ever being slow. An `Egg` is the body of somebody large, and tells who is hidden behind it and how far it is to its skin.
+  A `Shiver` runs off along a path both ways, as along a pole that somebody lands on. A `Path` comes from the marks of a
   world that have its name (`Path.all`), or bends from one place to another (`Path.bowed`), and tells how loose it is where (`Path.slack`), and places evenly
   along it (`Path.spread`). `Hoop`s hang along a course, and
   tell when somebody went through or touched one. A `Film` keeps what could be seen of somebody, as a short text.

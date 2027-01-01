@@ -15,8 +15,13 @@ pub fn join(at: math.Vec3, mut going: math.Vec3, to: math.Vec3, speed: math.Vec3
     // Who goes away from it has to turn around first: no bend brings them there.
     let away = going.dot(d)
     if away < 0.0 {
-        let aside = going.sub(d.scale(away / d.dot(d)))
-        going = (if aside.length() > pace * 0.01 { aside } else { speed }).normalize_or_zero().scale(pace)
+        // From straight behind any side is as good, so rather the one that it goes on to.
+        for side in [going, speed, right_of(d), math.Vec3.X] {
+            let aside = side.sub(d.scale(side.dot(d) / d.dot(d)))
+            if aside.length() <= side.length() * 0.01 { continue }
+            going = aside.normalize_or_zero().scale(pace)
+            break
+        }
     }
     let long = time_to_join(d, going, speed)
     if long <= dt * 1.5 {
@@ -30,11 +35,11 @@ pub fn join(at: math.Vec3, mut going: math.Vec3, to: math.Vec3, speed: math.Vec3
     long - dt
 }
 
-/// How long it takes from here to there, so far away as `d` says, if it is as fast halfway as at both ends.
+/// How long it takes from here to there, so far away as `d` says, if it is as fast halfway as at both ends. Who stands still at both never comes there.
 pub fn time_to_join(d: math.Vec3, going: math.Vec3, speed: math.Vec3) -> f32 {
     let both = going.add(speed)
     let (far, pace, along) = (d.dot(d), (going.length() + speed.length()) * 0.5, d.dot(both) * 0.75)
     // Halfway that curve is as fast as 1.5 of the way in that time, less a quarter of both speeds.
     let rate = along + (along * along + 9.0 * far * (pace * pace - both.dot(both) / 16.0)).max(0.0).sqrt()
-    if rate > 0.0001 { 4.5 * far / rate } else { 0.0 }
+    4.5 * far / rate.max(0.0001)
 }

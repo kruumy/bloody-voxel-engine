@@ -294,7 +294,7 @@ priv fn Mixer.sides(m: Mixer, h: How) -> (f32, f32) {
 /// Plays a sound. One that rests is not heard, and one of somebody who makes another ends that.
 pub fn Mixer.play(mut m: Mixer, s: Sound, how: How = How {}) -> Voice {
     if m.age < m.sounds[s.index].until && !how.is_asked { return Voice {} }
-    let how = How { gain: how.gain * if how.is_asked || how.is_loop { 1.0 } else { m.sounds[s.index].wear(m.age) }, ..how }
+    let how = How { gain: how.gain * if how.is_asked || how.is_loop { 1.0 } else { m.sounds[s.index].left(m.age) }, ..how }
     while m.playing.len() >= m.most {
         // The one that is missed least has to go, or it is this one.
         let least: u64 = 0
@@ -308,6 +308,7 @@ pub fn Mixer.play(mut m: Mixer, s: Sound, how: How = How {}) -> Voice {
     let (left, right) = m.sides(how)
     // What goes on for long comes in softly.
     let start: f32 = if how.is_loop { 0.0 } else { 1.0 }
+    if !how.is_asked && !how.is_loop { m.sounds[s.index].wear(m.age) }
     m.count_out(s.index)
     let by = m.sounds[s.index].ways.by.clone()
     if !by.is_empty() { for i in 0..m.playing.len() { if m.sounds[m.playing[i].sound].ways.by == by { m.playing[i].is_ending = true } } }
@@ -317,14 +318,15 @@ pub fn Mixer.play(mut m: Mixer, s: Sound, how: How = How {}) -> Voice {
     voice
 }
 
-/// How loud it still is for whoever heard it before, and it is that once more.
-priv fn Kept.wear(mut k: Kept, age: u64) -> f32 {
+/// How loud it still is for whoever heard it before.
+priv fn Kept.left(k: Kept, age: u64) -> f32 {
     if k.ways.tires == 0.0 { return 1.0 }
-    k.tired = (k.tired - (age - k.tired_at).to_f32() / (RATE.to_f32() * k.ways.tires)).max(0.0)
+    1.0 - (k.tired - (age - k.tired_at).to_f32() / (RATE.to_f32() * k.ways.tires)).max(0.0)
+}
+/// It is heard once more.
+priv fn Kept.wear(mut k: Kept, age: u64) {
+    k.tired = 1.0 - k.left(age) * (1.0 - TIRES)
     k.tired_at = age
-    let left = 1.0 - k.tired
-    k.tired += left * TIRES
-    left
 }
 
 /// Has the next take of a sound be another one than the last, and the sound rest.
@@ -793,6 +795,10 @@ test "a sound that tires is quieter each time, never gone, and as loud as ever a
     let _ = m.play_named("ding", How { is_asked: true })
     assert m.playing[m.playing.len() - 1].how.gain == 1.0
     let _ = m.mix(192000)
+    // What there is no room for was not heard.
+    m.most = 0
+    let _ = m.play_named("ding")
+    m.most = 8
     let _ = m.play_named("ding")
     assert m.playing[m.playing.len() - 1].how.gain == 1.0
 }
