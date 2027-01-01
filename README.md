@@ -338,6 +338,7 @@ mark path 0 4 0 name=ridge           // marks of one name are a way, in smooth c
 mark path 40 4 0 name=ridge
 mark bee 20 9 0 kind=wild
 apart bee path 6 kind=wild           // tells that this one is 5 from it
+apart bee * 3                        // and from all that is solid, be it ground or a model
 ```
 
 ### Models in a world

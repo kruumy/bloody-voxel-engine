@@ -120,8 +120,8 @@ priv const FARTHEST: i32 = 12
 priv const DEEPEST: i32 = 64
 
 /// How firm a voxel is. Leaves go through leaves, and all goes through what is loose, as water and mist.
-@derive(Copy, Eq) priv enum Firm { Nothing, Loose, Leaf, Hard }
-priv fn Palette.firm(p: Palette, voxel: u16) -> Firm {
+@derive(Copy, Eq) enum Firm { Nothing, Loose, Leaf, Hard }
+fn Palette.firm(p: Palette, voxel: u16) -> Firm {
     if voxel == AIR { return .Nothing }
     match p.material(voxel).kind { .Solid | .Glow => .Hard, .Leaf => .Leaf, .Water | .Mist => .Loose, .Clear => .Nothing }
 }
