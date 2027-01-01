@@ -61,4 +61,20 @@ test "a pointer hangs over what is in the picture, and else at the edge" {
     assert (ahead.x - 320.0).abs() < 0.01 && ahead.y < 180.0 && ahead.y > 40.0
     let right = Pointer { at: math.Vec3.new(50.0, 0.0, -1.0) }.draw(mut ui, c, 640.0, 360.0, 1.0, 0.0, "there")
     assert (right.x - 606.0).abs() < 0.01
+    // What is not told takes nothing.
+    let (told, untold) = (bve.render.Ui.new(), bve.render.Ui.new())
+    let p = Pointer { at: math.Vec3.new(0.0, 0.0, -20.0) }
+    let _ = p.draw(mut told, c, 640.0, 360.0, 1.0, 0.0, "there")
+    let _ = Pointer { told: 0.0, ..p }.draw(mut untold, c, 640.0, 360.0, 1.0, 0.0, "there")
+    assert untold.count() > 0 && untold.count() < told.count()
+}
+
+test "a lead goes to the nearest place, and to another only once it is gone" {
+    let (l, places) = (Lead {}, [math.Vec3.ZERO, math.Vec3.new(30.0, 0.0, 0.0)])
+    for (x, to) in [(-12.0f32, Option<u64>.None), (-9.0, .Some(0)), (-12.0, .Some(0)), (-14.0, .None), (-12.0, .None), (12.0, .None), (21.0, .Some(1)), (9.0, .Some(0))] {
+        for _ in 0..120u64 { l.step(places, .Some(math.Vec3.new(x, 0.0, 0.0)), 10.0, 3.0, 1.0 / 60.0) }
+        assert if to is .Some(i) { l.much > 0.95 && l.to == i } else { l.much < 0.05 }
+    }
+    for _ in 0..120u64 { l.step(places, .None, 10.0, 3.0, 1.0 / 60.0) }
+    assert l.much < 0.01
 }
