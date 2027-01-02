@@ -6,216 +6,172 @@
 
 </div>
 
-An experimental, data-driven voxel game engine in [Blood](https://github.com/anomalyco/blood), drawing with
-[bgpu](https://github.com/Joseluk/bgpu).
+An experimental, data-driven voxel game engine in [Blood](https://github.com/anomalyco/blood), rendering via [bgpu](https://github.com/Joseluk/bgpu). Designed for human + AI agent workflows with plain-text assets, headless script verification, and deterministic fixed-timestep simulation.
 
-It is designed for games that an AI agent develops together with a person, providing methods for agents to check its work.
-
-**[See it run in your browser](https://kruumy.github.io/bloody-voxel-engine/)**
+**[Live browser demo](https://kruumy.github.io/bloody-voxel-engine/)**
 
 ## Packages
 
-- `bve.ecs`: entities, and a pool for each kind of them, which are all tidied up by one `@derive`.
-- `bve.voxel`: chunks, materials, greedy meshing, worlds and models sculpted from text, models from MagicaVoxel, rays and collision. A
-  `Front` is a model as a little flat picture, for menus.
-- `bve.terrain`: ground to walk on, which can go on without an end and be seen from afar: pieces of it are made and meshed on other threads.
-  Liquids flow over it: they fall, run on, and find a new way when it changes, with currents, and waves of whatever moves in them.
-- `bve.render`: a voxel renderer with shadows, soft light, lamps, beams of light in the air, outlines, bloom, wind and water, text, a
-  shadow that tells where somebody would land, and hooks for shaders of the game.
-- `bve.input`: actions that are bound to pads, keys and the mouse alike, that players can bind anew, and tracks that play them.
-- `bve.motion`: springs, paths, rigs of voxel parts, bits that fly about, and a camera that follows and never goes into a wall. With the
-  rooms that `Room.all` finds in the marks of a sculpture, that camera stands in the corner of the one that somebody is in. It goes there
-  through a `Passage`: the world stands still while the picture gets dark and is another one. `Visit` is a camera that flies to a place and
-  finds where it can be seen from. What a rig wears is a model of its own, with parts named as those of the rig that they go with
-  (`Rig.worn_on`). A `Cord` hangs between two places, slack or tight, and may lie on water, or from one with something heavy at its end. A
-  `Sway` has the parts of a model that `hang` in its `.sculpt` swing with all that it does. A `Swimmer` goes where it wants to and never
-  leaves its liquid. A `Bow` is the way of what is thrown, and `join` bends the way of somebody into another, such as a rail that they leap
-  onto, without ever being slow. An `Egg` is the body of somebody large, and tells who is hidden behind it and how far it is to its skin.
-  A `Shiver` runs off along a path both ways, as along a pole that somebody lands on. A `Path` comes from the marks of a
-  world that have its name (`Path.all`), or bends from one place to another (`Path.bowed`), and tells how loose it is where (`Path.slack`), and places evenly
-  along it (`Path.spread`). `Hoop`s hang along a course, and
-  tell when somebody went through or touched one. A `Film` keeps what could be seen of somebody, as a short text.
-- `bve.sound`: plays songs and effects that are written as text and follow the game, or WAV files, also in stereo. It mixes them, on buses and
-  from places in the world, and keeps the beat of music. `Loops` are those that go on for as long as something does, such as a slide. A
-  `Climb` has what comes soon after another a note higher, in tune with the song.
-- `bve.ui`: menus for pads, keys and the mouse: pages, sliders, switches, and rows to bind buttons with. Also what somebody says, with
-  answers to choose from, in a box that the game draws (`Talk`), or by the way in a bubble (`Remark`), what points to a place
-  in the world (`Pointer`) or leads to the nearest of several (`Lead`), and things in a row in the world to choose from (`Shelf`).
-- `bve.platform`: what the system has to give: the window, the whole screen, the mouse, pads, and speakers.
-- `bve.sdl`: the part of [SDL3](https://github.com/libsdl-org/SDL) that `bve.platform` stands on. It needs nothing else of the engine.
-- `bve.page`: a page in a browser, which does there what SDL3 and a disk do elsewhere.
-- `bve.gui`: panels, buttons, fields and lists for tools, which are asked as they are drawn.
-- `bve.document`: a text that several edit at once: how two changes of it come together, down to the words of a line, what can be undone, and what
-  an editor asks. Both editors below stand on it.
-- `bve.app`: runs a game, in a window or from a script, keeps what is saved, and has the inspector.
-- `bve.inspect`: goes through all that a game is, by name: what the inspector and scripts see it with.
-- `bve.editor`: a program of its own, to edit a `.sculpt` in: see below.
-- `bve.studio`: another one, to hear and edit a `.pulse` in: see [Sound](#sound).
+**Core & simulation**
+- `bve.ecs`: generational entities and component pools; `@derive(bve.ecs.World)` generates `tidy()` for direct `Pool<T>` fields.
+- `bve.voxel`: `32³` chunks, materials, greedy meshing, `.sculpt` text format, `.vox` import, raycasts, body collision, and `Front` silhouettes.
+- `bve.terrain`: streamed/infinite ground with LOD rings, multithreaded generation/meshing, regions, liquid flow/waves, and soft ground.
+- `bve.motion`: springs, paths (`Path.all`, `bowed`, `slack`, `spread`), multi-part `Rig`s (`worn_on`, `part`, `bends`), particles (`Bits`), follow/room/fly-to cameras (`Follow`, `Room`, `Visit`), transitions (`Passage`), `Cord`, `Sway`, `Swimmer`, `Bow`, `join`, `Egg`, `Shiver`, `Hoop`, and compact `Film` recordings.
+- `bve.input`: rebindable keyboard, mouse, and gamepad actions with `.track` playback/recording.
+- `bve.inspect`: reflection trait and derive macro powering the inspector and script state queries.
+
+**Rendering, audio & UI**
+- `bve.render`: bgpu voxel renderer with 3-cascade sun shadows, `DropShadow`, point/spot lights, outlines, bloom, wind, liquids, sky/day-night, text, holograms, and `.wgsl` shader hooks.
+- `bve.sound`: procedural text synth/music (`.pulse`) and WAV playback, stereo mixing, buses, spatial audio, beat tracking, `Loops`, and `Climb` pitch stepping.
+- `bve.ui`: game UI — menus (`Menu`, `Row.noted`, `ask`, `Menu.side`), dialogue (`Talk`), bubbles (`Remark`), world indicators (`Pointer`, `Lead`), and world-space row selectors (`Shelf`).
+
+**Platform & app shell**
+- `bve.platform`: windowing, fullscreen, mouse, gamepad, and audio output.
+- `bve.sdl`: static [SDL3](https://github.com/libsdl-org/SDL) FFI bindings used by `bve.platform` (no engine deps).
+- `bve.page`: browser runtime (`pkg/page/page.js`, `page.c`, `page.html`) replacing SDL3 and filesystem access.
+- `bve.app`: game loop (`run`, `run_dev`), asset loading, saving, headless scripting, packing, and the F9 inspector.
+
+**Tools & standalone programs**
+- `bve.gui`: immediate-mode widgets for engine tools (`inspector`, `editor`, `studio`).
+- `bve.document`: collaborative text buffer with word-level merge, undo/redo, and file watching.
+- `bve.editor`: standalone `.sculpt` editor and CLI (`sculpt`).
+- `bve.studio`: standalone `.pulse` studio and CLI (`pulse`).
 
 ## Systems
 
-SDL3 handles windowing, audio, and gamepad support, except for the browser where `pkg/page/page.js` does. 
-SDL3 is in `pkg/sdl/lib`, built for x86-64 Windows, Linux, and macOS, and becomes is staticly linked.
-`.github/workflows/sdl.yml` builds it
+- **Desktop**: SDL3 handles windowing, input, audio, and gamepads. Prebuilt static libs live in `pkg/sdl/lib` (Linux x86-64, Windows x86-64, macOS universal `arm64`/`x86_64` targeting 11.0), built by `.github/workflows/sdl.yml` and statically linked.
+- **Graphics API**: rendered via [bgpu](https://github.com/Joseluk/bgpu) (`vendor/bgpu`), picking the best adapter available (Vulkan on Windows/Linux, Metal on macOS). Override via `Setup.graphics` (e.g. `.Some(.Dx12)`) or `WGPU_BACKEND` (`vulkan`, `dx12`, `metal`, `gl`). Windows defaults Vulkan swapchain kind to `DxgiFromHwnd`; set `WGPU_VULKAN_SWAPCHAIN_KIND=native` if an older GPU fails to start with Vulkan.
+- **Browser**: requires WebGPU and WebAssembly JSPI. `pkg/page/page.js` replaces SDL3 and disk I/O (saves use `localStorage`).
 
-Browsers need WebGPU and WebAssembly JSPI.
+## Setup
 
+Requires Blood `0.0.26` (see `workspace.blood`) and the `vendor/bgpu` submodule:
+
+```sh
+git clone --recurse-submodules https://github.com/kruumy/bloody-voxel-engine
+cd bloody-voxel-engine
+blood pkg fetch       # fetches audio, math, and noise
+blood check
+blood test pkg
+blood test examples
+```
 
 ## Making a game
 
-A game implements `bve.app.Game`. It holds only what is its own: the ground, the meshes, the sound and the actions are in the
-`bve.app.Engine` that it is given to work with. It has two programs, each with a `main` of its own. The one for players hands the game to
-`bve.app.run`, which opens the window and nothing else. The one for developers hands the game to `bve.app.run_dev`:
+Games implement `bve.app.Game` (`take`, `step`, `draw` are required; `fill`, `enter`, `leave`, `arrive`, `load`, `orders`, `tell`, `facts`, `wishes` are optional). Engine systems live in `bve.app.Engine`, passed into callbacks.
 
+Each game typically has two entrypoints:
+- **Player build**: `bve.app.run(game, setup)` opens the window and runs the game.
+- **Dev build**: `bve.app.run_dev(game, setup)` (requires `@derive(bve.inspect.Inspect)` and `Clone` on the game struct) adds CLI subcommands and dev hotkeys: `F5` pause, `F6` step, `F7` slow motion (0.2×), `F8` free camera, `F9` inspector.
 
-### The inspector
+Examples live under `examples/` (shared input helper in `examples/hands`):
+- `brews`: five custom liquids with distinct shaders/behavior.
+- `endless`: infinite streamed world with distant LOD rings.
+- `flood`: destructible skull filled with blood.
+- `lanterns`: dark cathedral with throwable lanterns.
 
-F9 shows all that the game is while it runs, and changes it, but never its files. It takes one line, on the struct that holds everything:
+### Inspector (`F9`)
 
-```blood
-@derive(bve.inspect.Inspect) pub struct Island { panda: Panda, things: Things, tuning: Tuning }
-```
+Add `@derive(bve.inspect.Inspect)` to your root game struct (use `@bve.inspect.Inspect(skip)` on immutable fields like models or rigs). The inspector modifies memory only — it never writes files:
 
-- **state**: every value of the game and the engine, to find, watch and change.
-- **world**: every entity with its components. Click one in the picture to pick it.
-- **edits**: what was changed, to revert or hold.
-- **orders**: runs those of `Game.orders`.
+- **State**: search, watch, and edit game/engine fields. Drag numbers, or click to type values including relative expressions (`+2`, `*1.5`, `/2`).
+- **World**: entities and components; click in the viewport to pick.
+- **Edits**: revert or hold modified values across frames/steps.
+- **Orders**: invoke `Game.orders`.
+- **reload**: re-reads changed assets, shaders, and dependent `.sculpt`/`.pulse` files.
 
-Numbers are dragged, or clicked to write them, where `+2` and `*1.5` change what is there. `reload` at the top reads the files of the game again that have changed since.
+### Engine capabilities
 
-Write `@bve.inspect.Inspect(skip)` before a field to leave it out, such as the models, which never change.
+#### World & terrain
+- **ECS**: `@derive(bve.ecs.World)` on a struct with one `Entities` field and direct `Pool<T>` fields generates `tidy()`. Nested pools are not visited.
+- **Large & infinite worlds**: configure `Setup.reach` and call `Terrain.follow`. Columns build deterministically in order: `Terrain.set_ground` → region file → `Game.fill` → recorded edits (`Terrain.set`). `Reach.kept` pins chunks around the origin; `Terrain.saved`, `Terrain.redo`, and `Terrain.saved_column` serialize edits.
+- **Far LOD (`Reach.far`)**: rings beyond `Reach.sight` double voxel size per ring. In `Game.fill`, respect `Column.size`, `Column.block`, and `Column.put_block`. `examples/endless` sets `chunks: 2, sight: 6, far: 1024` (8 rings, `Terrain.view()` = 49,152 voxels / ~49 km at 1 m/voxel). Lower `Look.air` so distant rings stay visible. `Reach.sight` changes at runtime; `Reach.far` is fixed when ground is set.
+- **Streamed regions**: split `.sculpt` worlds with `region FILE X Z W D` (32-voxel chunk-aligned, world coordinates) and pass `Sculpture.regions` to `Terrain.set_ground`. Regions load off the main thread and fire `Game.enter` / `Game.leave` with their marks. Check memory with `Terrain.map_size`; `./dev check` validates all regions and `./dev pack` bundles them automatically.
+- **Chunk arrival**: override `Game.arrive` (duration `Reach.arrival` seconds) to animate incoming chunks. Built-ins: `bve.terrain.slide` (default) and `bve.terrain.grow`.
 
-### What the engine does for a game
+#### Liquids & soft ground
+- **Liquids**: `water` creates a spring and `stream` carves a bed. Query/control with `Terrain.pool`, `Terrain.splash`, `Terrain.falls`, and `Column.pour`.
+- **Custom liquids**: configure on material lines (see `bve.voxel.Liquid`), e.g.:
+  ```text
+  color lava FF7A1A water dense=8 mirror=0 foam_color=240805 cover=0.45 glow=0.2 speed=0.2 reach=3
+  ```
+  Global defaults live on `Look.water_dense`, `water_mirror`, and `water_foam`. Per-liquid shaders use `own_swell`, `own_tilt`, `own_foam`, and `own_liquid` (see `examples/brews` and `Renderer.take_shader`).
+- **Soft ground**: `solid=off` lets bodies pass through (leaves, snow, hay). Use `Terrain.buried`, `Terrain.surface` (unlike `Terrain.ground`, which skips soft voxels), `Terrain.outlet`, and `Terrain.covers`. `Scene.hollow` opens swaying ground around the target.
 
-- **Forgetting who is gone**: `@derive(bve.ecs.World)` on the struct with its `Entities` and pools writes `tidy`, which takes those
-  that are doomed out of every pool, also out of one that is added later. Pools inside of other structs it does not see.
-- **Large worlds**: `Setup.reach` says how much of the ground is there at once, and `Terrain.follow` around whom, which can be several
-  places. All ground is made the same way, by hand or not: what `Terrain.set_ground` was given, then what `Game.fill` adds, then what
-  changed since. So it can all be changed with `Terrain.set`, near or far, and is forgotten once nobody is near, but for the changes.
-  `Reach.kept` is how much around the origin never goes. The game gives `Terrain.saved` to its save, and `Terrain.redo` takes it back;
-  `Terrain.saved_column` has one column, to send it to somebody.
-- **Seeing far**: `Reach.far` is how many chunks away ground is still seen, which can be thousands. Around what `Reach.sight` has lie rings
-  of ground whose voxels are twice as large from one to the next, so to see twice as far costs one ring more. A smaller `sight` pays for them:
-  `examples/endless` sees 49 km for about what 400 m cost it. `Game.fill` makes these rings too, and has to heed
-  `Column.size`, which is how many blocks a voxel of the column is wide: `Column.block` tells which block one stands for, and
-  `Column.put_block` leaves out what is too small to be seen. What is made by hand, in one piece or in regions, and what changed is seen
-  from afar by itself, and no hand-made ground is too thin for that. `Look.air` has to be thin enough to see that far. `Reach.sight` can change
-  while somebody plays, which makes all rings wider or narrower; `Reach.far` only counts once ground is given.
-- **Hand-made worlds of any size**: a world's `.sculpt` can leave parts of itself to other files, with a line such as
-  `region data/town.sculpt 512 0 128 128`. The game hands `Sculpture.regions` to `Terrain.set_ground`, and names only the world in
-  `Setup.files`. Each region is read and built beside the game before anybody can see it, and is forgotten when nobody is near. With `Reach.far`, all
-  regions in view are built once, the nearest first, and how they look from afar is kept: `Terrain.map_size` tells how much memory that takes. The
-  game does not wait for it, so the horizon fills in over the first moments. Shapes that reach far beyond their region make that slow.
-  `Game.enter` gives what is marked in it, for whoever lives there to come, and `Game.leave` says that it is gone. All files go by the
-  places of the world, so what crosses an edge is written into both. Regions of 128 by 128 or so work well. `check` builds them all, and `pack` takes them along.
-- **How new ground arrives** is up to `Game.arrive`, which moves, turns, scales or tints a chunk while it comes, for `Reach.arrival`
-  seconds. `bve.terrain.slide` has it come up from below, as it does without that, and `bve.terrain.grow` has it grow.
-- **Liquids**: a material of the kind `water` in a `.sculpt` file is a spring wherever it is put, and `stream` digs a bed for it.
-  `Terrain.pool` tells how deep a place is in it and where its current goes, `Terrain.splash` makes waves, and `Terrain.falls` has
-  where it lands, for mist and sound. What a column has from the start goes in with `Column.pour`.
-- **Any liquid**: `water` is only the usual one. `color lava FF7A1A water dense=8 mirror=0 foam_color=240805 cover=0.45 glow=0.2 speed=0.2 reach=3`
-  is another, with its own way to look and to flow, and there can be any number side by side: `bve.voxel.Liquid` has all that a line
-  can say. `Look.water_dense`, `water_mirror` and `water_foam` go over all of them. For a style of its own a game has `own_swell`, `own_tilt`, `own_foam` and
-  `own_liquid` in its shader, where `m.own` tells the liquids apart: see `Renderer.take_shader`, and `examples/brews`.
-- **Soft ground**, such as leaves, hay or deep snow: `solid=off` after a color has bodies go into it. `Terrain.buried` tells how much of one is in
-  there, so that the game can hold it as it likes, and `Terrain.surface` where it begins, which `Terrain.ground` goes past.
-  `Terrain.outlet` finds the way up out of it, or out of mist, where something solid is over both. A camera
-  that follows goes in as well: with `Scene.hollow` whatever sways, as leaves do, opens around who is in there, and is stirred by it.
-  `Terrain.covers` tells what is hidden all the same.
-- **Lamps**: `Scene.light` puts a `bve.render.Light` into a frame, which shines all around, or in a `cone`. There can be 128 near the
-  camera. Those with `shadows` throw some: a cone takes one picture for that, and a light all around up to six, of which only those
-  are drawn that show something new. `Quality.lamp_pictures` is how many there can be: with 768 all of the 128 have shadows to every
-  side. `Quality.lamp_shadows` is how exact they are, which can be 256 at most for so many. `Light.shining_on` makes a cone that lights
-  a place, and `bve.render.flicker` has any light come and go as a fire does.
-- **Shadows** are smooth, or made of `Look.shadow_squares` along each side of a block. `Look.shadow_reach` says how far they go, and
-  `Look.with_shadows` takes that nearer or farther, for a setting of the player. `Quality.shadows` is how exact they are: smooth
-  ones are just so, and squares take no more of it than they need, unless `Quality.shadow_fit` is 0.
-- **How the world looks** is a `bve.render.Look`: light, sky, mist, bloom, wind, grain, outlines, water. A game can keep its looks
-  in a JSON file (`read_looks`), blend them (`Look.lerp`), or lay a mood over any of them (`Look.moved`). What a look cannot do, a
-  shader of its own can: `Setup.shader` names a `.wgsl` file with any of the functions `own_place`, `own_edge`, `own_color`, `own_air`,
-  `own_sky`, `own_swell`, `own_tilt`, `own_foam`, `own_liquid`, `own_uv` and `own_picture`.
-- **Lines**: the edges of voxels are `Look.edge_light`, `edge_dark` and `edge_width`, with `ground_edge_light` and `ground_edge_dark` for
-  the ground, and `own_edge` draws others. What has a `Paint.outline` gets a line around it, as `Look.outline`, `outline_width` and
-  `outline_color` say. The ground has one with `Look.outline_ground`, and `Scene.has_outlines` leaves out those of what is drawn from then on.
-- **What can be seen through** has a `Paint.opacity` of less than 1, be it a ghost, a plan of what could be built, or what is not its turn yet. What is
-  behind it shows, but never its own inside.
-- **A hologram** of any model is that with `Paint.is_hologram`, and `Paint.tint` is the color of its light. It can be read on a bright sky and at night.
-- **Signs** are models too: `Camera.before` has one hang before the eye, and `Camera.arrow` has one stand in the world that shows whoever looks at it
-  which way it goes on from there.
-- **The sky** has a sun, and also a moon, stars and twilight if the look says so. `own_air` is another light of the air, which all that
-  is far away fades into, and `own_sky` another sky, also in water. It can use what the engine has, such as `sky_moon` and `sky_stars`.
-- **Days** go by only if a game wants that: a `bve.render.Almanac` says how the sun, the moon and the stars go and how many hours there
-  are, and its `look_at` has the look for each time. How fast it goes is up to the game.
-- **What throws the shadows** is the sun of the look, unless `Scene.sunlight` says that it is the moon at night, or something else.
-- **The graphics API** is the best that the system has: Vulkan on Windows and Linux, and Metal on macOS. `Setup.graphics` names another
-  one, such as `.Some(.Dx12)`, which is used wherever it is there. To try one without a change, set `WGPU_BACKEND` to `vulkan`, `dx12`,
-  `metal` or `gl`. On Windows, an old GPU that cannot start with `vulkan` may do so if `WGPU_VULKAN_SWAPCHAIN_KIND` is `native`.
-- **What it wishes for** it says each frame with `bve.app.Wishes`: the mouse, fullscreen, v-sync, quality, how many pictures a second at
-  most, a `Meter` of how fast it runs, and shaking.
-- **Saving**: a game gives its text to `Engine.save` once. If the file cannot be written, the engine tells the player, keeps the text,
-  and tries again until it can. `Game.load` gets it back the next time.
-- **Actions**: a `bve.input.Action` is a constant with a name and its controls. `Setup.actions` lists them all, and the game asks for one
-  with that constant: `e.actions.is_pressed(JUMP)`.
-- **Its menu** is a `bve.ui.Menu`, which it gives rows, and which says what was chosen. `Actions.button` has the name of whatever an
-  action is bound to, for hints. A row can have a note (`Row.noted`), and `bve.ui.ask` makes a button that asks in a box before it is chosen.
-  `Menu.side` moves it out of the way, so that a change to the picture can be seen at once.
+#### Rendering
+- **Point & spot lights**: `Scene.light` submits up to `128` `bve.render.Light`s (`Light.shining_on`, `bve.render.flicker`). Shadowed cones use 1 shadow map; point lights use up to 6. `Quality.lamp_pictures` (default `32`, max `768`) fills an `8192×8192` atlas, so all 768 fit at `Quality.lamp_shadows <= 256` (default `512`).
+- **Sun shadows**: configured by `Look.shadow_reach` / `Look.with_shadows` (or `Scene.sunlight` for moon/custom), smooth or snapped to `Look.shadow_squares`, fitted via `Quality.shadow_fit` and `Quality.shadows`.
+- **Looks**: `bve.render.Look` controls lighting, sky, mist, bloom, wind, grain, outlines, and water. Load JSON via `read_looks`, blend with `Look.lerp`, or layer moods with `Look.moved`.
+- **Custom shaders**: set `Setup.shader` to a `.wgsl` file implementing any of `own_place`, `own_edge`, `own_color`, `own_air`, `own_sky`, `own_swell`, `own_tilt`, `own_foam`, `own_liquid`, `own_uv`, `own_picture`.
+- **Edges & outlines**: bevel/edge shading uses `Look.edge_light`, `edge_dark`, `edge_width`, `ground_edge_light`, `ground_edge_dark`. Silhouettes use `Paint.outline`, `Look.outline`, `outline_width`, `outline_color`, `outline_ground`, and `Scene.has_outlines`.
+- **Effects & signs**: `Paint.opacity < 1` (translucency), `Paint.is_hologram` + `Paint.tint` (holograms), `Camera.before` (camera-space signs), `Camera.arrow` (world-space direction arrows).
+- **Sky & day cycle**: `bve.render.Almanac` drives sun, moon, stars, and twilight via `Almanac.look_at`.
 
-| File | What it is | Described in |
+#### Runtime, input & UI
+- **Window wishes**: `Game.wishes` returns `bve.app.Wishes` (mouse capture, `drags`, rumble, fullscreen, v-sync, `Quality`, FPS caps `most_pictures`/`most_behind`, `Meter`).
+- **Saving**: `Engine.save(text)` persists to `Setup.save` and retries on failure while notifying the player; restore in `Game.load`.
+- **Input**: declare `bve.input.Action` constants in `Setup.actions` and poll with `e.actions.is_pressed(...)` (edge-triggered) or `is_down(...)` (held).
+- **Menus**: build with `bve.ui.Menu`, `Actions.button` hints, `Row.noted`, `bve.ui.ask`, and `Menu.side`.
+
+### File formats
+
+| Format | Purpose | Source |
 |---|---|---|
-| `.sculpt` | a world or a model, a shape on each line | `pkg/voxel/sculpt.blood` |
-| `.vox` | a model (not recommended) | `pkg/voxel/vox.blood` |
-| `.json` | editable variables, saved games, keybindings | `pkg/app/game.blood` |
-| `.json` | looks | `pkg/render/look.blood` |
-| `.wgsl` | shaders | `Renderer.take_shader` in `pkg/render/renderer.blood` |
-| `.pulse` | songs, instruments and effects | `pkg/sound/words.blood` |
-| `.wav` | a recording (not recommended) | `pkg/sound/wave.blood` |
-| `.track` | a script: what to press at which step, and what to look at | `pkg/app/script.blood` |
+| `.sculpt` | Worlds and models (line-based text shapes) | `pkg/voxel/sculpt.blood` |
+| `.vox` | MagicaVoxel models (legacy/import) | `pkg/voxel/vox.blood` |
+| `.json` | Game data, saves, keybindings, looks | `pkg/app/game.blood`, `pkg/render/look.blood` |
+| `.wgsl` | Custom shader hooks | `Renderer.take_shader` in `pkg/render/renderer.blood` |
+| `.pulse` | Procedural songs, instruments, effects | `pkg/sound/words.blood` |
+| `.wav` | Audio samples/recordings | `pkg/sound/wave.blood` |
+| `.track` | Deterministic input/verification scripts | `pkg/app/script.blood` |
 
-### Models
+## Models & worlds (`.sculpt`)
 
-A model is a `.sculpt`, as a world is: text with a shape on each line, which a person and an agent can both edit, and whose changes
-can be read in a diff.
+`.sculpt` files are plain text so humans and agents can diff and edit them directly:
 
 ```text
 color wood 7A5233
 color fire FFA531 glow
 box -1 0 -1  2 8 2  wood
-part flame - 0 8 0            // its joint is on top of the stick
+part flame - 0 8 0
 ball 0 2 0  2 2.5 2  fire
 ```
 
-`./sculpt help` lists all that it can say, and `./sculpt help stamp` tells about one word, with an example. Whoever has models from MagicaVoxel can use those too: see below.
-
-### The editor
-
-`bve.editor` is a program for `.sculpt` files alone, for a person who edits them beside an agent:
+### Sculpt editor & CLI (`bve.editor`)
 
 ```sh
 blood build bve.editor.main -o sculpt --release
-./sculpt data/models/lantern.sculpt                    # without a file it lists all that are here
-./sculpt picture lantern.sculpt lantern.png front top  # without a window, for an agent; `./sculpt help picture` tells more
+./sculpt help                                          # full `.sculpt` reference (start here for agents)
+./sculpt data/models/lantern.sculpt                    # open editor (omit file to list available)
+./sculpt picture lantern.sculpt lantern.png front top  # headless render for inspection
+./sculpt check data/world.sculpt out.png               # detect clips, sinks, floats, juts, apart violations
+./sculpt seed data/world.sculpt 615                    # find a valid seed for a strew/fringe line (tries 24; exit 1 if none)
+./sculpt at data/world.sculpt 104 -102                 # inspect stack and source lines at X Z
+./sculpt map data/world.sculpt 90 -112 40 24           # height/clearance map
 ```
 
-- **Lines stay lines**: a click on a voxel chooses the line that made it. What is changed in the view or in the fields rewrites only
-  that line, and all others stay as they are, with their comments.
-- **Shapes and voxels**: tools for shapes and a brush for single voxels. `X` turns a shape into boxes, to change those one by one.
-- **All of the format**: parts, joints, frames and moves on a timeline, and worlds with their stamps, streams and marks.
-- **It watches the file**, once a second: what an agent writes is taken in and shines for a moment, with the camera, the choice and what can be
-  undone as they were. What is not saved stays so beside it, and only if both changed the same, or both together make something wrong, it asks.
-- **It saves when you say so**, with `Ctrl+S`, or each change by itself with the switch **Auto-save** on, which it remembers. Nothing that is not saved
-  is lost without a question. The studio for sound below does all of this in the same way.
-- **In a browser** it runs too, on the [website](https://kruumy.github.io/bloody-voxel-engine/play/editor/): `?open=URL` opens a sculpture from
-  elsewhere. Chrome and Edge let it hold a file on the disk, which is then written and watched as elsewhere. What is on no disk the browser keeps once
-  it is saved, and **To the disk** puts it there, or downloads it. What was not saved when the page was closed is there again the next time, and still not saved.
-- **C** copies where the chosen line is, as `lantern.sculpt:12`, to tell an agent about it. `F1` lists all keys.
+- **Agent workflow**: run `./sculpt help` (or `./sculpt help <word>`) before authoring `.sculpt` files. Use `picture ... near=X,Y,Z lines=12-15` to inspect specific changes without a window.
+- **Line-preserving edits**: clicking voxels selects their source line; edits rewrite only that line. `X` converts a shape into `box` lines; `C` copies `file:line` (for handing locations to an agent); `F1` shows keys; `Ctrl+S` saves (or enable **Auto-save**).
+- **Live watch**: polls disk once per second and merges external/agent edits without losing camera, selection, or undo history; only prompts on conflicting edits.
+- **Check filtering**: `sculpt check` checks single voxels, prints exact `file:line`, overlap %, and nudge direction to fit, renders up to 9 issues into `OUT.png`, and exits `1` on findings. By default it reports only changes since the branch diverged (or `since=REV`); pass `all` to include existing issues. Opt out with `// may clip`, `// may sink`, `// may float`, or `// may jut`.
+- **Browser**: hosted at [play/editor](https://kruumy.github.io/bloody-voxel-engine/play/editor/) (`?open=URL` loads remote files). Chromium browsers support holding/watching local disk files via the File System Access API; otherwise saves stay in browser storage (**To the disk** exports), and unsaved drafts persist across reloads.
 
-### Sound
+### Key world features
 
-Songs and effects are `.pulse` files: text again, which a person and an agent can both edit. The engine makes the sound of it while the game
-is played, so a song is not a recording but follows whatever the game tells it.
+- **Stamping & props**: list models in `Setup.models` in dependency order (a model can stamp earlier ones, no cycles, and `reload` refreshes dependents). Syntax: `model NAME FILE [SCALE]`, `stamp NAME X Y Z [TURNS] [flip] [KEY=VALUE ...]`, and `strew`. Add `solid=off` for non-colliding props, `overgrown=0.8` to blend ground upward (`grows=nothing|dust|patches|drift` and `sprouts=` on material lines), and fractional quarter-turns on scaled stamps (e.g. `0.5` = 45°).
+- **Marks**: define metadata on a model before its parts (`mark drum 0 0 0 up=22`) and override per stamp (`stamp drum 20 1 4 up=30`).
+- **Composite rigs**: attach a model as a part (`part left body -4 1 0 foot`); child parts and frames are prefixed (`left.toe`). Bind named parts with `Rig.part` during `Game.take` so `./dev check` catches missing ones.
+- **Animation**: `frame N` (discrete voxel swap), `morph N` (interpolated shape numbers, matching lines), `move N X Y Z [AX AY AZ DEGREES]` (keyframe), `hang [LONG MAT]` (dangling part driven by `bve.motion.Sway`), `loop N [RATE]` (default 10 fps), and `snap on|off`. Parts prefixed with `_` animate automatically; others are driven by game code (`Rig.bends`, `Part.draw`).
+- **Lights**: `light X Y Z COLOR reach=... power=... flicker=... shadows=off` attaches a light to a model or part.
+- **Spatial constraints**: `apart NAME OTHER FAR [KEY=VALUE ...]` enforces minimum distance between marks (or `*` for all solid geometry).
+- **MagicaVoxel (`.vox`)**: supported anywhere a model is accepted, or convert with `./dev sculpt IN.vox OUT.sculpt` (a subcommand of the game's dev binary, outputting `box` lines). Pass `rate=` and `snap=on` on `model` lines (or set `Sculpture.rate`/`snaps`). Named groups map to `part`, multi-model objects to `frame`, moving named groups to `move` (other moving nodes become auto-animating `_`-prefixed parts), and `loop` uses the common loop length if all loop or the animation range otherwise.
+
+## Sound (`.pulse`)
+
+Songs and SFX are text formulas evaluated at runtime so audio responds to game inputs:
 
 ```text
-input danger 0 0.5                    // the game tells it with `sound.tell("danger", 1.0)`
+input danger 0 0.5                    // updated via sound.tell("danger", 1.0)
 tempo 100 + danger * 40
 chord Am A2 / A3 C4 E4
 
@@ -226,8 +182,8 @@ mix
 
 section walk 4
   chords Am
-  play pluck step=1/2: $1 $2 $3 $2    // notes of the chord
-  cut run if danger > 0.5             // goes there at the next bar
+  play pluck step=1/2: $1 $2 $3 $2
+  cut run if danger > 0.5
 section run 4
   chords Am
   play pluck step=1/4: $1 $2 $3 $4
@@ -237,251 +193,87 @@ section run 4
 sound jump 0.2 = slide(300, 700, 0.2) * fade(12) * 0.5
 ```
 
-- **Nothing is built in but the mathematics**: an instrument, an effect and a mix are formulas of waves, noise, filters, echoes and strings, or
-  use recordings with `sample`. Any number in them can follow an input.
-- **A game** names its files in `Setup.sounds`. Then `sound.song("data/walk.pulse")` plays a song, and goes over from the one before,
-  `sound.play_once("jump")` plays an effect, `play_at` from somewhere in the world, `play_afar` the same for what is big, `play_named` with all that
-  can be said of it, and `sound.tell` tells an input. `Performance.above` gives notes of the chord that is heard, so that what the player does can be
-  in tune with it.
-- **Music in its own words**: `scale D dorian`, chords by their signs such as `Dm9` that move as little as they can from one to the next, phrases with
-  a name (`hook`, `hook>2` two steps higher), a note that is another one each time (`<C4 E4>`), what gets louder on its way (`vel=0.3..0.8`), and how
-  loud each voice is (`level lead -3db`).
-- **An effect** says in its line how it is to be played, so that the game does not have to: `sound step 0.2 takes=4 tuned=C4..C5 loud=-26db` has four
-  that are a little unlike each other, is heard at notes of the song, and as loud as that. One with `rest` does not nag, one that
-  `tires` gets quieter the more often it is heard, and of those `by` the same
-  one there is one at a time. `read(step, 0.2 - t)` in another plays it backwards: what is broken can be made of what is whole.
-- **The ground** says what it is made of, for steps on it: `color plank A9743F made=wood` in a `.sculpt`, and `palette.made_of(voxel)` in the game.
-
-`bve.studio` is the program for them, to be played with the mouse as other music programs are:
-
-- **A roll of notes** for the voice that is chosen, with the others faint behind it. A click is a note, and dragged it goes along the chord, along
-  the scale or anywhere, whichever is chosen, and Alt does the other. Its end makes it longer, Shift has there be two of it, the right button takes
-  it away, and the bars below say how loud each note is.
-- **Steps** for each drum, **the order** of the sections above, to be carried elsewhere, and **a mixer** with `M`.
-- **Only what was touched is written anew**, as it would be by hand: a note of the chord stays `$2`, a rhythm stays `x(5,16)`, and comments stay.
-  It is saved, and what an agent writes is taken in, as in the editor above: that is heard while the song goes on, and if both change the same line
-  at the same time, both changes are in it. Only if it is the same note somebody is asked.
-- `U` shows the text beside the notes, `F1` lists the mouse and the keys, and `F2` all that a `.pulse` can say. `C` copies where a line is, as
-  `walk.pulse:16`, to tell an agent about it. There is a slider for each input that the game tells.
+### Pulse studio & CLI (`bve.studio`)
 
 ```sh
 blood build bve.studio.main -o pulse --release
-./pulse data/walk.pulse                       # plays and edits it; without a file it lists all that are here
-./pulse check data/walk.pulse                 # what is wrong with it, and how loud and how bright each part is, for an agent
-./pulse judge data/walk.pulse                 # what a musician would say: its key, notes that rub, who covers whom, what never changes
-./pulse read data/walk.pulse run              # which notes there are in each bar, whatever way they are written
-./pulse picture data/walk.pulse out.png       # its notes, or how it sounds
-./pulse render data/walk.pulse out.wav        # a recording of it
-./pulse help                                  # all that a `.pulse` can say: tell your agent to begin here
+./pulse help                            # full `.pulse` reference (start here for agents)
+./pulse data/walk.pulse                 # open studio (piano roll, drums, order, mixer)
+./pulse check data/walk.pulse           # validate, loudness/brightness stats, CPU % (exit 1 on error)
+./pulse judge data/walk.pulse           # key, dissonance, masking, repetition analysis
+./pulse read data/walk.pulse run        # expanded bar-by-bar notes
+./pulse picture data/walk.pulse out.png # piano roll / spectrogram (for visual/agent review)
+./pulse render data/walk.pulse out.wav  # render to WAV
 ```
 
-A song that was made elsewhere can become one: `pulse trace` finds its instruments in its stems and `pulse compare` tells how close they are.
-[docs/from-recording.md](docs/from-recording.md) tells how, step by step.
+- **Keys**: `U` toggles text editor, `M` toggles mixer, `C` copies `file:line` (for handing locations to an agent), `F1` keys, `F2` `.pulse` reference, `Ctrl+S` save (with **Auto-save** and live external-edit merging, same as `bve.editor`).
+- **Browser**: hosted at [play/studio](https://kruumy.github.io/bloody-voxel-engine/play/studio/) (`?open=URL`), or bundle your own with `./pulse pack studio.wasm out/studio data/*.pulse`. Same local disk / browser storage persistence as `bve.editor`.
 
-`pkg/studio/songs` has ten short songs in as many styles, from techno and metal to jazz and an orchestra, to begin from or to learn from. In a
-browser it runs too, on the [website](https://kruumy.github.io/bloody-voxel-engine/play/studio/), where `?open=URL` opens a song from elsewhere.
+### Key audio features
 
-`./pulse pack studio.wasm out/studio data/*.pulse` makes such a page of your own, with your songs inside. With fingers
-there are buttons for what the right button and the keys do otherwise: draw, choose and take away.
+- **Music syntax**: `scale` (e.g. `scale D dorian`), chord symbols with voice leading (e.g. `Dm9`), named phrases (`hook`, `hook>2`), ramps (`vel=0.3..0.8`), `level VOICE LOUD [pan=SIDE]`, and WAV `sample NAME FILE.wav`.
+- **Game API**: list files in `Setup.sounds`. Use `sound.song`, `play_once`, `play_at`, `play_afar`, `play_named`, `tell`, and `Performance.above` (notes in the current chord). Tag ground materials with `made=wood` in `.sculpt` and query via `palette.made_of(voxel)`.
+- **SFX options**: `takes=N` (up to 16 variations), `tuned=`, `loud=`, `rest`, `tires`, `by`, and reverse playback via `read(name, len - t)`.
+- **Threading & examples**: audio mixes on a dedicated thread when multiple cores are available (not on single-core or browser targets). Ten example songs live in `pkg/studio/songs`.
+- **Converting recordings**: `./pulse trace` and `./pulse compare` extract and verify `.pulse` approximations from stems — see [docs/from-recording.md](docs/from-recording.md).
 
-A note that comes again as it was is not worked out again but kept, so a song costs the least once it has been round. `pulse check` tells how much
-of a core one takes the first time. All of it is worked out on a thread of its own, so that no picture waits for a sound and no sound for a slow picture,
-also while another window is in front. Only browsers, and computers with one core, have no other thread for it. A build with `--dev` takes about eight
-times as long for sound.
+## Checking work & AI agents
 
-### Asking about a world
-
-An agent cannot see at a glance what it has put into a world, so it asks:
+Start with `./dev help`, `./sculpt help`, and `./pulse help`. Each prints the full CLI and format reference so agents do not need to scan engine source first.
 
 ```sh
-./sculpt check data/island.sculpt out.png       # what clips, is sunk into the ground, hangs in the air or sticks out over an edge
-./sculpt seed data/island.sculpt 615            # another seed for a `strew` of which something does not fit
-./sculpt at data/island.sculpt 104 -102         # what is at a place, from the top, and which lines made it
-./sculpt map data/island.sculpt 90 -112 40 24   # how high the ground is there, and where there is room
-./sculpt picture data/island.sculpt out.png near=104,16,-102 lines=613
+blood build <game>.dev.main -o dev.exe --dev  # omit .exe on Linux/macOS
+./dev                                         # run in window
+./dev check                                   # validate assets, regions, shader, and Rig.part lookups
+./dev play SCRIPT.track                       # deterministic headless run (+ timings & draw/face counts; exit 1 on failure)
+./dev watch SCRIPT.track                      # replay in window
+./dev record SCRIPT.track                     # record human play to .track (+ appended !expect sum)
+./dev help [WORD]                             # list commands and script cues
 ```
 
-`check` goes by single voxels, also those of finer models, and tells the lines of both, where they meet, and the way to where it would fit:
+Example `.track` script (assuming a `jump` action):
 
 ```text
-clips: `stamp drum 116 15 -108` data/island.sculpt:1511 (changed)
-    into `stamp lantern 116 15 -108` data/island.sculpt:605
-    16% of the smaller, from 115 15 -109 to 117 15 -107; 4 -x it would fit
-```
-
-It lists only what is new: git knows how the world and its models were before the branch left the main one, or at `since=REV`. `all` lists
-the rest too. Roots and foundations below the origin of what is stamped are no fault, nor are leaves in leaves. What is meant to be so says it in a comment, on
-its line or on that of its `define` or `model`: `// may clip`, `// may sink`, `// may float` or `// may jut`.
-
-What a world only marks for the game has nothing that could clip, so the world says itself how far it is to be from what:
-
-```text
-mark path 0 4 0 name=ridge           // marks of one name are a way, in smooth curves
-mark path 40 4 0 name=ridge
-mark bee 20 9 0 kind=wild
-apart bee path 6 kind=wild           // tells that this one is 5 from it
-apart bee * 3                        // and from all that is solid, be it ground or a model
-```
-
-### Models in a world
-
-A block of the ground is one voxel of the world. Whatever needs smaller ones is a model that the world names and stamps:
-
-```text
-model lamp data/models/lantern.sculpt 0.07   // each of its voxels is 0.07 of a block; without a number they are blocks
-stamp lamp 15 1 6
-strew lamp 8 0 0 40 40 3 grass
-```
-
-The engine draws it and has bodies stop at the blocks that it fills, or go through it with `solid=off` after the scale. With
-`overgrown=0.8` it does not seem put on top: the ground goes on up its sides, each block in its own color, and sprouts around its feet. How is up to
-each material: `color grass 78A846 grows=patches sprouts=tuft|tuft|flower`, `color sand D9C79A grows=drift sprouts=pebble|-|-`. What sprouts is anything
-that can be stamped: a finer model, or a definition with a mark that the game draws something at. Its
-parts are left to the game, which moves and draws them with a `bve.motion.Rig`: the flame of a lantern, for one. It takes them
-by name with `Rig.part` when it loads the model, so that `./dev check` finds one that is missing. The file has to be in
-`Setup.models`: the engine reads those first, and the game hands its `Engine.models` to `bve.voxel.sculpt` and to
-`Terrain.set_ground`.
-
-What it is to the game goes into its file as well, as a mark before its parts. The mark comes along wherever the model is stamped, and the
-stamp can say more: both of these are drums to bounce on, and one throws higher.
-
-```text
-mark drum 0 0 0 up=22      // in drum.sculpt
-
-stamp drum 8 1 4           // in a world
-stamp drum 20 1 4 up=30
-```
-
-What has a scale can stand across the blocks: `stamp gong 12 1 50 0.5` turns it by half a quarter.
-
-A model can stamp other models too, as blocks, but only those before it in `Setup.models`. So none can be within itself, and `reload`
-reads a model again together with all that stamp it.
-
-A stamp is only what stands still. To make a model of others that move, have a part be one:
-
-```text
-model foot data/models/foot.sculpt
-part left body -4 1 0 foot        // its frames and its parts come along: `toe` is `left.toe`
-part right body 4 1 0 foot
-```
-
-### Models that move
-
-What belongs to a model can move in its file, and needs no code:
-
-| In a `.sculpt` | What it is |
-|---|---|
-| `frame N`, and then its voxels | other voxels from a frame on: a flame, or eyes that shut |
-| `morph N`, and then its voxels | the same shapes with other numbers, and all frames on the way there: a mouth that opens |
-| `move N X Y Z [AX AY AZ DEGREES]` | a part that goes from place to place, and turns |
-| `hang [LONG MAT]` | a part that hangs by its own weight, from its joint or on a cord, and swings with a `bve.motion.Sway` |
-| `loop N [RATE]` | when it begins again, and how many frames there are in a second |
-| `snap on` | it goes from voxel to voxel, and turns all at once, not evenly from one `move` to the next |
-
-A part whose name begins with `_` moves by itself wherever the model is drawn, also as a prop. Any other is left to the game:
-`Rig.bends` tells where the model has it go, to use as it is or to add to. `Part.draw` can also be told which frame to show, such as
-that with the eyes shut.
-
-### Models that shine
-
-`light 0 9 0 fire reach=130 power=1.5 flicker=0.15` in a model lights what is around it, wherever it stands. In a part it goes along with that.
-
-### Models from MagicaVoxel
-
-A `.vox` can be used wherever a model can, with its animations. `./dev sculpt IN.vox OUT.sculpt` makes a `.sculpt` of one, to go on
-with as text: all its voxels, parts and motion are in it, but as boxes, for the shapes that somebody had in mind cannot be known.
-
-| In MagicaVoxel | In a `.sculpt` |
-|---|---|
-| a group with a name | `part` |
-| an object with several models | `frame` |
-| an object or a group with keyframes | `move`, in a part whose name begins with `_` if it has no name of its own |
-| the range of the animation | `loop` |
-
-A `.vox` has no place for how fast it is or whether it snaps, so a world says that where it names the model, and a game sets
-`Sculpture.rate` and `Sculpture.snaps` before it makes a `Rig`. Its joints are at whole voxels, and it knows only turns by quarters.
-
-```text
-model fire data/models/fire.vox 0.1 rate=12 snap=on
-```
-
-## Checking a game
-
-```sh
-./dev                         # runs the game in a window
-./dev check                   # finds what is wrong with its files
-./dev play SCRIPT.track       # plays a script without a window, the same way each time
-./dev watch SCRIPT.track      # plays a script in a window
-./dev record SCRIPT.track     # writes what you do as a script, so that an agent can play a fault that you ran into
-./dev help                    # everything else, and all that a script can use: tell your agent to begin here
-./dev help expect             # only what is about a word
-```
-
-And its worlds and models, with the program of [the editor](#the-editor):
-
-```sh
-./sculpt FILE.sculpt                  # edits it in a window
-./sculpt picture FILE.sculpt OUT.png  # shows it without a window
-./sculpt check WORLD.sculpt           # finds what clips, is sunk, floats or juts out, and is new: see "Asking about a world"
-./sculpt seed WORLD.sculpt LINE       # finds a seed with which all that a line strews fits
-./sculpt at WORLD.sculpt X Z          # what is at a place, and which lines made it
-./sculpt map WORLD.sculpt X Z W D     # how high the ground is, and where there is room
-./sculpt help                         # everything else, and all that a `.sculpt` can say: tell your agent to begin here
-./sculpt help stamp                   # only what is about a word, with an example
-```
-
-An agent checks its work with a script, which plays the game and fails if something is not as expected:
-
-```text
-0 !tell go 0 5 0                 // begins where there is something to check
+0 !tell go 0 5 0
 +0 jump 1
-+0 !film jump 8 6                // eight pictures on one sheet
-+0 !until hero.is_down = 0       // waits for it, and fails if it takes too long
++0 !film jump 8 6
++0 !until hero.is_down = 0
 +0 !expect hero.at.y > 0
 ```
 
-For this, a game changes only by steps, never by the clock. `Game.facts` tells scripts what no field has, such as how far it is to something,
-and `Game.orders` and `Game.tell` let them begin anywhere.
+- **Script cues**: `!tell`, `!until` (preferred over counted steps; times out after `1200` steps by default and writes `failed` image), `!expect`, `!shot`, `!film`, `!sound`, `!trace`, `!state`, `!sum`, `!set`, `!inspect` (plus input cues like `point`, `press`, `tap`, `type`).
+- **Hooks**: expose computed values via `Game.facts` and setup hooks via `Game.orders` / `Game.tell`.
+- **Existing checks**: `examples/{brews,endless,flood,lanterns}/check.track`, `pkg/editor/check/check.track`, and `pkg/studio/check/check.track` (run in CI via `play`).
+- **Reproducing bugs**: `./dev record` appends `!expect sum = ...` so a human can capture a failure for an agent to replay deterministically.
+- **Performance & repo notes**: measure in release builds. Run one `blood build` at a time, and put package tests in `*_tests.blood`. See [CLAUDE.md](CLAUDE.md) for contributor/agent conventions.
 
-At its end `play` tells how long the parts of a step and of a picture took, and how many faces the GPU was given in how many draws, which is the
-same on every computer. In a window the inspector shows the parts of each picture, and `Meter.Graph` shows players what the processor and the GPU
-take of it. Measure a build without `--dev`, and play one: it takes hardly longer to make, and is about five times as fast.
-
-## Giving a game to players
-
-`./dev pack` puts the program for players into a new folder, with the files that the game reads. It packs for the system that it runs on:
+## Packaging
 
 ```sh
-blood build island.main -o island.exe             # the program for players; only Windows has the .exe
-blood build island.dev.main -o dev.exe --dev
-./dev check                                       # is anything wrong with the files of the game?
-./dev pack island.exe out/island                  # or with --single at the end, to have the files inside the program
+blood build <game>.main -o game.exe       # omit .exe on Linux/macOS
+blood build <game>.dev.main -o dev.exe --dev
+./dev check
+./dev pack game.exe out/game              # add --single [FILE ...] to embed assets (and extra tool files on native)
 ```
 
-### In a browser
+Include licenses for the game, engine, `bgpu`, and Blood when distributing packed builds.
 
-The same program for players also runs in a browser, without a change to the game:
+### Browser build
+
+Requires LLVM Clang with WebAssembly support and `wasm-ld` (Apple Clang lacks this). `--dev` is unsupported on wasm32.
 
 ```sh
-blood build island.main -o island.wasm --target wasm32-unknown-unknown
-./dev pack island.wasm out/web
+blood build <game>.main -o game.wasm --target wasm32-unknown-unknown
+./dev pack game.wasm out/web              # outputs single-file out/web/index.html
 ```
 
-`out/web/index.html` is the whole game in one file. Open it from the disk, send it to somebody, or put it on any site. It takes a Clang
-that can make WebAssembly and its `wasm-ld`, which those from llvm.org have and Apple's has not. `--dev` does not go with it.
-
-Some things are not as elsewhere:
-
-- **The mouse, fullscreen and sound** come once the player has clicked or pressed a key, as browsers want it. A game asks for them as always.
-- **Fingers** do what the mouse does: a tap is a click, and staying or dragging holds the left button, or looks around while the
-  game has the mouse. With `Wishes.drags` off, dragging only points.
-  Two of them are the wheel if they come together or apart, and else a tap of the right button. `Engine.aspect` says whether the
-  picture is upright, as on a phone.
-- **Out of sight**, such as on a page that was scrolled on, the game waits.
-- **Escape** lets go of the mouse. The game is told of it as of any key, so that its menu opens.
-- **Ctrl+W** closes the page, whatever it is bound to. The browser asks first.
-- **Saves** are kept by the browser, for the site that the page is on.
-- **There is one thread**, so `Game.fill` makes one column after the other.
+Browser caveats:
+- Audio, fullscreen, and pointer lock require a prior user gesture.
+- Touch maps to mouse/wheel (`Wishes.drags` controls drag vs pointer behavior); `Engine.aspect` reports orientation.
+- Rendering pauses when hidden or scrolled out of view.
+- `Escape` exits pointer lock and is forwarded to the game. `Ctrl+Shift+*`, `Ctrl+R`, `F5`, and `F11`–`F12` remain handled by the browser (plus browser-reserved tab shortcuts like `Ctrl+W`).
+- Saves use `localStorage` per origin.
+- Runs single-threaded, so `Game.fill` executes sequentially.
 
 ## Games using Bloody Voxel Engine
 
